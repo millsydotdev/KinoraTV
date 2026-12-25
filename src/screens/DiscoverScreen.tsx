@@ -16,8 +16,8 @@ import { localMovieRef, localSeriesRef } from '../data/refs'
 import { useLocalMedia } from '../state/localMedia'
 import { useStore } from '../state/store'
 import { Art } from '../components/ui'
-import { audioCatalogue } from '../lib/audioCatalogue'
-import { loadFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
+import { audioCatalogue,ownedLocalMusicTracks } from '../lib/audioCatalogue'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { isExternalItemKidSafe } from '../lib/kidsMode'
 import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
@@ -45,7 +45,7 @@ export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
   const { demoTitles, isKidsMode, activeProfile, mediaLibrary } = useStore()
   const profileId = activeProfile?.id ?? 'default'
-  const { catalogue: localCatalogue } = useLocalMedia()
+  const { catalogue: localCatalogue,libraries:localLibraries,librariesStatus,catalogueStatus } = useLocalMedia()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
   const activeMediaType = parseGenreBrowseFormat(params.get('type'))
@@ -118,19 +118,17 @@ export function DiscoverScreen() {
     return [...local, ...other]
   }, [activeMediaType, allEntries, demoTitles, isKidsMode, localCatalogue.movies, localCatalogue.series])
 
+  const {receipt:audiobookReceipt}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles&&activeMediaType==='audio')
   const ownedEntries: Array<{ id: string; title: string; detail: string; to: string; art?: string; icon: IconName }> = []
   if (!demoTitles && activeMediaType === 'audio') {
     const recordings = (['music', 'audiobook'] as const).flatMap((kind) =>
-      audioCatalogue([], mediaLibrary?.mySources ?? [], kind, isKidsMode, localCatalogue.music).map(({ track, routeId, localFile }) => ({
+      audioCatalogue([], mediaLibrary?.mySources ?? [], kind, isKidsMode, catalogueStatus==='ready'&&librariesStatus==='ready'?ownedLocalMusicTracks(localCatalogue.music,localLibraries):[]).map(({ track, routeId, localFile }) => ({
         id: `${kind}:${routeId}`, title: track.name, detail: localFile ? 'Local music' : kind === 'music' ? 'Saved music' : 'Saved audiobook',
         art: track.artworkUrl, icon: kind === 'music' ? 'music' as const : 'book' as const,
-        to: `/${kind === 'music' ? 'music' : 'audiobooks'}?play=${encodeURIComponent(routeId)}`,
+        to: localFile?`/music?folder=${encodeURIComponent(localFile.libraryId)}&play=${encodeURIComponent(routeId)}`:`/${kind === 'music' ? 'music' : 'audiobooks'}?play=${encodeURIComponent(routeId)}`,
       })),
     )
-    let audiobooks: FeedAudiobook[] = []
-    if (!isKidsMode) {
-      try { audiobooks = loadFeedAudiobooks(localStorage, profileId) } catch { /* Unreadable shelf is not a Discovery hit. */ }
-    }
+    const audiobooks=audiobookReceipt.status==='ready'?audiobookReceipt.books:[]
     for (const book of audiobooks) {
       if (!book.chapters.length) continue
       recordings.push({ id: `audiobook-feed:${book.id}`, title: book.title, detail: 'Saved audiobook',

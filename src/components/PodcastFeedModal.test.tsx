@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PodcastEpisode, PodcastSubscription } from '../lib/podcast'
 import type { MediaResource } from '../data/personalLibrary'
+import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { PodcastFeedModal } from './PodcastFeedModal'
+import { PODCAST_SUBSCRIPTIONS_STORAGE_KEY, PODCAST_EPISODES_STORAGE_KEY, podcastStorageKey } from '../lib/podcast/storage'
 
 const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscriptions, getEpisodes, startNativeDownload } = vi.hoisted(() => ({
   store: {
@@ -23,8 +25,19 @@ const { store, fetchPodcastFeed, getProgress, toast, saveSubscription, getSubscr
 }))
 
 vi.mock('../state/store', () => ({ useStore: () => store }))
+// Match this isolated Store fixture's admitted owner; real ProfileProvider is covered by the hook regression.
+vi.mock('../state/profiles', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../state/profiles')>(),
+  useProfiles: () => ({
+    activeProfile: { id: store.activeProfile.id, createdAt: store.activeProfile.id === 'profile-1' ? 1 : 2 },
+    isProfileOwnershipCurrent: () => true,
+    getProfileOwnershipSnapshot: () => ({ profileId: store.activeProfile.id, epoch: store.activeProfile.id === 'profile-1' ? 1 : 2 }),
+  }),
+}))
+
 vi.mock('../lib/podcast', () => ({ fetchPodcastFeed }))
-vi.mock('../state/podcastSubscriptions', () => ({
+vi.mock('../state/podcastSubscriptions', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../state/podcastSubscriptions')>(),
   getEpisodePlaybackProgress: getProgress,
   getPodcastEpisodes: getEpisodes,
   saveEpisodePlaybackProgress: vi.fn(),
@@ -43,6 +56,10 @@ vi.mock('./Toast', () => ({ useToast: () => toast }))
 describe('PodcastFeedModal', () => {
   let mount: HTMLDivElement
   let root: Root
+  let priorSubscription: string | null
+  let priorEpisodes: string | null
+  const subscriptionKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, 'profile-1')
+  const episodesKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, 'profile-1')
   const podcast = {
     id: 'podcast-1',
     name: 'Example Podcast',
@@ -62,6 +79,10 @@ describe('PodcastFeedModal', () => {
   } as MediaResource
 
   beforeEach(() => {
+    priorSubscription = localStorage.getItem(subscriptionKey)
+    priorEpisodes = localStorage.getItem(episodesKey)
+    localStorage.removeItem(subscriptionKey)
+    localStorage.removeItem(episodesKey)
     store.mediaLibrary.playAudio.mockReset()
     getProgress.mockReset().mockReturnValue(null)
     toast.mockReset()
@@ -78,7 +99,44 @@ describe('PodcastFeedModal', () => {
   afterEach(() => {
     act(() => root.unmount())
     mount.remove()
+    if (priorSubscription === null) localStorage.removeItem(subscriptionKey)
+    else localStorage.setItem(subscriptionKey, priorSubscription)
+    if (priorEpisodes === null) localStorage.removeItem(episodesKey)
+    else localStorage.setItem(episodesKey, priorEpisodes)
     vi.clearAllMocks()
+  })
+
+  it('does not publish a stale feed clipboard toast after close or owner replacement, and supports an explicit retry', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let settleOld: (() => void) | undefined
+    const next = { ...podcast, id: 'podcast-2', url: 'https://feeds.example.test/other.xml' }
+    const write = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { settleOld = resolve }))
+      .mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    const render = (isOpen: boolean, item = podcast) => act(async () => root.render(<PodcastFeedModal isOpen={isOpen} onClose={() => {}} podcast={item} />))
+    const copy = () => mount.querySelector<HTMLButtonElement>('button[title="Copy podcast feed URL"]')!
+    const originalProfile = store.activeProfile.id
+    try {
+      await render(true)
+      await act(async () => { copy().click(); copy().click() })
+      expect(copy().disabled).toBe(true)
+      expect(write).toHaveBeenCalledTimes(1)
+      await render(false)
+      store.activeProfile.id = 'profile-two'
+      await render(true, next)
+      await act(async () => settleOld?.())
+      expect(toast).not.toHaveBeenCalledWith('Copied RSS Feed URL')
+      expect(copy().textContent).not.toContain('Copied')
+      await act(async () => copy().click())
+      expect(toast).toHaveBeenCalledWith('Could not access clipboard')
+      await act(async () => copy().click())
+      expect(toast).toHaveBeenCalledWith('Copied RSS Feed URL')
+      expect(write.mock.calls).toEqual([[podcast.url], [next.url], [next.url]])
+    } finally {
+      store.activeProfile.id = originalProfile
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 
   it('shows the feed failure and no fabricated playable episodes in demo mode', async () => {
@@ -217,6 +275,28 @@ describe('PodcastFeedModal', () => {
     expect(store.mediaLibrary.addToQueue).toHaveBeenCalledWith(expect.objectContaining({ provider: credit }))
   })
 
+  it('does not use retained catalogue capability text as publisher or playback credit', async () => {
+    const source = DISCOVERED_RESOURCES.find(item => item.id === 'res-edu-oxford-podcasts')!
+    const legacy = { ...source, provider: source.provides, artworkUrl: undefined }
+    const feedId = 'fixture-no-author'
+    fetchPodcastFeed.mockResolvedValue({
+      podcast: { id: feedId, feedUrl: source.url, title: 'Uncredited fixture', author: '   ', episodesCount: 1 },
+      episodes: [{
+        id: 'episode-no-author', podcastId: feedId, guid: 'episode-no-author', title: 'A Fixture Episode', description: '',
+        publishedDate: '2026-12-01', duration: '', audioUrl: 'https://audio.example.test/fixture.ogg', mimeType: 'audio/ogg',
+      }],
+    })
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={legacy} />))
+    expect(mount.querySelector('.podcast-feed-host')?.textContent).toBe('Publisher not listed')
+    await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Play A Fixture Episode"]')?.click())
+    expect(store.mediaLibrary.playAudio).toHaveBeenCalledWith(expect.objectContaining({ provider: 'RSS Feed' }))
+    const queue = [...mount.querySelectorAll<HTMLButtonElement>('button')].find(button => button.title === 'Add to queue')
+    expect(queue).toBeDefined()
+    await act(async () => queue?.click())
+    expect(store.mediaLibrary.addToQueue).toHaveBeenCalledWith(expect.objectContaining({ provider: 'RSS Feed' }))
+    expect(legacy.provider).toBe(source.provides)
+  })
+
   it('reopens an existing subscription by feed URL, sorts by publication date and recovers cached playback after a failed refresh', async () => {
     const saved = { id: 'stable-feed-id', feedUrl: podcast.url, title: 'Saved Feed', subscribedAt: '', lastRefreshedAt: '', episodesCount: 3 }
     const episode = { podcastId: saved.id, description: '', duration: '', audioUrl: 'https://audio.example.test/recording.mp3', mimeType: 'audio/mpeg' }
@@ -226,6 +306,9 @@ describe('PodcastFeedModal', () => {
       { ...episode, id: 'latest', guid: 'latest', title: 'Latest', publishedDate: '2026-02-01' },
     ]
     getSubscriptions.mockReturnValue([saved])
+    // Real capturePodcastSourceOwner reads exact browser source data, not the mocked list.
+    localStorage.setItem(subscriptionKey, JSON.stringify([saved]))
+    localStorage.setItem(episodesKey, JSON.stringify({ [saved.id]: entries }))
     getEpisodes.mockReturnValue(entries)
     await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
 
@@ -250,6 +333,22 @@ describe('PodcastFeedModal', () => {
     await act(async () => [...mount.querySelectorAll('button')].find((button) => button.textContent === 'Retry')?.click())
     expect(titles()).toEqual(['Earlier'])
     expect(mount.textContent).not.toContain('Showing saved episodes.')
+  })
+
+  it('refuses a held feed refresh after the exact saved source was replaced, without a mocked owner approval', async () => {
+    const saved = { id: 'stable-feed-id', feedUrl: podcast.url, title: 'Saved Feed', subscribedAt: '', lastRefreshedAt: '', episodesCount: 1 }
+    const episode = { id: 'fixture-episode', podcastId: saved.id, guid: 'fixture-episode', title: 'Owned episode', description: '', duration: '', audioUrl: 'https://audio.example.test/recording.mp3', mimeType: 'audio/mpeg', publishedDate: '2026-02-01' }
+    localStorage.setItem(subscriptionKey, JSON.stringify([saved]))
+    getSubscriptions.mockReturnValue([saved])
+    let settle!: (result: {podcast: typeof saved; episodes: typeof episode[]}) => void
+    fetchPodcastFeed.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+    await act(async () => root.render(<PodcastFeedModal isOpen onClose={() => {}} podcast={podcast} />))
+    const replacement = {...saved, lastRefreshedAt: '2026-12-25T00:00:00Z'}
+    localStorage.setItem(subscriptionKey, JSON.stringify([replacement]))
+    getSubscriptions.mockReturnValue([replacement])
+    await act(async () => settle({podcast: saved, episodes: [episode]}))
+    expect(saveSubscription).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem(subscriptionKey)!)).toEqual([replacement])
   })
 
 })

@@ -71,6 +71,17 @@ describe('Structured changelog, offline history, and updater state machine', () 
     expect(getBundledBuildMaturity('0.6.1', 'debug')).toBe('Development')
   })
 
+  it('has no invented notes or upgrade acknowledgement for an unknown installed version', () => {
+    expect(getReleaseByVersion('v0.6.1')?.version).toBe('0.6.1')
+    expect(getReleaseByVersion('0.6.999')).toBeUndefined()
+    expect(getReleaseByVersion('999.8.7')).toBeUndefined()
+    expect(getReleaseByVersion('vv0.6.1')).toBeUndefined()
+    expect(getReleaseByVersion('0.6.1+other-build')).toBeUndefined()
+    expect(prepareWhatsNewForStartup('0.6.1', '999.8.7')).toEqual({ open: false, canRecordInstalledVersion: true })
+    expect(prepareWhatsNewForStartup('0.6.1', 'invalid')).toEqual({ open: false, canRecordInstalledVersion: false })
+    expect(localStorage.getItem('kinora.whats_new_seen.v2.default')).toBeNull()
+  })
+
   it('loads complete offline version history starting with current version, 0.6.0, and 0.5.0', () => {
     const releases = getAllReleases()
     expect(releases.length).toBeGreaterThanOrEqual(10)

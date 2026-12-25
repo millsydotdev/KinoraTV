@@ -64,7 +64,7 @@ function boot({version,source,unknown,missing,red}){
     return args?.sourceId===source.id
    }
    if(cmd==='load_xtream_catalogue'&&args?.sourceId===source.id){
-    window.fixture226.catalogue.push(source.id);return{movies:[],series:[]}
+    window.fixture226.catalogue.push(source.id);return{playbackPublication:'7'.repeat(32),movies:[],series:[]}
    }
    if(/^open_(?:stream|xtream)|^start_download/.test(cmd)){
     window.fixture226.requestedStreams.push(cmd);throw Error('Unexpected media start')

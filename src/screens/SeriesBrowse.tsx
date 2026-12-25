@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { displayClassificationForTitle, classificationDisplayLabel } from '../lib/titleClassification'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
@@ -859,7 +860,7 @@ function SeriesBrowseLanding() {
                       key={r.id}
                       to={`/series/${encodeURIComponent(r.id)}`}
                       title={r.name}
-                      sub={[r.provider, r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
+                      sub={[cataloguePublisherLabel(r), r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
                       art={r.artworkUrl}
                       badges={['ARCHIVE', 'EPISODIC']}
                       itemRef={`res:${r.id}`}
@@ -931,7 +932,7 @@ function SeriesBrowseLanding() {
                       key={`pop-res-${r.id}`}
                       to={`/series/${encodeURIComponent(r.id)}`}
                       title={r.name}
-                      sub={[r.provider, r.subcategory].filter(Boolean).join(' · ')}
+                      sub={[cataloguePublisherLabel(r), r.subcategory].filter(Boolean).join(' · ')}
                       art={r.artworkUrl}
                       badges={['ARCHIVE']}
                       itemRef={`res:${r.id}`}
@@ -1048,7 +1049,7 @@ function SeriesBrowseLanding() {
                         key={`ms-res-${r.id}`}
                         to={`/series/${encodeURIComponent(r.id)}`}
                         title={r.name}
-                        sub={[r.provider, 'Saved'].join(' · ')}
+                        sub={[cataloguePublisherLabel(r), 'Saved'].join(' · ')}
                         art={r.artworkUrl}
                         badges={['SAVED']}
                         itemRef={`res:${r.id}`}
@@ -1266,7 +1267,7 @@ function SeriesBrowseLanding() {
                       to={`/series/${encodeURIComponent(r.id)}`}
                       title={r.name}
                       art={r.artworkUrl}
-                      line={[r.provider, r.subcategory].filter(Boolean).join(' · ')}
+                      line={[cataloguePublisherLabel(r), r.subcategory].filter(Boolean).join(' · ')}
                       flag={<><Icon name="library" size={10} />Archive</>}
                     />
                   ))}

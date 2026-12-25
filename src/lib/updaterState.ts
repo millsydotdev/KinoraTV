@@ -8,6 +8,7 @@
  */
 
 import type { UpdateCheckResult } from './native'
+import { normalizeReleaseVersion } from './strictVersion'
 
 export type UpdateChannel = 'stable' | 'prerelease'
 
@@ -151,21 +152,45 @@ export function saveLastSuccessfulCheck(iso: string): void {
   }
 }
 
-export function loadPendingUpdateVersion(): string | null {
+export type PendingUpdate = { kind: 'version' | 'build'; version: string; commit?: string }
+export function validUpdateCommit(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{8}$/i.test(value)
+}
+export function parsePendingUpdate(raw: string): PendingUpdate | null {
+  // A legacy + suffix might be build metadata OR an appended commit. Never infer.
+  const legacy = normalizeReleaseVersion(raw)
+  if (legacy !== null && !legacy.includes('+')) return { kind: 'version', version: legacy }
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown> | null
+    if (!value || typeof value !== 'object' || typeof value.version !== 'string') return null
+    const version = normalizeReleaseVersion(value.version)
+    if (!version || version !== value.version) return null
+    if (value.kind === 'version' && value.commit === undefined) return { kind: 'version', version }
+    if ((value.kind === 'build' || value.kind === 'version') && validUpdateCommit(value.commit)) {
+      return { kind: value.kind, version, commit: value.commit }
+    }
+  } catch { /* Invalid records are retained for explicit recovery. */ }
+  return null
+}
+export function readPendingUpdateRaw(): string | null {
   if (typeof localStorage === 'undefined') return null
   try {
     const val = localStorage.getItem(UPDATE_PENDING_VERSION_KEY)
-    return val && val.trim() ? val.trim() : null
+    return val && val.trim() ? val : null
   } catch {
     return null
   }
 }
 
-export function savePendingUpdateVersion(version: string | null): void {
+export function loadPendingUpdateVersion(): PendingUpdate | null {
+  const raw = readPendingUpdateRaw()
+  return raw === null ? null : parsePendingUpdate(raw)
+}
+export function savePendingUpdateVersion(version: PendingUpdate | null): void {
   if (typeof localStorage === 'undefined') return
   try {
     if (!version) localStorage.removeItem(UPDATE_PENDING_VERSION_KEY)
-    else localStorage.setItem(UPDATE_PENDING_VERSION_KEY, version)
+    else localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify(version))
   } catch {
     // Storage quota safety
   }

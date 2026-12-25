@@ -11,6 +11,7 @@ import {
   deleteDownload,
   getDownloads,
   getDownloadStorageCapacity,
+  inNativeShell,
   type DownloadStorageCapacity,
   pauseDownload,
   resumeDownload,
@@ -18,6 +19,7 @@ import {
 } from '../lib/native'
 import {
   calculateProgress,
+  downloadCleanupPending,
   formatBytes,
   formatEta,
   formatSpeed,
@@ -59,15 +61,17 @@ function downloadFallbackIcon(kind: DownloadItem['kind']): IconName {
 }
 
 function canCancelDownload(item: DownloadItem): boolean {
-  return item.status === 'downloading' || item.status === 'paused' || item.status === 'queued'
+  return item.status === 'downloading' || item.status === 'paused' || item.status === 'queued' ||
+    downloadCleanupPending(item) === 'cancel'
 }
 
 function isInDownloadQueue(item: DownloadItem): boolean {
-  return item.status !== 'completed' && item.status !== 'cancelled'
+  return item.status !== 'completed' && (item.status !== 'cancelled' || downloadCleanupPending(item) !== null)
 }
 
 export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allowOfflineMediaPlayback = true }: DownloadsModalProps) {
   const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
+  const nativeAvailable = inNativeShell()
   const [items, setItems] = useState<DownloadItem[]>([])
   const [filter, setFilter] = useState<FilterTab>('all')
   const [titleQuery, setTitleQuery] = useState('')
@@ -93,6 +97,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const viewGeneration = useRef(0)
   const actionsInFlight = useRef(new Map<string, string>())
   const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const actionsUnavailable = !nativeAvailable || loading || loadError
 
   const tabItems = items.filter((item) => {
     if (filter === 'queue') {
@@ -199,15 +204,22 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       setTitleQuery('')
       setVisibleLimit(DOWNLOAD_PAGE_SIZE)
       setRevealId(null)
+      if (!nativeAvailable) {
+        setItems([])
+        setLoadError(false)
+        setLoading(false)
+        setCapacity({ status: 'unsupported' })
+        return
+      }
       void refreshDownloads(true)
       void refreshCapacity()
       return () => { refreshSequence.current++ }
     }
-  }, [open])
+  }, [open, nativeAvailable])
 
   // Polling loop for active downloads
   useEffect(() => {
-    if (!open) return
+    if (!open || !nativeAvailable) return
 
     const hasActive = items.some(
       (i) => i.status === 'downloading' || i.status === 'queued'
@@ -222,7 +234,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     }, 1500)
 
     return () => clearInterval(timer)
-  }, [open, items])
+  }, [open, items, nativeAvailable])
 
   // Native modal dialogs inert the page but some browsers let reverse-Tab leave
   // a nested top-layer dialog. Keep the keyboard loop on this topmost dialog.
@@ -285,14 +297,14 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       failureMessage?: (current: DownloadItem[] | undefined) => string
     } = {},
   ) => {
-    if (actionsInFlight.current.has(id)) return
+    if (actionsUnavailable || actionsInFlight.current.has(id)) return
     const generation = viewGeneration.current
     actionsInFlight.current.set(id, label)
     setPendingActions(new Map(actionsInFlight.current))
     setActionError(null)
     const taskId = options.task && startTask(
       { pause: 'Pause download', resume: 'Resume download', retry: 'Retry download', cancel: 'Cancel download', delete: 'Delete download' }[options.task],
-      'Waiting for the downloads service…', undefined, 'profile',
+      'Waiting for the downloads service…', undefined, 'profile', `download-${options.task}`,
     )
     try {
       const result = await action()
@@ -304,7 +316,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
         const item = list?.find((entry) => entry.id === id)
         const accepted = list !== undefined && generation === viewGeneration.current && (
           operation === 'pause' ? item?.status === 'paused'
-            : operation === 'cancel' ? item?.status === 'cancelled'
+            : operation === 'cancel' ? item?.status === 'cancelled' && downloadCleanupPending(item) === null
               : operation === 'delete' ? !item
                 : item?.status === 'queued' || item?.status === 'downloading' || item?.status === 'completed'
         )
@@ -320,7 +332,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
             } as const
             setActionError(operation === 'cancel' && item?.status === 'completed'
               ? completedCancelMessage
-              : unconfirmed[operation] + ' Check the download’s current status before trying again.')
+              : operation === 'cancel' && item && downloadCleanupPending(item)
+                ? 'Cancellation cleanup is not confirmed. Use Retry cleanup to finish it.'
+                : operation === 'delete' && item && downloadCleanupPending(item)
+                  ? 'Removal is not confirmed. Use Retry removal to finish it.'
+                  : unconfirmed[operation] + ' Check the download’s current status before trying again.')
           }
         } else if (taskId) {
           completeTask(taskId,
@@ -336,7 +352,12 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       if (generation === viewGeneration.current) {
         const current = await refreshDownloads()
         if (generation === viewGeneration.current) {
-          setActionError(options.failureMessage?.(current) ?? genericMessage)
+          const pending = current?.find((entry) => entry.id === id)
+          setActionError(options.task === 'cancel' && pending && downloadCleanupPending(pending)
+            ? 'Cancellation cleanup is not confirmed. Use Retry cleanup to finish it.'
+            : options.task === 'delete' && pending && downloadCleanupPending(pending)
+              ? 'Removal is not confirmed. Use Retry removal to finish it.'
+              : options.failureMessage?.(current) ?? genericMessage)
         }
       }
     } finally {
@@ -350,7 +371,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true, task: 'pause' })
   const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true, task: retry ? 'retry' : 'resume' })
   const requestConfirmation = (item: DownloadItem, action: DestructiveDownloadAction, opener: HTMLButtonElement) => {
-    if (actionsInFlight.current.has(item.id)) return
+    if (actionsUnavailable || actionsInFlight.current.has(item.id)) return
     confirmationOpener.current = opener
     setConfirmation({ id: item.id, action })
   }
@@ -388,7 +409,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     restoreConfirmationFocus.current = true
     setConfirmation(null)
     const current = items.find((entry) => entry.id === intent.id)
-    if (!current || actionsInFlight.current.has(intent.id)) return
+    if (!current || actionsUnavailable || actionsInFlight.current.has(intent.id)) return
     if (intent.action === 'cancel') {
       if (!canCancelDownload(current)) {
         if (current.status === 'completed') setActionError(completedCancelMessage)
@@ -443,7 +464,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     >
       <div className="downloads-modal">
         <p id={descriptionId} className="downloads-modal-subtitle">
-          Manage downloaded movies, episodes, audio, and books on this device
+          Manage downloaded movies, episodes, audio, and books on this device. Only download files your source permits; Kinora does not bypass DRM.
         </p>
 
         <section className="downloads-capacity" aria-label="Download storage">
@@ -498,7 +519,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                 document.getElementById(`${resultsId}-${next}`)?.focus()
               }}
             >
-              {label} ({count})
+              {label}{nativeAvailable && !actionsUnavailable ? ` (${count})` : ''}
             </button>
           ))}
         </div>
@@ -539,9 +560,11 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
               <p>{actionError}</p>
             </div>
           )}
+          {!nativeAvailable && <p role="status">Downloads require the Kinora desktop app. This browser cannot check or manage saved files.</p>}
           {loadError && (
             <div className="downloads-load-error" role="alert">
-              <p>Could not load downloads.</p>
+              <p>Could not load downloads. The saved inventory is unknown; existing files were not changed. Check storage and restart Kinora if needed.</p>
+              {items.length > 0 && <p>Showing last checked status; files and progress are not currently verified.</p>}
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
@@ -552,7 +575,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
               </button>
             </div>
           )}
-          {loading && items.length === 0 ? (
+          {!nativeAvailable ? null : loading && items.length === 0 ? (
             <p role="status">Loading downloads...</p>
           ) : filteredItems.length === 0 ? loadError ? null : (
             <div className="downloads-empty-state">
@@ -579,7 +602,8 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                 const progress = calculateProgress(item.downloadedBytes, item.totalBytes)
                 const amount = formatBytes(item.downloadedBytes)
                 const pendingAction = pendingActions.get(item.id)
-                const tone = pendingAction ? 'faint' : statusTone(item.status)
+                const cleanupPending = downloadCleanupPending(item)
+                const tone = pendingAction ? 'faint' : cleanupPending ? 'warn' : statusTone(item.status)
                 const isDownloading = item.status === 'downloading'
                 const isPaused = item.status === 'paused'
                 const isFailed = item.status === 'failed'
@@ -611,7 +635,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                           {item.title}
                         </span>
                         <span className={`download-status-badge ${tone}`} aria-live="polite">
-                          {pendingAction || statusLabel(item.status)}
+                          {pendingAction || (cleanupPending === 'delete' ? 'Removal pending' : cleanupPending === 'cancel' ? 'Cleanup pending' : statusLabel(item.status))}
                         </span>
                       </div>
 
@@ -623,9 +647,9 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                               role="progressbar"
                               aria-label={`Download progress for ${item.title}`}
                               aria-valuenow={totalKnown ? progress : undefined}
-                              aria-valuetext={totalKnown
+                              aria-valuetext={`${actionsUnavailable ? 'Last recorded: ' : ''}${totalKnown
                                 ? `${amount} of ${formatBytes(item.totalBytes)}`
-                                : `${amount} downloaded; total size unknown`}
+                                : `${amount} downloaded; total size unknown`}`}
                             >
                               <div
                                 className={`download-progress-fill${totalKnown ? '' : ' download-progress-fill-indeterminate'}`}
@@ -634,10 +658,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                             </div>
                           )}
                           <div className="download-stats-line">
-                            <span>{totalKnown
+                            <span>{actionsUnavailable ? 'Last recorded: ' : ''}{totalKnown
                               ? `${amount} of ${formatBytes(item.totalBytes)} (${progress}%)`
                               : `${amount} downloaded · total size unknown`}</span>
-                            {isDownloading && item.speedBps > 0 && (
+                            {!actionsUnavailable && isDownloading && item.speedBps > 0 && (
                               <span>
                                 {formatSpeed(item.speedBps)}
                                 {totalKnown && item.etaSeconds !== null && ` · ETA: ${formatEta(item.etaSeconds)}`}
@@ -650,21 +674,26 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                       {isCompleted && (
                         <div className="download-completed-info">
                           <span>
-                            {formatBytes(item.totalBytes)} · {item.kind === 'book' ? 'Ready to open in Reader' : allowOfflineMediaPlayback ? 'Ready for offline playback' : 'Offline playback unavailable in Kids Mode'}
+                            {formatBytes(item.totalBytes)} · {actionsUnavailable ? 'Last recorded as completed; availability not checked' : item.kind === 'book' ? 'Ready to open in Reader' : allowOfflineMediaPlayback ? 'Ready for offline playback' : 'Offline playback unavailable in Kids Mode'}
                           </span>
                         </div>
                       )}
 
                       {isFailed && item.downloadedBytes > 0 && (
                         <div className="download-completed-info">
-                          <span>{formatBytes(item.downloadedBytes)} saved on this device</span>
+                          <span>{actionsUnavailable ? 'Last recorded: ' + formatBytes(item.downloadedBytes) + ' partial data' : formatBytes(item.downloadedBytes) + ' saved on this device'}</span>
+                        </div>
+                      )}
+                      {cleanupPending && (
+                        <div className="download-completed-info">
+                          <span>Cleanup not confirmed. Last recorded progress: {amount}. Existing data may remain.</span>
                         </div>
                       )}
 
                       {item.errorMessage && (
                         <div className="download-error-text">
                           <Icon name="alertCircle" size={12} />
-                          <span>{item.errorMessage}</span>
+                          <span>{cleanupPending === 'delete' ? 'Download removal is pending. Saved data may remain; select Retry removal.' : item.errorMessage}</span>
                         </div>
                       )}
                     </div>
@@ -684,14 +713,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                         <p>
                           {intent.action === 'delete'
                             ? <>Delete <strong>{item.title}</strong> and its saved data? This can’t be undone.</>
-                            : <>Cancel <strong>{item.title}</strong> and discard any saved progress? Select Pause instead to finish later.</>}
+                            : cleanupPending === 'cancel'
+                              ? <>Retry cleanup for <strong>{item.title}</strong> and discard any remaining saved progress?</>
+                              : <>Cancel <strong>{item.title}</strong> and discard any saved progress? Select Pause instead to finish later.</>}
                         </p>
                         <div className="download-confirmation-actions">
                           <button ref={safeConfirmationButton} type="button" className="btn btn-secondary btn-small" onClick={dismissConfirmation}>
                             Keep download
                           </button>
-                          <button type="button" className="btn btn-danger btn-small" onClick={() => confirmDownloadAction(intent)}>
-                            {intent.action === 'cancel' ? 'Cancel and discard' : isCompleted ? 'Delete saved file' : 'Delete download'}
+                          <button type="button" className="btn btn-danger btn-small" aria-disabled={actionsUnavailable} onClick={() => confirmDownloadAction(intent)}>
+                            {intent.action === 'cancel' ? cleanupPending === 'cancel' ? 'Retry cleanup and discard' : 'Cancel and discard' : isCompleted ? 'Delete saved file' : 'Delete download'}
                           </button>
                         </div>
                       </div>
@@ -703,7 +734,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                           type="button"
                           className="btn btn-primary btn-small"
                           onClick={() => openOfflineItem(item, () => onOpenBookItem(item))}
-                          aria-disabled={Boolean(pendingAction)}
+                          aria-disabled={actionsUnavailable || Boolean(pendingAction)}
                           aria-describedby={titleId}
                           title="Open book in Kinora Reader"
                         >
@@ -717,7 +748,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                           type="button"
                           className="btn btn-primary btn-small"
                           onClick={() => openOfflineItem(item, (url) => onPlayItem(item, url))}
-                          aria-disabled={Boolean(pendingAction)}
+                          aria-disabled={actionsUnavailable || Boolean(pendingAction)}
                           aria-describedby={titleId}
                           title="Play offline stream"
                         >
@@ -731,7 +762,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                           type="button"
                           className="btn btn-secondary btn-icon"
                           onClick={() => isDownloading ? handlePause(item.id) : handleResume(item.id, isFailed)}
-                          aria-disabled={Boolean(pendingAction)}
+                          aria-disabled={actionsUnavailable || Boolean(pendingAction)}
                           aria-label={isDownloading ? `Pause ${item.title}` : `${isFailed ? 'Retry' : 'Resume'} download ${item.title}`}
                           title={isDownloading ? 'Pause download' : `${isFailed ? 'Retry' : 'Resume'} download`}
                         >
@@ -742,25 +773,27 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                       {canCancelDownload(item) && (
                         <button
                           type="button"
-                          className="btn btn-ghost btn-icon"
+                          className={cleanupPending === 'cancel' ? 'btn btn-secondary btn-small' : 'btn btn-ghost btn-icon'}
                           onClick={(event) => requestConfirmation(item, 'cancel', event.currentTarget)}
-                          aria-disabled={Boolean(pendingAction)}
-                          aria-label={`Cancel ${item.title}`}
-                          title="Cancel and discard partial download"
+                          aria-disabled={actionsUnavailable || Boolean(pendingAction)}
+                          aria-label={cleanupPending === 'cancel' ? `Retry cleanup ${item.title}` : `Cancel ${item.title}`}
+                          title={cleanupPending === 'cancel' ? 'Retry cancellation cleanup' : 'Cancel and discard partial download'}
                         >
-                          <Icon name="close" size={14} />
+                          <Icon name={cleanupPending === 'cancel' ? 'refresh' : 'close'} size={14} />
+                          {cleanupPending === 'cancel' && 'Retry cleanup'}
                         </button>
                       )}
 
                       <button
                         type="button"
-                        className="btn btn-ghost btn-icon download-delete-btn"
+                        className={cleanupPending === 'delete' ? 'btn btn-secondary btn-small download-delete-btn' : 'btn btn-ghost btn-icon download-delete-btn'}
                         onClick={(event) => requestConfirmation(item, 'delete', event.currentTarget)}
-                        aria-disabled={Boolean(pendingAction)}
-                        aria-label={`Delete download ${item.title}`}
-                        title="Delete download and file"
+                        aria-disabled={actionsUnavailable || Boolean(pendingAction)}
+                        aria-label={cleanupPending === 'delete' ? `Retry removal ${item.title}` : `Delete download ${item.title}`}
+                        title={cleanupPending === 'delete' ? 'Retry removing download and file' : 'Delete download and file'}
                       >
                         <Icon name="trash" size={14} />
+                        {cleanupPending === 'delete' && 'Retry removal'}
                       </button>
                     </div>
                   </div>

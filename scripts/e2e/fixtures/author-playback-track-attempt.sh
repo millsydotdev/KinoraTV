@@ -2,12 +2,15 @@
 set -euo pipefail
 if [ "$#" -ne 1 ]; then printf '%s\n' 'usage: author-066-hls.sh fresh-fixture-directory' >&2; exit 2; fi
 out="$1"
+# Longer, locally authored fixture only for the deadline/foreground replay.
+duration="${KINORA_066_FIXTURE_SECONDS:-44}"
+case "$duration" in 44|90) ;; *) printf "%s\n" "Unsupported fixture length" >&2; exit 2 ;; esac
 mkdir -p -- "$out"
 cd -- "$out"
 video() {
   local phase="$1" source="$2"
   ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i "$source" \
-    -t 44 -an -pix_fmt yuv420p -c:v libx264 -profile:v baseline -level:v 3.0 \
+    -t "$duration" -an -pix_fmt yuv420p -c:v libx264 -profile:v baseline -level:v 3.0 \
     -preset ultrafast -threads 1 -g 48 -keyint_min 48 -sc_threshold 0 \
     -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_type fmp4 \
     -hls_fmp4_init_filename "$phase-video-init.mp4" \
@@ -16,7 +19,7 @@ video() {
 audio() {
   local phase="$1" name="$2" hz="$3"
   ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=$hz:sample_rate=48000" \
-    -t 44 -vn -ar 48000 -ac 2 -c:a aac -b:a 96k \
+    -t "$duration" -vn -ar 48000 -ac 2 -c:a aac -b:a 96k \
     -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_type fmp4 \
     -hls_fmp4_init_filename "$phase-$name-init.mp4" \
     -hls_segment_filename "$phase-$name-%02d.m4s" "$phase-$name.m3u8"

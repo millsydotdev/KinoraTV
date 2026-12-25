@@ -93,3 +93,79 @@ it('retains all programme deadline milliseconds, withholds unconfirmed or stale 
   expect(programmeSleepTarget({ ...slot, stop: Infinity }, 1000)).toBeNull()
   expect(programmeSleepTarget({ ...slot, stop: 5999 }, 1000)?.key).not.toBe(programmeSleepTarget(slot, 1000)?.key)
 })
+
+
+it('reconciles a throttled elapsed deadline on page return without stopping a replacement owner or interpreting wall-clock changes as elapsed time', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  let elapsed = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const pause = vi.fn()
+  function Fixture({ owner }: { owner: string }) {
+    const { arm, cancel, timer } = useVideoSleepTimer(owner, () => pause(owner))
+    return <>
+      <button id="arm" onClick={() => arm(3, 1, 'minutes')}>Arm</button>
+      <button id="cancel" onClick={cancel}>Cancel</button>
+      <output>{timer?.seconds ?? 'off'}</output>
+    </>
+  }
+  const render = (owner: string) => act(async () => root.render(<Fixture owner={owner} />))
+  const click = (id: string) => act(async () => host.querySelector<HTMLButtonElement>('#' + id)!.click())
+  const focus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
+  const show = () => act(async () => { window.dispatchEvent(new Event('pageshow')) })
+  const changeVisibility = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state)
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const display = () => host.querySelector('output')!.textContent
+  try {
+    await render('A')
+    await click('arm')
+    await changeVisibility('hidden')
+    elapsed = 1500
+    vi.setSystemTime(new Date(Date.now() + 86_400_000))
+    await changeVisibility('visible')
+    expect(display()).toBe('2')
+    expect(pause).not.toHaveBeenCalled()
+    // No fake interval runs. A resume event immediately catches up.
+    elapsed = 3001
+    await show()
+    expect(display()).toBe('off')
+    expect(pause.mock.calls).toEqual([['A']])
+    await focus()
+    await show()
+    expect(pause).toHaveBeenCalledTimes(1)
+    pause.mockClear()
+
+    await click('arm')
+    await changeVisibility('hidden')
+    elapsed = 7000
+    await render('B')
+    await render('A')
+    await changeVisibility('visible')
+    await focus()
+    expect(display()).toBe('off')
+    expect(pause).not.toHaveBeenCalled()
+
+    await render('B')
+    await click('arm')
+    elapsed = 10_001
+    await focus()
+    expect(pause.mock.calls).toEqual([['B']])
+    await click('arm')
+    await click('cancel')
+    elapsed = 20_000
+    await show()
+    expect(pause).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    visibility.mockRestore()
+    clock.mockRestore()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

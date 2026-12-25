@@ -112,13 +112,633 @@ pub struct Recording {
     pub created_at: i64,
     #[serde(default)]
     pub scheduled_capture: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_xtream_owner: Option<crate::xtream::ScheduledXtreamOwner>,
     #[serde(default)]
     pub capture_started_at: Option<i64>,
     #[serde(default)]
     pub capture_ended_at: Option<i64>,
     #[serde(default)]
     pub partial_reason: Option<PartialReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cleanup_intent: Option<CleanupIntent>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CleanupIdentity {
+    device: u64,
+    file: u64,
+    bytes: u64,
+    modified_seconds: i64,
+    modified_nanos: i64,
+}
+impl CleanupIdentity {
+    fn same_object(&self, other: &Self) -> bool {
+        self.device == other.device && self.file == other.file
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CleanupFileReceipt {
+    name: String,
+    identity: CleanupIdentity,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CleanupIntent {
+    folder: String,
+    directory: CleanupIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<CleanupIdentity>,
+    files: Vec<CleanupFileReceipt>,
+}
+const CLEANUP_PENDING: &str = "Recording file cleanup pending. Retry deletion to verify and finish; unowned files will be preserved.";
+const MAX_CLEANUP_ENTRIES: usize = 100_000;
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CleanupFault {
+    AfterIntent,
+    AfterFirstUnlink,
+    BeforeFinalCommit,
+    ForeignAfterEnumeration,
+    DirectorySyncRefused,
+    ParentSyncRefused,
+}
+
+#[cfg(unix)]
+fn cleanup_identity(meta: &fs::Metadata) -> CleanupIdentity {
+    use std::os::unix::fs::MetadataExt;
+    CleanupIdentity {
+        device: meta.dev(),
+        file: meta.ino(),
+        bytes: meta.len(),
+        modified_seconds: meta.mtime(),
+        modified_nanos: meta.mtime_nsec(),
+    }
+}
+
+/// Directory fd pinned through every no-follow file admission/unlink.
+/// Metadata from a pathname alone is insufficient to authorize deletion.
+#[cfg(unix)]
+struct CleanupDirectory {
+    folder: PathBuf,
+    parent: File,
+    directory: File,
+    leaf: std::ffi::CString,
+}
+#[cfg(unix)]
+impl CleanupDirectory {
+    fn changed() -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Recording directory or file identity changed during cleanup.",
+        )
+    }
+    fn open_at(parent: &File, name: &std::ffi::CStr, flags: i32) -> std::io::Result<File> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        // SAFETY: parent remains alive, name is NUL-terminated; returned fd is
+        // uniquely owned by the File. Never follow a link or block on a FIFO.
+        let fd = unsafe {
+            libc::openat(
+                parent.as_raw_fd(),
+                name.as_ptr(),
+                flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+    fn open(folder: &Path) -> std::io::Result<Self> {
+        use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+        let mut directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open("/")?;
+        let mut parent = None;
+        let mut leaf = None;
+        for component in folder.components() {
+            match component {
+                std::path::Component::RootDir => (),
+                std::path::Component::Normal(name) => {
+                    let name =
+                        std::ffi::CString::new(name.as_bytes()).map_err(|_| Self::changed())?;
+                    let next =
+                        Self::open_at(&directory, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
+                    parent = Some(directory);
+                    directory = next;
+                    leaf = Some(name);
+                }
+                _ => return Err(Self::changed()),
+            }
+        }
+        if !folder.is_absolute() {
+            return Err(Self::changed());
+        }
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            parent: parent.ok_or_else(Self::changed)?,
+            directory,
+            leaf: leaf.ok_or_else(Self::changed)?,
+        })
+    }
+    fn identity(&self) -> std::io::Result<CleanupIdentity> {
+        Ok(cleanup_identity(&self.directory.metadata()?))
+    }
+    fn file_identity(file: &File) -> std::io::Result<CleanupIdentity> {
+        Ok(cleanup_identity(&file.metadata()?))
+    }
+    fn parent_identity(&self) -> std::io::Result<CleanupIdentity> {
+        Ok(cleanup_identity(&self.parent.metadata()?))
+    }
+    fn verify_absent(folder: &Path, expected_parent: &CleanupIdentity) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let parent = Self::open(folder.parent().ok_or_else(Self::changed)?)?;
+        if !parent.identity()?.same_object(expected_parent) {
+            return Err(Self::changed());
+        }
+        let name = std::ffi::CString::new(folder.file_name().ok_or_else(Self::changed)?.as_bytes())
+            .map_err(|_| Self::changed())?;
+        let absent = || matches!(Self::open_at(&parent.directory,&name,libc::O_RDONLY|libc::O_DIRECTORY),Err(e) if e.kind()==std::io::ErrorKind::NotFound);
+        if !absent() {
+            return Err(Self::changed());
+        }
+        parent.directory.sync_all()?;
+        parent.verify_path()?;
+        if !absent() {
+            return Err(Self::changed());
+        }
+        Ok(())
+    }
+    fn verify_path(&self) -> std::io::Result<()> {
+        if !safe_existing_ancestors(&self.folder) {
+            return Err(Self::changed());
+        }
+        let meta = fs::symlink_metadata(&self.folder)?;
+        if !meta.is_dir() || !self.identity()?.same_object(&cleanup_identity(&meta)) {
+            return Err(Self::changed());
+        }
+        Ok(())
+    }
+    fn open_file(&self, name: &str) -> std::io::Result<File> {
+        if !DvrEngine::owned_cleanup_filename(name) {
+            return Err(Self::changed());
+        }
+        let name = std::ffi::CString::new(name).map_err(|_| Self::changed())?;
+        let file = Self::open_at(&self.directory, &name, libc::O_RDONLY)?;
+        if !single_link_file(&file.metadata()?) {
+            return Err(Self::changed());
+        }
+        Ok(file)
+    }
+    fn list(&self) -> std::io::Result<Vec<CleanupFileReceipt>> {
+        self.verify_path()?;
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&self.folder)? {
+            if files.len() >= MAX_CLEANUP_ENTRIES {
+                return Err(Self::changed());
+            }
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or_else(Self::changed)?;
+            let file = self.open_file(name)?;
+            files.push(CleanupFileReceipt {
+                name: name.into(),
+                identity: cleanup_identity(&file.metadata()?),
+            });
+        }
+        self.verify_path()?;
+        files.sort_by(|a, b| {
+            (a.name == "playlist.m3u8", &a.name).cmp(&(b.name == "playlist.m3u8", &b.name))
+        });
+        Ok(files)
+    }
+    fn remove_file(&self, expected: &CleanupFileReceipt) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        self.verify_path()?;
+        let file = match self.open_file(&expected.name) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if cleanup_identity(&file.metadata()?) != expected.identity {
+            return Err(Self::changed());
+        }
+        let name = std::ffi::CString::new(expected.name.as_str()).map_err(|_| Self::changed())?;
+        // SAFETY: unlinkat operates on the pinned directory descriptor and
+        // removes only this single entry, never traversing a symlink or tree.
+        // No portable atomic compare-unlink exists against noncooperating
+        // same-user replacement of this exact leaf; do not claim such a CAS.
+        if unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    fn remove_empty(
+        self,
+        refuse_directory_sync: bool,
+        refuse_parent_sync: bool,
+    ) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        self.verify_path()?;
+        if !self.list()?.is_empty() {
+            return Err(Self::changed());
+        }
+        // Flush all admitted unlink operations before removing the directory.
+        // If the filesystem cannot confirm this, keep the durable pending row.
+        if refuse_directory_sync {
+            return Err(Self::changed());
+        }
+        self.directory.sync_all()?;
+        let current = Self::open_at(&self.parent, &self.leaf, libc::O_RDONLY | libc::O_DIRECTORY)?;
+        if !self
+            .identity()?
+            .same_object(&cleanup_identity(&current.metadata()?))
+        {
+            return Err(Self::changed());
+        }
+        // SAFETY: the final operation is nonrecursive and rooted in the pinned
+        // parent descriptor. A newly added entry makes it fail, not disappear.
+        if unsafe {
+            libc::unlinkat(
+                self.parent.as_raw_fd(),
+                self.leaf.as_ptr(),
+                libc::AT_REMOVEDIR,
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        // The directory removal is a parent-directory metadata update.
+        // Only a successful parent sync can authorize final row retirement.
+        if refuse_parent_sync {
+            return Err(Self::changed());
+        }
+        self.parent.sync_all()?;
+        if !matches!(Self::open_at(&self.parent,&self.leaf,libc::O_RDONLY|libc::O_DIRECTORY),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        {
+            return Err(Self::changed());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod cleanup_windows {
+    use super::*;
+    use std::ffi::{c_void, OsString};
+    use std::os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+        io::AsRawHandle,
+    };
+    type Handle = *mut c_void;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    const SHARE_ALL: u32 = 1 | 2 | 4;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const DIRECTORY: u32 = 0x10;
+    const REPARSE_POINT: u32 = 0x400;
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        lo: u32,
+        hi: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileInformation {
+        attributes: u32,
+        created: FileTime,
+        accessed: FileTime,
+        written: FileTime,
+        volume: u32,
+        size_hi: u32,
+        size_lo: u32,
+        links: u32,
+        index_hi: u32,
+        index_lo: u32,
+    }
+    #[repr(C)]
+    struct Disposition {
+        delete_file: u8,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(handle: Handle, info: *mut FileInformation) -> i32;
+        fn GetFinalPathNameByHandleW(
+            handle: Handle,
+            buffer: *mut u16,
+            count: u32,
+            flags: u32,
+        ) -> u32;
+        fn SetFileInformationByHandle(
+            handle: Handle,
+            class: i32,
+            data: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    fn changed() -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Recording directory or file identity changed during cleanup.",
+        )
+    }
+    fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+        let mut encoded: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if encoded.contains(&0) {
+            return Err(changed());
+        }
+        encoded.push(0);
+        Ok(encoded)
+    }
+    fn info(file: &File, directory: bool) -> std::io::Result<CleanupIdentity> {
+        let mut value = FileInformation::default();
+        // SAFETY: live std handle and correctly laid-out writable Win32 buffer.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as Handle, &mut value) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if value.attributes & REPARSE_POINT != 0
+            || (value.attributes & DIRECTORY != 0) != directory
+            || (!directory && value.links != 1)
+        {
+            return Err(changed());
+        }
+        let wide = |hi: u32, lo: u32| ((hi as u64) << 32) | lo as u64;
+        Ok(CleanupIdentity {
+            device: value.volume as u64,
+            file: wide(value.index_hi, value.index_lo),
+            bytes: wide(value.size_hi, value.size_lo),
+            modified_seconds: wide(value.written.hi, value.written.lo) as i64,
+            modified_nanos: 0,
+        })
+    }
+    fn handle_path(file: &File) -> std::io::Result<PathBuf> {
+        let mut buffer = vec![0u16; 32768];
+        // SAFETY: live file handle and writable UTF-16 buffer of advertised length.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle() as Handle,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                0,
+            )
+        };
+        if n == 0 || n as usize >= buffer.len() {
+            return Err(changed());
+        }
+        buffer.truncate(n as usize);
+        Ok(PathBuf::from(OsString::from_wide(&buffer)))
+    }
+    fn open(path: &Path, directory: bool, delete: bool) -> std::io::Result<File> {
+        let flags = OPEN_REPARSE_POINT | if directory { BACKUP_SEMANTICS } else { 0 };
+        let mode = GENERIC_READ
+            | if directory { GENERIC_WRITE } else { 0 }
+            | if delete { DELETE_ACCESS } else { 0 };
+        let file = OpenOptions::new()
+            .access_mode(mode)
+            .share_mode(SHARE_ALL)
+            .custom_flags(flags)
+            .open(path)?;
+        info(&file, directory)?;
+        Ok(file)
+    }
+    fn dispose(file: &File) -> std::io::Result<()> {
+        // FILE_DISPOSITION_INFO.DeleteFile is BOOLEAN; handle refers to the
+        // exact checked non-reparse object, not a later pathname replacement.
+        let data = Disposition { delete_file: 1 };
+        // SAFETY: valid handle, FileDispositionInfo=4, correct struct size.
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle() as Handle,
+                4,
+                (&data as *const Disposition).cast(),
+                std::mem::size_of::<Disposition>() as u32,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    pub(super) struct CleanupDirectory {
+        folder: PathBuf,
+        directory: File,
+        parent: File,
+        resolved: PathBuf,
+    }
+    impl CleanupDirectory {
+        pub(super) fn open(folder: &Path) -> std::io::Result<Self> {
+            if !safe_existing_ancestors(folder) {
+                return Err(changed());
+            }
+            let resolved = fs::canonicalize(folder)?;
+            let directory = open(folder, true, true)?;
+            if handle_path(&directory)? != resolved {
+                return Err(changed());
+            }
+            let parent = open(folder.parent().ok_or_else(changed)?, true, false)?;
+            if handle_path(&parent)?.as_path() != resolved.parent().ok_or_else(changed)? {
+                return Err(changed());
+            }
+            Ok(Self {
+                folder: folder.to_path_buf(),
+                directory,
+                parent,
+                resolved,
+            })
+        }
+        pub(super) fn identity(&self) -> std::io::Result<CleanupIdentity> {
+            info(&self.directory, true)
+        }
+        pub(super) fn parent_identity(&self) -> std::io::Result<CleanupIdentity> {
+            info(&self.parent, true)
+        }
+        pub(super) fn verify_absent(
+            folder: &Path,
+            expected_parent: &CleanupIdentity,
+        ) -> std::io::Result<()> {
+            let parent_path = folder.parent().ok_or_else(changed)?;
+            if !safe_existing_ancestors(parent_path) {
+                return Err(changed());
+            }
+            let parent = open(parent_path, true, false)?;
+            if !info(&parent, true)?.same_object(expected_parent)
+                || handle_path(&parent)? != fs::canonicalize(parent_path)?
+            {
+                return Err(changed());
+            }
+            if !matches!(fs::symlink_metadata(folder),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(changed());
+            }
+            // Windows filesystem directory flush support is a real runtime gate.
+            // Do not substitute metadata MoveFileEx or infer a durable deletion.
+            parent.sync_all()?;
+            if !info(&parent, true)?.same_object(expected_parent)
+                || handle_path(&parent)? != fs::canonicalize(parent_path)?
+                || !matches!(fs::symlink_metadata(folder),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(changed());
+            }
+            Ok(())
+        }
+        fn verify_path(&self) -> std::io::Result<()> {
+            if !safe_existing_ancestors(&self.folder) {
+                return Err(changed());
+            }
+            let current = open(&self.folder, true, false)?;
+            if handle_path(&current)? != self.resolved
+                || !self.identity()?.same_object(&info(&current, true)?)
+            {
+                return Err(changed());
+            }
+            Ok(())
+        }
+        pub(super) fn open_file(&self, name: &str) -> std::io::Result<File> {
+            if !DvrEngine::owned_cleanup_filename(name) {
+                return Err(changed());
+            }
+            self.verify_path()?;
+            let file = open(&self.folder.join(name), false, true)?;
+            if handle_path(&file)?.parent() != Some(self.resolved.as_path()) {
+                return Err(changed());
+            }
+            Ok(file)
+        }
+        pub(super) fn file_identity(file: &File) -> std::io::Result<CleanupIdentity> {
+            info(file, false)
+        }
+        pub(super) fn list(&self) -> std::io::Result<Vec<CleanupFileReceipt>> {
+            self.verify_path()?;
+            let mut files = Vec::new();
+            for entry in fs::read_dir(&self.folder)? {
+                if files.len() >= MAX_CLEANUP_ENTRIES {
+                    return Err(changed());
+                }
+                let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_str().ok_or_else(changed)?;
+                let file = self.open_file(name)?;
+                files.push(CleanupFileReceipt {
+                    name: name.into(),
+                    identity: info(&file, false)?,
+                });
+            }
+            self.verify_path()?;
+            files.sort_by(|a, b| {
+                (a.name == "playlist.m3u8", &a.name).cmp(&(b.name == "playlist.m3u8", &b.name))
+            });
+            Ok(files)
+        }
+        pub(super) fn remove_file(&self, expected: &CleanupFileReceipt) -> std::io::Result<()> {
+            let path = self.folder.join(&expected.name);
+            let file = match self.open_file(&expected.name) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            if info(&file, false)? != expected.identity {
+                return Err(changed());
+            }
+            dispose(&file)?;
+            drop(file);
+            match fs::symlink_metadata(path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(changed()),
+            }
+        }
+        pub(super) fn remove_empty(
+            self,
+            refuse_directory_sync: bool,
+            refuse_parent_sync: bool,
+        ) -> std::io::Result<()> {
+            self.verify_path()?;
+            if !self.list()?.is_empty() {
+                return Err(changed());
+            }
+            if refuse_directory_sync {
+                return Err(changed());
+            }
+            // Handle-disposition alone does not prove crash durability. Only
+            // proceed on an actual successful filesystem directory flush.
+            self.directory.sync_all()?;
+            dispose(&self.directory)?;
+            let folder = self.folder.clone();
+            let parent = self.parent;
+            drop(self.directory);
+            if !matches!(fs::symlink_metadata(&folder),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(changed());
+            }
+            if refuse_parent_sync {
+                return Err(changed());
+            }
+            parent.sync_all()?;
+            if !matches!(fs::symlink_metadata(folder),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(changed());
+            }
+            Ok(())
+        }
+    }
+    pub(super) fn persist_metadata(path: &Path, expected: &[u8]) -> std::io::Result<()> {
+        let parent = path.parent().ok_or_else(changed)?;
+        if !safe_existing_ancestors(parent) {
+            return Err(changed());
+        }
+        match fs::symlink_metadata(path) {
+            Ok(m) if single_link_file(&m) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err(changed()),
+        }
+        let tmp = path.with_file_name(format!(
+            "{}.tmp",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .read(true)
+            .share_mode(SHARE_ALL)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(&tmp)?;
+        let admitted = info(&file, false)?;
+        let result = (|| {
+            file.write_all(expected)?;
+            file.sync_all()?;
+            let named = open(&tmp, false, false)?;
+            if !info(&named, false)?.same_object(&admitted) || !safe_existing_ancestors(parent) {
+                return Err(changed());
+            }
+            let source = wide(&tmp)?;
+            let target = wide(path)?;
+            // SAFETY: NUL-terminated wide paths. REPLACE_EXISTING | WRITE_THROUGH
+            // makes this same-volume metadata replacement wait for disk commit.
+            if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x1 | 0x8) } == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            if open(&tmp, false, true)
+                .is_ok_and(|named| info(&named, false).is_ok_and(|id| id.same_object(&admitted)))
+            {
+                if let Ok(named) = open(&tmp, false, true) {
+                    if info(&named, false).is_ok_and(|id| id.same_object(&admitted)) {
+                        let _ = dispose(&named);
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+#[cfg(windows)]
+use cleanup_windows::CleanupDirectory;
 
 // Exact on-disk bytes and the decoded rows from that same admission read.
 type RecordingsAdmission = (Vec<u8>, Vec<Recording>);
@@ -188,7 +808,8 @@ impl Recording {
         // scheduled captures retain their saved portion for explicit guarded
         // deletion; automatic expiry/quota deletion needs the same exact
         // owner checks before it can safely admit this additional class.
-        self.status == RecordingStatus::Completed || self.is_recovered_partial()
+        self.cleanup_intent.is_none()
+            && (self.status == RecordingStatus::Completed || self.is_recovered_partial())
     }
 }
 
@@ -245,6 +866,7 @@ pub struct SeriesRule {
 }
 
 /// The app stores an opaque guide channel ID for Xtream, never an address.
+#[cfg(test)]
 pub fn xtream_live_recording_ref<'a>(raw: &'a str, channel_id: &str) -> Option<(&'a str, &'a str)> {
     let (source, tail) = raw.strip_prefix("xtream://")?.split_once("/live/")?;
     let valid_id = |value: &str| {
@@ -577,8 +1199,39 @@ pub struct DvrEngine {
     /// In-memory only stream URLs for scheduled recordings; never written to disk.
     scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
     rebound_scheduled_urls: Arc<Mutex<HashMap<String, String>>>,
+    xtream_providers: Option<crate::xtream::Providers>,
     #[cfg(test)]
     fixture_loopback: bool,
+    #[cfg(test)]
+    cleanup_fault: Arc<Mutex<Option<CleanupFault>>>,
+}
+
+/// Stalker native recording ownership is not implemented. Its reserved
+/// playlist member namespace must not enter generic HLS scheduling.
+pub(crate) fn stalker_recording_channel_id(channel: &str) -> bool {
+    channel.starts_with("stalker-")
+        || channel
+            .split_once('~')
+            .is_some_and(|(_, key)| key.starts_with("stalker-"))
+}
+
+pub(crate) fn stalker_recording_stream(raw: &str) -> bool {
+    [
+        "stalker://",
+        "stalker-vod://",
+        "stalker-owned://",
+        "stalker-owned-catchup://",
+        "stalker-catchup://",
+    ]
+    .iter()
+    .any(|prefix| raw.starts_with(*prefix))
+}
+
+pub(crate) fn stalker_recording_unsupported() -> IngestError {
+    IngestError::new(
+        ErrorCode::UnsupportedStream,
+        "Recording from a Stalker source requires native recording-owner integration.",
+    )
 }
 
 impl DvrEngine {
@@ -657,9 +1310,17 @@ impl DvrEngine {
             pending_finishes: Arc::new(Mutex::new(HashMap::new())),
             scheduled_urls: Arc::new(Mutex::new(HashMap::new())),
             rebound_scheduled_urls: Arc::new(Mutex::new(HashMap::new())),
+            xtream_providers: None,
             #[cfg(test)]
             fixture_loopback: false,
+            #[cfg(test)]
+            cleanup_fault: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub(crate) fn with_xtream_providers(mut self, providers: crate::xtream::Providers) -> Self {
+        self.xtream_providers = Some(providers);
+        self
     }
 
     fn capture_policy(&self) -> fetch::Policy {
@@ -688,7 +1349,482 @@ impl DvrEngine {
         Self::owned_manifest_at_roots(&storage_path, self.dir.as_deref(), rec)
     }
 
-    fn owned_manifest_at_roots(
+    /// Only a recorder-owned manifest and its exact, flat recording directory
+    /// grant permission to remove files. A retained path is not an authority.
+    /// This also prevents a corrupted row from deleting app-data (including
+    /// the process-lifetime preference writer lock) or an ancestor of it.
+    fn owned_recording_cleanup_directory(
+        &self,
+        rec: &Recording,
+    ) -> Result<Option<PathBuf>, IngestError> {
+        let refused = || {
+            IngestError::new(ErrorCode::Storage,
+            "Unverified recording files cannot be deleted. Their owner and location must be checked.")
+        };
+        if rec.error_message.as_deref() == Some(RECOVERY_UNVERIFIED) || rec.cleanup_intent.is_some()
+        {
+            return Err(refused());
+        }
+        if rec.file_path.is_none() {
+            return if rec.file_size_bytes == 0 {
+                Ok(None)
+            } else {
+                Err(refused())
+            };
+        }
+        let manifest = self.active_owned_manifest(rec).ok_or_else(refused)?;
+        let folder = manifest.parent().ok_or_else(refused)?;
+        let application_data = self
+            .dir
+            .as_deref()
+            .and_then(Path::parent)
+            .ok_or_else(refused)?;
+        let canonical_folder = fs::canonicalize(folder).map_err(|_| refused())?;
+        let canonical_app_data = fs::canonicalize(application_data).map_err(|_| refused())?;
+        if canonical_app_data.starts_with(&canonical_folder) {
+            return Err(refused());
+        }
+        let meta = fs::symlink_metadata(&manifest).map_err(|_| refused())?;
+        if !single_link_file(&meta) || meta.len() > MAX_HLS_PLAYLIST_BYTES as u64 {
+            return Err(refused());
+        }
+        let bytes = read_owned_regular(&manifest).map_err(|_| refused())?;
+        if !bytes.starts_with(b"#EXTM3U\n") {
+            return Err(refused());
+        }
+        // Native captures are flat: playlists and numbered MPEG-TS segments,
+        // including their atomic-write temporaries. Unknown regular files,
+        // hardlinks, symlinks or nested folders may belong to someone else.
+        for entry in fs::read_dir(folder).map_err(|_| refused())? {
+            let entry = entry.map_err(|_| refused())?;
+            let name = entry.file_name();
+            let name = name.to_str().ok_or_else(refused)?;
+            let meta = fs::symlink_metadata(entry.path()).map_err(|_| refused())?;
+            if !Self::owned_cleanup_filename(name) || !single_link_file(&meta) {
+                return Err(refused());
+            }
+        }
+        Ok(Some(folder.to_path_buf()))
+    }
+
+    fn owned_cleanup_filename(name: &str) -> bool {
+        let base = name.strip_suffix(".tmp").unwrap_or(name);
+        base == "playlist.m3u8"
+            || base
+                .strip_prefix("segment_")
+                .and_then(|v| v.strip_suffix(".ts"))
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|index| base == format!("segment_{index}.ts"))
+    }
+
+    /// The recording layout is flat. Never recurse into a directory named by
+    /// retained metadata; remove only the admitted files, then remove the
+    /// empty directory. A newly added foreign file cannot be recursively erased.
+    #[cfg(test)]
+    fn remove_owned_flat_recording_files(folder: &Path) -> std::io::Result<()> {
+        let changed = || {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Recording directory changed during cleanup.",
+            )
+        };
+        if !safe_existing_ancestors(folder) {
+            return Err(changed());
+        }
+        let canonical = fs::canonicalize(folder)?;
+        let mut files = Vec::new();
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return Err(changed());
+            };
+            if !Self::owned_cleanup_filename(name)
+                || !single_link_file(&fs::symlink_metadata(entry.path())?)
+            {
+                return Err(changed());
+            }
+            files.push(entry.path());
+        }
+        // Preserve the manifest until the other owned files were removed.
+        files.sort_by_key(|path| path.file_name().is_some_and(|name| name == "playlist.m3u8"));
+        for path in files {
+            if !safe_existing_ancestors(folder)
+                || fs::canonicalize(folder)? != canonical
+                || !single_link_file(&fs::symlink_metadata(&path)?)
+            {
+                return Err(changed());
+            }
+            fs::remove_file(path)?;
+        }
+        if !safe_existing_ancestors(folder) || fs::canonicalize(folder)? != canonical {
+            return Err(changed());
+        }
+        // Nonempty means another entry appeared: preserve it, refuse completion.
+        fs::remove_dir(folder)
+    }
+
+    #[cfg(test)]
+    fn take_cleanup_fault(&self, expected: CleanupFault) -> bool {
+        let mut fault = self.cleanup_fault.lock().unwrap();
+        if *fault == Some(expected) {
+            *fault = None;
+            true
+        } else {
+            false
+        }
+    }
+    fn prepare_cleanup_intent(
+        &self,
+        rec: &Recording,
+    ) -> Result<Option<CleanupIntent>, IngestError> {
+        let refused = || {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Recording cleanup authority could not be verified.",
+            )
+        };
+        let Some(folder) = self.owned_recording_cleanup_directory(rec)? else {
+            return Ok(None);
+        };
+        #[cfg(any(unix, windows))]
+        {
+            let directory = CleanupDirectory::open(&folder).map_err(|_| refused())?;
+            let files = directory.list().map_err(|_| refused())?;
+            let manifest = files
+                .iter()
+                .find(|f| f.name == "playlist.m3u8")
+                .ok_or_else(refused)?;
+            if manifest.identity.bytes > MAX_HLS_PLAYLIST_BYTES as u64 {
+                return Err(refused());
+            }
+            let mut file = directory
+                .open_file("playlist.m3u8")
+                .map_err(|_| refused())?;
+            if CleanupDirectory::file_identity(&file).map_err(|_| refused())? != manifest.identity {
+                return Err(refused());
+            }
+            let mut header = [0u8; 8];
+            file.read_exact(&mut header).map_err(|_| refused())?;
+            if &header != b"#EXTM3U\n" {
+                return Err(refused());
+            }
+            Ok(Some(CleanupIntent {
+                folder: folder.to_str().ok_or_else(refused)?.into(),
+                directory: directory.identity().map_err(|_| refused())?,
+                parent: Some(directory.parent_identity().map_err(|_| refused())?),
+                files,
+            }))
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = folder;
+            Err(IngestError::new(ErrorCode::Storage,"Safe file cleanup is unavailable on this platform. Keep the recording files until supported cleanup is available."))
+        }
+    }
+
+    fn verified_cleanup_total(&self, recs: &[Recording]) -> Result<u64, IngestError> {
+        let unavailable = || {
+            IngestError::new(
+                ErrorCode::Storage,
+                "DVR recording usage could not be verified.",
+            )
+        };
+        let mut ids = std::collections::HashSet::new();
+        recs.iter().try_fold(0u64, |total, row| {
+            if row.id.is_empty() || !ids.insert(row.id.as_str()) {
+                return Err(unavailable());
+            }
+            let Some(intent) = self.prepare_cleanup_intent(row)? else {
+                return Ok(total);
+            };
+            intent.files.iter().try_fold(total, |sum, file| {
+                sum.checked_add(file.identity.bytes).ok_or_else(unavailable)
+            })
+        })
+    }
+
+    fn cleanup_rows_current(&self, recs: &[Recording]) -> bool {
+        self.dir
+            .as_deref()
+            .and_then(|dir| read_owned_regular(&dir.join(RECORDINGS_FILE)).ok())
+            .is_some_and(|raw| {
+                serde_json::to_vec_pretty(recs).is_ok_and(|expected| raw == expected)
+            })
+    }
+    fn persist_cleanup_rows_checked(&self, recs: &[Recording]) -> Result<(), IngestError> {
+        let refuse = || {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Could not durably confirm recording cleanup intent.",
+            )
+        };
+        let dir = self.dir.as_deref().ok_or_else(refuse)?;
+        let expected = serde_json::to_vec_pretty(recs).map_err(|_| refuse())?;
+        #[cfg(windows)]
+        cleanup_windows::persist_metadata(&dir.join(RECORDINGS_FILE), &expected)
+            .map_err(|_| refuse())?;
+        #[cfg(not(windows))]
+        {
+            Self::atomic_write_file(
+                &dir.join(RECORDINGS_FILE),
+                &expected,
+                "Could not commit recording cleanup intent.",
+            )?;
+            File::open(dir)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|_| refuse())?;
+        }
+        if !read_owned_regular(&dir.join(RECORDINGS_FILE)).is_ok_and(|actual| actual == expected) {
+            return Err(refuse());
+        }
+        Ok(())
+    }
+
+    fn resume_cleanup_intent(
+        &self,
+        row: &Recording,
+        intent: &CleanupIntent,
+        previously_pending: bool,
+    ) -> Result<(), IngestError> {
+        let refuse = || {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Recording cleanup is pending: exact files could not all be verified and removed.",
+            )
+        };
+        let storage = self.get_config().storage_path;
+        let expected = Self::expected_manifest_at_roots(&storage, self.dir.as_deref(), row)
+            .ok_or_else(refuse)?;
+        let folder = expected.parent().ok_or_else(refuse)?;
+        if folder.to_str() != Some(intent.folder.as_str())
+            || intent.files.is_empty()
+            || intent.files.len() > MAX_CLEANUP_ENTRIES
+            || !intent.files.iter().any(|f| f.name == "playlist.m3u8")
+        {
+            return Err(refuse());
+        }
+        let expected_parent = intent.parent.as_ref().ok_or_else(refuse)?;
+        let mut names = std::collections::HashSet::new();
+        if intent
+            .files
+            .iter()
+            .any(|f| !Self::owned_cleanup_filename(&f.name) || !names.insert(f.name.as_str()))
+        {
+            return Err(refuse());
+        }
+        #[cfg(any(unix, windows))]
+        {
+            // Resolve a prior pending owner path only after its exact parent
+            // confirms durable absence. This is not proof disk bytes were freed:
+            // an external rename may have moved the admitted folder elsewhere.
+            // Fresh automatic cleanup must not count such an absence as removal.
+            match fs::symlink_metadata(folder) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound && previously_pending =>
+                {
+                    CleanupDirectory::verify_absent(folder, expected_parent)
+                        .map_err(|_| refuse())?;
+                    return Ok(());
+                }
+                Err(_) => return Err(refuse()),
+                Ok(_) => {}
+            }
+            let app_data = self
+                .dir
+                .as_deref()
+                .and_then(Path::parent)
+                .ok_or_else(refuse)?;
+            let canonical = fs::canonicalize(folder).map_err(|_| refuse())?;
+            if fs::canonicalize(app_data)
+                .map_err(|_| refuse())?
+                .starts_with(&canonical)
+            {
+                return Err(refuse());
+            }
+            let directory = CleanupDirectory::open(folder).map_err(|_| refuse())?;
+            if !directory
+                .identity()
+                .map_err(|_| refuse())?
+                .same_object(&intent.directory)
+                || !directory
+                    .parent_identity()
+                    .map_err(|_| refuse())?
+                    .same_object(expected_parent)
+            {
+                return Err(refuse());
+            }
+            let actual = directory.list().map_err(|_| refuse())?;
+            if actual.iter().any(|file| !intent.files.contains(file)) {
+                return Err(refuse());
+            }
+            // The list persisted before any unlink, including identity and size.
+            // Missing members may already have been removed before a crash.
+            #[cfg(test)]
+            if self.take_cleanup_fault(CleanupFault::ForeignAfterEnumeration) {
+                fs::write(
+                    folder.join("foreign-after-admission.txt"),
+                    b"authored foreign entry",
+                )
+                .map_err(|_| refuse())?;
+            }
+            for file in &intent.files {
+                directory.remove_file(file).map_err(|_| refuse())?;
+                #[cfg(test)]
+                if self.take_cleanup_fault(CleanupFault::AfterFirstUnlink) {
+                    return Err(refuse());
+                }
+            }
+            #[cfg(test)]
+            let (refuse_directory_sync, refuse_parent_sync) = (
+                self.take_cleanup_fault(CleanupFault::DirectorySyncRefused),
+                self.take_cleanup_fault(CleanupFault::ParentSyncRefused),
+            );
+            #[cfg(not(test))]
+            let (refuse_directory_sync, refuse_parent_sync) = (false, false);
+            directory
+                .remove_empty(refuse_directory_sync, refuse_parent_sync)
+                .map_err(|_| refuse())?;
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Err(refuse())
+        }
+    }
+
+    fn cleanup_plan(
+        &self,
+        recs: &[Recording],
+        index: usize,
+    ) -> Result<Option<CleanupIntent>, IngestError> {
+        let rec = &recs[index];
+        if recs.iter().filter(|row| row.id == rec.id).count() != 1 {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Recording owner is ambiguous; deletion refused.",
+            ));
+        }
+        match &rec.cleanup_intent {
+            Some(intent)
+                if rec.status == RecordingStatus::Failed
+                    && rec.error_message.as_deref() == Some(CLEANUP_PENDING) =>
+            {
+                Ok(Some(intent.clone()))
+            }
+            Some(_) => Err(IngestError::new(
+                ErrorCode::Storage,
+                "Recording cleanup intent is inconsistent. Preserve the files for review.",
+            )),
+            None => self.prepare_cleanup_intent(rec),
+        }
+    }
+
+    /// A durable failed/pending row fences every capture writer before any
+    /// file mutation, and is retained until an exact cleanup receipt.
+    fn retire_recording_at(
+        &self,
+        recs: &mut Vec<Recording>,
+        index: usize,
+        delete_files: bool,
+    ) -> Result<(), IngestError> {
+        if !delete_files && recs[index].cleanup_intent.is_some() {
+            return Err(IngestError::new(ErrorCode::Storage, CLEANUP_PENDING));
+        }
+        let plan = if delete_files {
+            self.cleanup_plan(recs, index)?
+        } else {
+            None
+        };
+        if let Some(intent) = plan {
+            let previously_pending = recs[index].cleanup_intent.is_some();
+            if !previously_pending {
+                // The file admission can take time. Recheck the exact durable
+                // collection now, before installing our first pending intent.
+                // This protects against stale receipts, not an external CAS.
+                if !self.cleanup_rows_current(recs) {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Recording cleanup metadata changed before intent. Reload before retrying.",
+                    ));
+                }
+                let previous = recs[index].clone();
+                recs[index].cleanup_intent = Some(intent.clone());
+                recs[index].status = RecordingStatus::Failed;
+                recs[index].error_message = Some(CLEANUP_PENDING.into());
+                recs[index].duration_secs = 0;
+                recs[index].partial_reason = None;
+                let pending = recs[index].clone();
+                if let Err(error) = self.persist_cleanup_rows_checked(recs) {
+                    // No files were touched. Restore prior in-memory row only
+                    // if exact durable prior still matches this collection.
+                    recs[index] = previous;
+                    let prior_exact = self
+                        .dir
+                        .as_deref()
+                        .and_then(|dir| read_owned_regular(&dir.join(RECORDINGS_FILE)).ok())
+                        .is_some_and(|raw| {
+                            serde_json::to_vec_pretty(&*recs).is_ok_and(|expected| raw == expected)
+                        });
+                    if !prior_exact {
+                        recs[index] = pending;
+                        self.signal_stop_capture(&recs[index].id);
+                    }
+                    return Err(error);
+                }
+            } else {
+                // A cold/pending resume may only use the same exact durable
+                // receipt. Never overwrite a changed metadata collection.
+                if !self.cleanup_rows_current(recs) {
+                    return Err(IngestError::new(
+                        ErrorCode::Storage,
+                        "Recording cleanup metadata changed. Reload before retrying.",
+                    ));
+                }
+                self.persist_cleanup_rows_checked(recs)?;
+            }
+            self.pending_finishes
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&recs[index].id);
+            self.signal_stop_capture(&recs[index].id);
+            #[cfg(test)]
+            if self.take_cleanup_fault(CleanupFault::AfterIntent) {
+                return Err(IngestError::new(ErrorCode::Storage, CLEANUP_PENDING));
+            }
+            self.resume_cleanup_intent(&recs[index], &intent, previously_pending)?;
+            #[cfg(test)]
+            if self.take_cleanup_fault(CleanupFault::BeforeFinalCommit) {
+                let dir = self.dir.as_ref().unwrap();
+                fs::create_dir(dir.join(format!("{RECORDINGS_FILE}.tmp"))).unwrap();
+            }
+            if !self.cleanup_rows_current(recs) {
+                return Err(IngestError::new(ErrorCode::Storage,"Recording cleanup metadata changed before finalization. Reload to verify the pending row."));
+            }
+            let pending = recs.remove(index);
+            if let Err(error) = self.persist_cleanup_rows_checked(recs) {
+                recs.insert(index, pending);
+                return Err(error);
+            }
+            return Ok(());
+        }
+        // Metadata-only deletion or a scheduled row without any files.
+        let removed = recs.remove(index);
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
+                recs.insert(index, removed);
+                return Err(error);
+            }
+        }
+        self.pending_finishes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&removed.id);
+        self.signal_stop_capture(&removed.id);
+        Ok(())
+    }
+
+    fn expected_manifest_at_roots(
         storage_path: &str,
         dir: Option<&Path>,
         rec: &Recording,
@@ -724,6 +1860,15 @@ impl DvrEngine {
         if !matches_root {
             return None;
         }
+        Some(path)
+    }
+
+    fn owned_manifest_at_roots(
+        storage_path: &str,
+        dir: Option<&Path>,
+        rec: &Recording,
+    ) -> Option<PathBuf> {
+        let path = Self::expected_manifest_at_roots(storage_path, dir, rec)?;
         // Reject both a leaf link and any symlinked directory in the supplied
         // string. In particular, a correctly named owner below a linked
         // channel directory must not grant authority over its target.
@@ -1189,6 +2334,7 @@ impl DvrEngine {
                 || matches!(
                     row.error_message.as_deref(),
                     Some(RECOVERY_UNVERIFIED)
+                        | Some(CLEANUP_PENDING)
                         | Some("Recording incomplete: interrupted by application shutdown.")
                 )
                 || (row.file_size_bytes > 0 && !has_path)
@@ -1906,6 +3052,13 @@ impl DvrEngine {
         duration_secs: Option<u64>,
         stream_url: Option<String>,
     ) -> Result<Recording, IngestError> {
+        if stalker_recording_channel_id(&channel_id)
+            || stream_url
+                .as_deref()
+                .is_some_and(|url| stalker_recording_stream(url.trim()))
+        {
+            return Err(stalker_recording_unsupported());
+        }
         self.ensure_recovered()?;
         let Some(raw_url) = stream_url
             .map(|s| s.trim().to_owned())
@@ -1947,9 +3100,11 @@ impl DvrEngine {
             series_rule_id: None,
             created_at: now,
             scheduled_capture: Some(false),
+            scheduled_xtream_owner: None,
             capture_started_at: None,
             capture_ended_at: None,
             partial_reason: None,
+            cleanup_intent: None,
         };
 
         if let Err(error) = self.add_recording(recording.clone()) {
@@ -1961,12 +3116,26 @@ impl DvrEngine {
     }
 
     pub fn register_scheduled_stream_url(&self, recording_id: &str, stream_url: String) {
-        if stream_url.starts_with("http://") || stream_url.starts_with("https://") {
-            self.scheduled_urls
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(recording_id.to_owned(), stream_url);
+        if stalker_recording_stream(&stream_url)
+            || (!stream_url.starts_with("http://") && !stream_url.starts_with("https://"))
+        {
+            return;
         }
+        let recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let mut rows = recordings.iter().filter(|rec| rec.id == recording_id);
+        if !rows.next().is_some_and(|rec| {
+            rec.status == RecordingStatus::Scheduled
+                && rec.scheduled_xtream_owner.is_none()
+                && !rec.channel_id.starts_with("xt-")
+                && !stalker_recording_channel_id(&rec.channel_id)
+        }) || rows.next().is_some()
+        {
+            return;
+        }
+        self.scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(recording_id.into(), stream_url);
     }
 
     /// Rebind real channels to restored or generated schedules without storing
@@ -1975,6 +3144,12 @@ impl DvrEngine {
         let sources: Vec<_> = bindings
             .into_iter()
             .filter_map(|binding| {
+                if binding.channel_id.starts_with("xt-")
+                    || stalker_recording_channel_id(&binding.channel_id)
+                    || stalker_recording_stream(&binding.stream_url)
+                {
+                    return None;
+                }
                 let url = fetch::check_url(&binding.stream_url, &self.capture_policy()).ok()?;
                 Some((binding.recording_id, binding.channel_id, url.to_string()))
             })
@@ -1982,7 +3157,12 @@ impl DvrEngine {
         let recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let scheduled: HashMap<_, _> = recordings
             .iter()
-            .filter(|recording| recording.status == RecordingStatus::Scheduled)
+            .filter(|recording| {
+                recording.status == RecordingStatus::Scheduled
+                    && recording.scheduled_xtream_owner.is_none()
+                    && !recording.channel_id.starts_with("xt-")
+                    && !stalker_recording_channel_id(&recording.channel_id)
+            })
             .map(|recording| (recording.id.as_str(), recording.channel_id.as_str()))
             .collect();
         let mut urls = self
@@ -2006,7 +3186,6 @@ impl DvrEngine {
         if keep_max == 0 {
             return 0;
         }
-        let mut to_remove_paths: Vec<PathBuf> = Vec::new();
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let mut matching: Vec<(usize, i64)> = recs
             .iter()
@@ -2029,29 +3208,15 @@ impl DvrEngine {
             .map(|(i, _)| i)
             .collect();
         drop_indices.sort_unstable_by(|a, b| b.cmp(a));
-        let mut removed = Vec::with_capacity(drop_indices.len());
+        let mut removed = 0;
         for idx in drop_indices {
-            let rec = recs.remove(idx);
-            if let Some(fp) = &rec.file_path {
-                if let Some(parent) = Path::new(fp).parent() {
-                    to_remove_paths.push(parent.to_path_buf());
-                }
-            }
-            removed.push((idx, rec));
-        }
-        if let Some(dir) = &self.dir {
-            if Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs).is_err() {
-                for (idx, rec) in removed.into_iter().rev() {
-                    recs.insert(idx, rec);
-                }
-                return 0;
+            if self.cleanup_plan(&recs, idx).is_ok()
+                && self.retire_recording_at(&mut recs, idx, true).is_ok()
+            {
+                removed += 1;
             }
         }
-        drop(recs);
-        for dir in to_remove_paths {
-            let _ = fs::remove_dir_all(dir);
-        }
-        removed.len()
+        removed
     }
 
     #[allow(dead_code)]
@@ -2320,9 +3485,11 @@ impl DvrEngine {
             series_rule_id: None,
             created_at: now,
             scheduled_capture: Some(false),
+            scheduled_xtream_owner: None,
             capture_started_at: None,
             capture_ended_at: None,
             partial_reason: None,
+            cleanup_intent: None,
         };
 
         if let Err(error) = self.add_recording(recording.clone()) {
@@ -2566,7 +3733,61 @@ impl DvrEngine {
         padding_end: Option<u32>,
         series_rule_id: Option<String>,
     ) -> Result<Recording, IngestError> {
+        // Native automatic rule expansion binds the exact current provider
+        // owner, if present. If unavailable, due time refuses the unbound row
+        // rather than silently retarget it to any later account.
+        let owner = if crate::xtream::xtream_channel_identity(&channel_id).is_some() {
+            self.xtream_providers
+                .as_ref()
+                .and_then(|providers| providers.capture_scheduled_owner(&channel_id, None).ok())
+        } else {
+            None
+        };
+        self.schedule_recording_owned(
+            channel_id,
+            channel_name,
+            channel_logo,
+            programme_id,
+            title,
+            description,
+            start_time,
+            end_time,
+            padding_start,
+            padding_end,
+            series_rule_id,
+            owner,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn schedule_recording_owned(
+        &self,
+        channel_id: String,
+        channel_name: String,
+        channel_logo: Option<String>,
+        programme_id: Option<String>,
+        title: String,
+        description: Option<String>,
+        start_time: i64,
+        end_time: i64,
+        padding_start: Option<u32>,
+        padding_end: Option<u32>,
+        series_rule_id: Option<String>,
+        owner: Option<crate::xtream::ScheduledXtreamOwner>,
+    ) -> Result<Recording, IngestError> {
+        if stalker_recording_channel_id(&channel_id) {
+            return Err(stalker_recording_unsupported());
+        }
         self.ensure_recovered()?;
+        if owner
+            .as_ref()
+            .is_some_and(|owner| !owner.matches_channel(&channel_id))
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Recording provider owner does not match this channel.",
+            ));
+        }
         let duration = end_time
             .checked_sub(start_time)
             .filter(|duration| *duration > 0)
@@ -2595,6 +3816,9 @@ impl DvrEngine {
                         _ => r.start_time == start_time && r.title == title,
                     };
                     if matches {
+                        if r.scheduled_xtream_owner != owner {
+                            return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                        }
                         return Ok(r.clone());
                     }
                 }
@@ -2604,11 +3828,17 @@ impl DvrEngine {
                 if r.channel_id == channel_id {
                     if let (Some(pid_a), Some(pid_b)) = (&r.programme_id, &programme_id) {
                         if pid_a == pid_b && !pid_a.is_empty() {
+                            if r.scheduled_xtream_owner != owner {
+                                return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                            }
                             return Ok(r.clone());
                         }
                     }
                 }
                 if r.channel_id == channel_id && r.start_time == start_time && r.title == title {
+                    if r.scheduled_xtream_owner != owner {
+                        return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                    }
                     return Ok(r.clone());
                 }
             }
@@ -2638,9 +3868,11 @@ impl DvrEngine {
             series_rule_id,
             created_at: now,
             scheduled_capture: Some(true),
+            scheduled_xtream_owner: owner,
             capture_started_at: None,
             capture_ended_at: None,
             partial_reason: None,
+            cleanup_intent: None,
         };
 
         recs.insert(0, recording.clone());
@@ -2695,53 +3927,7 @@ impl DvrEngine {
                 "Recording owner is ambiguous; deletion refused.",
             ));
         }
-        if delete_files
-            && (recs[index].error_message.as_deref() == Some(RECOVERY_UNVERIFIED)
-                || (recs[index].scheduled_capture == Some(true)
-                    && recs[index].file_path.is_some()
-                    && self.active_owned_manifest(&recs[index]).is_none()))
-        {
-            return Err(IngestError::new(ErrorCode::Storage,"Unverified recording files cannot be deleted. Their owner and location must be checked."));
-        }
-        let removed = recs.remove(index);
-        if let Some(dir) = &self.dir {
-            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
-                recs.insert(index, removed);
-                return Err(error);
-            }
-        }
-        self.pending_finishes
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(recording_id);
-        self.signal_stop_capture(recording_id);
-        if delete_files {
-            if let Some(fp) = &removed.file_path {
-                if let Some(parent) = Path::new(fp).parent() {
-                    if fs::remove_dir_all(parent).is_err() && parent.exists() {
-                        let mut restored = removed;
-                        if restored.scheduled_capture == Some(true) {
-                            restored.quarantine_failed_scheduled_delete();
-                        } else if restored.status == RecordingStatus::Recording {
-                            restored.status = RecordingStatus::Failed;
-                            restored.end_time = now_secs();
-                            restored.error_message = Some(
-                                "Recording stopped because its files could not be deleted.".into(),
-                            );
-                        }
-                        recs.insert(index, restored);
-                        if let Some(dir) = &self.dir {
-                            Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs)?;
-                        }
-                        return Err(IngestError::new(
-                            ErrorCode::Storage,
-                            "Could not delete recording files.",
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
+        self.retire_recording_at(&mut recs, index, delete_files)
     }
 
     pub fn protect_recording(
@@ -2797,6 +3983,13 @@ impl DvrEngine {
     }
 
     pub fn save_rule(&self, rule: SeriesRule) -> Result<SeriesRule, IngestError> {
+        if rule
+            .channel_id
+            .as_deref()
+            .is_some_and(stalker_recording_channel_id)
+        {
+            return Err(stalker_recording_unsupported());
+        }
         let mut rules = self.rules.lock().unwrap_or_else(|p| p.into_inner());
         let index = rules.iter().position(|r| r.id == rule.id);
         let previous = index.map(|pos| rules[pos].clone());
@@ -2838,15 +4031,58 @@ impl DvrEngine {
         &self,
         programmes: &[ProgrammeCandidate],
     ) -> Vec<Recording> {
-        let rules = self.get_rules();
-        let mut scheduled = Vec::new();
-        let active_rules: Vec<_> = rules.into_iter().filter(|r| r.is_active).collect();
-        if active_rules.is_empty() {
-            return scheduled;
-        }
+        let active_rules: Vec<_> = self
+            .get_rules()
+            .into_iter()
+            .filter(|r| r.is_active)
+            .collect();
+        let scheduled = self.evaluate_series_rules_without_retention(programmes, &active_rules);
+        self.prune_active_series_retention(&active_rules);
+        scheduled
+    }
 
+    pub(crate) fn evaluate_series_rules_with_recording_sources(
+        &self,
+        programmes: Vec<ProgrammeCandidate>,
+        store: &crate::sources::Store,
+    ) -> Result<Vec<Recording>, IngestError> {
+        let active_rules: Vec<_> = self
+            .get_rules()
+            .into_iter()
+            .filter(|r| r.is_active)
+            .collect();
+        let (providers, generic): (Vec<_>, Vec<_>) = programmes
+            .into_iter()
+            .partition(|row| row.channel_id.starts_with("xt-"));
+        // Read checked source authority before any durable schedule or pruning.
+        // Generic admissions stay inside its writer lock; provider admissions
+        // then use the existing Xtream authority lock order independently.
+        let mut scheduled = store.with_stalker_recording_sources(|owners| {
+            let eligible = generic
+                .into_iter()
+                .filter(|row| {
+                    !stalker_recording_channel_id(&row.channel_id)
+                        && !row
+                            .channel_id
+                            .split_once('~')
+                            .is_some_and(|(source, _)| owners.contains(source))
+                })
+                .collect::<Vec<_>>();
+            self.evaluate_series_rules_without_retention(&eligible, &active_rules)
+        })?;
+        scheduled.extend(self.evaluate_series_rules_without_retention(&providers, &active_rules));
+        self.prune_active_series_retention(&active_rules);
+        Ok(scheduled)
+    }
+
+    fn evaluate_series_rules_without_retention(
+        &self,
+        programmes: &[ProgrammeCandidate],
+        active_rules: &[SeriesRule],
+    ) -> Vec<Recording> {
+        let mut scheduled = Vec::new();
         for p in programmes {
-            for rule in &active_rules {
+            for rule in active_rules {
                 if let Some(ref cid) = rule.channel_id {
                     if cid != &p.channel_id {
                         continue;
@@ -2881,12 +4117,15 @@ impl DvrEngine {
                 }
             }
         }
-        for rule in &active_rules {
+        scheduled
+    }
+
+    fn prune_active_series_retention(&self, active_rules: &[SeriesRule]) {
+        for rule in active_rules {
             if let Some(keep_max) = rule.keep_max_episodes {
                 let _ = self.prune_series_rule_episodes(&rule.id, keep_max);
             }
         }
-        scheduled
     }
 
     #[allow(dead_code)]
@@ -2903,9 +4142,16 @@ impl DvrEngine {
             .map(|rule| (rule.id, rule.retention_days))
             .collect();
         let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-        let total_used = Self::checked_recording_total(&recs)?;
-
-        let need_cleanup = (cfg.max_storage_bytes > 0 && total_used > cfg.max_storage_bytes)
+        // Structural metadata admission is still required, but quota deletion
+        // must use the checked, current file bytes rather than persisted size.
+        Self::checked_recording_total(&recs)?;
+        let quota_bytes = if cfg.max_storage_bytes > 0 {
+            self.verified_cleanup_total(&recs).ok()
+        } else {
+            None
+        };
+        let quota_exceeded = quota_bytes.is_some_and(|bytes| bytes > cfg.max_storage_bytes);
+        let need_cleanup = quota_exceeded
             || disk_metrics.is_some_and(|(_, available)| available < cfg.min_free_disk_space_bytes);
 
         let now = now_secs();
@@ -2915,7 +4161,10 @@ impl DvrEngine {
             // Prune expired recordings according to retention_days
             let mut to_remove_indices = Vec::new();
             for (idx, r) in recs.iter().enumerate() {
-                if !r.is_protected && r.is_expiry_or_quota_eligible() {
+                if !r.is_protected
+                    && r.is_expiry_or_quota_eligible()
+                    && self.cleanup_plan(&recs, idx).is_ok()
+                {
                     let retention_days = r
                         .series_rule_id
                         .as_ref()
@@ -2934,29 +4183,18 @@ impl DvrEngine {
 
             // Remove expired first
             for idx in to_remove_indices.into_iter().rev() {
-                let rec = recs.remove(idx);
-                if let Some(dir) = &self.dir {
-                    if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
-                        recs.insert(idx, rec);
-                        return Err(error);
-                    }
-                }
+                self.retire_recording_at(&mut recs, idx, true)?;
                 deleted_count += 1;
-                if let Some(fp) = rec.file_path {
-                    let p = PathBuf::from(fp);
-                    if let Some(parent) = p.parent() {
-                        let _ = fs::remove_dir_all(parent);
-                    }
-                }
             }
 
             // Recompute after expiry: do not delete another recording if pruning
             // already met quota and free-space targets. Use timestamps rather
             // than list position so an imported or freshly inserted entry is safe.
-            let mut current_used = Self::checked_recording_total(&recs)?;
             loop {
-                let quota_exceeded =
-                    cfg.max_storage_bytes > 0 && current_used > cfg.max_storage_bytes;
+                let quota_exceeded = cfg.max_storage_bytes > 0
+                    && self
+                        .verified_cleanup_total(&recs)
+                        .is_ok_and(|bytes| bytes > cfg.max_storage_bytes);
                 let disk_low = query_disk_metrics(&path)
                     .is_some_and(|(_, available)| available < cfg.min_free_disk_space_bytes);
                 if !quota_exceeded && !disk_low {
@@ -2965,37 +4203,228 @@ impl DvrEngine {
                 let Some(pos) = recs
                     .iter()
                     .enumerate()
-                    .filter(|(_, r)| !r.is_protected && r.is_expiry_or_quota_eligible())
+                    .filter(|(index, r)| {
+                        !r.is_protected
+                            && r.is_expiry_or_quota_eligible()
+                            && self.cleanup_plan(&recs, *index).is_ok()
+                    })
                     .min_by_key(|(_, r)| (r.end_time, r.created_at, &r.id))
                     .map(|(index, _)| index)
                 else {
                     break;
                 };
-                let rec = recs.remove(pos);
-                if let Some(dir) = &self.dir {
-                    if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
-                        recs.insert(pos, rec);
-                        return Err(error);
-                    }
-                }
+                self.retire_recording_at(&mut recs, pos, true)?;
                 deleted_count += 1;
-                current_used = current_used.saturating_sub(rec.file_size_bytes);
-                if let Some(fp) = rec.file_path {
-                    let p = PathBuf::from(fp);
-                    if let Some(parent) = p.parent() {
-                        let _ = fs::remove_dir_all(parent);
-                    }
-                }
             }
         }
 
         Ok(deleted_count)
     }
 
+    /// The provider owner lock is held by the caller across this entire
+    /// admission. Never hold the DVR recording mutex while asking Providers
+    /// for a source (manual recording uses the opposite order as well).
+    fn finish_due_xtream(
+        &self,
+        recording_id: &str,
+        channel_id: &str,
+        owner: &Option<crate::xtream::ScheduledXtreamOwner>,
+        current_time: i64,
+        admitted_url: Option<&Url>,
+        failure: Option<&str>,
+    ) -> Result<(), IngestError> {
+        let mut rows = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let mut matching = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.id == recording_id);
+        let Some((index, row)) = matching.next() else {
+            return Ok(());
+        };
+        if matching.next().is_some()
+            || row.status != RecordingStatus::Scheduled
+            || row.channel_id != channel_id
+            || self
+                .pending_finishes
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(recording_id)
+            || &row.scheduled_xtream_owner != owner
+            || current_time
+                < row
+                    .start_time
+                    .saturating_sub(i64::from(row.padding_start_mins) * 60)
+        {
+            return Ok(());
+        }
+        let previous = rows[index].clone();
+        let row = &mut rows[index];
+        row.scheduled_capture = Some(true);
+        row.duration_secs = 0;
+        let mut folder_created = None;
+        let mut launch = None;
+        if current_time >= row.end_time {
+            row.status = RecordingStatus::Failed;
+            row.error_message =
+                Some("Recording missed: the programme ended before capture could start.".into());
+        } else if let Some(url) =
+            admitted_url.and_then(|url| fetch::check_url(url.as_str(), &self.capture_policy()).ok())
+        {
+            let folder = self.get_recording_folder(&row.channel_name, &row.id, &row.title);
+            match self.write_live_hls_manifest(&folder) {
+                Ok((file_path, size)) => {
+                    folder_created = Some(folder);
+                    row.status = RecordingStatus::Recording;
+                    row.error_message = None;
+                    row.file_path = Some(file_path);
+                    row.file_size_bytes = size;
+                    launch = Some((
+                        row.id.clone(),
+                        url,
+                        row.end_time
+                            .saturating_add(i64::from(row.padding_end_mins) * 60),
+                    ));
+                }
+                Err(_) => {
+                    let _ = fs::remove_dir_all(&folder);
+                    row.status = RecordingStatus::Failed;
+                    row.error_message =
+                        Some("Could not initialize stream capture for this recording.".into());
+                }
+            }
+        } else {
+            row.status = RecordingStatus::Failed;
+            row.error_message = Some(
+                failure
+                    .unwrap_or(
+                        "No usable provider stream was available when this recording was due.",
+                    )
+                    .into(),
+            );
+        }
+        if let Some(dir) = &self.dir {
+            if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*rows) {
+                rows[index] = previous;
+                if let Some(folder) = folder_created {
+                    let _ = fs::remove_dir_all(folder);
+                }
+                return Err(error);
+            }
+        }
+        drop(rows);
+        self.scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(recording_id);
+        self.rebound_scheduled_urls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(recording_id);
+        if let Some((id, url, end)) = launch {
+            self.spawn_hls_capture(id, url, end);
+        }
+        Ok(())
+    }
+
+    fn resolve_due_xtream(&self, current_time: i64) -> Result<(), IngestError> {
+        // Snapshot only safe logical rows, then release the DVR mutex before
+        // native provider admission. The exact row is checked again at commit.
+        let due: Vec<_> = {
+            let rows = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            rows.iter()
+                .filter(|row| {
+                    row.status == RecordingStatus::Scheduled
+                        && (row.scheduled_xtream_owner.is_some()
+                            || row.channel_id.starts_with("xt-"))
+                        && current_time
+                            >= row
+                                .start_time
+                                .saturating_sub(i64::from(row.padding_start_mins) * 60)
+                })
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        row.channel_id.clone(),
+                        row.scheduled_xtream_owner.clone(),
+                        row.end_time,
+                    )
+                })
+                .collect()
+        };
+        for (id, channel, owner, end) in due {
+            if current_time >= end {
+                self.finish_due_xtream(&id, &channel, &owner, current_time, None, None)?;
+                continue;
+            }
+            let (Some(binding), Some(providers)) = (&owner, &self.xtream_providers) else {
+                self.finish_due_xtream(&id,&channel,&owner,current_time,None,Some("Recording has no verified provider account binding. Recreate this schedule from the current channel."))?;
+                continue;
+            };
+            let mut admitted = false;
+            let result = providers.with_due_scheduled_owner(binding, &channel, |url| {
+                admitted = true;
+                self.finish_due_xtream(&id, &channel, &owner, current_time, Some(url), None)
+            });
+            if let Err(error) = result {
+                if admitted {
+                    return Err(error);
+                }
+                // Native owner refusal is a persisted failed recording, not a
+                // successful timer or a fallback to an earlier credential URL.
+                self.finish_due_xtream(
+                    &id,
+                    &channel,
+                    &owner,
+                    current_time,
+                    None,
+                    Some(&error.message),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     #[allow(dead_code)]
     pub fn tick(&self, current_time: i64) -> Result<(), IngestError> {
         self.ensure_recovered()?;
         let pending_error = self.retry_pending_finishes().err();
+        self.resolve_due_xtream(current_time)?;
+        self.tick_generic(
+            current_time,
+            pending_error,
+            Some(&std::collections::BTreeSet::new()),
+        )
+    }
+
+    pub(crate) fn tick_with_recording_sources(
+        &self,
+        current_time: i64,
+        store: &crate::sources::Store,
+    ) -> Result<(), IngestError> {
+        self.ensure_recovered()?;
+        let pending_error = self.retry_pending_finishes().err();
+        // Provider authority has its own lock order. Resolve it before taking
+        // the saved source writer lock for generic capture admission.
+        self.resolve_due_xtream(current_time)?;
+        match store.with_stalker_recording_sources(|sources| {
+            self.tick_generic(current_time, pending_error, Some(sources))
+        }) {
+            Ok(result) => result,
+            Err(error) => {
+                // Existing captures still finalize, but no new generic
+                // source is admitted if current source authority is unknown.
+                self.tick_generic(current_time, None, None)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn tick_generic(
+        &self,
+        current_time: i64,
+        pending_error: Option<IngestError>,
+        stalker_sources: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<(), IngestError> {
         let mut changed = false;
         let mut to_spawn: Vec<(String, Url, i64)> = Vec::new();
         let mut to_stop: Vec<String> = Vec::new();
@@ -3026,6 +4455,26 @@ impl DvrEngine {
                 let effective_end = rec.end_time + (rec.padding_end_mins as i64 * 60);
 
                 if rec.status == RecordingStatus::Scheduled && current_time >= effective_start {
+                    if rec.scheduled_xtream_owner.is_some() || rec.channel_id.starts_with("xt-") {
+                        // Only the provider-owned path above can admit these rows.
+                        continue;
+                    }
+                    if stalker_recording_channel_id(&rec.channel_id)
+                        || stalker_sources.is_some_and(|sources| {
+                            rec.channel_id
+                                .split_once('~')
+                                .is_some_and(|(source, _)| sources.contains(source))
+                        })
+                    {
+                        due_ids.push(rec.id.clone());
+                        rec.status = RecordingStatus::Failed;
+                        rec.error_message = Some("Recording from a Stalker source requires native recording-owner integration.".into());
+                        changed = true;
+                        continue;
+                    }
+                    if stalker_sources.is_none() {
+                        continue;
+                    }
                     due_ids.push(rec.id.clone());
                     rec.scheduled_capture = Some(true);
                     // This is actual captured duration from now on, not the
@@ -3268,6 +4717,7 @@ impl DvrEngine {
                 RecordingStatus::Recording | RecordingStatus::Completed | RecordingStatus::Failed
             )
             || rec.error_message.as_deref() == Some(RECOVERY_UNVERIFIED)
+            || rec.cleanup_intent.is_some()
             || (recovery_pending && rec.status == RecordingStatus::Recording)
         {
             return None;
@@ -5938,36 +7388,15 @@ mod tests {
         {
             let mut recordings = engine.recordings.lock().unwrap();
             for index in 0..3 {
-                let folder = temp.path().join(format!("episode-{index}"));
-                fs::create_dir_all(&folder).unwrap();
-                let media = folder.join("playlist.m3u8");
-                fs::write(&media, b"#EXTM3U\n").unwrap();
-                paths.push(media.clone());
-                recordings.push(Recording {
-                    id: format!("episode-{index}"),
-                    channel_id: "channel".into(),
-                    channel_name: "Channel".into(),
-                    channel_logo: None,
-                    programme_id: None,
-                    title: "Episode".into(),
-                    description: None,
-                    start_time: index,
-                    end_time: index + 60,
-                    duration_secs: 60,
-                    padding_start_mins: 0,
-                    padding_end_mins: 0,
-                    status: RecordingStatus::Completed,
-                    error_message: None,
-                    file_path: Some(media.to_string_lossy().into_owned()),
-                    file_size_bytes: 10,
-                    is_protected: false,
-                    series_rule_id: Some("rule".into()),
-                    created_at: index,
-                    scheduled_capture: Some(false),
-                    capture_started_at: None,
-                    capture_ended_at: None,
-                    partial_reason: None,
-                });
+                let mut row = owned_cleanup_fixture(
+                    &engine,
+                    &format!("episode-{index}"),
+                    "Episode",
+                    index + 60,
+                );
+                row.series_rule_id = Some("rule".into());
+                paths.push(PathBuf::from(row.file_path.as_deref().unwrap()));
+                recordings.push(row);
             }
         }
         engine.save_recordings_internal().unwrap();
@@ -7796,15 +9225,403 @@ mod tests {
             series_rule_id: None,
             created_at: now_secs(),
             scheduled_capture: Some(false),
+            scheduled_xtream_owner: None,
             capture_started_at: None,
             capture_ended_at: None,
             partial_reason: None,
+            cleanup_intent: None,
         });
 
         assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
         assert_eq!(engine.get_recordings().len(), 1);
         assert_eq!(fs::read(&media).unwrap(), b"x");
         assert_eq!(query_disk_metrics(&missing_storage), None);
+    }
+
+    const CLEANUP_MANIFEST: &[u8] = b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.000,\nsegment_0.ts\n#EXT-X-ENDLIST\n";
+    const CLEANUP_SEGMENT: [u8; 188] = [0x47; 188];
+    const CLEANUP_BYTES: u64 = (CLEANUP_MANIFEST.len() + CLEANUP_SEGMENT.len()) as u64;
+
+    fn owned_cleanup_fixture(engine: &DvrEngine, id: &str, title: &str, end: i64) -> Recording {
+        let media = PathBuf::from(engine.get_config().storage_path)
+            .join("Channel")
+            .join("2026")
+            .join(format!("{}_{}", safe_name(title), id))
+            .join("playlist.m3u8");
+        fs::create_dir_all(media.parent().unwrap()).unwrap();
+        fs::write(&media, CLEANUP_MANIFEST).unwrap();
+        fs::write(
+            media.parent().unwrap().join("segment_0.ts"),
+            CLEANUP_SEGMENT,
+        )
+        .unwrap();
+        Recording {
+            id: id.into(),
+            channel_id: "channel".into(),
+            channel_name: "Channel".into(),
+            channel_logo: None,
+            programme_id: None,
+            title: title.into(),
+            description: None,
+            start_time: end - 2,
+            end_time: end,
+            duration_secs: 2,
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            status: RecordingStatus::Completed,
+            error_message: None,
+            file_path: Some(media.to_string_lossy().into_owned()),
+            file_size_bytes: CLEANUP_BYTES,
+            is_protected: false,
+            series_rule_id: None,
+            created_at: end - 2,
+            scheduled_capture: Some(false),
+            scheduled_xtream_owner: None,
+            capture_started_at: None,
+            capture_ended_at: None,
+            partial_reason: None,
+            cleanup_intent: None,
+        }
+    }
+
+    #[test]
+    fn recursive_cleanup_refuses_even_exact_shape_enclosing_app_data_and_preserves_lock() {
+        let temp = TempDir::new("cleanup-app-data-ancestor");
+        let app_data = temp.path().join("Channel").join("2026").join("Foreign_bad");
+        let engine = DvrEngine::new(Some(app_data.clone()));
+        let mut cfg = engine.get_config();
+        cfg.storage_path = temp.path().to_string_lossy().into_owned();
+        cfg.auto_delete_unprotected = true;
+        cfg.retention_days = 1;
+        cfg.max_storage_bytes = CLEANUP_BYTES;
+        cfg.min_free_disk_space_bytes = 0;
+        engine.save_config(cfg).unwrap();
+        // This path matches the recorder's syntactic suffix but its parent is
+        // the app-data directory itself. Only authored disposable fixture data.
+        let mut foreign = owned_cleanup_fixture(&engine, "bad", "Foreign", now_secs() - 2 * 86_400);
+        foreign.series_rule_id = Some("rule".into());
+        let lock = app_data.join("profile-preferences.writer.lock");
+        fs::write(&lock, b"authored process authority sentinel").unwrap();
+        let mut good = owned_cleanup_fixture(&engine, "valid", "Safe", now_secs());
+        good.series_rule_id = Some("rule".into());
+        *engine.recordings.lock().unwrap() = vec![foreign.clone(), good.clone()];
+        engine.save_recordings_internal().unwrap();
+        let before = fs::read(engine.dir.as_ref().unwrap().join(RECORDINGS_FILE)).unwrap();
+        assert!(engine.active_owned_manifest(&foreign).is_some());
+        assert!(engine.delete_recording(&foreign.id, true).is_err());
+        assert_eq!(engine.prune_series_rule_episodes("rule", 1), 0);
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(
+            fs::read(engine.dir.as_ref().unwrap().join(RECORDINGS_FILE)).unwrap(),
+            before
+        );
+        assert_eq!(
+            fs::read(&lock).unwrap(),
+            b"authored process authority sentinel"
+        );
+        assert!(Path::new(good.file_path.as_deref().unwrap()).is_file());
+        assert_eq!(engine.get_recordings().len(), 2);
+        // Explicit metadata-only retirement remains available; it does not
+        // issue a filesystem deletion on this unverified row.
+        engine.delete_recording(&foreign.id, false).unwrap();
+        assert!(lock.is_file());
+        assert!(app_data.join("playlist.m3u8").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_cleanup_refuses_linked_recording_directory_and_link_inside_exact_owner() {
+        use std::os::unix::fs::symlink;
+        let temp = TempDir::new("cleanup-links");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut cfg = engine.get_config();
+        cfg.auto_delete_unprotected = true;
+        cfg.retention_days = 1;
+        cfg.max_storage_bytes = 0;
+        cfg.min_free_disk_space_bytes = 0;
+        engine.save_config(cfg).unwrap();
+        let row = owned_cleanup_fixture(&engine, "linked", "Linked", now_secs() - 2 * 86_400);
+        let manifest = PathBuf::from(row.file_path.as_deref().unwrap());
+        let folder = manifest.parent().unwrap();
+        let foreign = temp.path().join("foreign-media");
+        fs::rename(folder, &foreign).unwrap();
+        let marker = foreign.join("profile-preferences.writer.lock");
+        fs::write(&marker, b"unrelated authored bytes").unwrap();
+        symlink(&foreign, folder).unwrap();
+        engine.recordings.lock().unwrap().push(row.clone());
+        engine.save_recordings_internal().unwrap();
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(fs::read(&marker).unwrap(), b"unrelated authored bytes");
+        fs::remove_file(folder).unwrap();
+        fs::rename(&foreign, folder).unwrap();
+        fs::remove_file(folder.join("profile-preferences.writer.lock")).unwrap();
+        let unrelated = temp.path().join("unrelated");
+        fs::write(&unrelated, b"peer").unwrap();
+        symlink(&unrelated, folder.join("segment_1.ts")).unwrap();
+        assert!(engine.active_owned_manifest(&row).is_some());
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(fs::read(&unrelated).unwrap(), b"peer");
+        fs::remove_file(folder.join("segment_1.ts")).unwrap();
+        fs::write(folder.join("foreign.txt"), b"unowned").unwrap();
+        assert!(DvrEngine::remove_owned_flat_recording_files(folder).is_err());
+        assert!(manifest.is_file());
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        assert_eq!(fs::read(folder.join("foreign.txt")).unwrap(), b"unowned");
+        fs::remove_file(folder.join("foreign.txt")).unwrap();
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+        assert!(!folder.exists());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"peer");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn cleanup_pending_receipt_survives_each_crash_cut_and_exact_retry() {
+        for fault in [
+            CleanupFault::AfterIntent,
+            CleanupFault::AfterFirstUnlink,
+            CleanupFault::BeforeFinalCommit,
+            CleanupFault::ForeignAfterEnumeration,
+            CleanupFault::DirectorySyncRefused,
+            CleanupFault::ParentSyncRefused,
+        ] {
+            let temp = TempDir::new("cleanup-pending-crash-cut");
+            let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+            let row = owned_cleanup_fixture(&engine, "pending", "Pending", now_secs() - 10);
+            let folder = PathBuf::from(row.file_path.as_deref().unwrap())
+                .parent()
+                .unwrap()
+                .to_path_buf();
+            engine.recordings.lock().unwrap().push(row.clone());
+            engine.save_recordings_internal().unwrap();
+            *engine.cleanup_fault.lock().unwrap() = Some(fault);
+            assert!(engine.delete_recording(&row.id, true).is_err());
+            let retained = engine.get_recordings().remove(0);
+            assert_eq!(retained.status, RecordingStatus::Failed);
+            assert_eq!(retained.error_message.as_deref(), Some(CLEANUP_PENDING));
+            assert!(retained.cleanup_intent.is_some());
+            let raw = fs::read(engine.dir.as_ref().unwrap().join(RECORDINGS_FILE)).unwrap();
+            let persisted: Vec<Recording> = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(persisted[0].cleanup_intent, retained.cleanup_intent);
+            assert!(engine.append_segment(&row.id, &[0x47; 188], 2.0).is_err());
+            if fault == CleanupFault::AfterIntent {
+                assert!(folder.join("playlist.m3u8").is_file());
+                assert!(folder.join("segment_0.ts").is_file());
+            }
+            if fault == CleanupFault::AfterFirstUnlink {
+                assert!(folder.join("playlist.m3u8").is_file());
+                assert!(!folder.join("segment_0.ts").exists());
+            }
+            if fault == CleanupFault::DirectorySyncRefused {
+                assert!(folder.is_dir());
+                assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+            }
+            if fault == CleanupFault::ParentSyncRefused {
+                assert!(!folder.exists());
+            }
+            if fault == CleanupFault::BeforeFinalCommit {
+                assert!(!folder.exists());
+                fs::remove_dir(
+                    engine
+                        .dir
+                        .as_ref()
+                        .unwrap()
+                        .join(format!("{RECORDINGS_FILE}.tmp")),
+                )
+                .unwrap();
+            }
+            let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+            let pending = cold.get_recordings().remove(0);
+            assert_eq!(pending.error_message.as_deref(), Some(CLEANUP_PENDING));
+            assert!(pending.cleanup_intent.is_some());
+            assert!(cold.get_storage_info_checked().is_err());
+            if fault == CleanupFault::ForeignAfterEnumeration {
+                let foreign = folder.join("foreign-after-admission.txt");
+                assert_eq!(fs::read(&foreign).unwrap(), b"authored foreign entry");
+                assert!(cold.delete_recording(&row.id, true).is_err());
+                assert_eq!(fs::read(&foreign).unwrap(), b"authored foreign entry");
+                fs::remove_file(foreign).unwrap();
+            }
+            cold.delete_recording(&row.id, true).unwrap();
+            assert!(!folder.exists());
+            assert!(cold.get_recordings().is_empty());
+            let final_cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+            assert!(final_cold.get_recordings().is_empty());
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn pending_cleanup_refuses_replaced_same_name_identity_and_preserves_foreign_bytes() {
+        let temp = TempDir::new("cleanup-pending-replaced-file");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let row = owned_cleanup_fixture(&engine, "replaced", "Pending", now_secs());
+        let folder = PathBuf::from(row.file_path.as_deref().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        engine.recordings.lock().unwrap().push(row.clone());
+        engine.save_recordings_internal().unwrap();
+        *engine.cleanup_fault.lock().unwrap() = Some(CleanupFault::AfterIntent);
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        let segment = folder.join("segment_0.ts");
+        let saved = temp.path().join("saved-original-segment");
+        fs::rename(&segment, &saved).unwrap();
+        fs::write(&segment, b"unrelated replacement").unwrap();
+        let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+        assert!(cold.delete_recording(&row.id, true).is_err());
+        assert_eq!(fs::read(&segment).unwrap(), b"unrelated replacement");
+        assert!(cold.get_recordings()[0].cleanup_intent.is_some());
+        fs::remove_file(&segment).unwrap();
+        fs::rename(saved, &segment).unwrap();
+        // Rename keeps file identity and modification time; exact retry can finish.
+        cold.delete_recording(&row.id, true).unwrap();
+        assert!(!folder.exists());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn fresh_cleanup_refuses_newer_durable_collection_before_pending_intent() {
+        let temp = TempDir::new("cleanup-fresh-metadata-replaced");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut cfg = engine.get_config();
+        cfg.auto_delete_unprotected = true;
+        cfg.retention_days = 1;
+        cfg.min_free_disk_space_bytes = 0;
+        cfg.max_storage_bytes = 0;
+        engine.save_config(cfg).unwrap();
+        let row = owned_cleanup_fixture(&engine, "old-owner", "Old owner", now_secs() - 2 * 86_400);
+        let original_media = PathBuf::from(row.file_path.as_deref().unwrap());
+        engine.recordings.lock().unwrap().push(row.clone());
+        engine.save_recordings_internal().unwrap();
+
+        // Non-cooperating metadata changed after the stale engine read. It
+        // must not be overwritten by the fresh pending-intent transaction.
+        let metadata = engine.dir.as_ref().unwrap().join(RECORDINGS_FILE);
+        let mut newer: Vec<Recording> =
+            serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+        let peer = owned_cleanup_fixture(&engine, "peer", "Peer", now_secs());
+        let peer_media = PathBuf::from(peer.file_path.as_deref().unwrap());
+        newer[0].is_protected = true;
+        newer.push(peer);
+        let newer_raw = serde_json::to_vec_pretty(&newer).unwrap();
+        fs::write(&metadata, &newer_raw).unwrap();
+
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        assert!(engine.check_storage_and_cleanup().is_err());
+        assert_eq!(fs::read(&metadata).unwrap(), newer_raw);
+        assert_eq!(fs::read(&original_media).unwrap(), CLEANUP_MANIFEST);
+        assert_eq!(
+            fs::read(original_media.parent().unwrap().join("segment_0.ts")).unwrap(),
+            CLEANUP_SEGMENT
+        );
+        assert_eq!(fs::read(&peer_media).unwrap(), CLEANUP_MANIFEST);
+        assert_eq!(
+            fs::read(peer_media.parent().unwrap().join("segment_0.ts")).unwrap(),
+            CLEANUP_SEGMENT
+        );
+        let still = engine.get_recordings().remove(0);
+        assert!(still.cleanup_intent.is_none());
+        assert_eq!(still.status, RecordingStatus::Completed);
+        assert!(!metadata
+            .with_file_name(format!("{RECORDINGS_FILE}.tmp"))
+            .exists());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn pending_cleanup_refuses_newer_metadata_receipt_before_resuming() {
+        let temp = TempDir::new("cleanup-pending-metadata-replaced");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let row = owned_cleanup_fixture(&engine, "pending", "Pending", now_secs());
+        let original_media = PathBuf::from(row.file_path.as_deref().unwrap());
+        engine.recordings.lock().unwrap().push(row.clone());
+        engine.save_recordings_internal().unwrap();
+        *engine.cleanup_fault.lock().unwrap() = Some(CleanupFault::AfterIntent);
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        let metadata = engine.dir.as_ref().unwrap().join(RECORDINGS_FILE);
+        let mut newer: Vec<Recording> =
+            serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+        let peer = owned_cleanup_fixture(&engine, "peer", "Peer", now_secs());
+        let peer_media = PathBuf::from(peer.file_path.as_deref().unwrap());
+        newer.push(peer);
+        let newer_raw = serde_json::to_vec_pretty(&newer).unwrap();
+        fs::write(&metadata, &newer_raw).unwrap();
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        assert_eq!(fs::read(&metadata).unwrap(), newer_raw);
+        assert!(original_media.is_file() && peer_media.is_file());
+        let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+        cold.delete_recording(&row.id, true).unwrap();
+        assert!(!original_media.exists() && peer_media.is_file());
+        assert_eq!(cold.get_recordings()[0].id, "peer");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn pending_absence_refuses_replaced_parent_and_never_claims_external_rename_freed_bytes() {
+        let temp = TempDir::new("cleanup-absent-parent-receipt");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let row = owned_cleanup_fixture(&engine, "pending-parent", "Pending parent", now_secs());
+        let folder = PathBuf::from(row.file_path.as_deref().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let parent = folder.parent().unwrap().to_path_buf();
+        let saved_parent = temp.path().join("saved-original-parent");
+        engine.recordings.lock().unwrap().push(row.clone());
+        engine.save_recordings_internal().unwrap();
+        *engine.cleanup_fault.lock().unwrap() = Some(CleanupFault::AfterIntent);
+        assert!(engine.delete_recording(&row.id, true).is_err());
+        fs::rename(&parent, &saved_parent).unwrap();
+        fs::create_dir(&parent).unwrap();
+        let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+        assert!(cold.delete_recording(&row.id, true).is_err());
+        assert!(cold.get_recordings()[0].cleanup_intent.is_some());
+        let saved_folder = saved_parent.join(folder.file_name().unwrap());
+        assert!(saved_folder.join("playlist.m3u8").is_file());
+        // Restore the exact parent identity but move the original recording
+        // elsewhere. An explicit retry may resolve only the original path;
+        // it must not erase the moved files or claim their bytes were freed.
+        fs::remove_dir(&parent).unwrap();
+        fs::rename(&saved_parent, &parent).unwrap();
+        let moved = temp.path().join("externally-moved-recording");
+        fs::rename(&folder, &moved).unwrap();
+        cold.delete_recording(&row.id, true).unwrap();
+        assert!(cold.get_recordings().is_empty());
+        assert_eq!(
+            fs::read(moved.join("playlist.m3u8")).unwrap(),
+            CLEANUP_MANIFEST
+        );
+        assert_eq!(
+            fs::read(moved.join("segment_0.ts")).unwrap(),
+            CLEANUP_SEGMENT
+        );
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn quota_uses_exact_file_bytes_not_inflated_persisted_size() {
+        let temp = TempDir::new("cleanup-actual-quota");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut cfg = engine.get_config();
+        cfg.auto_delete_unprotected = false;
+        cfg.min_free_disk_space_bytes = 0;
+        cfg.max_storage_bytes = 2 * CLEANUP_BYTES;
+        engine.save_config(cfg.clone()).unwrap();
+        let mut old = owned_cleanup_fixture(&engine, "old", "Old", now_secs() - 60);
+        let current = owned_cleanup_fixture(&engine, "current", "Current", now_secs());
+        old.file_size_bytes = CLEANUP_BYTES * 100;
+        let old_manifest = PathBuf::from(old.file_path.as_deref().unwrap());
+        *engine.recordings.lock().unwrap() = vec![old, current];
+        engine.save_recordings_internal().unwrap();
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert!(old_manifest.is_file());
+        cfg.max_storage_bytes = CLEANUP_BYTES;
+        engine.save_config(cfg).unwrap();
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+        assert!(!old_manifest.exists());
+        assert_eq!(engine.get_recordings()[0].id, "current");
     }
 
     #[test]
@@ -7814,40 +9631,22 @@ mod tests {
         let mut config = engine.get_config();
         config.auto_delete_unprotected = true;
         config.retention_days = 7;
-        config.max_storage_bytes = 20;
+        config.max_storage_bytes = 2 * CLEANUP_BYTES;
         config.min_free_disk_space_bytes = 0;
         engine.save_config(config).unwrap();
         let now = now_secs();
-        let media_path = |id: &str| temp.path().join("media").join(id).join("playlist.m3u8");
+        let media_root = PathBuf::from(engine.get_config().storage_path);
+        let media_path = |id: &str| {
+            media_root
+                .join("Channel")
+                .join("2026")
+                .join(format!("{}_{}", safe_name(id), id))
+                .join("playlist.m3u8")
+        };
         let fixture = |id: &str, age: i64, protected: bool| {
-            let media = media_path(id);
-            fs::create_dir_all(media.parent().unwrap()).unwrap();
-            fs::write(&media, b"#EXTM3U\n#\n").unwrap();
-            Recording {
-                id: id.into(),
-                channel_id: "channel".into(),
-                channel_name: "Channel".into(),
-                channel_logo: None,
-                programme_id: None,
-                title: id.into(),
-                description: None,
-                start_time: now - age - 60,
-                end_time: now - age,
-                duration_secs: 60,
-                padding_start_mins: 0,
-                padding_end_mins: 0,
-                status: RecordingStatus::Completed,
-                error_message: None,
-                file_path: Some(media.to_string_lossy().into_owned()),
-                file_size_bytes: 10,
-                is_protected: protected,
-                series_rule_id: None,
-                created_at: now - age - 120,
-                scheduled_capture: Some(false),
-                capture_started_at: None,
-                capture_ended_at: None,
-                partial_reason: None,
-            }
+            let mut row = owned_cleanup_fixture(&engine, id, id, now - age);
+            row.is_protected = protected;
+            row
         };
         let ids = || {
             engine
@@ -7863,6 +9662,7 @@ mod tests {
         protected.status = RecordingStatus::Failed;
         protected.error_message = Some(RECOVERED_PARTIAL.into());
         *engine.recordings.lock().unwrap() = vec![fixture("newest", 60, false), oldest, protected];
+        engine.save_recordings_internal().unwrap();
         assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
         assert_eq!(ids(), vec!["newest", "protected"]);
         assert!(media_path("newest").is_file());
@@ -7874,6 +9674,7 @@ mod tests {
             .lock()
             .unwrap()
             .push(fixture("expired", 8 * 86_400, false));
+        engine.save_recordings_internal().unwrap();
         assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
         assert_eq!(ids(), vec!["newest", "protected"]);
         assert!(media_path("newest").is_file());
@@ -7908,41 +9709,20 @@ mod tests {
                 })
                 .unwrap();
         }
+        let media_root = PathBuf::from(engine.get_config().storage_path);
         let media_path = |id: &str| {
-            temp.path()
-                .join("retention-media")
-                .join(id)
-                .join("recording.bin")
+            media_root
+                .join("Channel")
+                .join("2026")
+                .join(format!("{}_{}", safe_name(id), id))
+                .join("playlist.m3u8")
         };
         let fixture = |id: &str, age_days: i64, rule: Option<&str>, protected: bool| {
-            let media = media_path(id);
-            fs::create_dir_all(media.parent().unwrap()).unwrap();
-            fs::write(&media, b"0123456789").unwrap();
-            Recording {
-                id: id.into(),
-                channel_id: "channel".into(),
-                channel_name: "Channel".into(),
-                channel_logo: None,
-                programme_id: None,
-                title: id.into(),
-                description: None,
-                start_time: now - age_days * 86_400 - 60,
-                end_time: now - age_days * 86_400,
-                duration_secs: 60,
-                padding_start_mins: 0,
-                padding_end_mins: 0,
-                status: RecordingStatus::Completed,
-                error_message: None,
-                file_path: Some(media.to_string_lossy().into_owned()),
-                file_size_bytes: 10,
-                is_protected: protected,
-                series_rule_id: rule.map(str::to_owned),
-                created_at: now - 21 * 86_400,
-                scheduled_capture: Some(false),
-                capture_started_at: None,
-                capture_ended_at: None,
-                partial_reason: None,
-            }
+            let mut row = owned_cleanup_fixture(&engine, id, id, now - age_days * 86_400);
+            row.series_rule_id = rule.map(str::to_owned);
+            row.is_protected = protected;
+            row.created_at = now - 21 * 86_400;
+            row
         };
         *engine.recordings.lock().unwrap() = vec![
             fixture("completed-today", 0, None, false),
@@ -7951,6 +9731,7 @@ mod tests {
             fixture("protected-series", 2, Some("keep-one-day"), true),
             fixture("archived-series", 14, Some("keep-forever"), false),
         ];
+        engine.save_recordings_internal().unwrap();
         assert_eq!(engine.check_storage_and_cleanup().unwrap(), 2);
         let ids = engine
             .get_recordings()
@@ -7962,7 +9743,7 @@ mod tests {
             vec!["completed-today", "protected-series", "archived-series"]
         );
         for kept in ["completed-today", "protected-series", "archived-series"] {
-            assert_eq!(fs::read(media_path(kept)).unwrap(), b"0123456789");
+            assert_eq!(fs::read(media_path(kept)).unwrap(), CLEANUP_MANIFEST);
         }
         for expired in ["global-older", "short-lived-series"] {
             assert!(!media_path(expired).exists());
@@ -7972,42 +9753,20 @@ mod tests {
     #[test]
     fn cleanup_persistence_failure_keeps_recording_and_media_file() {
         let temp = TempDir::new("cleanup_persist_failure");
-        let media_dir = temp.path().join("media").join("recording");
-        fs::create_dir_all(&media_dir).unwrap();
-        let media_file = media_dir.join("segment.ts");
-        fs::write(&media_file, b"recording data").unwrap();
-
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
         let mut config = engine.get_config();
-        config.storage_path = temp.path().join("media").to_string_lossy().into_owned();
         config.auto_delete_unprotected = true;
         config.retention_days = 1;
+        config.min_free_disk_space_bytes = 0;
         engine.save_config(config).unwrap();
-        engine.recordings.lock().unwrap().push(Recording {
-            id: "rec_keep_on_persist_failure".into(),
-            channel_id: "channel".into(),
-            channel_name: "Channel".into(),
-            channel_logo: None,
-            programme_id: None,
-            title: "Expired recording".into(),
-            description: None,
-            start_time: now_secs() - 3 * 86_400,
-            end_time: now_secs() - 3 * 86_400 + 60,
-            duration_secs: 60,
-            padding_start_mins: 0,
-            padding_end_mins: 0,
-            status: RecordingStatus::Completed,
-            error_message: None,
-            file_path: Some(media_file.to_string_lossy().into_owned()),
-            file_size_bytes: 14,
-            is_protected: false,
-            series_rule_id: None,
-            created_at: now_secs() - 3 * 86_400,
-            scheduled_capture: Some(false),
-            capture_started_at: None,
-            capture_ended_at: None,
-            partial_reason: None,
-        });
+        let row = owned_cleanup_fixture(
+            &engine,
+            "rec_keep_on_persist_failure",
+            "Expired recording",
+            now_secs() - 3 * 86_400,
+        );
+        let media_file = PathBuf::from(row.file_path.as_deref().unwrap());
+        engine.recordings.lock().unwrap().push(row);
         engine.save_recordings_internal().unwrap();
         fs::create_dir(
             temp.path()
@@ -8168,6 +9927,172 @@ mod tests {
     }
 
     #[test]
+    fn stalker_schedules_never_enter_generic_recording_persistence() {
+        let temp = TempDir::new("stalker-schedule-refusal");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let start = now_secs() + 60;
+        let channel = "pl-fixture~stalker-live_3a_7";
+        assert!(stalker_recording_channel_id(channel));
+        assert!(!stalker_recording_channel_id("pl-fixture~ordinary"));
+        for raw in [
+            "stalker://old",
+            "stalker-vod://old",
+            "stalker-catchup://old",
+            "stalker-owned://pl-fixture/live/7?publication=1",
+            "stalker-owned-catchup://pl-fixture/live/7?publication=1&start=1&duration=1",
+        ] {
+            assert!(stalker_recording_stream(raw));
+        }
+        assert!(!stalker_recording_stream("https://example.com/stream.m3u8"));
+        assert!(engine
+            .schedule_recording(
+                channel.into(),
+                "Live".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                start,
+                start + 60,
+                Some(0),
+                Some(0),
+                None
+            )
+            .is_err());
+        assert!(engine.recordings.lock().unwrap().is_empty());
+        for legacy in ["stalker-7", "pl-fixture~stalker-7-0"] {
+            assert!(stalker_recording_channel_id(legacy));
+            assert!(engine
+                .start_live_hls_recording(
+                    legacy.into(),
+                    "Live".into(),
+                    None,
+                    None,
+                    "Programme".into(),
+                    None,
+                    None,
+                    Some("https://example.com/stream.m3u8".into())
+                )
+                .is_err());
+            assert!(engine
+                .schedule_recording(
+                    legacy.into(),
+                    "Live".into(),
+                    None,
+                    None,
+                    "Programme".into(),
+                    None,
+                    start,
+                    start + 60,
+                    Some(0),
+                    Some(0),
+                    None
+                )
+                .is_err());
+        }
+        assert!(engine
+            .start_live_hls_recording(
+                channel.into(),
+                "Live".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                None,
+                Some("https://example.com/stream.m3u8".into())
+            )
+            .is_err());
+        assert!(DvrEngine::new(Some(temp.path().to_path_buf()))
+            .recordings
+            .lock()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn unreadable_source_authority_refuses_both_series_candidate_families_before_persistence() {
+        let dir = TempDir::new("series-unreadable-source");
+        let engine = DvrEngine::new(Some(dir.path().to_path_buf()));
+        let store = crate::sources::Store::new(None);
+        let now = now_secs();
+        engine
+            .save_rule(SeriesRule {
+                id: "rule-1".into(),
+                title: "Show".into(),
+                channel_id: None,
+                record_type: "all".into(),
+                padding_start_mins: 0,
+                padding_end_mins: 0,
+                retention_days: None,
+                keep_max_episodes: Some(1),
+                is_active: true,
+                created_at: now,
+            })
+            .unwrap();
+        let candidates = vec!["xt-one~7", "pl-one~ordinary"]
+            .into_iter()
+            .map(|id| ProgrammeCandidate {
+                channel_id: id.into(),
+                channel_name: "Channel".into(),
+                channel_logo: None,
+                programme_id: id.into(),
+                title: "Show".into(),
+                description: None,
+                start_time: now + 60,
+                end_time: now + 120,
+                is_new: None,
+                is_repeat: None,
+            })
+            .collect();
+        assert!(engine
+            .evaluate_series_rules_with_recording_sources(candidates, &store)
+            .is_err());
+        assert!(engine.recordings.lock().unwrap().is_empty());
+        assert!(DvrEngine::new(Some(dir.path().to_path_buf()))
+            .recordings
+            .lock()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn historical_stalker_due_never_captures_rebound_generic_url() {
+        let temp = TempDir::new("stalker-historical-due");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let start = now_secs() + 60;
+        let row = engine
+            .schedule_recording(
+                "pl-old~ordinary".into(),
+                "Live".into(),
+                None,
+                None,
+                "Programme".into(),
+                None,
+                start,
+                start + 60,
+                Some(0),
+                Some(0),
+                None,
+            )
+            .unwrap();
+        // Ordinary positive control, followed by a captured historical legacy
+        // row as persisted by a pre-owner version. No network is started.
+        engine.bind_scheduled_sources(vec![ScheduledSourceBinding {
+            recording_id: row.id.clone(),
+            channel_id: row.channel_id.clone(),
+            stream_url: "https://example.com/stream.m3u8".into(),
+        }]);
+        assert!(!engine.rebound_scheduled_urls.lock().unwrap().is_empty());
+        engine.recordings.lock().unwrap()[0].channel_id = "pl-old~stalker-7-0".into();
+        engine.tick(start).unwrap();
+        let rows = engine.recordings.lock().unwrap();
+        assert_eq!(rows[0].status, RecordingStatus::Failed);
+        assert!(engine.active_captures.lock().unwrap().is_empty());
+        assert!(engine.rebound_scheduled_urls.lock().unwrap().is_empty());
+        assert!(engine.scheduled_urls.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn rebind_restored_schedules_without_storing_urls_or_choosing_another_channel() {
         let temp = TempDir::new("restore-schedule-source");
         let start = now_secs() + 60;
@@ -8226,6 +10151,188 @@ mod tests {
             .unwrap();
         assert_eq!(recording.status, RecordingStatus::Recording);
         assert!(recording.file_path.is_some());
+    }
+
+    #[test]
+    fn scheduled_xtream_cold_owner_admission_rejects_reconnect_disabled_and_unbound_without_raw_url(
+    ) {
+        use crate::{sources, xtream};
+        let temp = TempDir::new("scheduled-provider-owned");
+        let source_dir = temp.path().join("sources");
+        let store = sources::Store::new(Some(source_dir.clone()));
+        let providers = xtream::Providers::new(Some(source_dir.clone()))
+            .with_source_authority(store.xtream_authority());
+        let source = "xt-scheduled-fixture";
+        let channel = format!("{source}~101");
+        let owner = xtream::tests::bind_live_schedule_fixture(
+            &providers,
+            &store,
+            source,
+            "fixture-first-secret",
+            "Fixture programme channel",
+        );
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()))
+            .with_xtream_providers(providers.clone());
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = false;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
+        let start = now_secs() + 3600;
+        let schedule = |engine: &DvrEngine,
+                        offset: i64,
+                        title: &str,
+                        binding: Option<xtream::ScheduledXtreamOwner>| {
+            engine
+                .schedule_recording_owned(
+                    channel.clone(),
+                    "Fixture channel".into(),
+                    None,
+                    None,
+                    title.into(),
+                    None,
+                    start + offset,
+                    start + offset + 60,
+                    Some(0),
+                    Some(0),
+                    None,
+                    binding,
+                )
+                .unwrap()
+        };
+        let cold = schedule(&engine, 0, "Cold exact owner", Some(owner.clone()));
+        let renamed = schedule(&engine, 60, "Channel changed", Some(owner.clone()));
+        let changed = schedule(&engine, 120, "Stale account", Some(owner.clone()));
+        let legacy = schedule(&engine, 240, "Legacy unbound", None);
+        engine.register_scheduled_stream_url(
+            &changed.id,
+            "https://example.com/live/fixture-dvr-user/wrong-secret/101.m3u8".into(),
+        );
+        engine.bind_scheduled_sources(vec![ScheduledSourceBinding {
+            recording_id: changed.id.clone(),
+            channel_id: channel.clone(),
+            stream_url: "https://example.com/wrong-secret.m3u8".into(),
+        }]);
+        assert!(engine.scheduled_urls.lock().unwrap().is_empty());
+        assert!(engine.rebound_scheduled_urls.lock().unwrap().is_empty());
+        let disk = temp.path().join("dvr").join(RECORDINGS_FILE);
+        let document = fs::read_to_string(&disk).unwrap();
+        assert!(document.contains("scheduledXtreamOwner"));
+        for secret in [
+            "fixture-first-secret",
+            "fixture-dvr-user",
+            "wrong-secret",
+            "https://",
+            "xtream://",
+        ] {
+            assert!(!document.contains(secret));
+        }
+        drop(engine);
+        drop(providers);
+        drop(store);
+        let store = sources::Store::new(Some(source_dir.clone()));
+        let providers = xtream::Providers::new(Some(source_dir))
+            .with_source_authority(store.xtream_authority());
+        providers.recover_source_transaction(&store).unwrap();
+        store.initialize_xtream_authority().unwrap();
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()))
+            .with_xtream_providers(providers.clone());
+        // No UI bind and no runtime worker: this exercises durable native
+        // capture admission and manifest creation, not network/media capture.
+        engine.tick(start).unwrap();
+        let find = |id: &str| {
+            engine
+                .get_recordings()
+                .into_iter()
+                .find(|row| row.id == id)
+                .unwrap()
+        };
+        assert_eq!(find(&cold.id).status, RecordingStatus::Recording);
+        assert!(find(&cold.id).file_path.is_some());
+        xtream::tests::refresh_live_schedule_fixture(
+            &providers,
+            source,
+            "Different reused channel",
+        );
+        engine.tick(start + 60).unwrap();
+        let changed_channel = find(&renamed.id);
+        assert_eq!(changed_channel.status, RecordingStatus::Failed);
+        assert!(changed_channel
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("channel changed"));
+        assert!(changed_channel.file_path.is_none());
+        xtream::tests::refresh_live_schedule_fixture(
+            &providers,
+            source,
+            "Fixture programme channel",
+        );
+        let replacement = xtream::tests::bind_live_schedule_fixture(
+            &providers,
+            &store,
+            source,
+            "fixture-second-secret",
+            "Fixture programme channel",
+        );
+        engine.tick(start + 120).unwrap();
+        let refused = find(&changed.id);
+        assert_eq!(refused.status, RecordingStatus::Failed);
+        assert!(refused
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("account changed"));
+        assert!(refused.file_path.is_none());
+        engine.tick(start + 240).unwrap();
+        let unbound = find(&legacy.id);
+        assert_eq!(unbound.status, RecordingStatus::Failed);
+        assert!(unbound
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("no verified provider account binding"));
+        let disabled = schedule(
+            &engine,
+            360,
+            "Disabled before due",
+            Some(replacement.clone()),
+        );
+        let active = store.xtream_row(source).unwrap().unwrap();
+        let mut off = active.clone();
+        off.enabled = false;
+        store
+            .xtream_row_transaction(source, Some(&active), Some(&off), || Ok(()))
+            .unwrap();
+        engine.tick(start + 360).unwrap();
+        let disabled = find(&disabled.id);
+        assert_eq!(disabled.status, RecordingStatus::Failed);
+        assert!(disabled
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("disabled"));
+        assert!(disabled.file_path.is_none());
+        // Re-enable same account, schedule, then remove before due. The old
+        // encrypted vault and bound cache still cannot authorize capture.
+        store
+            .xtream_row_transaction(source, Some(&off), Some(&active), || Ok(()))
+            .unwrap();
+        let removed = schedule(&engine, 480, "Removed before due", Some(replacement));
+        store
+            .xtream_row_transaction(source, Some(&active), None, || Ok(()))
+            .unwrap();
+        engine.tick(start + 480).unwrap();
+        assert_eq!(find(&removed.id).status, RecordingStatus::Failed);
+        assert!(find(&removed.id)
+            .error_message
+            .as_deref()
+            .unwrap()
+            .contains("no longer configured"));
+        let disk_rows: Vec<Recording> =
+            serde_json::from_str(&fs::read_to_string(disk).unwrap()).unwrap();
+        assert!(disk_rows.iter().any(|row| row.id == changed.id
+            && row.status == RecordingStatus::Failed
+            && row.file_path.is_none()));
     }
 
     #[test]

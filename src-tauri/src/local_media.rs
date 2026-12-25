@@ -51,6 +51,52 @@ fn existing_media_directory(path: &Path) -> Result<PathBuf, IngestError> {
     Ok(canonical)
 }
 
+// Movies and TV consume the same video extensions; Music consumes a disjoint
+// explicit PCM/FLAC family. Do not auto-split a selected root or duplicate
+// one medium through competing parent/child folders.
+fn competing_media_family(a: LocalMediaType, b: LocalMediaType) -> bool {
+    (a == LocalMediaType::Music) == (b == LocalMediaType::Music)
+}
+fn roots_overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+fn library_roots_conflict(library: &LocalLibrary, all: &[LocalLibrary]) -> bool {
+    library.folders.iter().enumerate().any(|(i, folder)| {
+        let root = Path::new(folder);
+        library
+            .folders
+            .iter()
+            .skip(i + 1)
+            .any(|other| roots_overlap(root, Path::new(other)))
+            || all
+                .iter()
+                .filter(|other| {
+                    other.id != library.id
+                        && competing_media_family(other.media_type, library.media_type)
+                })
+                .any(|other| {
+                    other
+                        .folders
+                        .iter()
+                        .any(|path| roots_overlap(root, Path::new(path)))
+                })
+    })
+}
+fn exact_scan_directory(root: &Path, path: &Path) -> bool {
+    path.starts_with(root)
+        && path.is_absolute()
+        && path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        && path.canonicalize().is_ok_and(|resolved| resolved == path)
+}
+const MAX_VIDEO_SCAN_DEPTH: usize = 32;
+const MAX_VIDEO_SCAN_ENTRIES: usize = 100_000;
+// The native receipt and renderer share this aggregate bound. It is not a
+// per-folder truncation or a claim of paged support.
+const MAX_LOCAL_CATALOGUE_MUSIC_TRACKS: usize = 25_000;
+const MAX_LOCAL_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
+
 const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "wmv", "mpg", "mpeg",
 ];
@@ -104,7 +150,7 @@ pub struct LocalSubtitleTrack {
     pub file_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMovie {
     pub id: String,
@@ -125,7 +171,7 @@ pub struct LocalMovie {
     pub subtitles: Vec<LocalSubtitleTrack>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalEpisode {
     pub id: String,
@@ -143,14 +189,14 @@ pub struct LocalEpisode {
     pub subtitles: Vec<LocalSubtitleTrack>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSeason {
     pub season_number: u32,
     pub episodes: Vec<LocalEpisode>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSeries {
     pub id: String,
@@ -163,7 +209,7 @@ pub struct LocalSeries {
     pub seasons: Vec<LocalSeason>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMusicTrack {
     pub id: String,
@@ -187,7 +233,7 @@ fn legacy_music_format() -> String {
     "wav".into()
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMediaCatalogue {
     pub movies: Vec<LocalMovie>,
@@ -267,7 +313,7 @@ fn hash_str(s: &str) -> u64 {
 
 /// Recursively computes a directory fingerprint based on metadata and entries.
 pub fn compute_folder_fingerprint(root: &Path, depth: usize) -> FolderFingerprint {
-    if depth > 10 || !root.exists() {
+    if depth > 10 || !exact_scan_directory(root, root) {
         return FolderFingerprint::default();
     }
     let mut fp = FolderFingerprint::default();
@@ -284,7 +330,10 @@ pub fn compute_folder_fingerprint(root: &Path, depth: usize) -> FolderFingerprin
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() {
             if let Ok(m) = entry.metadata() {
                 fp.file_count += 1;
                 fp.total_bytes += m.len();
@@ -297,7 +346,7 @@ pub fn compute_folder_fingerprint(root: &Path, depth: usize) -> FolderFingerprin
                     fp.path_hash = fp.path_hash.wrapping_add(hash_str(name));
                 }
             }
-        } else if path.is_dir() {
+        } else if kind.is_dir() {
             let sub_fp = compute_folder_fingerprint(&path, depth + 1);
             fp.file_count += sub_fp.file_count;
             fp.total_bytes += sub_fp.total_bytes;
@@ -346,13 +395,19 @@ fn local_transaction_target(name: &str) -> bool {
 }
 
 fn local_read_regular(path: &Path) -> std::io::Result<Option<String>> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
-            fs::read_to_string(path).map(Some)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        _ => Err(local_io_error()),
+    use std::io::Read;
+    let Some(file) = crate::sources::open_regular_receipt_file(path, MAX_LOCAL_SNAPSHOT_BYTES)
+        .map_err(|_| local_io_error())?
+    else {
+        return Ok(None);
+    };
+    let mut bytes = String::new();
+    file.take(MAX_LOCAL_SNAPSHOT_BYTES + 1)
+        .read_to_string(&mut bytes)?;
+    if bytes.len() as u64 > MAX_LOCAL_SNAPSHOT_BYTES {
+        return Err(local_io_error());
     }
+    Ok(Some(bytes))
 }
 
 fn local_remove_regular(path: &Path) -> std::io::Result<()> {
@@ -588,7 +643,10 @@ fn commit_local_transaction_with(
     let prepare = (|| -> std::io::Result<()> {
         let mut names = HashSet::new();
         for (name, contents) in updates {
-            if !local_transaction_target(name) || !names.insert(*name) {
+            if !local_transaction_target(name)
+                || !names.insert(*name)
+                || contents.len() as u64 > MAX_LOCAL_SNAPSHOT_BYTES
+            {
                 return Err(local_io_error());
             }
             let previous = local_read_regular(&dir.join(name))?;
@@ -605,6 +663,9 @@ fn commit_local_transaction_with(
             entries,
         };
         let journal_bytes = serde_json::to_vec(&journal).map_err(std::io::Error::other)?;
+        if journal_bytes.len() as u64 > MAX_LOCAL_SNAPSHOT_BYTES {
+            return Err(local_io_error());
+        }
         let journal_stage = dir.join(local_stage_name(LOCAL_TRANSACTION_FILE));
         local_write_new(&journal_stage, &journal_bytes)?;
         staged.push(journal_stage.clone());
@@ -647,6 +708,138 @@ fn commit_local_transaction_with(
     Ok(())
 }
 
+fn validate_music_projection(tracks: &[LocalMusicTrack]) -> Result<(), IngestError> {
+    if tracks.len() > MAX_LOCAL_CATALOGUE_MUSIC_TRACKS {
+        return Err(IngestError::new(ErrorCode::TooLarge,
+            "Local music catalogue exceeds the 25,000-track aggregate limit. Previous entries were kept; remove an unneeded library or select smaller folders."));
+    }
+    let mut ids = HashSet::new();
+    if tracks.iter().any(|row| {
+        let raw_id = row.id.strip_prefix("la_").unwrap_or("");
+        raw_id.is_empty()
+            || raw_id.len() > 32
+            || !raw_id.bytes().all(|b| b.is_ascii_alphanumeric())
+            || !ids.insert(row.id.as_str())
+            || row.library_id.is_empty()
+            || row.library_id.chars().count() > 128
+            || row.title.is_empty()
+            || row.title.chars().count() > 200
+            || row.duration_secs > 24 * 3600
+            || !matches!(row.format.as_str(), "wav" | "flac")
+    }) {
+        return Err(local_storage_error("Local music catalogue contains an unsupported or duplicate entry. Previous entries were kept."));
+    }
+    Ok(())
+}
+
+fn validate_catalogue_receipt(
+    cat: &LocalMediaCatalogue,
+    libs: &[LocalLibrary],
+) -> Result<(), IngestError> {
+    validate_music_projection(&cat.music)?;
+    let owners: HashMap<_, _> = libs.iter().map(|lib| (lib.id.as_str(), lib)).collect();
+    // Stored index metadata can remain valid while removable media is offline;
+    // check lexical exact current-root ownership without reopening media.
+    let path_owned = |owner: &str, kind: LocalMediaType, path: &str| -> bool {
+        let path = Path::new(path);
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return false;
+        }
+        let Some(lib) = owners.get(owner) else {
+            return false;
+        };
+        if lib.media_type != kind {
+            return false;
+        }
+        let own_roots = lib
+            .folders
+            .iter()
+            .filter(|root| {
+                path.strip_prefix(Path::new(root)).is_ok_and(|relative| {
+                    !relative.as_os_str().is_empty()
+                        && relative
+                            .components()
+                            .all(|part| matches!(part, std::path::Component::Normal(_)))
+                })
+            })
+            .count();
+        own_roots == 1
+            && !libs
+                .iter()
+                .filter(|other| other.id != owner && competing_media_family(other.media_type, kind))
+                .any(|other| {
+                    other
+                        .folders
+                        .iter()
+                        .any(|root| path.starts_with(Path::new(root)))
+                })
+    };
+    let fail =
+        || local_storage_error("Local catalogue contains an unverified source owner or index row.");
+    let mut ids = HashSet::new();
+    let mut total = 0u64;
+    let mut add = |id: &str, bytes: u64| -> Result<(), IngestError> {
+        if id.trim().is_empty() || !ids.insert(id.to_string()) {
+            return Err(fail());
+        }
+        total = total.checked_add(bytes).ok_or_else(fail)?;
+        Ok(())
+    };
+    for row in &cat.movies {
+        if !path_owned(&row.library_id, LocalMediaType::Movies, &row.file_path)
+            || row.id != format!("lm_{}", hash_path(&row.file_path))
+        {
+            return Err(fail());
+        }
+        add(&row.id, row.file_size_bytes)?;
+    }
+    for series in &cat.series {
+        if !path_owned(&series.library_id, LocalMediaType::Tv, &series.folder_path)
+            || series.id != format!("ls_{}", hash_path(&series.folder_path))
+        {
+            return Err(fail());
+        }
+        add(&series.id, 0)?;
+        let mut seasons = HashSet::new();
+        for season in &series.seasons {
+            if !seasons.insert(season.season_number) {
+                return Err(fail());
+            }
+            for row in &season.episodes {
+                if row.series_id != series.id
+                    || row.season_number != season.season_number
+                    || !path_owned(&series.library_id, LocalMediaType::Tv, &row.file_path)
+                    || row.id != format!("le_{}", hash_path(&row.file_path))
+                    || !Path::new(&row.file_path).starts_with(Path::new(&series.folder_path))
+                {
+                    return Err(fail());
+                }
+                add(&row.id, row.file_size_bytes)?;
+            }
+        }
+    }
+    for row in &cat.music {
+        if !path_owned(&row.library_id, LocalMediaType::Music, &row.file_path)
+            || row.id
+                != format!(
+                    "la_{}",
+                    hash_str(&format!("{}:{}", row.library_id, row.file_path))
+                )
+        {
+            return Err(fail());
+        }
+        add(&row.id, row.file_size_bytes)?;
+    }
+    if total != cat.total_media_bytes {
+        return Err(fail());
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct LocalMediaEngine {
     dir: Option<PathBuf>,
@@ -656,6 +849,14 @@ pub struct LocalMediaEngine {
     libraries: Arc<Mutex<Vec<LocalLibrary>>>,
     catalogue: Arc<Mutex<LocalMediaCatalogue>>,
     fingerprints: Arc<Mutex<HashMap<String, FolderFingerprint>>>,
+}
+
+struct EpisodeScan<'a> {
+    root: &'a Path,
+    series_id: &'a str,
+    seasons: &'a mut HashMap<u32, Vec<LocalEpisode>>,
+    errors: &'a mut Vec<String>,
+    budget: &'a mut usize,
 }
 
 impl LocalMediaEngine {
@@ -698,14 +899,14 @@ impl LocalMediaEngine {
                 _ => {}
             }
             let lib_file = d.join(LOCAL_LIBRARIES_FILE);
-            if let Ok(content) = fs::read_to_string(&lib_file) {
+            if let Ok(Some(content)) = local_read_regular(&lib_file) {
                 if let Ok(libs) = serde_json::from_str::<Vec<LocalLibrary>>(&content) {
                     *self.libraries.lock().unwrap_or_else(|p| p.into_inner()) = libs;
                 }
             }
 
             // Keep the new kind outside the legacy list: older versions can still read film/TV folders.
-            if let Ok(content) = fs::read_to_string(d.join("local_music_libraries.json")) {
+            if let Ok(Some(content)) = local_read_regular(&d.join(LOCAL_MUSIC_LIBRARIES_FILE)) {
                 if let Ok(music) = serde_json::from_str::<Vec<LocalLibrary>>(&content) {
                     let mut libraries = self.libraries.lock().unwrap_or_else(|p| p.into_inner());
                     let mut ids: HashSet<String> =
@@ -717,7 +918,7 @@ impl LocalMediaEngine {
             }
 
             let cat_file = d.join("local_catalogue.json");
-            if let Ok(content) = fs::read_to_string(&cat_file) {
+            if let Ok(Some(content)) = local_read_regular(&cat_file) {
                 if let Ok(cat) = serde_json::from_str::<LocalMediaCatalogue>(&content) {
                     *self.catalogue.lock().unwrap_or_else(|p| p.into_inner()) = cat;
                 }
@@ -900,7 +1101,21 @@ impl LocalMediaEngine {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let mut libs = self.get_libraries();
+        if library_roots_conflict(&library, &libs) {
+            return Err(local_storage_error("A selected folder overlaps another library for the same media family. Choose a distinct folder."));
+        }
         if let Some(pos) = libs.iter().position(|l| l.id == library.id) {
+            if libs[pos].media_type != library.media_type {
+                let cat = self.get_catalogue();
+                if cat.movies.iter().any(|row| row.library_id == library.id)
+                    || cat.series.iter().any(|row| row.library_id == library.id)
+                    || cat.music.iter().any(|row| row.library_id == library.id)
+                {
+                    return Err(local_storage_error(
+                        "Remove the indexed library before changing its media type.",
+                    ));
+                }
+            }
             libs[pos] = library.clone();
         } else {
             libs.push(library.clone());
@@ -952,6 +1167,42 @@ impl LocalMediaEngine {
             .clone()
     }
 
+    /// Current checked durable catalogue, not the permissive in-memory display
+    /// snapshot. A damaged index, retired owner, incomplete transaction or
+    /// missing previously scanned index is never acknowledged as an empty list.
+    pub fn get_catalogue_receipt(&self) -> Result<LocalMediaCatalogue, IngestError> {
+        let known = self
+            .mutation_known
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if !*known {
+            return Err(local_storage_error(
+                "Local media storage recovery is required.",
+            ));
+        }
+        let dir = self
+            .dir
+            .as_ref()
+            .ok_or_else(|| local_storage_error("Local catalogue storage is unavailable."))?;
+        let libraries = self.backup_libraries_unlocked()?;
+        let fail = || local_storage_error("Local catalogue could not be verified.");
+        let durable = match local_read_regular(&dir.join(LOCAL_CATALOGUE_FILE))
+            .map_err(|_| fail())?
+        {
+            Some(raw) => serde_json::from_str::<LocalMediaCatalogue>(&raw).map_err(|_| fail())?,
+            None if libraries.iter().all(|lib| lib.last_scanned_at.is_none()) => {
+                LocalMediaCatalogue::default()
+            }
+            None => return Err(fail()),
+        };
+        let current = self.get_catalogue();
+        if durable != current {
+            return Err(fail());
+        }
+        validate_catalogue_receipt(&durable, &libraries)?;
+        Ok(durable)
+    }
+
     pub fn scan_library(&self, library_id: &str) -> Result<LocalScanResult, IngestError> {
         let mut known = self
             .mutation_known
@@ -970,23 +1221,40 @@ impl LocalMediaEngine {
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Library not found."))?;
 
         let mut errors = Vec::new();
+        if library_roots_conflict(&lib, &self.get_libraries()) {
+            return Ok(LocalScanResult {library_id:library_id.to_string(),items_indexed:0,items_removed:0,
+                errors:vec!["This saved folder overlaps a competing media library. Disconnect the duplicate before scanning; previous entries were kept.".into()],duration_ms:0});
+        }
+        let mut video_entries = 0usize;
         let mut newly_scanned_movies = Vec::new();
         let mut newly_scanned_series = Vec::new();
         let mut newly_scanned_music = Vec::new();
 
         for folder in &lib.folders {
             let path = PathBuf::from(folder);
-            if !path.exists() {
-                errors.push(format!("Folder does not exist: {folder}"));
+            if !exact_scan_directory(&path, &path) {
+                errors.push("Configured folder is unavailable or its path changed.".into());
                 continue;
             }
 
             match lib.media_type {
                 LocalMediaType::Movies => {
-                    self.scan_movies_folder(&path, &lib.id, &mut newly_scanned_movies, &mut errors);
+                    self.scan_movies_folder(
+                        &path,
+                        &lib.id,
+                        &mut newly_scanned_movies,
+                        &mut errors,
+                        &mut video_entries,
+                    );
                 }
                 LocalMediaType::Tv => {
-                    self.scan_tv_folder(&path, &lib.id, &mut newly_scanned_series, &mut errors);
+                    self.scan_tv_folder(
+                        &path,
+                        &lib.id,
+                        &mut newly_scanned_series,
+                        &mut errors,
+                        &mut video_entries,
+                    );
                 }
                 LocalMediaType::Music => {
                     let (tracks, notice) = local_audio::scan(&path);
@@ -1013,7 +1281,7 @@ impl LocalMediaEngine {
                 }
             }
         }
-        if lib.media_type == LocalMediaType::Music && !errors.is_empty() {
+        if !errors.is_empty() {
             return Ok(LocalScanResult {
                 library_id: library_id.to_string(),
                 items_indexed: 0,
@@ -1027,14 +1295,30 @@ impl LocalMediaEngine {
         let (items_indexed, items_removed) = {
             let (indexed, removed) = match lib.media_type {
                 LocalMediaType::Movies => {
-                    let before_count = cat.movies.iter().filter(|m| m.library_id == lib.id).count();
+                    let current_ids: HashSet<_> = newly_scanned_movies
+                        .iter()
+                        .map(|next| next.id.as_str())
+                        .collect();
+                    let before_count = cat
+                        .movies
+                        .iter()
+                        .filter(|m| m.library_id == lib.id && !current_ids.contains(m.id.as_str()))
+                        .count();
                     cat.movies.retain(|m| m.library_id != lib.id);
                     let count = newly_scanned_movies.len();
                     cat.movies.extend(newly_scanned_movies);
                     (count, before_count)
                 }
                 LocalMediaType::Tv => {
-                    let before_count = cat.series.iter().filter(|s| s.library_id == lib.id).count();
+                    let current_ids: HashSet<_> = newly_scanned_series
+                        .iter()
+                        .map(|next| next.id.as_str())
+                        .collect();
+                    let before_count = cat
+                        .series
+                        .iter()
+                        .filter(|s| s.library_id == lib.id && !current_ids.contains(s.id.as_str()))
+                        .count();
                     cat.series.retain(|s| s.library_id != lib.id);
                     let count = newly_scanned_series.len();
                     cat.series.extend(newly_scanned_series);
@@ -1089,6 +1373,21 @@ impl LocalMediaEngine {
 
             (indexed, removed)
         };
+
+        if let Err(error) = validate_catalogue_receipt(&cat, &self.get_libraries()) {
+            let message = if error.message.contains("Previous entries were kept") {
+                error.message
+            } else {
+                format!("{} Previous entries were kept.", error.message)
+            };
+            return Ok(LocalScanResult {
+                library_id: library_id.to_string(),
+                items_indexed: 0,
+                items_removed: 0,
+                errors: vec![message],
+                duration_ms: start_time.elapsed().unwrap_or_default().as_millis() as u64,
+            });
+        }
 
         // Commit the scan timestamp and index together before publishing either.
         let mut libs = self.get_libraries();
@@ -1165,53 +1464,77 @@ impl LocalMediaEngine {
         library_id: &str,
         movies: &mut Vec<LocalMovie>,
         errors: &mut Vec<String>,
+        budget: &mut usize,
     ) {
-        let entries = match fs::read_dir(root) {
-            Ok(e) => e,
-            Err(err) => {
-                errors.push(format!("Failed to read {}: {err}", root.display()));
+        let Ok(entries) = fs::read_dir(root) else {
+            errors.push("Could not read a selected movie folder.".into());
+            return;
+        };
+        for entry in entries {
+            *budget += 1;
+            if *budget > MAX_VIDEO_SCAN_ENTRIES {
+                errors.push("Video scan reached its safety limit; choose smaller folders.".into());
                 return;
             }
-        };
-
-        for entry in entries.flatten() {
+            let Ok(entry) = entry else {
+                errors.push("Could not read a movie folder entry.".into());
+                continue;
+            };
+            let Ok(kind) = entry.file_type() else {
+                errors.push("Could not identify a movie folder entry.".into());
+                continue;
+            };
             let path = entry.path();
-            if path.is_file() {
-                if let Some(movie) = self.parse_movie_file(&path, library_id, None) {
+            if kind.is_file() {
+                if let Some(movie) = self.parse_movie_file(root, &path, library_id, None) {
                     movies.push(movie);
                 }
-            } else if path.is_dir() {
-                // If it is a directory, check if it's a dedicated movie directory
-                // like "Film Name (2024)/" containing the video file and posters.
-                let mut folder_movies = Vec::new();
+            } else if kind.is_dir() && exact_scan_directory(root, &path) {
                 let dir_poster = find_artwork_in_dir(&path, POSTER_NAMES);
                 let dir_backdrop = find_artwork_in_dir(&path, BACKDROP_NAMES);
-
-                if let Ok(sub_entries) = fs::read_dir(&path) {
-                    for sub_entry in sub_entries.flatten() {
-                        let sub_path = sub_entry.path();
-                        if sub_path.is_file() {
-                            if let Some(mut movie) =
-                                self.parse_movie_file(&sub_path, library_id, Some(&path))
-                            {
-                                if movie.art_path.is_none() {
-                                    movie.art_path = dir_poster.clone();
-                                }
-                                if movie.backdrop_path.is_none() {
-                                    movie.backdrop_path = dir_backdrop.clone();
-                                }
-                                folder_movies.push(movie);
+                let Ok(sub_entries) = fs::read_dir(&path) else {
+                    errors.push("Could not read a selected movie subfolder.".into());
+                    continue;
+                };
+                for sub_entry in sub_entries {
+                    *budget += 1;
+                    if *budget > MAX_VIDEO_SCAN_ENTRIES {
+                        errors.push(
+                            "Video scan reached its safety limit; choose smaller folders.".into(),
+                        );
+                        return;
+                    }
+                    let Ok(sub_entry) = sub_entry else {
+                        errors.push("Could not read a movie subfolder entry.".into());
+                        continue;
+                    };
+                    let Ok(sub_kind) = sub_entry.file_type() else {
+                        errors.push("Could not identify a movie subfolder entry.".into());
+                        continue;
+                    };
+                    let sub_path = sub_entry.path();
+                    if sub_kind.is_file() {
+                        if let Some(mut movie) =
+                            self.parse_movie_file(root, &sub_path, library_id, Some(&path))
+                        {
+                            if movie.art_path.is_none() {
+                                movie.art_path = dir_poster.clone();
                             }
+                            if movie.backdrop_path.is_none() {
+                                movie.backdrop_path = dir_backdrop.clone();
+                            }
+                            movies.push(movie);
                         }
                     }
                 }
-                movies.extend(folder_movies);
             }
+            // Symlinks and special files are never media entries.
         }
     }
 
     fn parse_movie_file(
         &self,
+        root: &Path,
         file_path: &Path,
         library_id: &str,
         parent_dir: Option<&Path>,
@@ -1222,7 +1545,7 @@ impl LocalMediaEngine {
         }
 
         let file_name = file_path.file_stem()?.to_str()?;
-        let metadata = fs::metadata(file_path).ok()?;
+        let metadata = open_owned_local_artwork(root, file_path)?.metadata().ok()?;
         let file_size_bytes = metadata.len();
         let modified_at = metadata
             .modified()
@@ -1265,26 +1588,47 @@ impl LocalMediaEngine {
         library_id: &str,
         series_list: &mut Vec<LocalSeries>,
         errors: &mut Vec<String>,
+        budget: &mut usize,
     ) {
-        let entries = match fs::read_dir(root) {
-            Ok(e) => e,
-            Err(err) => {
-                errors.push(format!("Failed to read {}: {err}", root.display()));
+        let Ok(entries) = fs::read_dir(root) else {
+            errors.push("Could not read a selected series folder.".into());
+            return;
+        };
+        for entry in entries {
+            *budget += 1;
+            if *budget > MAX_VIDEO_SCAN_ENTRIES {
+                errors.push("Video scan reached its safety limit; choose smaller folders.".into());
                 return;
             }
-        };
-
-        for entry in entries.flatten() {
+            let Ok(entry) = entry else {
+                errors.push("Could not read a series folder entry.".into());
+                continue;
+            };
+            let Ok(kind) = entry.file_type() else {
+                errors.push("Could not identify a series folder entry.".into());
+                continue;
+            };
             let path = entry.path();
-            if path.is_dir() {
-                if let Some(series) = self.parse_tv_series(&path, library_id) {
+            if kind.is_dir() && exact_scan_directory(root, &path) {
+                if let Some(series) = self.parse_tv_series(root, &path, library_id, errors, budget)
+                {
                     series_list.push(series);
+                }
+                if *budget > MAX_VIDEO_SCAN_ENTRIES {
+                    return;
                 }
             }
         }
     }
 
-    fn parse_tv_series(&self, series_dir: &Path, library_id: &str) -> Option<LocalSeries> {
+    fn parse_tv_series(
+        &self,
+        root: &Path,
+        series_dir: &Path,
+        library_id: &str,
+        errors: &mut Vec<String>,
+        budget: &mut usize,
+    ) -> Option<LocalSeries> {
         let dir_name = series_dir.file_name()?.to_str()?;
         let (series_title, series_year) = parse_series_name(dir_name);
         let series_id = format!("ls_{}", hash_path(series_dir.to_str()?));
@@ -1294,7 +1638,17 @@ impl LocalMediaEngine {
 
         let mut seasons_map: HashMap<u32, Vec<LocalEpisode>> = HashMap::new();
 
-        self.collect_episodes(series_dir, &series_id, &mut seasons_map);
+        self.collect_episodes(
+            series_dir,
+            &mut EpisodeScan {
+                root,
+                series_id: &series_id,
+                seasons: &mut seasons_map,
+                errors,
+                budget,
+            },
+            0,
+        );
 
         if seasons_map.is_empty() {
             return None;
@@ -1326,37 +1680,65 @@ impl LocalMediaEngine {
         })
     }
 
-    fn collect_episodes(
-        &self,
-        current_dir: &Path,
-        series_id: &str,
-        seasons_map: &mut HashMap<u32, Vec<LocalEpisode>>,
-    ) {
-        let entries = match fs::read_dir(current_dir) {
-            Ok(e) => e,
-            Err(_) => return,
+    fn collect_episodes(&self, current_dir: &Path, scan: &mut EpisodeScan<'_>, depth: usize) {
+        if depth > MAX_VIDEO_SCAN_DEPTH {
+            scan.errors
+                .push("Series scan reached its safety depth; choose smaller folders.".into());
+            return;
+        }
+        if !exact_scan_directory(scan.root, current_dir) {
+            scan.errors
+                .push("A series folder changed during scan.".into());
+            return;
+        }
+        let Ok(entries) = fs::read_dir(current_dir) else {
+            scan.errors
+                .push("Could not read a series subfolder.".into());
+            return;
         };
-
-        for entry in entries.flatten() {
+        for entry in entries {
+            *scan.budget += 1;
+            if *scan.budget > MAX_VIDEO_SCAN_ENTRIES {
+                scan.errors
+                    .push("Video scan reached its safety limit; choose smaller folders.".into());
+                return;
+            }
+            let Ok(entry) = entry else {
+                scan.errors.push("Could not read a series entry.".into());
+                continue;
+            };
+            let Ok(kind) = entry.file_type() else {
+                scan.errors
+                    .push("Could not identify a series entry.".into());
+                continue;
+            };
             let path = entry.path();
-            if path.is_dir() {
-                self.collect_episodes(&path, series_id, seasons_map);
-            } else if path.is_file() {
-                if let Some(ep) = self.parse_episode_file(&path, series_id) {
-                    seasons_map.entry(ep.season_number).or_default().push(ep);
+            if kind.is_dir() {
+                self.collect_episodes(&path, scan, depth + 1);
+            } else if kind.is_file() {
+                if let Some(ep) = self.parse_episode_file(scan.root, &path, scan.series_id) {
+                    scan.seasons.entry(ep.season_number).or_default().push(ep);
                 }
+            }
+            if *scan.budget > MAX_VIDEO_SCAN_ENTRIES {
+                return;
             }
         }
     }
 
-    fn parse_episode_file(&self, file_path: &Path, series_id: &str) -> Option<LocalEpisode> {
+    fn parse_episode_file(
+        &self,
+        root: &Path,
+        file_path: &Path,
+        series_id: &str,
+    ) -> Option<LocalEpisode> {
         let ext = file_path.extension()?.to_str()?.to_lowercase();
         if !SUPPORTED_VIDEO_EXTENSIONS.contains(&ext.as_str()) {
             return None;
         }
 
         let file_name = file_path.file_stem()?.to_str()?;
-        let metadata = fs::metadata(file_path).ok()?;
+        let metadata = open_owned_local_artwork(root, file_path)?.metadata().ok()?;
         let file_size_bytes = metadata.len();
 
         let (season_number, episode_number, ep_title, resolution) =
@@ -1722,97 +2104,160 @@ impl LocalMediaEngine {
             };
         }
 
-        let cat = self.get_catalogue();
-        let target_path_buf = if let Some(m) = cat.movies.iter().find(|m| m.id == media_id) {
-            PathBuf::from(&m.file_path)
-        } else if let Some(track) = cat.music.iter().find(|track| track.id == media_id) {
-            if file_type != "stream" {
-                return LocalMediaReply {
-                    status: 404,
-                    headers: vec![],
-                    body: Vec::new(),
-                };
-            }
-            PathBuf::from(&track.file_path)
-        } else if let Some(e) = cat
-            .series
-            .iter()
-            .flat_map(|s| &s.seasons)
-            .flat_map(|sn| &sn.episodes)
-            .find(|e| e.id == media_id)
-        {
-            PathBuf::from(&e.file_path)
-        } else {
-            return LocalMediaReply {
-                status: 404,
-                headers: vec![("content-type", "text/plain".into())],
-                body: b"Media item not found".to_vec(),
-            };
+        let unavailable = || LocalMediaReply {
+            status: 404,
+            headers: vec![("content-type", "text/plain".into())],
+            body: b"Media item not found or owner unavailable".to_vec(),
         };
-
-        if !self.is_path_in_library(&target_path_buf) {
-            return LocalMediaReply {
-                status: 403,
-                headers: vec![("content-type", "text/plain".into())],
-                body: b"Access denied: path not inside approved library roots".to_vec(),
-            };
-        }
-
-        if let Some(sub_idx_str) = file_type.strip_prefix("sub-") {
-            if let Ok(sub_idx) = sub_idx_str.parse::<usize>() {
-                let tracks: Option<&[LocalSubtitleTrack]> = cat
-                    .movies
+        // Bind the media, exact configured library and open descriptor under
+        // the same mutation lock; never authorize through a sibling root.
+        let (target_path_buf, mut media_file, subtitle) = {
+            let known = self
+                .mutation_known
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if !*known {
+                return unavailable();
+            }
+            let cat = self.catalogue.lock().unwrap_or_else(|p| p.into_inner());
+            let movies = cat.movies.iter().filter(|m| m.id == media_id).map(|m| {
+                (
+                    m.library_id.as_str(),
+                    LocalMediaType::Movies,
+                    Path::new(&m.file_path),
+                    m.subtitles.as_slice(),
+                    m.id == format!("lm_{}", hash_path(&m.file_path)),
+                )
+            });
+            let tracks = cat.music.iter().filter(|t| t.id == media_id).map(|t| {
+                (
+                    t.library_id.as_str(),
+                    LocalMediaType::Music,
+                    Path::new(&t.file_path),
+                    &[][..],
+                    file_type == "stream"
+                        && t.id
+                            == format!(
+                                "la_{}",
+                                hash_str(&format!("{}:{}", t.library_id, t.file_path))
+                            ),
+                )
+            });
+            let episodes = cat.series.iter().flat_map(|s| {
+                s.seasons
                     .iter()
-                    .find(|m| m.id == media_id)
-                    .map(|m| m.subtitles.as_slice())
-                    .or_else(|| {
-                        cat.series
-                            .iter()
-                            .flat_map(|s| &s.seasons)
-                            .flat_map(|sn| &sn.episodes)
-                            .find(|e| e.id == media_id)
-                            .map(|e| e.subtitles.as_slice())
-                    });
-
-                if let Some(track) = tracks.and_then(|list| list.get(sub_idx)) {
-                    let sub_path = PathBuf::from(&track.file_path);
-                    if !self.is_path_in_library(&sub_path) {
-                        return LocalMediaReply {
-                            status: 403,
-                            headers: vec![("content-type", "text/plain".into())],
-                            body: b"Access denied: subtitle path outside approved library roots"
-                                .to_vec(),
-                        };
-                    }
-                    const MAX_SUBTITLE_BYTES: u64 = 5 * 1024 * 1024;
-                    if let Ok(meta) = fs::metadata(&sub_path) {
-                        if meta.is_file() && meta.len() <= MAX_SUBTITLE_BYTES {
-                            if let Ok(raw_bytes) = fs::read(&sub_path) {
-                                let raw_text = String::from_utf8_lossy(&raw_bytes);
-                                let vtt_body = if track.format == "srt" {
-                                    convert_srt_to_vtt(&raw_text).into_bytes()
-                                } else {
-                                    raw_text.into_owned().into_bytes()
-                                };
-                                return LocalMediaReply {
-                                    status: 200,
-                                    headers: vec![
-                                        ("content-type", "text/vtt; charset=utf-8".into()),
-                                        ("content-length", vtt_body.len().to_string()),
-                                        ("access-control-allow-origin", "*".into()),
-                                    ],
-                                    body: vtt_body,
-                                };
-                            }
-                        }
-                    }
+                    .flat_map(|sn| &sn.episodes)
+                    .filter(move |e| e.id == media_id)
+                    .map(move |e| {
+                        (
+                            s.library_id.as_str(),
+                            LocalMediaType::Tv,
+                            Path::new(&e.file_path),
+                            e.subtitles.as_slice(),
+                            e.id == format!("le_{}", hash_path(&e.file_path))
+                                && s.id == format!("ls_{}", hash_path(&s.folder_path))
+                                && e.series_id == s.id
+                                && Path::new(&e.file_path).starts_with(Path::new(&s.folder_path)),
+                        )
+                    })
+            });
+            let mut owners = movies.chain(tracks).chain(episodes);
+            let Some((library_id, kind, path, subtitles, valid)) = owners.next() else {
+                return unavailable();
+            };
+            if !valid || owners.next().is_some() {
+                return unavailable();
+            }
+            let libraries = self.libraries.lock().unwrap_or_else(|p| p.into_inner());
+            let mut own = libraries.iter().filter(|l| l.id == library_id);
+            let Some(library) = own.next() else {
+                return unavailable();
+            };
+            if own.next().is_some() || library.media_type != kind {
+                return unavailable();
+            }
+            // Legacy overlapping folders may exist already. Refuse any exact
+            // file claimed by competing roots without deleting either record.
+            if libraries
+                .iter()
+                .filter(|other| {
+                    other.id != library_id && competing_media_family(other.media_type, kind)
+                })
+                .any(|other| {
+                    other
+                        .folders
+                        .iter()
+                        .any(|root| path.starts_with(Path::new(root)))
+                })
+            {
+                return unavailable();
+            }
+            let mut roots = library.folders.iter().map(Path::new).filter(|root| {
+                path.strip_prefix(root)
+                    .is_ok_and(|rel| !rel.as_os_str().is_empty())
+            });
+            let Some(root) = roots.next() else {
+                return unavailable();
+            };
+            if roots.next().is_some() {
+                return unavailable();
+            }
+            let Some(file) = open_owned_local_artwork(root, path) else {
+                return unavailable();
+            };
+            let subtitle = if let Some(sub_idx_str) = file_type.strip_prefix("sub-") {
+                let Some(track) = sub_idx_str
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| subtitles.get(n))
+                else {
+                    return unavailable();
+                };
+                let sub_path = Path::new(&track.file_path);
+                // Current indexed subtitle must remain beside its exact title.
+                if sub_path.parent() != path.parent() {
+                    return unavailable();
+                }
+                let Some(sub_file) = open_owned_local_artwork(root, sub_path) else {
+                    return unavailable();
+                };
+                Some((track.format.clone(), sub_file))
+            } else {
+                None
+            };
+            (path.to_path_buf(), file, subtitle)
+        };
+        if let Some((format, sub_file)) = subtitle {
+            use std::io::Read;
+            const MAX_SUBTITLE_BYTES: u64 = 5 * 1024 * 1024;
+            if sub_file
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= MAX_SUBTITLE_BYTES)
+            {
+                let mut bytes = Vec::new();
+                if sub_file
+                    .take(MAX_SUBTITLE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
+                    && bytes.len() as u64 <= MAX_SUBTITLE_BYTES
+                {
+                    let body = if format == "srt" {
+                        convert_srt_to_vtt(&String::from_utf8_lossy(&bytes)).into_bytes()
+                    } else {
+                        String::from_utf8_lossy(&bytes).into_owned().into_bytes()
+                    };
+                    return LocalMediaReply {
+                        status: 200,
+                        headers: vec![
+                            ("content-type", "text/vtt; charset=utf-8".into()),
+                            ("content-length", body.len().to_string()),
+                            ("access-control-allow-origin", "*".into()),
+                        ],
+                        body,
+                    };
                 }
             }
-            return LocalMediaReply {
-                status: 404,
-                headers: vec![("content-type", "text/plain".into())],
-                body: b"Subtitle track not found".to_vec(),
-            };
+            return unavailable();
         }
 
         if file_type == "playlist.m3u8" {
@@ -1828,7 +2273,7 @@ impl LocalMediaEngine {
         }
 
         if file_type == "stream" || file_type.starts_with("stream.") {
-            let file_len = match fs::metadata(&target_path_buf) {
+            let file_len = match media_file.metadata() {
                 Ok(m) => m.len(),
                 Err(_) => {
                     return LocalMediaReply {
@@ -1892,18 +2337,7 @@ impl LocalMediaEngine {
             let actual_end = start + to_read - 1;
 
             use std::io::{Read, Seek, SeekFrom};
-            let mut f = match fs::File::open(&target_path_buf) {
-                Ok(file) => file,
-                Err(_) => {
-                    return LocalMediaReply {
-                        status: 500,
-                        headers: vec![("content-type", "text/plain".into())],
-                        body: b"Failed to open media file".to_vec(),
-                    }
-                }
-            };
-
-            if f.seek(SeekFrom::Start(start)).is_err() {
+            if media_file.seek(SeekFrom::Start(start)).is_err() {
                 return LocalMediaReply {
                     status: 416,
                     headers: vec![("content-range", format!("bytes */{file_len}"))],
@@ -1912,7 +2346,7 @@ impl LocalMediaEngine {
             }
 
             let mut buf = vec![0u8; to_read as usize];
-            let read_bytes = f.read(&mut buf).unwrap_or(0);
+            let read_bytes = media_file.read(&mut buf).unwrap_or(0);
             buf.truncate(read_bytes);
 
             let status = if is_range { 206 } else { 200 };
@@ -1937,26 +2371,6 @@ impl LocalMediaEngine {
             headers: vec![("content-type", "text/plain".into())],
             body: b"Not found".to_vec(),
         }
-    }
-
-    /// Validates that a file path resides strictly inside one of the approved library root paths.
-    pub fn is_path_in_library(&self, file_path: &Path) -> bool {
-        let canonical_target = match file_path.canonicalize() {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-
-        let libs = self.get_libraries();
-        for lib in libs {
-            for folder in lib.folders {
-                if let Ok(canonical_root) = Path::new(&folder).canonicalize() {
-                    if canonical_target.starts_with(&canonical_root) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
     }
 }
 
@@ -1990,8 +2404,13 @@ fn discover_sidecar_subtitles(video_path: &Path) -> Vec<LocalSubtitleTrack> {
     let mut tracks = Vec::new();
     let mut candidate_paths: Vec<PathBuf> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file())
+        .filter_map(|entry| {
+            entry
+                .file_type()
+                .ok()
+                .filter(|kind| kind.is_file())
+                .map(|_| entry.path())
+        })
         .collect();
     candidate_paths.sort();
 
@@ -2285,7 +2704,10 @@ fn parse_tv_episode_name(
 fn find_artwork_in_dir(dir: &Path, names: &[&str]) -> Option<String> {
     for name in names {
         let candidate = dir.join(name);
-        if candidate.is_file() {
+        if candidate
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+        {
             return Some(candidate.to_string_lossy().to_string());
         }
     }
@@ -2342,7 +2764,11 @@ fn sibling_artwork_candidates(file_path: &Path, role: LocalArtRole) -> Vec<PathB
 fn find_sibling_artwork(file_path: &Path, role: LocalArtRole) -> Option<String> {
     sibling_artwork_candidates(file_path, role)
         .into_iter()
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| {
+            candidate
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+        })
         .map(|candidate| candidate.to_string_lossy().into_owned())
 }
 
@@ -2942,7 +3368,9 @@ mod tests {
         fs::create_dir(&media).unwrap();
         let engine = LocalMediaEngine::new(Some(root.0.clone()));
         let movie = authored_backup_library(&media, "authored-movie", LocalMediaType::Movies);
-        let music = authored_backup_library(&media, "authored-music", LocalMediaType::Music);
+        let music_folder = root.0.join("music");
+        fs::create_dir(&music_folder).unwrap();
+        let music = authored_backup_library(&music_folder, "authored-music", LocalMediaType::Music);
         engine.save_library(movie.clone()).unwrap();
         engine.save_library(music.clone()).unwrap();
         let dir = root.0.join("sources");
@@ -3026,6 +3454,175 @@ mod tests {
         assert_eq!(
             fs::read(&video).unwrap(),
             b"authored bytes; index metadata only"
+        );
+    }
+
+    #[test]
+    fn checked_catalogue_distinguishes_new_empty_corrupt_missing_and_foreign_owner() {
+        let root = BackupMutationTempDir::new();
+        let media = root.0.join("owned-media");
+        fs::create_dir(&media).unwrap();
+        let engine = LocalMediaEngine::new(Some(root.0.clone()));
+        assert_eq!(
+            engine.get_catalogue_receipt().unwrap(),
+            LocalMediaCatalogue::default()
+        );
+        let lib = authored_backup_library(&media, "checked-movie", LocalMediaType::Movies);
+        engine.save_library(lib.clone()).unwrap();
+        assert_eq!(
+            engine.get_catalogue_receipt().unwrap(),
+            LocalMediaCatalogue::default()
+        );
+        fs::write(
+            media.join("Authored Movie.mp4"),
+            b"authored index-only fixture bytes",
+        )
+        .unwrap();
+        assert!(engine.scan_library(&lib.id).unwrap().errors.is_empty());
+        let checked = engine.get_catalogue_receipt().unwrap();
+        assert_eq!(checked.movies.len(), 1);
+        let mut different_kind = lib.clone();
+        different_kind.media_type = LocalMediaType::Music;
+        assert!(engine.save_library(different_kind).is_err());
+        assert_eq!(engine.get_catalogue_receipt().unwrap(), checked);
+        let index = root.0.join("sources").join(LOCAL_CATALOGUE_FILE);
+        let original = fs::read(&index).unwrap();
+        let mut changed = checked.clone();
+        changed.movies[0].title = "Changed outside index owner".into();
+        fs::write(&index, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(engine.get_catalogue_receipt().is_err());
+        fs::write(&index, b"{damaged-index").unwrap();
+        assert!(engine.get_catalogue_receipt().is_err());
+        let cold = LocalMediaEngine::new(Some(root.0.clone()));
+        assert!(cold.get_catalogue_receipt().is_err());
+        // Known folder definitions remain independently readable.
+        assert_eq!(cold.get_backup_libraries().unwrap().len(), 1);
+        assert_eq!(fs::read(&index).unwrap(), b"{damaged-index");
+        fs::remove_file(&index).unwrap();
+        let missing = LocalMediaEngine::new(Some(root.0.clone()));
+        assert!(missing.get_catalogue_receipt().is_err());
+        assert!(!index.exists());
+        let mut foreign = checked.clone();
+        foreign.movies[0].library_id = "wrong-owner".into();
+        let raw = serde_json::to_vec(&foreign).unwrap();
+        fs::write(&index, &raw).unwrap();
+        assert!(LocalMediaEngine::new(Some(root.0.clone()))
+            .get_catalogue_receipt()
+            .is_err());
+        assert_eq!(fs::read(&index).unwrap(), raw);
+        let mut wrong_path = checked.clone();
+        wrong_path.movies[0].file_path = root
+            .0
+            .join("foreign")
+            .join("Other.mp4")
+            .to_string_lossy()
+            .into_owned();
+        wrong_path.movies[0].id = format!("lm_{}", hash_path(&wrong_path.movies[0].file_path));
+        fs::write(&index, serde_json::to_vec(&wrong_path).unwrap()).unwrap();
+        assert!(LocalMediaEngine::new(Some(root.0.clone()))
+            .get_catalogue_receipt()
+            .is_err());
+        let mut wrong_id = checked.clone();
+        wrong_id.movies[0].id = "lm_wrong".into();
+        fs::write(&index, serde_json::to_vec(&wrong_id).unwrap()).unwrap();
+        assert!(LocalMediaEngine::new(Some(root.0.clone()))
+            .get_catalogue_receipt()
+            .is_err());
+        let mut duplicate = checked.clone();
+        duplicate.movies.push(checked.movies[0].clone());
+        duplicate.total_media_bytes *= 2;
+        fs::write(&index, serde_json::to_vec(&duplicate).unwrap()).unwrap();
+        assert!(LocalMediaEngine::new(Some(root.0.clone()))
+            .get_catalogue_receipt()
+            .is_err());
+        fs::write(&index, &original).unwrap();
+        assert_eq!(
+            LocalMediaEngine::new(Some(root.0.clone()))
+                .get_catalogue_receipt()
+                .unwrap(),
+            checked
+        );
+    }
+
+    #[test]
+    fn aggregate_music_receipt_keeps_later_owner_and_refuses_existing_oversize_without_scan_mutation(
+    ) {
+        let root = BackupMutationTempDir::new();
+        let a_folder = root.0.join("a");
+        let b_folder = root.0.join("b");
+        fs::create_dir(&a_folder).unwrap();
+        fs::create_dir(&b_folder).unwrap();
+        let engine = LocalMediaEngine::new(Some(root.0.clone()));
+        let a = authored_backup_library(&a_folder, "owner-a", LocalMediaType::Music);
+        let b = authored_backup_library(&b_folder, "owner-b", LocalMediaType::Music);
+        engine.save_library(a.clone()).unwrap();
+        engine.save_library(b.clone()).unwrap();
+        // Metadata-only authored rows exercise bounded catalogue transport, not
+        // fake decoder or filesystem playback success.
+        let row = |i: usize, owner: &LocalLibrary| {
+            let file_path = Path::new(&owner.folders[0])
+                .join(format!("indexed-{i}.wav"))
+                .to_string_lossy()
+                .into_owned();
+            LocalMusicTrack {
+                id: format!("la_{}", hash_str(&format!("{}:{file_path}", owner.id))),
+                library_id: owner.id.clone(),
+                file_path,
+                title: format!("Indexed track {i}"),
+                artist: None,
+                album: None,
+                track_number: None,
+                disc_number: None,
+                file_size_bytes: 1,
+                duration_secs: 1,
+                format: "wav".into(),
+                embedded_cover_sha256: None,
+            }
+        };
+        let index = root.0.join("sources").join(LOCAL_CATALOGUE_FILE);
+        let mut cat = LocalMediaCatalogue {
+            music: (0..10_000).map(|i| row(i, &a)).collect(),
+            ..Default::default()
+        };
+        cat.music.push(row(10_000, &b));
+        cat.total_media_bytes = 10_001;
+        fs::write(&index, serde_json::to_vec(&cat).unwrap()).unwrap();
+        let cold = LocalMediaEngine::new(Some(root.0.clone()));
+        let checked = cold.get_catalogue_receipt().unwrap();
+        assert_eq!(checked.music.len(), 10_001);
+        assert_eq!(checked.music.last().unwrap().library_id, b.id);
+        // Oversized pre-existing durable index is retained exactly. A scan of
+        // the other folder must not publish a reduced list or a new timestamp.
+        cat.music = (0..MAX_LOCAL_CATALOGUE_MUSIC_TRACKS + 1)
+            .map(|i| row(i, &b))
+            .collect();
+        cat.total_media_bytes = cat.music.len() as u64;
+        let before = serde_json::to_vec(&cat).unwrap();
+        fs::write(&index, &before).unwrap();
+        let cold = LocalMediaEngine::new(Some(root.0.clone()));
+        assert_eq!(
+            cold.get_catalogue_receipt().unwrap_err().code,
+            ErrorCode::TooLarge
+        );
+        let scan = cold.scan_library(&a.id).unwrap();
+        assert_eq!(scan.items_indexed, 0);
+        assert_eq!(scan.items_removed, 0);
+        assert!(scan
+            .errors
+            .iter()
+            .any(|error| error.contains("25,000-track")));
+        assert_eq!(
+            cold.get_libraries()
+                .iter()
+                .find(|lib| lib.id == a.id)
+                .unwrap()
+                .last_scanned_at,
+            None
+        );
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(
+            cold.get_catalogue().music.len(),
+            MAX_LOCAL_CATALOGUE_MUSIC_TRACKS + 1
         );
     }
 
@@ -4336,6 +4933,147 @@ mod tests {
     }
 
     #[test]
+    fn source_admission_rejects_competing_parent_subfolder_and_duplicate_roots_without_cross_family_autosplit(
+    ) {
+        let temp = BackupMutationTempDir::new();
+        let root = temp.0.join("Media");
+        let child = root.join("Films");
+        let sibling = temp.0.join("MediaOther");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+        let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
+        engine
+            .save_library(authored_backup_library(
+                &child,
+                "video",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
+        let prior = engine.get_libraries();
+        for (path, kind) in [
+            (&root, LocalMediaType::Tv),
+            (&child, LocalMediaType::Movies),
+        ] {
+            assert!(engine
+                .save_library(authored_backup_library(path, "duplicate", kind))
+                .is_err());
+            assert_eq!(engine.get_libraries(), prior);
+        }
+        engine
+            .save_library(authored_backup_library(
+                &sibling,
+                "other",
+                LocalMediaType::Tv,
+            ))
+            .unwrap();
+        // Explicit Music selection may share a mixed root, but not another Music owner.
+        engine
+            .save_library(authored_backup_library(
+                &root,
+                "music",
+                LocalMediaType::Music,
+            ))
+            .unwrap();
+        assert!(engine
+            .save_library(authored_backup_library(
+                &child,
+                "duplicatemusic",
+                LocalMediaType::Music
+            ))
+            .is_err());
+        let mut repeat = authored_backup_library(&sibling, "repeat", LocalMediaType::Music);
+        repeat.folders.push(repeat.folders[0].clone());
+        assert!(engine.save_library(repeat).is_err());
+        assert_eq!(
+            LocalMediaEngine::new(Some(temp.0.join("state")))
+                .get_libraries()
+                .len(),
+            3
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exact_local_stream_owner_refuses_symlink_substitution_and_video_scan_ignores_aliases() {
+        use std::os::unix::fs::symlink;
+        let temp = BackupMutationTempDir::new();
+        let root = temp.0.join("Own");
+        let other = temp.0.join("Other");
+        let show = root.join("Show");
+        fs::create_dir_all(&show).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let file = show.join("S01E01.webm");
+        let external = other.join("Foreign.webm");
+        fs::write(&file, b"exact authored owner stream bytes").unwrap();
+        fs::write(&external, b"different owned sibling bytes").unwrap();
+        symlink(&external, show.join("S01E02.webm")).unwrap();
+        symlink(&show, show.join("recursive-alias")).unwrap();
+        symlink(&other, root.join("Foreign alias")).unwrap();
+        let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
+        engine
+            .save_library(authored_backup_library(&root, "series", LocalMediaType::Tv))
+            .unwrap();
+        engine
+            .save_library(authored_backup_library(
+                &other,
+                "movies",
+                LocalMediaType::Movies,
+            ))
+            .unwrap();
+        assert!(engine.scan_library("series").unwrap().errors.is_empty());
+        assert!(engine.scan_library("movies").unwrap().errors.is_empty());
+        let cat = engine.get_catalogue();
+        assert_eq!(cat.series.len(), 1);
+        assert_eq!(cat.series[0].seasons[0].episodes.len(), 1);
+        assert_eq!(cat.movies.len(), 1);
+        let episode = cat.series[0].seasons[0].episodes[0].id.clone();
+        let sibling = cat.movies[0].id.clone();
+        crate::fetch::test_support::run(async {
+            let own = engine
+                .serve(
+                    "GET",
+                    &format!("/local/{episode}/stream"),
+                    None,
+                    &["bytes=0-4"],
+                )
+                .await;
+            assert_eq!(own.status, 206);
+            assert_eq!(own.body, b"exact");
+            let sibling_reply = engine
+                .serve("GET", &format!("/local/{sibling}/stream"), None, &[])
+                .await;
+            assert_eq!(sibling_reply.status, 200);
+            assert_eq!(sibling_reply.body, b"different owned sibling bytes");
+            fs::remove_file(&file).unwrap();
+            symlink(&external, &file).unwrap();
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{episode}/stream"), None, &[])
+                    .await
+                    .status,
+                404
+            );
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{episode}/playlist.m3u8"), None, &[])
+                    .await
+                    .status,
+                404
+            );
+            assert_eq!(
+                engine
+                    .serve("GET", &format!("/local/{sibling}/stream"), None, &[])
+                    .await
+                    .status,
+                200
+            );
+        });
+        assert!(engine.scan_library("series").unwrap().errors.is_empty());
+        assert!(engine.get_catalogue().series.is_empty());
+        assert_eq!(engine.get_catalogue().movies.len(), 1);
+    }
+
+    #[test]
     fn local_art_owner_refuses_duplicate_ids_and_stale_library_definition() {
         let temp = BackupMutationTempDir::new();
         let first = temp.0.join("first");
@@ -4354,14 +5092,14 @@ mod tests {
             .unwrap();
         engine.scan_library("first").unwrap();
         let id = engine.get_catalogue().movies[0].id.clone();
-        // Another configured library allows the same root but has not scanned.
-        engine
+        // New admissions refuse overlap, including when the second root has not scanned.
+        assert!(engine
             .save_library(authored_backup_library(
                 &first,
                 "other",
-                LocalMediaType::Movies,
+                LocalMediaType::Movies
             ))
-            .unwrap();
+            .is_err());
         assert!(engine.read_local_artwork(&id, "poster").is_some());
         engine
             .save_library(authored_backup_library(
@@ -4371,7 +5109,6 @@ mod tests {
             ))
             .unwrap();
         assert!(engine.read_local_artwork(&id, "poster").is_none());
-        // Exact path hash collision from overlapping scanned libraries.
         engine
             .save_library(authored_backup_library(
                 &first,
@@ -4379,7 +5116,31 @@ mod tests {
                 LocalMediaType::Movies,
             ))
             .unwrap();
-        engine.scan_library("other").unwrap();
+        // Historical durable overlap and duplicate path hash are still possible
+        // after upgrade. Preserve both records; refusal must not guess an owner.
+        let mut libraries = engine.get_libraries();
+        libraries.push(authored_backup_library(
+            &first,
+            "other",
+            LocalMediaType::Movies,
+        ));
+        let mut catalogue = engine.get_catalogue();
+        let mut duplicate = catalogue.movies[0].clone();
+        duplicate.library_id = "other".into();
+        catalogue.movies.push(duplicate);
+        let state = temp.0.join("state").join("sources");
+        fs::write(
+            state.join(LOCAL_LIBRARIES_FILE),
+            serde_json::to_vec(&libraries).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            state.join(LOCAL_CATALOGUE_FILE),
+            serde_json::to_vec(&catalogue).unwrap(),
+        )
+        .unwrap();
+        drop(engine);
+        let engine = LocalMediaEngine::new(Some(temp.0.join("state")));
         assert_eq!(
             engine
                 .get_catalogue()
@@ -4461,5 +5222,137 @@ mod tests {
         assert!(install_local_journal(&stage, &marker).is_err());
         assert_eq!(fs::read(&marker).unwrap(), b"existing authority");
         assert_eq!(fs::read(&stage).unwrap(), b"new candidate");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod local_source_owner_actual_fixture {
+    use super::*;
+    // Use the repository's existing OpenSSL digest dependency.
+    use std::os::unix::fs::symlink;
+    fn digest(bytes: &[u8]) -> String {
+        openssl::sha::sha256(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+    fn owner(id: &str, folder: &Path) -> LocalLibrary {
+        LocalLibrary {
+            id: id.into(),
+            name: id.into(),
+            media_type: LocalMediaType::Movies,
+            folders: vec![folder.to_str().unwrap().into()],
+            last_scanned_at: None,
+            auto_scan: false,
+            scan_interval_hours: 24,
+        }
+    }
+    #[test]
+    #[ignore = "explicit retained authored WebM only; same fixture baseline red and candidate green"]
+    fn exact_local_source_rejects_foreign_symlink_after_scan() {
+        crate::fetch::test_support::run(async {
+            let source = |key: &str, expected: &str| {
+                let bytes = fs::read(std::env::var(key).unwrap()).unwrap();
+                assert_eq!(digest(&bytes), expected);
+                bytes
+            };
+            let a = source(
+                "KINORA_TEST_ART_MEDIA_A",
+                "e93f7ade117ef098a129a3a42219f7061e72b04cf3ed748ff612d85e3e1f5b35",
+            );
+            let b = source(
+                "KINORA_TEST_ART_MEDIA_B",
+                "acb8dd45e062b156c062577330793bfba47741f06809a274fdd3b72fc07b6b9b",
+            );
+            let root = PathBuf::from(std::env::var("KINORA_TEST_LOCAL_OWNER_DIR").unwrap());
+            assert!(root.is_absolute());
+            fs::create_dir(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let ar = root.join("A");
+            let br = root.join("B");
+            fs::create_dir(&ar).unwrap();
+            fs::create_dir(&br).unwrap();
+            let af = ar.join("Owned.A.2024.webm");
+            let bf = br.join("Owned.B.2024.webm");
+            fs::write(&af, &a).unwrap();
+            fs::write(&bf, &b).unwrap();
+            let engine = LocalMediaEngine::new(Some(root.join("state")));
+            engine.save_library(owner("owner-a", &ar)).unwrap();
+            engine.save_library(owner("owner-b", &br)).unwrap();
+            assert_eq!(engine.scan_library("owner-a").unwrap().items_indexed, 1);
+            assert_eq!(engine.scan_library("owner-b").unwrap().items_indexed, 1);
+            let cat = engine.get_catalogue();
+            let aid = cat
+                .movies
+                .iter()
+                .find(|x| x.library_id == "owner-a")
+                .unwrap()
+                .id
+                .clone();
+            let bid = cat
+                .movies
+                .iter()
+                .find(|x| x.library_id == "owner-b")
+                .unwrap()
+                .id
+                .clone();
+            let au = format!("/local/{aid}/stream");
+            let bu = format!("/local/{bid}/stream");
+            let original = engine.serve("GET", &au, None, &["bytes=0-63"]).await;
+            assert_eq!(original.status, 206);
+            assert_eq!(original.body, a[..64]);
+            let sibling = engine.serve("GET", &bu, None, &[]).await;
+            assert_eq!(sibling.status, 200);
+            assert_eq!(digest(&sibling.body), digest(&b));
+            // A malformed same-library catalogue row must not redirect a valid
+            // retained source identity to another legitimate file in its root.
+            let other = ar.join("Owned.Other.2024.webm");
+            fs::write(&other, &b).unwrap();
+            {
+                let mut indexed = engine.catalogue.lock().unwrap();
+                indexed
+                    .movies
+                    .iter_mut()
+                    .find(|x| x.id == aid)
+                    .unwrap()
+                    .file_path = other.to_str().unwrap().into();
+            }
+            let wrong_row = engine.serve("GET", &au, None, &[]).await;
+            println!(
+                "LOCAL RETAINED ID RECEIPT wrong_row={} returned_sha={} other_sha={}",
+                wrong_row.status,
+                digest(&wrong_row.body),
+                digest(&b)
+            );
+            // Keep baseline symlink receipt independent of this red assertion.
+            {
+                let mut indexed = engine.catalogue.lock().unwrap();
+                indexed
+                    .movies
+                    .iter_mut()
+                    .find(|x| x.id == aid)
+                    .unwrap()
+                    .file_path = af.to_str().unwrap().into();
+            }
+            fs::remove_file(&af).unwrap();
+            symlink(&bf, &af).unwrap();
+            let substituted = engine.serve("GET", &au, None, &[]).await;
+            println!("LOCAL OWNER RECEIPT original=206 sibling=200 substituted={} substituted_sha={} sibling_sha={}",substituted.status,digest(&substituted.body),digest(&b));
+            assert!(
+                matches!(substituted.status, 403 | 404),
+                "foreign symlink was served: {}",
+                substituted.status
+            );
+            assert_ne!(digest(&substituted.body), digest(&b));
+            assert!(
+                matches!(wrong_row.status, 403 | 404),
+                "wrong persisted row identity was served: {}",
+                wrong_row.status
+            );
+            assert_ne!(digest(&wrong_row.body), digest(&b));
+            let sibling = engine.serve("GET", &bu, None, &[]).await;
+            assert_eq!(sibling.status, 200);
+            assert_eq!(digest(&sibling.body), digest(&b));
+        });
     }
 }

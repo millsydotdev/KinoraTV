@@ -74,7 +74,7 @@ jobs:
   browser-visual-acceptance:
     name: Application visual acceptance (real Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -102,10 +102,10 @@ jobs:
           set -euo pipefail
           npm ci
           npm run build
-          # Bind all compiled bytes before either real browser is launched.
+          # Bind all compiled bytes before any real browser is launched.
           find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
           test -s "$RUNNER_TEMP/kinora-visual-evidence/dist-SHA256SUMS.txt"
-      - name: Prepare integrity-locked Playwright tool for the Setup checker
+      - name: Prepare integrity-locked Playwright tool for the existing hosted visual checkers
         shell: bash
         run: |
           set -euo pipefail
@@ -117,7 +117,7 @@ jobs:
           tar -xzf "$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$tool/node_modules/playwright-core"
           printf '%s\n' '{"private":true}' > "$tool/package.json"
           node -e 'if(require(process.argv[1]).version!=="1.55.0")process.exit(1)' "$tool/node_modules/playwright-core/package.json"
-      - name: Required Settings and Setup visual acceptance in isolated loopback network
+      - name: Required Settings, Setup, task feedback and reader acceptance in isolated loopback network
         shell: bash
         run: |
           set -euo pipefail

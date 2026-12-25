@@ -55,6 +55,13 @@ impl UpdaterCache {
         Some((entry.etag.clone(), entry.result.clone()))
     }
 
+    fn remove(&self, key: &str) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(key);
+    }
+
     pub fn put(&self, key: String, etag: Option<String>, result: UpdateCheckResult) {
         let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
         map.insert(
@@ -326,32 +333,61 @@ impl SemVer {
 
 /// Parses a version string like "v1.2.3", "0.5.0-rc.1", or "1.0.0+build.1" into SemVer.
 pub fn parse_semver_full(version_str: &str) -> Option<SemVer> {
-    let clean = version_str.trim().trim_start_matches(['v', 'V']);
-    let mut build_parts = clean.splitn(2, '+');
-    let without_build = build_parts.next()?;
-    let build = build_parts.next().map(|s| s.to_string());
+    // One optional tag prefix is intentional; repeated prefixes and malformed
+    // numeric or identifier fields are not release versions.
+    let trimmed = version_str.trim();
+    let clean = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let (without_build, build) = clean
+        .split_once('+')
+        .map_or((clean, None), |(base, ids)| (base, Some(ids)));
+    let (numeric_part, prerelease) = without_build
+        .split_once('-')
+        .map_or((without_build, None), |(base, ids)| (base, Some(ids)));
 
-    let mut parts = without_build.splitn(2, '-');
-    let numeric_part = parts.next()?;
-    let prerelease = parts.next().map(|s| s.to_string());
-
-    let nums: Vec<&str> = numeric_part.split('.').collect();
-    if nums.len() < 2 {
+    fn numeric(part: &str) -> Option<u32> {
+        if part.is_empty()
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+        part.parse().ok()
+    }
+    fn valid_identifiers(ids: &str, prerelease: bool) -> bool {
+        ids.split('.').all(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && !(prerelease
+                    && id.len() > 1
+                    && id.starts_with('0')
+                    && id.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+    }
+    if build.is_some_and(|ids| !valid_identifiers(ids, false))
+        || prerelease.is_some_and(|ids| !valid_identifiers(ids, true))
+    {
         return None;
     }
-    let major: u32 = nums[0].parse().ok()?;
-    let minor: u32 = nums[1].parse().ok()?;
-    let patch: u32 = if nums.len() >= 3 {
-        nums[2].parse().ok()?
-    } else {
-        0
-    };
+    let mut nums = numeric_part.split('.');
+    let (major, minor, patch) = (
+        numeric(nums.next()?)?,
+        numeric(nums.next()?)?,
+        numeric(nums.next()?)?,
+    );
+    if nums.next().is_some() {
+        return None;
+    }
     Some(SemVer {
         major,
         minor,
         patch,
-        prerelease,
-        build,
+        prerelease: prerelease.map(str::to_owned),
+        build: build.map(str::to_owned),
     })
 }
 
@@ -369,12 +405,17 @@ fn compare_prerelease_identifiers(r_pre: &str, c_pre: &str) -> std::cmp::Orderin
         let r = r_parts[i];
         let c = c_parts[i];
         if r != c {
-            match (r.parse::<u32>(), c.parse::<u32>()) {
-                (Ok(rn), Ok(cn)) => return rn.cmp(&cn),
-                (Ok(_), Err(_)) => return std::cmp::Ordering::Less,
-                (Err(_), Ok(_)) => return std::cmp::Ordering::Greater,
-                (Err(_), Err(_)) => return r.cmp(c),
-            }
+            // Numeric prerelease identifiers have no SemVer length limit.
+            // The parser already rejects leading zeros, so length + lexical
+            // comparison gives numeric ordering without integer overflow.
+            let rn = r.bytes().all(|byte| byte.is_ascii_digit());
+            let cn = c.bytes().all(|byte| byte.is_ascii_digit());
+            return match (rn, cn) {
+                (true, true) => r.len().cmp(&c.len()).then_with(|| r.cmp(c)),
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                (false, false) => r.cmp(c),
+            };
         }
     }
     r_parts.len().cmp(&c_parts.len())
@@ -417,17 +458,24 @@ pub fn version_channel(version_str: &str, profile: &str) -> &'static str {
     if profile == "debug" {
         return "development";
     }
-    let lower = version_str.to_lowercase();
-    if lower.contains("-dev") {
+    let Some(version) = parse_semver_full(version_str) else {
+        return "unknown";
+    };
+    let Some(pre) = version.prerelease else {
+        return "stable";
+    };
+    let lower = pre.to_ascii_lowercase();
+    let first = lower.split('.').next().unwrap_or("");
+    if first == "dev" {
         "development"
-    } else if lower.contains("-alpha") {
+    } else if first == "alpha" {
         "alpha"
-    } else if lower.contains("-beta") {
+    } else if first == "beta" {
         "beta"
-    } else if lower.contains("-rc") {
+    } else if first == "rc" {
         "release-candidate"
     } else {
-        "stable"
+        "prerelease"
     }
 }
 
@@ -569,9 +617,16 @@ pub fn current_install_capabilities() -> InstallCapabilities {
 }
 
 /// Builds the canonical official GitHub Release tag URL for a version string.
-pub fn default_release_url(version: &str) -> String {
-    let clean = version.trim().trim_start_matches(['v', 'V']);
-    format!("https://github.com/millsydotdev/KinoraTV/releases/tag/v{clean}")
+pub fn default_release_url(version: &str) -> Option<String> {
+    parse_semver_full(version)?;
+    let trimmed = version.trim();
+    let clean = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    Some(format!(
+        "https://github.com/millsydotdev/KinoraTV/releases/tag/v{clean}"
+    ))
 }
 
 /// Returns the compiled 8-character Git commit hash for this binary, if available.
@@ -584,7 +639,61 @@ pub fn current_build_timestamp() -> Option<i64> {
     option_env!("KINORA_BUILD_TIMESTAMP").and_then(|s| s.trim().parse::<i64>().ok())
 }
 
-/// Returns true when a manifest carries the same SemVer as the installed app,
+/// Full identity, not merely SemVer precedence (build metadata is identity-bearing).
+pub fn exact_release_version(left: &str, right: &str) -> bool {
+    matches!((parse_semver_full(left), parse_semver_full(right)), (Some(a), Some(b)) if a == b)
+}
+
+pub fn valid_build_commit(commit: &str) -> bool {
+    commit.len() == 8 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// A chosen update must still be exactly the update authorized by the user
+/// when the native installer reads its manifest. No omitted commit may
+/// silently authorize a manifest that now advertises a different build.
+#[cfg(any(feature = "desktop", test))]
+pub fn matches_selected_update(
+    manifest: &UpdateManifest,
+    expected_version: &str,
+    expected_commit: Option<&str>,
+) -> bool {
+    exact_release_version(&manifest.version, expected_version)
+        && match (manifest.build_commit.as_deref(), expected_commit) {
+            (Some(actual), Some(expected)) => {
+                valid_build_commit(actual) && valid_build_commit(expected) && actual == expected
+            }
+            _ => false,
+        }
+}
+
+/// Verify the freshly retrieved manifest is the explicitly selected build and
+/// that its channel is eligible. This runs before a package is downloaded.
+#[cfg(any(feature = "desktop", test))]
+pub fn validate_install_selection(
+    manifest: &UpdateManifest,
+    current_version: &str,
+    expected_version: &str,
+    expected_commit: &str,
+    allow_prereleases: bool,
+) -> Result<(), IngestError> {
+    if parse_semver_full(current_version).is_none()
+        || !matches_selected_update(manifest, expected_version, Some(expected_commit))
+    {
+        return Err(IngestError::new(
+            ErrorCode::InvalidUrl,
+            "Installed version or selected release identity could not be verified. Check for updates again.",
+        ));
+    }
+    if !is_channel_compatible(&manifest.version, current_version, allow_prereleases) {
+        return Err(IngestError::new(
+            ErrorCode::Blocked,
+            "The selected release is not available on this update channel.",
+        ));
+    }
+    Ok(())
+}
+
+/// Returns true when a manifest carries the same exact version as the installed app,
 /// a different build commit hash, and a strictly newer commit timestamp.
 /// Never triggers on older builds, identical commits, or manifests lacking build metadata.
 pub fn is_newer_same_version_build(
@@ -599,19 +708,18 @@ pub fn is_newer_same_version_build(
     ) else {
         return false;
     };
-    if (r.major, r.minor, r.patch) != (c.major, c.minor, c.patch) || r.prerelease != c.prerelease {
+    if r != c {
         return false;
     }
 
     let Some(remote_commit) = manifest
         .build_commit
         .as_deref()
-        .map(str::trim)
-        .filter(|s| s.len() >= 7)
+        .filter(|s| valid_build_commit(s))
     else {
         return false;
     };
-    let Some(local_commit) = current_commit.map(str::trim).filter(|s| s.len() >= 7) else {
+    let Some(local_commit) = current_commit.filter(|s| valid_build_commit(s)) else {
         return false;
     };
     if remote_commit.eq_ignore_ascii_case(local_commit) {
@@ -675,6 +783,35 @@ pub fn evaluate_manifest_for_target(
     platform: &str,
     caps: InstallCapabilities,
 ) -> UpdateCheckResult {
+    if parse_semver_full(&manifest.version).is_none()
+        || parse_semver_full(current_version).is_none()
+    {
+        return UpdateCheckResult {
+            status: "error".into(),
+            current_version: current_version.to_owned(),
+            latest_version: None,
+            release_date: None,
+            release_notes: None,
+            download_url: None,
+            has_signature: false,
+            platform_key: platform.into(),
+            platform_supported: false,
+            error: Some("Could not verify the installed or release version.".into()),
+            manifest_url: None,
+            asset_size_bytes: None,
+            release_url: None,
+            cached: None,
+            build_commit: None,
+            same_version_refresh: None,
+            install_kind: Some(caps.kind.into()),
+            can_self_install: Some(false),
+            install_hint: caps.hint.map(str::to_owned),
+            current_build_commit: local_commit
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+        };
+    }
     let channel_compatible =
         is_channel_compatible(&manifest.version, current_version, allow_prereleases);
     let semver_newer = channel_compatible && is_newer(&manifest.version, current_version);
@@ -686,7 +823,7 @@ pub fn evaluate_manifest_for_target(
         .release_url
         .clone()
         .filter(|u| !u.trim().is_empty())
-        .or_else(|| Some(default_release_url(&manifest.version)));
+        .or_else(|| default_release_url(&manifest.version));
     let current_build_commit = local_commit
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -726,6 +863,19 @@ pub fn evaluate_manifest_for_target(
     }
 
     let asset = manifest.platforms.get(platform);
+    let has_build_identity = manifest
+        .build_commit
+        .as_deref()
+        .is_some_and(valid_build_commit);
+    let self_install = caps.can_self_install && has_build_identity;
+    let install_hint = if caps.can_self_install && !has_build_identity {
+        Some(
+            "This release has no verified build identifier. Download the release manually."
+                .to_owned(),
+        )
+    } else {
+        caps.hint.map(str::to_owned)
+    };
 
     if newer {
         if let Some(target_asset) = asset {
@@ -751,8 +901,8 @@ pub fn evaluate_manifest_for_target(
                 build_commit: manifest.build_commit.clone(),
                 same_version_refresh: if same_ver_refresh { Some(true) } else { None },
                 install_kind: Some(caps.kind.into()),
-                can_self_install: Some(caps.can_self_install),
-                install_hint: caps.hint.map(str::to_owned),
+                can_self_install: Some(self_install),
+                install_hint,
                 current_build_commit,
             }
         } else {
@@ -804,8 +954,8 @@ pub fn evaluate_manifest_for_target(
             build_commit: manifest.build_commit.clone(),
             same_version_refresh: None,
             install_kind: Some(caps.kind.into()),
-            can_self_install: Some(caps.can_self_install),
-            install_hint: caps.hint.map(str::to_owned),
+            can_self_install: Some(self_install),
+            install_hint,
             current_build_commit,
         }
     }
@@ -912,6 +1062,16 @@ pub async fn check_for_updates_with_policy(
         default_endpoint.to_string()
     };
 
+    // ETags belong to the exact selected endpoint and release identity.
+    let prior = prior.filter(|(_, result)| {
+        result.manifest_url.as_deref() == Some(resolved_endpoint.as_str())
+            && selected_meta.as_ref().is_none_or(|meta| {
+                result
+                    .latest_version
+                    .as_deref()
+                    .is_some_and(|version| exact_release_version(version, &meta.tag_name))
+            })
+    });
     let prev_etag = prior.as_ref().and_then(|(e, _)| e.as_deref());
     let reply =
         fetch::fetch_updater_json_with_policy(&resolved_endpoint, prev_etag, policy).await?;
@@ -938,10 +1098,25 @@ pub async fn check_for_updates_with_policy(
         )
     })?;
 
+    if selected_meta
+        .as_ref()
+        .is_some_and(|meta| !exact_release_version(&meta.tag_name, &manifest.version))
+    {
+        // Once a forced refresh has observed a different release identity,
+        // do not return an old apparently valid offer on a subsequent TTL hit.
+        cache.remove(&cache_key);
+        return Err(IngestError::new(
+            ErrorCode::InvalidUrl,
+            "Selected release tag does not match its update manifest version.",
+        ));
+    }
+
     let mut result = evaluate_manifest_with_options(&manifest, current_version, allow_prereleases);
-    result.manifest_url = Some(resolved_endpoint);
+    if result.status != "error" {
+        result.manifest_url = Some(resolved_endpoint);
+    }
     result.cached = Some(false);
-    if let Some(meta) = &selected_meta {
+    if let Some(meta) = selected_meta.as_ref().filter(|_| result.status != "error") {
         if meta.release_url.is_some() {
             result.release_url = meta.release_url.clone();
         }
@@ -989,6 +1164,202 @@ mod tests {
         let v2 = parse_semver_full("v0.5.0").unwrap();
         assert_eq!((v2.major, v2.minor, v2.patch), (0, 5, 0));
         assert!(!v2.is_prerelease());
+    }
+
+    #[test]
+    fn rejects_malformed_release_versions_and_preserves_large_prerelease_order() {
+        for invalid in [
+            "",
+            "v",
+            "vv1.2.3",
+            "vV1.2.3",
+            "1.2",
+            "1.2.3.4",
+            "01.2.3",
+            "1.02.3",
+            "1.2.03",
+            "1.2.3-",
+            "1.2.3+",
+            "1.2.3-alpha..1",
+            "1.2.3-alpha.01",
+            "1.2.3+build..1",
+            "1.2.3+one+two",
+            "1.2.3-α",
+            "1.2.3+bad_value",
+            "4294967296.0.0",
+            "+1.2.3",
+        ] {
+            assert!(parse_semver_full(invalid).is_none(), "{invalid}");
+            assert!(!is_newer(invalid, "0.0.0"), "{invalid}");
+            assert!(!is_channel_compatible("2.0.0", invalid, true), "{invalid}");
+        }
+        assert!(parse_semver_full("V1.2.3-alpha-1.0+001").is_some());
+        assert!(parse_semver_full("4294967295.0.0").is_some());
+        assert!(is_newer(
+            "1.0.0-100000000000000000000",
+            "1.0.0-99999999999999999999"
+        ));
+        assert!(is_newer("1.0.0-alpha", "1.0.0-99999999999999999999"));
+        assert!(!is_newer("1.0.0+new", "1.0.0+old"));
+        assert_eq!(version_channel("1.0.0+build-rc", "release"), "stable");
+        assert_eq!(version_channel("1.0.0-preview", "release"), "prerelease");
+        assert_eq!(version_channel("1.0", "release"), "unknown");
+    }
+
+    #[test]
+    fn an_invalid_manifest_or_installed_version_is_not_reported_up_to_date() {
+        let malformed =
+            serde_json::from_str::<UpdateManifest>(r#"{"version":"1.2","platforms":{}}"#).unwrap();
+        let valid = serde_json::from_str::<UpdateManifest>(r#"{"version":"1.2.3","platforms":{}}"#)
+            .unwrap();
+        for (manifest, installed) in [(&malformed, "1.0.0"), (&valid, "vv1.0.0")] {
+            let result = evaluate_manifest(manifest, installed);
+            assert_eq!(result.status, "error");
+            assert!(result.latest_version.is_none());
+            assert!(result.release_url.is_none());
+            assert!(result.download_url.is_none());
+        }
+        assert!(default_release_url("vv1.2.3").is_none());
+    }
+
+    #[test]
+    fn exact_release_identity_and_commit_cannot_be_replaced_after_selection() {
+        let manifest: UpdateManifest = serde_json::from_str(
+            r#"{"version":"0.7.1-rc.1+source","build_commit":"1234abcd","platforms":{}}"#,
+        )
+        .unwrap();
+        assert!(matches_selected_update(
+            &manifest,
+            "v0.7.1-rc.1+source",
+            Some("1234abcd")
+        ));
+        for wrong in [
+            "0.7.1",
+            "0.7.1-rc.2+source",
+            "0.7.1-rc.1+other",
+            "0.7.1-rc.1",
+            "0.7.1-rc.01+source",
+        ] {
+            assert!(
+                !matches_selected_update(&manifest, wrong, Some("1234abcd")),
+                "{wrong}"
+            );
+        }
+        assert!(!matches_selected_update(&manifest, &manifest.version, None));
+        assert!(!matches_selected_update(
+            &manifest,
+            &manifest.version,
+            Some("1234abce")
+        ));
+        assert!(!matches_selected_update(
+            &manifest,
+            &manifest.version,
+            Some("malformed")
+        ));
+        assert!(!exact_release_version("0.7.1+", "0.7.1+"));
+        assert_eq!(version_channel("0.7.1-rcother", "release"), "prerelease");
+        assert_eq!(version_channel("0.7.1-devtool", "release"), "prerelease");
+    }
+
+    #[test]
+    fn install_selection_requires_exact_version_commit_and_channel() {
+        let mut manifest: UpdateManifest = serde_json::from_str(
+            r#"{"version":"0.7.1-rc.1+source","build_commit":"1234abcd","platforms":{}}"#,
+        )
+        .unwrap();
+        let expected = "v0.7.1-rc.1+source";
+        assert!(validate_install_selection(&manifest, "0.7.0", expected, "1234abcd", true).is_ok());
+        assert!(
+            validate_install_selection(&manifest, "0.7.0-rc.1", expected, "1234abcd", false)
+                .is_ok()
+        );
+        assert_eq!(
+            validate_install_selection(&manifest, "0.7.0", expected, "1234abcd", false)
+                .unwrap_err()
+                .code,
+            ErrorCode::Blocked
+        );
+        for installed in ["0.7", "vv0.7.0"] {
+            assert_eq!(
+                validate_install_selection(&manifest, installed, expected, "1234abcd", true)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::InvalidUrl
+            );
+        }
+        for bad in ["1234abce", "", "1234abc", "1234abcz", " 1234abcd"] {
+            assert!(
+                validate_install_selection(&manifest, "0.7.0", expected, bad, true).is_err(),
+                "{bad}"
+            );
+        }
+        manifest.build_commit = None;
+        assert!(!matches_selected_update(&manifest, expected, None));
+        assert!(
+            validate_install_selection(&manifest, "0.7.0", expected, "1234abcd", true).is_err()
+        );
+        manifest.version = "0.7.1".into();
+        let caps = InstallCapabilities {
+            kind: "linux-appimage",
+            can_self_install: true,
+            hint: None,
+        };
+        manifest.platforms.insert("linux-x86_64".into(), PlatformAsset { signature: Some("fixture".into()), url: "https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.1/Kinora.AppImage".into() });
+        let manual = evaluate_manifest_for_target(
+            &manifest,
+            "0.7.0",
+            false,
+            None,
+            None,
+            "linux-x86_64",
+            caps,
+        );
+        assert_eq!(manual.status, "available");
+        assert_eq!(manual.can_self_install, Some(false));
+        assert!(manual.install_hint.unwrap().contains("build identifier"));
+        manifest.build_commit = Some("1234abcd".into());
+        assert_eq!(
+            evaluate_manifest_for_target(
+                &manifest,
+                "0.7.0",
+                false,
+                None,
+                None,
+                "linux-x86_64",
+                caps
+            )
+            .can_self_install,
+            Some(true)
+        );
+
+        // Exact version identity includes build metadata, and refreshes need
+        // two valid 8-hex commit identities and a strictly newer timestamp.
+        manifest.version = "0.7.1+source".into();
+        manifest.build_timestamp = Some(20);
+        assert!(is_newer_same_version_build(
+            &manifest,
+            "v0.7.1+source",
+            Some("1234abce"),
+            Some(10)
+        ));
+        assert!(!is_newer_same_version_build(
+            &manifest,
+            "0.7.1+other",
+            Some("1234abce"),
+            Some(10)
+        ));
+        assert!(!is_newer_same_version_build(
+            &manifest,
+            "0.7.1+source",
+            Some("1234abc"),
+            Some(10)
+        ));
+        assert!(!is_newer_same_version_build(
+            &manifest,
+            "0.7.1+source",
+            Some("1234abce"),
+            Some(20)
+        ));
     }
 
     #[test]
@@ -1514,6 +1885,78 @@ mod tests {
         assert!(is_trusted_manifest_endpoint("http://127.0.0.1:8080/latest.json", false).is_err());
         // Allowed only when allow_loopback is true (tests / dev loopback-fixtures)
         assert!(is_trusted_manifest_endpoint("http://127.0.0.1:8080/latest.json", true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn release_selection_refuses_changed_full_identity_and_cross_endpoint_etag() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let generation = Arc::new(AtomicUsize::new(0));
+        let requested_wrong_etag = Arc::new(AtomicUsize::new(0));
+        let server_state = generation.clone();
+        let etag_state = requested_wrong_etag.clone();
+        let (port, _) = crate::fetch::test_support::server(move |path, port, request| {
+            let stage = server_state.load(Ordering::SeqCst);
+            let response = |body: String| {
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"owner-etag\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+            };
+            if path == "/releases" {
+                let (tag, file) = if stage == 0 {
+                    ("v0.7.1-rc.1+alpha", "one")
+                } else {
+                    ("v0.7.2-rc.1+beta", "two")
+                };
+                return response(serde_json::json!([{
+                    "tag_name": tag, "draft": false, "prerelease": true,
+                    "assets":[{"name":"latest.json", "size":100,"browser_download_url":format!("http://127.0.0.1:{port}/{file}/latest.json")}]
+                }]).to_string());
+            }
+            if path == "/one/latest.json" {
+                return response(serde_json::json!({"version":"0.7.1-rc.1+alpha","build_commit":"1234abcd","platforms":{}}).to_string());
+            }
+            if path == "/two/latest.json" {
+                if request.to_ascii_lowercase().contains("if-none-match:") {
+                    etag_state.fetch_add(1, Ordering::SeqCst);
+                    return b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+                }
+                let version = if stage == 1 {
+                    "0.7.2-rc.1+other"
+                } else {
+                    "0.7.2-rc.1+beta"
+                };
+                return response(
+                    serde_json::json!({"version":version,"build_commit":"1234abce","platforms":{}})
+                        .to_string(),
+                );
+            }
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        let mut policy = Policy::updater();
+        policy.https_only = false;
+        policy.only_hosts = &[];
+        policy.allow_loopback = true;
+        let cache = UpdaterCache::default();
+        let releases = format!("http://127.0.0.1:{port}/releases");
+        let default = format!("http://127.0.0.1:{port}/default/latest.json");
+        let check = || {
+            check_for_updates_with_policy(
+                &cache, None, &releases, &default, "0.7.0", true, true, &policy, true,
+            )
+        };
+        let first = check().await.unwrap();
+        assert_eq!(first.latest_version.as_deref(), Some("0.7.1-rc.1+alpha"));
+        generation.store(1, Ordering::SeqCst);
+        assert_eq!(check().await.unwrap_err().code, ErrorCode::InvalidUrl);
+        assert_eq!(requested_wrong_etag.load(Ordering::SeqCst), 0);
+        generation.store(2, Ordering::SeqCst);
+        let next = check_for_updates_with_policy(
+            &cache, None, &releases, &default, "0.7.0", true, false, &policy, true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(next.latest_version.as_deref(), Some("0.7.2-rc.1+beta"));
+        assert_eq!(next.build_commit.as_deref(), Some("1234abce"));
+        assert_eq!(requested_wrong_etag.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

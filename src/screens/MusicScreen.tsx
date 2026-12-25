@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
-import { audioCatalogue, localMusicTrack } from '../lib/audioCatalogue'
+import { audioCatalogue, localMusicTrack, ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
@@ -17,12 +17,13 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries = [], loading, catalogueStatus, librariesStatus, scanning = {}, refreshCatalogue } = useLocalMedia()
+  const { catalogue, libraries = [], loading, catalogueStatus, catalogueLimitExceeded, librariesStatus, scanning = {}, refreshCatalogue } = useLocalMedia()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
   const folder = folderId ? libraries.find((entry) => entry.id === folderId && entry.mediaType === 'music') : null
-  const tracks = store.isKidsMode ? [] : (catalogue.music ?? []).filter((track) => !folderId || track.libraryId === folderId)
+  const ownedTracks=useMemo(()=>ownedLocalMusicTracks(catalogue.music,libraries),[catalogue.music,libraries])
+  const tracks = store.isKidsMode ? [] : ownedTracks.filter((track) => !folderId || track.libraryId === folderId)
   const [smartPlaylistOwner, setSmartPlaylistOwner] = useState<string | null>(null)
   const showSmartPlaylists = !folderId && smartPlaylistOwner === store.activeProfile.id
   const smartChecking = librariesStatus === 'checking' || catalogueStatus === 'checking' ||
@@ -44,13 +45,14 @@ export function MusicScreen() {
       next.delete('play')
       setSearchParams(next, { replace: true })
     }
-    if (folderId && (librariesStatus === 'checking' || catalogueStatus === 'checking')) return
-    const selection = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, catalogue.music)
+    const localRequest=requestedTrackId.startsWith('la_')
+    if ((folderId||localRequest) && (librariesStatus === 'checking' || catalogueStatus === 'checking')) return
+    const selection = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, ownedTracks)
       .find((entry) => entry.routeId === requestedTrackId)
-    if (folderId) {
+    if (folderId||localRequest) {
       const checked = librariesStatus === 'ready' && catalogueStatus === 'ready'
-      if (!checked || !folder || selection?.localFile?.libraryId !== folder.id) {
-        setFolderPlaybackNotice({ folderId, message: checked
+      if (!checked || !selection?.localFile || (folderId&&(!folder||selection.localFile.libraryId!==folder.id))) {
+        setFolderPlaybackNotice({ folderId:folderId??'', message: checked
           ? 'This track is not indexed in the selected music folder.'
           : 'Could not verify this track in the selected music folder.' })
         finish()
@@ -62,7 +64,7 @@ export function MusicScreen() {
     finish()
     if (selection.savedResource || selection.localFile) store.mediaLibrary.playAudio(selection.track)
     else store.mediaLibrary.promoteQueuedAudio(selection.track)
-  }, [requestedTrackId, folderId, folder, librariesStatus, catalogueStatus, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, catalogue.music])
+  }, [requestedTrackId, folderId, folder, librariesStatus, catalogueStatus, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, ownedTracks])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <>
@@ -98,10 +100,12 @@ export function MusicScreen() {
             aria-controls={showSmartPlaylists ? filterId + '-smart' : undefined}
             onClick={() => setSmartPlaylistOwner(showSmartPlaylists ? null : store.activeProfile.id)}>Smart playlists</button>}
         </div>
-        {folderPlaybackNotice && folderPlaybackNotice.folderId === folderId && <p role="status">{folderPlaybackNotice.message}</p>}
+        {folderPlaybackNotice && folderPlaybackNotice.folderId === (folderId??'') && <p role="status">{folderPlaybackNotice.message}</p>}
         {catalogueStatus === 'checking' && <p role="status">Checking the music catalogue…</p>}
         {catalogueStatus === 'unavailable' && <p role="status">
-          Could not load the music catalogue.{tracks.length > 0 ? ' Showing the last checked tracks.' : ''} Use Refresh music catalogue to try again.
+          {catalogueLimitExceeded
+            ? 'The combined local music catalogue exceeds 25,000 tracks. Remove an unneeded library or select smaller folders before refreshing. No tracks were silently truncated.'
+            : 'Could not load the music catalogue.'}{tracks.length > 0 ? ' Showing the last checked tracks.' : ''} Use Refresh music catalogue to try again.
         </p>}
         {showSmartPlaylists ? <div id={filterId + '-smart'}>
           <LocalSmartMusicPlaylists key={store.activeProfile.id} profileId={store.activeProfile.id} tracks={tracks}

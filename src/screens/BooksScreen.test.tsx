@@ -62,6 +62,9 @@ vi.mock('../components/Icon', () => ({ Icon: () => null }))
 vi.mock('../components/Toast', () => ({ useToast: () => toast }))
 vi.mock('../lib/opds', () => ({ fetchOpdsCatalogue: vi.fn() }))
 vi.mock('../state/opdsCatalogs', () => ({
+  OPDS_CATALOGS_STORAGE_KEY:'kinora.opds.catalogs.v1',
+  OPDS_CATALOG_CHANGED:'kinora:opds-catalogues-changed',
+  readOpdsCatalogReceipt:()=>({status:'ready',raw:null,catalogues:catalogs}),
   getOpdsCatalogs: () => catalogs,
   markOpdsCatalogValidated: () => true,
   removeOpdsCatalog: () => {},
@@ -99,7 +102,8 @@ vi.mock('../lib/bookParser', () => ({
   parsePlainTextToChapters: vi.fn(),
 }))
 vi.mock('../lib/native', () => ({ fetchMetadata: vi.fn(), getDownloads, inNativeShell: () => nativeShell.current, startDownload: vi.fn() }))
-vi.mock('../lib/downloader', () => ({
+vi.mock('../lib/downloader', async (read) => ({
+  ...await read<typeof import('../lib/downloader')>(),
   getOfflinePlaybackUrl: (item: { id: string }) => `kstream://localhost/downloads/${item.id}/video.epub`,
   statusLabel: (status: string) => status,
 }))
@@ -500,6 +504,21 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(downloadsOpened).toHaveBeenCalledOnce()
     window.removeEventListener('kinora:open-downloads', downloadsOpened)
 
+    const blockedFetch = vi.fn()
+    vi.stubGlobal('fetch', blockedFetch)
+    for (const [errorMessage, label] of [
+      ['Cancellation cleanup is pending. Saved progress may remain; retry cleanup.', 'awaiting cancellation cleanup'],
+      ['Download removal is pending. Saved data may remain; retry Delete.', 'awaiting removal'],
+    ] as const) {
+      getDownloads.mockResolvedValue([{ id: 'book-download-opds', title: 'Fixture Downloaded Book', kind: 'book', extension: 'epub', status: 'cancelled', totalBytes: 80, downloadedBytes: 32, filePath: '/authored/partial.epub', errorMessage }])
+      await act(async () => {
+        Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Fixture Downloaded Book (EPUB)'))?.click()
+      })
+      expect(toast).toHaveBeenLastCalledWith(expect.stringContaining(label), expect.objectContaining({ label: 'View Downloads' }))
+      expect(blockedFetch).not.toHaveBeenCalled()
+      expect(parseLocalBookFile).not.toHaveBeenCalled()
+      expect(shelf.get('profile-reader')?.[0]?.downloadId).toBe('book-download-opds')
+    }
     getDownloads.mockResolvedValue([{ id: 'book-download-opds', title: 'Fixture Downloaded Book', kind: 'book', extension: 'epub', status: 'completed', totalBytes: 80, downloadedBytes: 80 }])
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['fixture epub']) }))
     parseLocalBookFile.mockResolvedValue({

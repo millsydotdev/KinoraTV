@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
@@ -59,7 +60,7 @@ export function EducationScreen() {
                   <article className="education-lessons__card">
                     <div>
                       <h4>{lesson.name}</h4>
-                      {lesson.provider && <p className="education-lessons__provider">{lesson.provider}</p>}
+                      <p className="education-lessons__provider">{cataloguePublisherLabel(lesson)}</p>
                       {lesson.description && <p>{lesson.description}</p>}
                     </div>
                     <Link to={`/watch/${encodeURIComponent(educationLessonRef(lesson.id))}`} className="btn btn-secondary" aria-label={`Watch ${lesson.name}`}><Icon name="play" size={16} /> Watch</Link>

@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { Icon, type IconName } from './Icon'
 import { useStore } from '../state/store'
 import { useSavedMembershipAction } from './useSavedMembershipAction'
-import { useCardContextMenu, artworkRefFromDetailRoute, XtreamArt } from './Tiles'
+import { useCardContextMenu, artworkRefFromDetailRoute, useStalkerCardPoster, XtreamArt } from './Tiles'
 import { Art } from './ui'
 import { TitleClassificationBadge } from './AgeRatingBadge'
 import { TechnicalBadge, type TechnicalFormat } from './TechnicalBadges'
@@ -534,7 +534,9 @@ export function StreamingCard({
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const isPoster = layout === 'poster'
   const routeOwner=artworkRefFromDetailRoute(to)
-  const resolvedId = isPairedArtworkContentId(routeOwner)?routeOwner:itemRef || routeOwner
+  const resolvedId = routeOwner&&(routeOwner.startsWith('movie:stalker:')||itemRef?.startsWith('movie:stalker:')||isPairedArtworkContentId(routeOwner))?routeOwner:itemRef || routeOwner
+  const stalkerCard=Boolean(resolvedId?.startsWith('movie:stalker:'))
+  const stalkerPoster=useStalkerCardPoster(resolvedId)
   const paired=isPairedArtworkContentId(resolvedId)
   const localOwner = resolvedId?.match(/^local-(?:movie|series|episode):(.+)$/)?.[1]
   const isEpisode = localOwner ? resolvedId?.startsWith('local-episode:') : Boolean(episodeBadge) || Boolean(itemRef?.startsWith('episode:'))
@@ -547,9 +549,9 @@ export function StreamingCard({
   const resolvedCard = useArtwork({
     contentId: paired?undefined:resolvedId,
     title:paired?'':title,
-    autoEnrich:!paired && !localOwner,
+    autoEnrich:!paired && !localOwner && !stalkerCard,
     type: cardArtType,
-    providerArt: paired || localOwner ? undefined : art,
+    providerArt: stalkerCard?stalkerPoster:paired || localOwner ? undefined : art,
     localMediaId: localOwner,
     localCatalogueKey: localOwner ? localCatalogueKey : undefined,
     localArt: localOwner && (cardArtType.endsWith('poster') || cardArtType === 'episode-still') ? art : undefined,
@@ -568,9 +570,9 @@ export function StreamingCard({
   const localFallbackPoster = localOwner && !isEpisode && !isPoster && !resolvedCard.localArtworkChecking &&
     localPoster.isGenuine && localPoster.provider !== 'bundled'
     ? [localPoster.src, ...(localPoster.candidateSrcs ?? [])].filter((value): value is string => Boolean(value)) : []
-  const effectiveArt = resolvedCard.src || (!localOwner ? art : '') || ''
+  const effectiveArt = stalkerCard ? (stalkerPoster || '') : resolvedCard.src || (!localOwner ? art : '') || ''
 
-  const mediaElement = !localOwner && (artworkKey || paired) ? (
+  const mediaElement = !stalkerCard && !localOwner && (artworkKey || paired) ? (
     <XtreamArt
       artworkKey={artworkKey}
       contentId={resolvedId}
@@ -586,7 +588,7 @@ export function StreamingCard({
       alt={title}
       contentId={resolvedId || to}
       artworkType={toCustomArtworkType(cardArtType)}
-      candidateSrcs={resolvedCard.candidateSrcs}
+      candidateSrcs={stalkerCard?undefined:resolvedCard.candidateSrcs}
       requireLandscapeStill={cardArtType==='episode-still'}
       posterFallbackSources={localOwner ? localFallbackPoster : undefined}
       artworkGeneration={localOwner ? localCatalogueKey : undefined}

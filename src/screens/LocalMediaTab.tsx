@@ -12,20 +12,13 @@ import { useToast } from '../components/Toast'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import { inNativeShell, type LocalLibrary } from '../lib/native'
 import { useStore } from '../state/store'
+import { useProfiles } from '../state/profiles'
+import { localScanTimeLabel, localFolderPathLabel, localIndexPresentation } from '../lib/localSourcePresentation'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import './LocalMediaTab.css'
 
 export const LOCAL_FOLDER_SOURCES = '/sources?section=local-folders'
 
-function timeAgo(timestamp: number | null): string {
-  if (!timestamp) return 'Never scanned'
-  const diffSec = Math.floor((Date.now() - timestamp) / 1000)
-  if (diffSec < 60) return 'Just now'
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin}m ago`
-  const diffHour = Math.floor(diffMin / 60)
-  if (diffHour < 24) return `${diffHour}h ago`
-  return new Date(timestamp).toLocaleDateString()
-}
 
 function folderName(path: string): string {
   const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
@@ -40,6 +33,9 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   const requestedOnboarding = searchParams.get('onboarding') === 'films'
   const fromOnboarding = manageFolders && requestedOnboarding
   const canAccessFolders = inNativeShell()
+  const profileAuthority=useProfiles()
+  const canRevealFolderPaths=manageFolders&&canAccessFolders&&!store.isKidsMode&&
+    profileAuthority.activeProfile.id===store.activeProfile.id&&profileAuthority.isProfileOwnershipCurrent()
   const setupProgressRef = useRef({ profileId: store.activeProfile.id, status: store.setupStatus, step: store.setupStep, path: store.setupPath, interests: store.setupInterests })
   const activeProfileIdRef = useRef(store.activeProfile.id)
   const mountedRef = useRef(true)
@@ -57,6 +53,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
     storageSummary,
     scanning,
     lastScanResult,
+    scanReceipts,
     addLibrary,
     removeLibrary,
     scanLibrary,
@@ -64,7 +61,9 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
     refreshStorage,
   } = useLocalMedia()
 
+  const indexSummary=localIndexPresentation(catalogue,catalogueStatus,librariesStatus,catalogueHasReceipt)
   const toast = useToast()
+  const captureFeedbackOwner = useProfileFeedbackOwner()
   const { startTask, completeTask, failTask } = useBackgroundTasks()
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addType, setAddType] = useState<LocalLibrary['mediaType']>('movies')
@@ -74,6 +73,8 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   const [pickerPending, setPickerPending] = useState(false)
   const [pickerNotice, setPickerNotice] = useState('')
   const musicCounts = new Map<string, number>()
+  const videoCounts=new Map<string,number>()
+  for(const item of [...catalogue.movies,...catalogue.series])videoCounts.set(item.libraryId,(videoCounts.get(item.libraryId)??0)+1)
   for (const song of catalogue.music ?? []) {
     musicCounts.set(song.libraryId, (musicCounts.get(song.libraryId) ?? 0) + 1)
   }
@@ -182,7 +183,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
         setAddName('')
         setAddPath('')
       } else {
-        toast('Failed to save library. Ensure folder is accessible.')
+        toast('Failed to save library. Ensure the folder is accessible and does not overlap another library for the same media family.')
       }
     } finally {
       setAdding(false)
@@ -191,24 +192,29 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
 
   const handleScan = async (lib: LocalLibrary) => {
     if (!canAccessFolders) return
+    const feedbackIsCurrent = captureFeedbackOwner()
+    if (!feedbackIsCurrent()) return
     toast(`Scanning "${lib.name}"...`)
-    const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files')
+    const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files', undefined, 'profile', 'local-scan')
     try {
       const res = await scanLibrary(lib.id)
-      if (res && lib.mediaType === 'music' && res.errors.length > 0) {
-        failTask(taskId, 'Music scan incomplete. Previously indexed tracks were kept.')
-        toast('Music scan incomplete. Previously indexed tracks were kept.')
+      if (res && res.errors.length > 0) {
+        const note = lib.mediaType === 'music'
+          ? 'Music scan incomplete. Previously indexed tracks were kept.'
+          : 'Video scan incomplete. Previously indexed titles were kept.'
+        failTask(taskId, note)
+        if (feedbackIsCurrent()) toast(note)
       } else if (res) {
         completeTask(taskId, `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed`)
-        toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
+        if (feedbackIsCurrent()) toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
       } else {
         failTask(taskId, 'Kinora received no scan result. Previously indexed files were kept.')
-        toast(`Could not scan "${lib.name}". Try Scan Now again.`)
+        if (feedbackIsCurrent()) toast(`Could not scan "${lib.name}". Try Scan Now again.`)
         return
       }
     } catch {
       failTask(taskId, 'Local scan did not complete. Try Scan Now again.')
-      toast(`Could not scan "${lib.name}".`)
+      if (feedbackIsCurrent()) toast(`Could not scan "${lib.name}".`)
       return
     }
     await refreshStorage()
@@ -255,7 +261,13 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
       {/* STORAGE OVERVIEW HUD */}
       {storageSummary && (
         <section className="storage-overview-card" aria-label="System Storage Overview">
-          {storageSummary.totalDiskBytes <= 0 ? (
+          {librariesStatus==='unavailable'||librariesStatus==='checking' ? (
+            <div className="storage-stat-group">
+              <span className="storage-stat-icon"><Icon name="hardDrive" size={24} /></span>
+              <div><h3 className="storage-stat-title">{librariesStatus==='checking'?'Checking media volumes…':'Media volume ownership could not be verified'}</h3>
+              <p className="storage-stat-sub">Storage details require checked local folder definitions.</p></div>
+            </div>
+          ) : storageSummary.totalDiskBytes <= 0 ? (
             <div className="storage-overview-head">
               <div className="storage-stat-group">
                 <span className="storage-stat-icon"><Icon name="hardDrive" size={24} /></span>
@@ -297,18 +309,18 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
 
           <div className="storage-volumes-grid">
             {storageSummary.volumes.map((vol) => (
-              <div key={vol.id} className="storage-volume-pill" title={`${vol.label} (${vol.mountPoint})`}>
+              <div key={vol.id} className="storage-volume-pill" title={canRevealFolderPaths?`${vol.label} (${vol.mountPoint})`:undefined}>
                 <Icon name="hardDrive" size={14} />
-                <span className="vol-mount">{vol.mountPoint}</span>
+                <span className="vol-mount">{canRevealFolderPaths?vol.mountPoint:'Media volume'}</span>
                 <span className="vol-avail">{formatBytes(vol.availableBytes)} free</span>
               </div>
             ))}
             <div className="storage-volume-pill is-indexed">
               <Icon name="film" size={14} />
-              <span className="vol-mount">Indexed in Kinora</span>
-              <span className="vol-avail">
-                {formatBytes(storageSummary.mediaIndexedBytes)} ({storageSummary.mediaItemCount} titles)
-              </span>
+              <span className="vol-mount">{indexSummary.label}</span>
+              {indexSummary.totals&&<span className="vol-avail">
+                {formatBytes(indexSummary.totals.bytes)} ({indexSummary.totals.count} {indexSummary.totals.count===1?'title':'titles'})
+              </span>}
             </div>
           </div>
           </>}
@@ -324,7 +336,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
               Local Media Folders
             </h2>
             <p className="section-sub">
-              {canAccessFolders ? manageFolders ? 'Manage personal movie, TV and music folders scanned from your drives.' : 'Browse indexed media here. Connect, scan or disconnect folders in Sources.' : 'Saved folder paths are shown for reference only. Use the desktop app to connect or scan a folder.'}
+              {canAccessFolders ? manageFolders ? 'Manage personal movie, TV and music folders scanned from your drives.' : 'Browse indexed media here. Connect, scan or disconnect folders in Sources.' : 'Saved folder names are shown for reference. Paths are hidden here; use the desktop Sources page to connect or scan a folder.'}
             </p>
           </div>
           {!manageFolders && !store.isKidsMode && <Link className="btn btn-secondary" to={LOCAL_FOLDER_SOURCES}>Manage local folders in Sources</Link>}
@@ -348,7 +360,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
         ) : libraries.length === 0 ? (
           <div className="local-empty-card">
             <Icon name="folder" size={36} />
-            <h3>{canAccessFolders ? 'No Local Folders Connected' : 'No saved folder paths'}</h3>
+            <h3>{canAccessFolders ? 'No Local Folders Connected' : 'No saved folders'}</h3>
             {manageFolders && canAccessFolders && <>
               <p>
                 Connect folders containing your personal movies, TV series or PCM WAV and FLAC music to play them directly
@@ -368,6 +380,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
           <div className="local-libraries-grid">
             {libraries.map((lib) => {
               const isScanning = Boolean(scanning[lib.id])
+              const pathLabel=localFolderPathLabel(lib.folders,canRevealFolderPaths)
               return (
                 <div key={lib.id} className="local-library-card">
                   <div className="lib-card-top">
@@ -375,21 +388,29 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
                       <Icon name={lib.mediaType === 'movies' ? 'film' : lib.mediaType === 'tv' ? 'series' : 'music'} size={14} />
                       {lib.mediaType === 'movies' ? 'Movies' : lib.mediaType === 'tv' ? 'TV Shows' : 'Music'}
                     </span>
-                    <span className="lib-last-scan">{canAccessFolders ? timeAgo(lib.lastScannedAt) : 'Saved path only'}</span>
+                    <span className="lib-last-scan">{canAccessFolders ? localScanTimeLabel(lib.lastScannedAt) : 'Saved path only'}</span>
                   </div>
 
                   <h3 className="lib-name">{lib.name}</h3>
-                  <code className="lib-path" title={lib.folders.join(', ')}>
-                    {lib.folders[0] || 'No path configured'}
-                  </code>
-                  {canAccessFolders && lib.mediaType === 'music' && (
-                    <p className="muted">{musicCounts.get(lib.id) ?? 0} music tracks indexed. Rescan after adding new files.</p>
-                  )}
-                  {lib.mediaType === 'music' && lastScanResult?.libraryId === lib.id && lastScanResult.errors.length > 0 &&
-                    <p role="alert">Music scan incomplete. Previously indexed tracks were kept.</p>}
+                  <span className="lib-path" title={pathLabel.title}>
+                    {pathLabel.text}
+                  </span>
+                  {canAccessFolders && (()=>{
+                    const count=lib.mediaType==='music'?musicCounts.get(lib.id)??0:videoCounts.get(lib.id)??0
+                    const unit=lib.mediaType==='music'?(count===1?'music track':'music tracks'):lib.mediaType==='movies'?(count===1?'movie':'movies'):'TV series'
+                    const pendingUnit=lib.mediaType==='music'?'music tracks':lib.mediaType==='movies'?'movies':'TV series'
+                    const last=scanReceipts&&Object.hasOwn(scanReceipts,lib.id)?scanReceipts[lib.id]:lastScanResult?.libraryId===lib.id?lastScanResult:undefined
+                    return <>
+                      {isScanning||catalogueStatus==='checking'?<p className="muted" role="status">Checking indexed {pendingUnit}…</p>:
+                        catalogueStatus==='unavailable'||librariesStatus==='unavailable'?<p className="muted" role="status">Could not verify indexed {pendingUnit}.{catalogueHasReceipt?` Last checked: ${count}.`:''}</p>:
+                        <p className="muted">{count} {unit} indexed. Rescan after adding new files.</p>}
+                      {last===null&&<p role="alert">Scan result was not confirmed. Check the folder and retry.</p>}
+                      {last&&last.errors.length>0&&<p role="alert">{lib.mediaType==='music'?'Music scan incomplete. Previously indexed tracks were kept.':'Video scan incomplete. Previously indexed titles were kept.'}</p>}
+                    </>
+                  })()}
 
                   {manageFolders && canAccessFolders && <div className="lib-card-actions">
-                    {lib.mediaType === 'music' && !store.isKidsMode && (musicCounts.get(lib.id) ?? 0) > 0 && (
+                    {lib.mediaType === 'music' && !store.isKidsMode && catalogueStatus==='ready' && librariesStatus==='ready' && !isScanning && (musicCounts.get(lib.id) ?? 0) > 0 && (
                       <Link className="btn btn-secondary btn-sm" to={`/music?folder=${encodeURIComponent(lib.id)}`}>
                         <Icon name="music" size={14} /> Open Music
                       </Link>
@@ -627,8 +648,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
       >
         <form id="add-local-folder-form" onSubmit={handleAddSubmit} className="add-library-form">
           <p className="modal-description">
-            Choose a directory containing movies or television series. Kinora will index videos,
-            detect resolutions, and map local poster and backdrop art without modifying your files.
+            Choose the media family you want this folder to index. Movies and TV use video files; Music uses PCM WAV and FLAC. Kinora reads matching files and artwork without modifying them. Choose a distinct folder for another competing media library.
           </p>
 
           <div className="form-field">
@@ -636,14 +656,14 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
             <div className="radio-pill-group">
               <button
                 type="button"
-                className={`pill-btn ${addType === 'movies' ? 'is-selected' : ''}`}
+                className={`pill-btn ${addType === 'movies' ? 'is-selected' : ''}`} aria-pressed={addType==='movies'}
                 onClick={() => setAddType('movies')}
               >
                 <Icon name="film" size={16} /> Movies
               </button>
               <button
                 type="button"
-                className={`pill-btn ${addType === 'tv' ? 'is-selected' : ''}`}
+                className={`pill-btn ${addType === 'tv' ? 'is-selected' : ''}`} aria-pressed={addType==='tv'}
                 onClick={() => setAddType('tv')}
               >
                 <Icon name="series" size={16} /> TV Shows

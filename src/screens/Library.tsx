@@ -1553,8 +1553,7 @@ function RatingsTab() {
                   aria-label={`Clear rating for ${r.title}`}
                   title="Clear rating"
                   onClick={() => {
-                    store.userPreferences?.setRating(ref, null)
-                    toast(`Cleared rating for ${r.title}`)
+                    toast(store.userPreferences?.setRating(ref, null) ? `Cleared rating for ${r.title}` : 'Rating change could not be confirmed.')
                   }}
                 >
                   <Icon name="trash" size={16} />
@@ -1593,8 +1592,8 @@ function HiddenTab() {
             type="button"
             className="btn btn-ghost btn-small"
             onClick={() => {
-              hidden.forEach((ref) => store.userPreferences?.unhideItem(ref))
-              toast('Restored all hidden items')
+              const restored = hidden.filter((ref) => store.userPreferences?.unhideItem(ref)).length
+              toast(restored === hidden.length ? 'Restored all hidden items' : `Restored ${restored} of ${hidden.length} hidden items. Remaining changes could not be confirmed.`)
             }}
           >
             Unhide all
@@ -1621,8 +1620,7 @@ function HiddenTab() {
                 type="button"
                 className="btn btn-secondary btn-small"
                 onClick={() => {
-                  store.userPreferences?.unhideItem(ref)
-                  toast(`Unhid ${r?.title ?? 'item'}`)
+                  toast(store.userPreferences?.unhideItem(ref) ? `Unhid ${r?.title ?? 'item'}` : 'Visibility change could not be confirmed.')
                 }}
               >
                 <Icon name="eye" size={14} />

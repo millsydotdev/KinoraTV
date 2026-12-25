@@ -35,6 +35,8 @@ mod metadata_vault;
 #[cfg(feature = "desktop")]
 pub mod parking;
 mod person_artwork;
+#[cfg(any(feature = "desktop", test))]
+mod profile_preference_writer;
 // Unit-test the native PIN authority without enabling the desktop shell.
 #[cfg(any(feature = "desktop", test))]
 mod pin;
@@ -46,7 +48,7 @@ mod setup_fetch;
 mod source_index;
 mod source_index_store;
 mod sources;
-#[cfg(feature = "desktop")]
+// Saved-source admission validates Stalker bindings in all native builds.
 mod stalker;
 #[cfg(feature = "desktop")]
 mod stream;
@@ -55,6 +57,7 @@ mod xmltv;
 // Keep production headless unchanged; exercise the same provider module in unit tests.
 #[cfg(any(feature = "desktop", test))]
 mod xtream;
+mod xtream_ref;
 
 pub use headless::{default_server_data_dir, hydrate_headless_sources, run_headless_server};
 
@@ -445,6 +448,7 @@ mod desktop {
         success: bool,
         restart_required: bool,
         installed_version: Option<String>,
+        installed_build_commit: Option<String>,
         error: Option<String>,
     }
 
@@ -453,6 +457,9 @@ mod desktop {
     #[tauri::command]
     async fn install_discovered_update(
         manifest_url: Option<String>,
+        expected_version: String,
+        expected_commit: String,
+        allow_prereleases: Option<bool>,
         app: tauri::AppHandle,
     ) -> Result<UpdateInstallOutcome, ingest::IngestError> {
         use tauri::Emitter;
@@ -465,6 +472,7 @@ mod desktop {
                 success: false,
                 restart_required: false,
                 installed_version: None,
+                installed_build_commit: None,
                 error: Some(
                     caps.hint
                         .unwrap_or(
@@ -473,6 +481,23 @@ mod desktop {
                         .to_string(),
                 ),
             });
+        }
+
+        // Reject malformed or absent selection before making a request.
+        if updater::parse_semver_full(&expected_version).is_none()
+            || !updater::valid_build_commit(&expected_commit)
+        {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::InvalidUrl,
+                "An exact update version and build identifier are required. Check for updates again.",
+            ));
+        }
+        let current_version = app.package_info().version.to_string();
+        if updater::parse_semver_full(&current_version).is_none() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::InvalidUrl,
+                "Installed version could not be verified.",
+            ));
         }
 
         let target_endpoint = manifest_url
@@ -497,7 +522,13 @@ mod desktop {
                     "Update manifest is invalid JSON.",
                 )
             })?;
-        let current_version = app.package_info().version.to_string();
+        updater::validate_install_selection(
+            &parsed_manifest,
+            &current_version,
+            &expected_version,
+            &expected_commit,
+            allow_prereleases.unwrap_or(false),
+        )?;
         let allow_same_version_refresh = updater::is_newer_same_version_build(
             &parsed_manifest,
             &current_version,
@@ -511,10 +542,14 @@ mod desktop {
                 success: false,
                 restart_required: false,
                 installed_version: None,
-                error: Some("Kinora is already on this version and build.".into()),
+                installed_build_commit: None,
+                error: Some(
+                    "The selected version and build are not newer than this installation.".into(),
+                ),
             });
         }
 
+        let selected_version = expected_version.clone();
         let updater_client = app
             .updater_builder()
             .endpoints(vec![validated_url.clone()])
@@ -525,8 +560,11 @@ mod desktop {
                 )
             })?
             .version_comparator(move |current, remote| {
-                remote.version > current
-                    || (remote.version == current && allow_same_version_refresh)
+                let remote_version = remote.version.to_string();
+                updater::exact_release_version(&remote_version, &selected_version)
+                    && (updater::is_newer(&remote_version, &current.to_string())
+                        || (updater::exact_release_version(&remote_version, &current.to_string())
+                            && allow_same_version_refresh))
             })
             .build()
             .map_err(|e| {
@@ -553,6 +591,7 @@ mod desktop {
                 success: false,
                 restart_required: false,
                 installed_version: None,
+                installed_build_commit: None,
                 error: Some(
                     "No newer signed update package is available for this platform.".into(),
                 ),
@@ -560,6 +599,18 @@ mod desktop {
         };
 
         let target_version = update.version.clone();
+        // restore_update consumes the exact previously read JSON (no second network fetch).
+        // Validate the plugin interpretation before any bytes are downloaded or installed.
+        if !updater::exact_release_version(&target_version, &expected_version) {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::InvalidUrl,
+                "Native updater restored a different version than the selected release.",
+            ));
+        }
+        // Receipt for the admitted manifest whose exact artifact will be
+        // signature-verified before installation; the running build identity
+        // must be confirmed by app_info after restart.
+        let installed_build_commit = parsed_manifest.build_commit.clone();
         let _ = app.emit(
             "kinora:update_progress",
             UpdateProgressPayload {
@@ -656,28 +707,47 @@ mod desktop {
             success: true,
             restart_required: true,
             installed_version: Some(target_version),
+            installed_build_commit,
             error: None,
         })
     }
 
-    /// Cleanly restarts Kinora after an update has been verified and installed.
+    /// Cleanly restarts Kinora after an installed update or to recover uncertain saved-source state.
     #[tauri::command]
     fn restart_app(app: tauri::AppHandle) {
         app.restart();
     }
 
     #[tauri::command]
-    async fn connect_xtream(
+    async fn prepare_xtream_source(
         source_id: String,
+        reconnect: bool,
         server: String,
         username: String,
         password: String,
         providers: tauri::State<'_, xtream::Providers>,
-    ) -> Result<xtream::Catalogue, ingest::IngestError> {
-        let catalogue = providers
-            .connect(&source_id, &server, &username, &password)
-            .await?;
-        Ok(providers.frontend_catalogue(&source_id, catalogue))
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<xtream::PreparedProviderReceipt, ingest::IngestError> {
+        providers
+            .prepare_source(&store, &source_id, reconnect, &server, &username, &password)
+            .await
+    }
+    #[tauri::command]
+    fn cancel_prepared_xtream_source(
+        token: String,
+        providers: tauri::State<'_, xtream::Providers>,
+    ) -> bool {
+        providers.cancel_prepared_source(&token)
+    }
+    #[tauri::command]
+    async fn commit_prepared_xtream_source(
+        source_id: String,
+        token: String,
+        name: String,
+        providers: tauri::State<'_, xtream::Providers>,
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<xtream::CommittedProviderReceipt, ingest::IngestError> {
+        providers.commit_prepared_source(&store, &source_id, &token, &name, now_ms() as f64)
     }
 
     #[tauri::command]
@@ -759,79 +829,146 @@ mod desktop {
         providers.connection_status(&source_id)
     }
 
+    // Exact persisted Stalker source authority. These commands return only
+    // safe catalogue metadata or native stream receipts, never portal tokens,
+    // commands, MAC addresses, artwork URLs or raw playback URLs.
     #[tauri::command]
-    async fn connect_stalker(
+    async fn stalker_add_saved(
+        owner_id: String,
         portal_url: String,
         mac: String,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
-    ) -> Result<stalker::StalkerProfile, ingest::IngestError> {
-        stalker.connect(&portal_url, &mac).await
+        name: String,
+        operation_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
+    ) -> Result<stalker::OwnedStalkerSourceReceipt, ingest::IngestError> {
+        requests
+            .with_cancellation_admission(Some(operation_id), |fence| async move {
+                owners
+                    .add_saved_admitted(&store, &owner_id, &portal_url, &mac, &name, || {
+                        fence.admit()
+                    })
+                    .await
+            })
+            .await
     }
 
     #[tauri::command]
-    async fn load_stalker_catalogue(
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
-    ) -> Result<stalker::StalkerCatalogue, ingest::IngestError> {
-        stalker.load_catalogue().await
+    async fn stalker_reconnect_legacy(
+        owner_id: String,
+        mac: String,
+        operation_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
+    ) -> Result<stalker::OwnedStalkerSourceReceipt, ingest::IngestError> {
+        requests
+            .with_cancellation_admission(Some(operation_id), |fence| async move {
+                owners
+                    .reconnect_legacy_admitted(&store, &owner_id, &mac, || fence.admit())
+                    .await
+            })
+            .await
     }
 
     #[tauri::command]
-    async fn open_stalker_stream(
-        cmd: String,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
+    async fn stalker_refresh_saved(
+        owner_id: String,
+        operation_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+        requests: tauri::State<'_, setup_fetch::Registry>,
+    ) -> Result<stalker::OwnedStalkerSourceReceipt, ingest::IngestError> {
+        requests
+            .with_cancellation_admission(Some(operation_id), |fence| async move {
+                owners
+                    .refresh_saved_admitted(&store, &owner_id, || fence.admit())
+                    .await
+            })
+            .await
+    }
+
+    #[tauri::command]
+    async fn stalker_owner_status(
+        owner_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<stalker::StalkerOwnerStatus, ingest::IngestError> {
+        owners.owner_status(&store, &owner_id)
+    }
+
+    #[tauri::command]
+    async fn stalker_artwork_saved(
+        owner_id: String,
+        publication: u64,
+        role: stalker::StalkerArtworkRole,
+        item_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<Option<stalker::OwnedStalkerArtwork>, ingest::IngestError> {
+        owners
+            .artwork_saved(&store, &owner_id, publication, role, &item_id)
+            .await
+    }
+
+    #[tauri::command]
+    async fn stalker_open_saved(
+        owner_id: String,
+        role: stalker::StalkerItemRole,
+        item_id: String,
+        publication: u64,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
-        let url = stalker.create_playback_link(&cmd).await?;
-        streams.open(url.as_str())
+        owners
+            .open_saved_with(&store, &owner_id, role, &item_id, publication, |url| {
+                streams.open(url)
+            })
+            .await
     }
 
     #[tauri::command]
-    async fn open_stalker_vod_stream(
-        cmd: String,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
-        streams: tauri::State<'_, stream::Streams>,
-    ) -> Result<stream::Opened, ingest::IngestError> {
-        let url = stalker.create_playback_link_typed(&cmd, "vod").await?;
-        streams.open(url.as_str())
+    async fn stalker_epg_saved(
+        owner_id: String,
+        item_id: String,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<stalker::OwnedStalkerEpgReceipt, ingest::IngestError> {
+        owners.epg_saved(&store, &owner_id, &item_id).await
     }
 
     #[tauri::command]
-    async fn open_stalker_catchup(
-        cmd: String,
+    async fn stalker_open_catchup_saved(
+        owner_id: String,
+        item_id: String,
         start_timestamp: u64,
         duration_sec: u32,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        publication: u64,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
+        store: tauri::State<'_, sources::Store>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
-        let url = stalker
-            .create_catchup_link(&cmd, start_timestamp, duration_sec)
-            .await?;
-        streams.open(url.as_str())
-    }
-
-    #[tauri::command]
-    async fn get_stalker_capabilities(
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
-    ) -> Result<stalker::StalkerCapabilities, ingest::IngestError> {
-        stalker.get_capabilities().await
-    }
-
-    #[tauri::command]
-    async fn get_stalker_epg(
-        channel_id: String,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
-    ) -> Result<Vec<stalker::StalkerEpgProgramme>, ingest::IngestError> {
-        stalker.get_short_epg(&channel_id).await
-    }
-
-    #[tauri::command]
-    fn disconnect_stalker(stalker: tauri::State<'_, stalker::StalkerEngine>) {
-        stalker.disconnect();
-    }
-
-    #[tauri::command]
-    fn is_stalker_connected(stalker: tauri::State<'_, stalker::StalkerEngine>) -> bool {
-        stalker.is_connected()
+        if duration_sec == 0 {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::InvalidSchedule,
+                "Choose a valid catch-up duration.",
+            ));
+        }
+        owners
+            .catchup_saved_with(
+                &store,
+                stalker::StalkerCatchupRequest {
+                    owner: &owner_id,
+                    item_id: &item_id,
+                    start: start_timestamp,
+                    duration: duration_sec,
+                    publication,
+                },
+                |url| streams.open(url),
+            )
+            .await
     }
 
     #[tauri::command]
@@ -883,8 +1020,8 @@ mod desktop {
     #[tauri::command]
     fn get_downloads(
         downloader: tauri::State<'_, std::sync::Arc<downloader::DownloadEngine>>,
-    ) -> Vec<downloader::DownloadItem> {
-        downloader.list()
+    ) -> Result<Vec<downloader::DownloadItem>, ingest::IngestError> {
+        downloader.list_checked()
     }
 
     /// Measures the app-owned downloads folder only; callers cannot select a path.
@@ -979,12 +1116,44 @@ mod desktop {
         stream_type: String,
         item_id: String,
         extension: Option<String>,
+        publication: String,
+        parent_series: Option<String>,
+        detail_publication: Option<String>,
         providers: tauri::State<'_, xtream::Providers>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
-        let url =
-            providers.get_stream_url(&source_id, &stream_type, &item_id, extension.as_deref())?;
-        streams.open(url.as_str())
+        providers.with_exact_stream_url(
+            xtream::ExactStreamRequest {
+                source_id: &source_id,
+                stream_type: &stream_type,
+                item_id: &item_id,
+                requested_ext: extension.as_deref(),
+                publication: Some(&publication),
+                parent_series: parent_series.as_deref(),
+                detail_publication: detail_publication.as_deref(),
+            },
+            |url| streams.open(url.as_str()),
+        )
+    }
+
+    #[tauri::command]
+    async fn resolve_xtream_catchup_owner(
+        source_id: String,
+        stream_id: String,
+        start_timestamp: i64,
+        duration_mins: u32,
+        publication: Option<String>,
+        owner: Option<xtream::CatchupOwnerProof>,
+        providers: tauri::State<'_, xtream::Providers>,
+    ) -> Result<xtream::CatchupOwnerReceipt, ingest::IngestError> {
+        providers.resolve_catchup_owner(
+            &source_id,
+            &stream_id,
+            start_timestamp,
+            duration_mins,
+            publication.as_deref(),
+            owner.as_ref(),
+        )
     }
 
     #[tauri::command]
@@ -993,12 +1162,22 @@ mod desktop {
         stream_id: String,
         start_timestamp: i64,
         duration_mins: u32,
+        publication: String,
+        owner: Option<xtream::CatchupOwnerProof>,
         providers: tauri::State<'_, xtream::Providers>,
         streams: tauri::State<'_, stream::Streams>,
     ) -> Result<stream::Opened, ingest::IngestError> {
-        let url =
-            providers.get_catchup_url(&source_id, &stream_id, start_timestamp, duration_mins)?;
-        streams.open(url.as_str())
+        providers.with_catchup_url(
+            xtream::CatchupOpenRequest {
+                source_id: &source_id,
+                stream_id: &stream_id,
+                start_timestamp,
+                duration_mins,
+                publication: Some(&publication),
+                expected_owner: owner.as_ref(),
+            },
+            |url| streams.open(url.as_str()),
+        )
     }
 
     #[tauri::command]
@@ -1042,41 +1221,82 @@ mod desktop {
         stream_url: Option<String>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
         providers: tauri::State<'_, xtream::Providers>,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
+        store: tauri::State<'_, sources::Store>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
+        if dvr::stalker_recording_channel_id(&channel_id)
+            || stream_url
+                .as_deref()
+                .is_some_and(|raw| dvr::stalker_recording_stream(raw.trim()))
+        {
+            return Err(dvr::stalker_recording_unsupported());
+        }
         let resolved_url = match stream_url {
             Some(ref raw) if raw.starts_with("xtream://") => {
-                let without = raw.trim_start_matches("xtream://");
-                let (host_and_path, search) = without.split_once('?').unwrap_or((without, ""));
-                let mut parts = host_and_path.split('/');
-                let source_id = parts.next().unwrap_or("");
-                let stream_type = parts.next().unwrap_or("live");
-                let item_id = parts.next().unwrap_or("");
-                let ext = search
-                    .split('&')
-                    .find_map(|kv| kv.strip_prefix("ext="))
-                    .map(|s| s.to_owned());
-                providers
-                    .get_stream_url(source_id, stream_type, item_id, ext.as_deref())
-                    .ok()
-                    .map(|u| u.to_string())
+                let selected = xtream_ref::parse_owned_stream_ref(raw)
+                    .filter(|row| {
+                        row.role == "live"
+                            && channel_id.split_once('~') == Some((row.source_id, row.item_id))
+                    })
+                    .ok_or_else(|| {
+                        ingest::IngestError::new(
+                            ingest::ErrorCode::UnsupportedStream,
+                            "Recording requires the exact current live provider channel.",
+                        )
+                    })?;
+                return providers.with_stream_url(
+                    selected.source_id,
+                    selected.role,
+                    selected.item_id,
+                    selected.extension,
+                    Some(selected.publication),
+                    |url| {
+                        dvr.start_live_hls_recording(
+                            channel_id,
+                            channel_name,
+                            channel_logo,
+                            programme_id,
+                            title,
+                            description,
+                            duration_secs,
+                            Some(url.to_string()),
+                        )
+                    },
+                );
             }
-            Some(ref raw) if raw.starts_with("stalker://") => {
-                let cmd = raw.trim_start_matches("stalker://");
-                stalker.create_playback_link(cmd).await.ok()
+
+            Some(ref raw)
+                if raw.starts_with("stalker://")
+                    || raw.starts_with("stalker-vod://")
+                    || raw.starts_with("stalker-owned://")
+                    || raw.starts_with("stalker-owned-catchup://")
+                    || raw.starts_with("stalker-catchup://") =>
+            {
+                return Err(ingest::IngestError::new(ingest::ErrorCode::UnsupportedStream,"Recording from a Stalker source requires the exact native recording-owner integration."));
             }
             other => other,
         };
-        dvr.start_live_hls_recording(
-            channel_id,
-            channel_name,
-            channel_logo,
-            programme_id,
-            title,
-            description,
-            duration_secs,
-            resolved_url,
-        )
+        let source_id = channel_id
+            .split_once('~')
+            .map(|(source, _)| source.to_owned());
+        store.with_stalker_recording_sources(|owners| {
+            if source_id
+                .as_ref()
+                .is_some_and(|source| owners.contains(source))
+                || channel_id.starts_with("xt-")
+            {
+                return Err(dvr::stalker_recording_unsupported());
+            }
+            dvr.start_live_hls_recording(
+                channel_id,
+                channel_name,
+                channel_logo,
+                programme_id,
+                title,
+                description,
+                duration_secs,
+                resolved_url,
+            )
+        })?
     }
 
     #[tauri::command]
@@ -1085,26 +1305,6 @@ mod desktop {
         dvr: tauri::State<'_, dvr::DvrEngine>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
         dvr.stop_recording(&recording_id)
-    }
-
-    fn dvr_resolve_scheduled_stream(
-        raw_url: String,
-        channel_id: &str,
-        providers: &xtream::Providers,
-    ) -> Result<String, ingest::IngestError> {
-        if raw_url.starts_with("xtream://") {
-            let (source, stream) = dvr::xtream_live_recording_ref(&raw_url, channel_id)
-                .ok_or_else(|| {
-                    ingest::IngestError::new(
-                        ingest::ErrorCode::UnsupportedStream,
-                        "Recording requires the matching live channel from your provider.",
-                    )
-                })?;
-            return providers
-                .get_stream_url(source, "live", stream, Some("m3u8"))
-                .map(|url| url.to_string());
-        }
-        Ok(raw_url)
     }
 
     #[tauri::command]
@@ -1124,49 +1324,113 @@ mod desktop {
         stream_url: Option<String>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
         providers: tauri::State<'_, xtream::Providers>,
+        store: tauri::State<'_, sources::Store>,
     ) -> Result<dvr::Recording, ingest::IngestError> {
-        let stream_url = stream_url
-            .map(|raw| dvr_resolve_scheduled_stream(raw, &channel_id, &providers))
-            .transpose()?;
-        let rec = dvr.schedule_recording(
-            channel_id,
-            channel_name,
-            channel_logo,
-            programme_id,
-            title,
-            description,
-            start_time,
-            end_time,
-            padding_start,
-            padding_end,
-            series_rule_id,
-        )?;
-        if let Some(url) = stream_url {
-            dvr.register_scheduled_stream_url(&rec.id, url);
+        if dvr::stalker_recording_channel_id(&channel_id)
+            || stream_url
+                .as_deref()
+                .is_some_and(dvr::stalker_recording_stream)
+        {
+            return Err(dvr::stalker_recording_unsupported());
         }
-        Ok(rec)
+        let owner = if channel_id.starts_with("xt-") {
+            let selected = stream_url
+                .as_deref()
+                .and_then(xtream_ref::parse_owned_stream_ref)
+                .filter(|row| {
+                    row.role == "live"
+                        && channel_id.split_once('~') == Some((row.source_id, row.item_id))
+                })
+                .ok_or_else(|| {
+                    ingest::IngestError::new(
+                        ingest::ErrorCode::UnsupportedStream,
+                        "Select the exact current provider live channel before scheduling.",
+                    )
+                })?;
+            Some(providers.capture_scheduled_owner(&channel_id, Some(selected.publication))?)
+        } else {
+            if stream_url
+                .as_ref()
+                .is_some_and(|raw| raw.starts_with("xtream://"))
+            {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::UnsupportedStream,
+                    "Recording source does not match the selected channel.",
+                ));
+            }
+            None
+        };
+        let provider_owned = owner.is_some();
+        let source_id = channel_id
+            .split_once('~')
+            .map(|(source, _)| source.to_owned());
+        let schedule = || {
+            let rec = dvr.schedule_recording_owned(
+                channel_id,
+                channel_name,
+                channel_logo,
+                programme_id,
+                title,
+                description,
+                start_time,
+                end_time,
+                padding_start,
+                padding_end,
+                series_rule_id,
+                owner,
+            )?;
+            // Only non-provider URLs may enter the in-memory generic binding map.
+            // Xtream rows persist the native account/channel receipt, never a URL.
+            if !provider_owned {
+                if let Some(url) = stream_url {
+                    dvr.register_scheduled_stream_url(&rec.id, url);
+                }
+            }
+            Ok(rec)
+        };
+        if provider_owned {
+            return schedule();
+        }
+        store.with_stalker_recording_sources(|bindings| {
+            if source_id
+                .as_ref()
+                .is_some_and(|source| bindings.contains(source))
+            {
+                return Err(dvr::stalker_recording_unsupported());
+            }
+            schedule()
+        })?
     }
 
     #[tauri::command]
     fn dvr_bind_scheduled_sources(
         bindings: Vec<dvr::ScheduledSourceBinding>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
-        providers: tauri::State<'_, xtream::Providers>,
-    ) {
-        dvr.bind_scheduled_sources(
-            bindings
-                .into_iter()
-                .filter_map(|mut binding| {
-                    binding.stream_url = dvr_resolve_scheduled_stream(
-                        binding.stream_url,
-                        &binding.channel_id,
-                        &providers,
-                    )
-                    .ok()?;
-                    Some(binding)
-                })
-                .collect(),
-        );
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<(), ingest::IngestError> {
+        // Provider schedules never acquire a replacement from renderer binding
+        // updates. Their durable native owner is resolved only at capture time.
+        let result = store.with_stalker_recording_sources(|owners| {
+            dvr.bind_scheduled_sources(
+                bindings
+                    .into_iter()
+                    .filter(|binding| {
+                        !binding.channel_id.starts_with("xt-")
+                            && !binding.stream_url.starts_with("xtream://")
+                            && !dvr::stalker_recording_channel_id(&binding.channel_id)
+                            && !dvr::stalker_recording_stream(&binding.stream_url)
+                            && !binding
+                                .channel_id
+                                .split_once('~')
+                                .is_some_and(|(source, _)| owners.contains(source))
+                    })
+                    .collect(),
+            )
+        });
+        if result.is_err() {
+            dvr.bind_scheduled_sources(Vec::new());
+        }
+        result
     }
 
     #[tauri::command]
@@ -1229,8 +1493,26 @@ mod desktop {
     fn dvr_save_rule(
         rule: dvr::SeriesRule,
         dvr: tauri::State<'_, dvr::DvrEngine>,
+        store: tauri::State<'_, sources::Store>,
     ) -> Result<dvr::SeriesRule, ingest::IngestError> {
-        dvr.save_rule(rule)
+        if rule
+            .channel_id
+            .as_deref()
+            .is_some_and(dvr::stalker_recording_channel_id)
+        {
+            return Err(dvr::stalker_recording_unsupported());
+        }
+        store.with_stalker_recording_sources(|owners| {
+            if rule
+                .channel_id
+                .as_deref()
+                .and_then(|channel| channel.split_once('~'))
+                .is_some_and(|(source, _)| owners.contains(source))
+            {
+                return Err(dvr::stalker_recording_unsupported());
+            }
+            dvr.save_rule(rule)
+        })?
     }
 
     #[tauri::command]
@@ -1272,8 +1554,9 @@ mod desktop {
     fn dvr_evaluate_series_rules(
         programmes: Vec<dvr::ProgrammeCandidate>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
-    ) -> Vec<dvr::Recording> {
-        dvr.evaluate_series_rules_for_programmes(&programmes)
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<Vec<dvr::Recording>, ingest::IngestError> {
+        dvr.evaluate_series_rules_with_recording_sources(programmes, &store)
     }
 
     #[tauri::command]
@@ -1375,20 +1658,22 @@ mod desktop {
     async fn test_source_connection(
         url: String,
         providers: tauri::State<'_, xtream::Providers>,
-        stalker: tauri::State<'_, stalker::StalkerEngine>,
     ) -> Result<fetch::ConnectionTestResult, ingest::IngestError> {
         let resolved_url = if url.starts_with("xtream://") {
-            let without = url.trim_start_matches("xtream://");
-            let (host_and_path, search) = without.split_once('?').unwrap_or((without, ""));
-            let mut parts = host_and_path.split('/');
-            let source_id = parts.next().unwrap_or("");
-            let stream_type = parts.next().unwrap_or("live");
-            let item_id = parts.next().unwrap_or("");
-            let ext = search
-                .split('&')
-                .find_map(|kv| kv.strip_prefix("ext="))
-                .map(|s| s.to_owned());
-            match providers.get_stream_url(source_id, stream_type, item_id, ext.as_deref()) {
+            let selected = xtream_ref::parse_owned_stream_ref(&url).ok_or_else(|| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "Select the exact current provider catalogue item again.",
+                )
+            })?;
+            match providers.with_stream_url(
+                selected.source_id,
+                selected.role,
+                selected.item_id,
+                selected.extension,
+                Some(selected.publication),
+                |url| Ok(url.clone()),
+            ) {
                 Ok(u) => u.to_string(),
                 Err(_) => {
                     return Ok(fetch::ConnectionTestResult {
@@ -1402,32 +1687,17 @@ mod desktop {
                     });
                 }
             }
-        } else if url.starts_with("stalker://") || url.starts_with("stalker-vod://") {
-            let is_vod = url.starts_with("stalker-vod://");
-            let cmd = if is_vod {
-                url.trim_start_matches("stalker-vod://")
-            } else {
-                url.trim_start_matches("stalker://")
-            };
-            let res = if is_vod {
-                stalker.create_playback_link_typed(cmd, "vod").await
-            } else {
-                stalker.create_playback_link(cmd).await
-            };
-            match res {
-                Ok(u) => u,
-                Err(_) => {
-                    return Ok(fetch::ConnectionTestResult {
-                        ok: false,
-                        status: None,
-                        host: "stalker-portal".to_owned(),
-                        round_trip_ms: 0,
-                        message: "Stalker portal is not connected in this session.".to_owned(),
-                        category: fetch::ConnectionResultCategory::AuthRequired,
-                        detected_format: None,
-                    });
-                }
-            }
+        } else if url.starts_with("stalker://")
+            || url.starts_with("stalker-vod://")
+            || url.starts_with("stalker-owned://")
+            || url.starts_with("stalker-owned-catchup://")
+            || url.starts_with("stalker-catchup://")
+        {
+            return Ok(fetch::ConnectionTestResult {
+                ok: false,status: None,host:"stalker-portal".to_owned(),round_trip_ms:0,
+                message:"Refresh the exact saved Stalker source. Connection testing of Stalker playback is not available.".to_owned(),
+                category:fetch::ConnectionResultCategory::AuthRequired,detected_format:None,
+            });
         } else {
             url
         };
@@ -1564,11 +1834,7 @@ mod desktop {
         store: tauri::State<'_, sources::Store>,
         guides: tauri::State<'_, guides::GuideStore>,
     ) -> Result<sources::Loaded, ingest::IngestError> {
-        let loaded = store.load();
-        if loaded.notice.is_none() {
-            let keep: Vec<&str> = loaded.saved.guides.iter().map(|g| g.id.as_str()).collect();
-            guides.prune(&keep)?;
-        }
+        let loaded = store.load_with_guide_prune(&guides)?;
         if loaded
             .saved
             .sources
@@ -1598,9 +1864,17 @@ mod desktop {
     #[tauri::command]
     async fn save_sources(
         saved: sources::Saved,
+        checked: Option<bool>,
         store: tauri::State<'_, sources::Store>,
+        owners: tauri::State<'_, stalker::StalkerOwners>,
     ) -> Result<(), ingest::IngestError> {
-        store.save_owned(saved)
+        if checked.unwrap_or(false) {
+            store.save_owned_with_receipt(saved, true)?;
+        } else {
+            store.save_owned(saved)?;
+        }
+        owners.retire_after_source_save(&store);
+        Ok(())
     }
 
     fn now_ms() -> i64 {
@@ -1863,12 +2137,12 @@ mod desktop {
         engine.check_watched_folders()
     }
 
-    /// Returns all indexed local movies and TV series.
+    /// Returns the verified durable local media index or an explicit refusal.
     #[tauri::command]
     fn get_local_media_catalogue(
         engine: tauri::State<'_, local_media::LocalMediaEngine>,
-    ) -> local_media::LocalMediaCatalogue {
-        engine.get_catalogue()
+    ) -> Result<local_media::LocalMediaCatalogue, ingest::IngestError> {
+        engine.get_catalogue_receipt()
     }
 
     /// Returns genuine operating-system storage capacity measurements for all distinct volumes.
@@ -2209,8 +2483,22 @@ end run"#;
         channels: Vec<remote_server::RemoteChannelSummary>,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<bool, String> {
-        manager.update_channels(channels).await;
-        Ok(true)
+        Ok(manager.update_channels(channels).await)
+    }
+
+    /// Replaces ready source owners while retaining exact pending provider
+    /// channel snapshots. This is a trusted local renderer IPC, not a paired API.
+    #[tauri::command]
+    async fn update_remote_owned_channels(
+        owners: Vec<remote_server::RemoteChannelOwner>,
+        rows: Vec<remote_server::RemoteOwnedChannel>,
+        sources: Option<Vec<remote_server::RemoteSourceSummary>>,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::RemoteChannelPublicationReceipt, String> {
+        match sources {
+            Some(sources) => manager.update_owned_broadcast(owners, rows, sources).await,
+            None => manager.update_owned_channels(owners, rows).await,
+        }
     }
 
     /// Pushes sources summaries into the server cache for connected client synchronization.
@@ -2219,8 +2507,7 @@ end run"#;
         sources: Vec<remote_server::RemoteSourceSummary>,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<bool, String> {
-        manager.update_sources(sources).await;
-        Ok(true)
+        Ok(manager.update_sources(sources).await)
     }
 
     /// Pushes shared library state into the server cache for connected client synchronization.
@@ -2283,6 +2570,13 @@ end run"#;
         }
     }
 
+    #[tauri::command]
+    fn admit_profile_preference_writer(
+        writer: tauri::State<'_, profile_preference_writer::ProfilePreferenceWriter>,
+    ) -> bool {
+        writer.admit()
+    }
+
     #[cfg_attr(mobile, tauri::mobile_entry_point)]
     pub fn run() {
         let result = tauri::Builder::default()
@@ -2294,17 +2588,24 @@ end run"#;
                 let local_engine = local_media::LocalMediaEngine::new(app_data.clone());
                 let local_watcher = local_engine.clone();
                 app.manage(setup_fetch::Registry::default());
+                app.manage(profile_preference_writer::ProfilePreferenceWriter::new(
+                    app_data.clone(),
+                ));
                 app.manage(local_engine);
-                app.manage(dvr::DvrEngine::new(app_data.clone()));
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
                 app.manage(person_artwork::PersonPortraitOwners::default());
                 app.manage(guides::GuideStore::new(dir.clone()));
-                app.manage(sources::Store::new(dir.clone()));
+                let (source_store, xtream_providers) =
+                    xtream::Providers::open_source_runtime(dir.clone());
                 app.manage(source_index_store::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
-                let xtream_providers = xtream::Providers::new(dir);
+                app.manage(
+                    dvr::DvrEngine::new(app_data.clone())
+                        .with_xtream_providers(xtream_providers.clone()),
+                );
+                app.manage(source_store);
                 app.manage(xtream_providers.clone());
-                app.manage(stalker::StalkerEngine::new(app_data.clone()));
+                app.manage(stalker::StalkerOwners::new());
                 app.manage(downloader::DownloadEngine::new(app_data.clone()));
                 app.manage(updater::UpdaterCache::default());
                 let remote_mgr = remote_server::RemoteServerManager::new(app_data)
@@ -2354,7 +2655,8 @@ end run"#;
                             .map(|d| d.as_secs() as i64)
                             .unwrap_or(0);
                         let dvr = dvr_handle.state::<dvr::DvrEngine>();
-                        let _ = dvr.tick(now);
+                        let source_store = dvr_handle.state::<sources::Store>();
+                        let _ = dvr.tick_with_recording_sources(now, &source_store);
                     }
                 });
                 Ok(())
@@ -2480,6 +2782,7 @@ end run"#;
             .plugin(tauri_plugin_updater::Builder::new().build())
             .invoke_handler(tauri::generate_handler![
                 app_info,
+                admit_profile_preference_writer,
                 fetch_channel_logo,
                 fetch_programme_artwork,
                 programme_artwork_receipt,
@@ -2501,7 +2804,9 @@ end run"#;
                 load_trakt_credentials,
                 save_trakt_credentials,
                 clear_trakt_credentials,
-                connect_xtream,
+                prepare_xtream_source,
+                cancel_prepared_xtream_source,
+                commit_prepared_xtream_source,
                 refresh_xtream,
                 load_xtream_catalogue,
                 xtream_series_details,
@@ -2512,6 +2817,7 @@ end run"#;
                 is_xtream_connected,
                 open_xtream_stream,
                 open_xtream_catchup,
+                resolve_xtream_catchup_owner,
                 open_m3u_catchup,
                 dvr_get_recordings,
                 dvr_start_recording,
@@ -2581,15 +2887,14 @@ end run"#;
                 stop_remote_server,
                 get_remote_server_status,
                 update_remote_playback_state,
-                connect_stalker,
-                load_stalker_catalogue,
-                open_stalker_stream,
-                open_stalker_vod_stream,
-                open_stalker_catchup,
-                get_stalker_capabilities,
-                get_stalker_epg,
-                disconnect_stalker,
-                is_stalker_connected,
+                stalker_add_saved,
+                stalker_reconnect_legacy,
+                stalker_refresh_saved,
+                stalker_owner_status,
+                stalker_open_saved,
+                stalker_artwork_saved,
+                stalker_epg_saved,
+                stalker_open_catchup_saved,
                 start_download,
                 pause_download,
                 resume_download,
@@ -2613,6 +2918,7 @@ end run"#;
                 set_platform_mode,
                 get_audit_log,
                 update_remote_channels,
+                update_remote_owned_channels,
                 update_remote_sources,
                 update_remote_library,
                 update_remote_epg,

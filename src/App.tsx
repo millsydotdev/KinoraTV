@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel, catalogueTrackPublisherLabel } from './data/cataloguePublisher'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { ToastProvider } from './components/Toast'
@@ -65,7 +66,7 @@ import { useFeatureFlag } from './lib/featureFlags'
 import { hydrateTraktConfig, performTraktSync, collectTraktLocalWatched } from './lib/trakt'
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
-import { getAllReleases } from './lib/changelog'
+import { getAllReleases, getReleaseByVersion } from './lib/changelog'
 import { executeInputAction, initGlobalRemoteNav, restoreRouteFocus, saveRouteFocus } from './lib/remoteNav'
 import {
   getEffectiveInputProfile,
@@ -83,7 +84,8 @@ import { readMaterialEnvironment, resolveMaterial } from './lib/material'
 import { resolveGeometry } from './lib/geometry'
 import { resolveTypography } from './lib/typography'
 import { resolveMotion } from './lib/motion'
-import { APP_VERSION } from './lib/native'
+import { APP_VERSION, getAppInfo, inNativeShell } from './lib/native'
+import { normalizeReleaseVersion } from './lib/strictVersion'
 import { ProfileProvider } from './state/profiles'
 import { UIStateProvider, useOptionalUIState } from './state/uiState'
 import { StoreProvider, useStore } from './state/store'
@@ -158,7 +160,7 @@ function Shell() {
               id: res.id,
               title: res.name,
               kind: res.category === 'podcasts' ? 'podcast' : res.category === 'books' ? 'book' : res.category === 'radio' ? 'radio' : res.category === 'music' ? 'music' : 'other',
-              subtitle: res.provider,
+              subtitle: cataloguePublisherLabel(res),
               route: `/${res.category}`,
             })
           }
@@ -200,7 +202,7 @@ function Shell() {
             active: true,
             isPlaying: mediaLibrary.isAudioPlaying,
             title: mediaLibrary.currentAudio.name,
-            subtitle: mediaLibrary.currentAudio.provider,
+            subtitle: catalogueTrackPublisherLabel(mediaLibrary.currentAudio),
             isLive: mediaLibrary.currentAudio.mediaType === 'radio',
           }
         }
@@ -266,6 +268,15 @@ function Shell() {
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null)
+  const [releaseVersion, setReleaseVersion] = useState<string | null>(() => inNativeShell() ? null : APP_VERSION)
+  useEffect(() => {
+    if (!inNativeShell()) return
+    let active = true
+    void getAppInfo().then(info => {
+      if (active) setReleaseVersion(info ? normalizeReleaseVersion(info.version) : null)
+    }).catch(() => { if (active) setReleaseVersion(null) })
+    return () => { active = false }
+  }, [])
   const [whatsNewRequest, setWhatsNewRequest] = useState<{ profileId: string; mode: 'automatic' | 'quiet' | 'explicit' } | null>(null)
   const whatsNewProfile = store.activeProfile.id
   const profileWhatsNewRequest = whatsNewRequest?.profileId === whatsNewProfile ? whatsNewRequest : null
@@ -380,20 +391,21 @@ function Shell() {
 
   useEffect(() => {
     try {
+      if (releaseVersion === null) return
       const lastVersion = localStorage.getItem('kinora.version.v1')
       const profileId = store.activeProfile.id
-      const announcement = prepareWhatsNewForStartup(lastVersion, APP_VERSION, profileId)
+      const announcement = prepareWhatsNewForStartup(lastVersion, releaseVersion, profileId)
       setWhatsNewRequest((request) => {
         if (request?.profileId === profileId && request.mode === 'explicit') return request
         return announcement.open
           ? { profileId, mode: releaseNoticeSafety.current && !hasLiveDomMediaPlaying() ? 'automatic' : 'quiet' }
           : null
       })
-      if (announcement.canRecordInstalledVersion) localStorage.setItem('kinora.version.v1', APP_VERSION)
+      if (announcement.canRecordInstalledVersion) localStorage.setItem('kinora.version.v1', releaseVersion)
     } catch {
       // Ignore storage errors
     }
-  }, [store.activeProfile.id, hasLiveDomMediaPlaying])
+  }, [store.activeProfile.id, hasLiveDomMediaPlaying, releaseVersion])
 
   useEffect(() => {
     const profileId = store.activeProfile.id
@@ -928,12 +940,12 @@ function Shell() {
   }, [navigate, prefs.viewMode, setViewMode, openCommandPalette, closeCommandPalette])
 
   useEffect(() => {
-    if (updater.state.stage === 'updated' && !isWhatsNewAnnouncementResolved(APP_VERSION, store.activeProfile.id)) {
+    if (updater.state.stage === 'updated' && releaseVersion !== null && getReleaseByVersion(releaseVersion) && !isWhatsNewAnnouncementResolved(releaseVersion, store.activeProfile.id)) {
       const profileId = store.activeProfile.id
       setWhatsNewRequest((request) => request?.profileId === profileId
         ? request : { profileId, mode: 'quiet' })
     }
-  }, [updater.state.stage, store.activeProfile.id])
+  }, [updater.state.stage, store.activeProfile.id, releaseVersion])
 
   const anyOverlayOpen =
     paletteOpen ||
@@ -1122,6 +1134,7 @@ function Shell() {
         returningPresentation
         canStartFeatureTours={store.setupDone}
         profileId={store.activeProfile.id}
+        version={releaseVersion}
         onlineReleaseNotice={
           updater.state.stage === 'available' && updater.state.targetVersion
             ? {

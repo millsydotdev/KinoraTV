@@ -2,7 +2,7 @@
 import {act,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
-import {ProfileProvider} from './profiles'
+import {ProfileProvider,useProfiles} from './profiles'
 import {seedProfileRegistryFixture} from './profileRegistry.fixture'
 import {StoreProvider,useStore} from './store'
 import {subtitleAppearanceKey,subtitleAppearanceStorageEvent} from '../lib/subtitleAppearance'
@@ -21,10 +21,11 @@ const newSub={version:2,color:'#FDE047',backgroundOpacity:.5}
 const newCal={version:2,offsets:{[key]:{audioDelayMs:175,subDelaySecs:.25}}}
 let root:ReturnType<typeof createRoot>,host:HTMLDivElement,store:ReturnType<typeof useStore>
 let appearance:ReturnType<typeof useSubtitleAppearance>
+let profileControls:ReturnType<typeof useProfiles>
 let subEvents:string[],calEvents:string[]
 const subListener=(event:Event)=>subEvents.push((event as CustomEvent).detail.profileId)
 const calListener=(event:Event)=>calEvents.push((event as CustomEvent).detail.profileId)
-function Inspect(){const s=useStore(),a=useSubtitleAppearance(s.activeProfile.id);useEffect(()=>{store=s;appearance=a});return null}
+function Inspect(){const s=useStore(),a=useSubtitleAppearance(s.activeProfile.id),p=useProfiles();useEffect(()=>{store=s;appearance=a;profileControls=p});return null}
 async function mount(){
   await act(async()=>root.render(<ProfileProvider><StoreProvider initialPlaylists={[]}><Inspect/></StoreProvider></ProfileProvider>))
   for(let i=0;i<3;i++)await act(async()=>{await Promise.resolve()})
@@ -54,6 +55,86 @@ const unchanged=()=>{
   expect(localStorage.getItem('kinora.stream_offsets.v1')).toContain('"legacy"')
 }
 describe('portable calibration and subtitle appearance owned receipts',()=>{
+  it.each(['canonical','legacy','alias'] as const)('does not publish a portable preference when %s bytes change after the helper confirmed its write',async(side)=>{
+    const canonical='kinora.userPreferences.v1.default'
+    const alias='kinora.userPreferences.v1'
+    const legacy='kinora.home_sections.v1.default'
+    const prior=JSON.stringify({version:1,ratings:{prior:'like'}})
+    const attempted={version:1,ratings:{imported:'like'}}
+    const attemptedRaw=JSON.stringify(attempted)
+    const foreign=side==='legacy'?JSON.stringify([{id:'recently-added',title:'Changed rail',order:2,visible:false}]):JSON.stringify({version:1,ratings:{foreign:'dislike'}})
+    if(side==='alias')localStorage.setItem(alias,prior)
+    else localStorage.setItem(canonical,prior)
+    if(side==='legacy')localStorage.setItem(legacy,JSON.stringify([{id:'trending-popular',title:'Prior rail',order:1,visible:true}]))
+    await mount()
+    expect(store.userPreferences.writerStatus).toBe('ready')
+    expect(store.userPreferences.preferences.ratings.prior).toBe('like')
+    const nativeGet=localStorage.getItem.bind(localStorage),nativeSet=localStorage.setItem.bind(localStorage)
+    let readsAfterWrite=0, writes=0, armed=false, replaced=false
+    const changedKey=side==='canonical'?canonical:side==='legacy'?legacy:alias
+    const setSpy=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      nativeSet(k,v)
+      if(k===canonical){writes++;if(v===attemptedRaw)armed=true}
+    })
+    const getSpy=vi.spyOn(localStorage,'getItem').mockImplementation(k=>{
+      const value=nativeGet(k)
+      if(k===canonical&&armed&&value===attemptedRaw&&++readsAfterWrite===2){
+        // First readback belongs to the write, second to the generic helper's
+        // final verification. Return its exact observed value, then replace
+        // durable bytes before the later store publication step.
+        nativeSet(changedKey,foreign);replaced=true
+      }
+      return value
+    })
+    try{
+      expect(await restore({userPreferences:attempted})).toBe('rollback-incomplete')
+      expect(replaced).toBe(true)
+      expect(writes).toBe(1)
+      expect(nativeGet(changedKey)).toBe(foreign)
+      expect(store.userPreferences.saveState).toBe('unconfirmed')
+      expect(store.userPreferences.preferences.ratings.prior).toBe('like')
+      expect(store.userPreferences.preferences.ratings.imported).toBeUndefined()
+      expect(store.userPreferences.setRating('blocked',5)).toBe(false)
+    }finally{getSpy.mockRestore();setSpy.mockRestore()}
+    await act(async()=>root.unmount());root=createRoot(host);await mount()
+    expect(localStorage.getItem(changedKey)).toBe(foreign)
+    expect(store.userPreferences.preferences.ratings.imported).toBe(side==='canonical'?undefined:'like')
+    if(side==='canonical')expect(store.userPreferences.preferences.ratings.foreign).toBe('dislike')
+  })
+  it('rejects stale live registry callbacks synchronously across A→B→A before React commits, even when no canonical record exists',async()=>{
+    const ownKey='kinora.userPreferences.v1.default',peerKey='kinora.userPreferences.v1.'+peer
+    await mount()
+    expect(store.userPreferences.writerStatus).toBe('ready')
+    expect(localStorage.getItem(ownKey)).toBeNull()
+    const old=store.userPreferences,controls=profileControls
+    await act(async()=>{
+      expect(controls.switchProfileWithPin(peer).success).toBe(true)
+      expect(old.setRating('stale-intermediate',5)).toBe(false)
+      expect(controls.switchProfileWithPin(own).success).toBe(true)
+      expect(old.setRating('stale-aba',5)).toBe(false)
+      expect(old.setItemHiddenChecked('stale-hidden',true)).toBe(false)
+    })
+    expect(localStorage.getItem(ownKey)).toBeNull()
+    expect(localStorage.getItem(peerKey)).toBeNull()
+    await act(async()=>{expect(store.userPreferences.setRating('current',4)).toBe(true)})
+    expect(JSON.parse(localStorage.getItem(ownKey)!).ratings.current).toBe(4)
+  })
+  it('cannot recreate the deleted profile preference record from an escaped callback before or after the deletion commits',async()=>{
+    const ownKey='kinora.userPreferences.v1.default'
+    await mount()
+    expect(localStorage.getItem(ownKey)).toBeNull()
+    const old=store.userPreferences
+    await act(async()=>{
+      const deletion=profileControls.deleteProfile(own)
+      expect(old.setRating('during-delete',5)).toBe(false)
+      expect(await deletion).toBe(true)
+      expect(old.setRating('after-delete',5)).toBe(false)
+    })
+    expect(store.activeProfile.id).toBe(peer)
+    expect(localStorage.getItem(ownKey)).toBeNull()
+    expect(old.setItemHiddenChecked('orphan',true)).toBe(false)
+    expect(localStorage.getItem(ownKey)).toBeNull()
+  })
   it('valid exact v2 restores both once, refreshes mounted consumer, no peer/global writes; missing sections preserve current receipts',async()=>{
     await mount()
     expect(appearance.appearance).toEqual({color:'#ffffff',backgroundOpacity:.75})

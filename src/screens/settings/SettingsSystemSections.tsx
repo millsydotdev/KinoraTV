@@ -622,6 +622,7 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
       </Row>
       {upd.stage === 'available' && upd.targetVersion && (
         <Row
+          recordKind="available-update"
           title={`Update available: v${upd.targetVersion}`}
           hint={availableDetails}
         >
@@ -814,7 +815,7 @@ export function About() {
             <Icon name="sparkles" size={14} /> What's New{appVersion ? ` in v${appVersion}` : ''}
           </button>
         </div>
-        <ContextualTip>Open What's New to review changes for your installed version. Development snapshots are not published releases, and feature tours start only when you choose them.</ContextualTip>
+        <ContextualTip>Open What's New to review exact bundled notes for this build, or browse history if those notes are unavailable. Development snapshots are not published releases, and feature tours start only when you choose them.</ContextualTip>
       </div>
 
       <Group title="This build">
@@ -843,6 +844,7 @@ export function About() {
         onClose={() => setWhatsNewOpen(false)}
         canStartFeatureTours={store.setupDone}
         profileId={store.activeProfile.id}
+        version={appVersion}
         onlineReleaseNotice={
           sharedUpdater?.state.stage === 'available' && sharedUpdater.state.targetVersion
             ? {

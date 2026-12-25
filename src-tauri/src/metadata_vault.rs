@@ -555,9 +555,33 @@ impl MetadataVault {
     }
 
     pub fn save_podcast_profile(&self, profile_id: &str, data: String) -> Result<(), IngestError> {
-        if !valid_profile_id(profile_id)
-            || data.len() > 16 * 1024 * 1024
-            || serde_json::from_str::<serde_json::Value>(&data).is_err()
+        if !valid_profile_id(profile_id) || data.len() > 16 * 1024 * 1024 {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Podcast data was not in an accepted format.",
+            ));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&data).map_err(|_| {
+            IngestError::new(
+                ErrorCode::Storage,
+                "Podcast data was not in an accepted format.",
+            )
+        })?;
+        // A source-owned radio station is session-only; a forged mediaType
+        // does not permit its private stream address to enter a podcast queue.
+        // Check only the incoming queue, not legacy or other profile records:
+        // existing encrypted bytes remain available for explicit recovery.
+        if parsed
+            .get("queue")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|queue| {
+                queue.iter().any(|track| {
+                    track
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|id| id.starts_with("playlist-radio:"))
+                })
+            })
         {
             return Err(IngestError::new(
                 ErrorCode::Storage,
@@ -888,6 +912,37 @@ mod tests {
         assert!(vault
             .save_podcast_profile("default", "not-json".into())
             .is_err());
+    }
+
+    #[test]
+    fn podcast_native_queue_refuses_imported_radio_prefix_even_if_maltyped_and_preserves_vault() {
+        let dir = temp_dir("podcast-reserved-radio-237");
+        let vault = MetadataVault::new(Some(dir.clone()));
+        let owner = r#"{"subscriptions":[],"episodes":{},"queue":[{"id":"real-podcast","mediaType":"podcast","streamUrl":"https://audio.example.test/owned"}]}"#;
+        let peer = r#"{"subscriptions":[],"episodes":{},"queue":[]}"#;
+        vault
+            .save_podcast_profile("profile-a", owner.into())
+            .unwrap();
+        vault
+            .save_podcast_profile("profile-b", peer.into())
+            .unwrap();
+        let path = dir.join("sources").join(VAULT_FILE);
+        let before = fs::read(&path).unwrap();
+        for media_type in ["podcast", "radio", "music", "audiobook"] {
+            let raw=serde_json::json!({"subscriptions":[],"episodes":{},"queue":[{"id":"playlist-radio:owner~radio","mediaType":media_type,"streamUrl":"https://private.example.test/stream?token=authored-only"}]}).to_string();
+            assert!(vault.save_podcast_profile("profile-a", raw).is_err());
+            assert_eq!(fs::read(&path).unwrap(), before);
+            let cold = MetadataVault::new(Some(dir.clone()));
+            assert_eq!(
+                cold.load_podcast_profile("profile-a").unwrap().as_deref(),
+                Some(owner)
+            );
+            assert_eq!(
+                cold.load_podcast_profile("profile-b").unwrap().as_deref(),
+                Some(peer)
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Channel, Programme, ProgrammeArtworkOrigin } from '../data/types'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from './Icon'
 import { inNativeShell, loadCachedArtwork, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, programmeArtworkOriginKey, type OwnedProgrammeArtworkReceipt } from '../lib/native'
+import { isOwnedStalkerArtwork, isExactStalkerPoster, isExactStalkerLogo, isStalkerChannel, currentStalkerChannelAuthority, subscribeStalkerRevision, getStalkerRevision, resolveOwnedStalkerArtwork } from '../lib/stalker'
 import { getCustomArtwork } from '../state/customArtwork'
 import { artworkEngine, isGenericOrPromoGraphic } from '../data/artworkEngine'
 import { clock } from '../lib/time'
@@ -11,6 +12,9 @@ import { declaredProgrammeArtworkAddress } from '../lib/programmeArtworkAddress'
 import { useArtworkRegistryRevision } from '../lib/useArtwork'
 import type { CustomArtworkType } from '../state/customArtwork'
 import { normalizeProgressPercent } from './design-system/Feedback'
+
+const subscribeNoStalkerRevision=()=>()=>{}
+const noStalkerRevision=()=>0
 
 export type RenderedArtwork =
   | { status: 'loading' | 'unavailable' }
@@ -82,7 +86,14 @@ function ArtImage({
   type ImageState = 'loading' | 'loaded' | 'error'
   const custom = contentId && artworkType ? getCustomArtwork(contentId, artworkType) : undefined
   const primaryCandidates = [...new Set([custom?.dataUrl, src, ...candidateSrcs].filter((value): value is string => Boolean(value)))]
-  const candidates = [...new Set([...primaryCandidates, ...(posterFallbackSources ?? []).filter(Boolean)])]
+  const allCandidates = [...new Set([...primaryCandidates, ...(posterFallbackSources ?? []).filter(Boolean)])]
+  const stalkerContent=Boolean(contentId?.startsWith('movie:stalker:'))
+  const observesStalker=stalkerContent||allCandidates.some(isOwnedStalkerArtwork)
+  const readStalkerRevision=observesStalker?getStalkerRevision:noStalkerRevision
+  useSyncExternalStore(observesStalker?subscribeStalkerRevision:subscribeNoStalkerRevision,readStalkerRevision,readStalkerRevision)
+  const candidates = allCandidates.filter(url=>isOwnedStalkerArtwork(url)
+    ? isExactStalkerPoster(contentId,url)
+    : !stalkerContent || url===custom?.dataUrl)
   const candidateKey = JSON.stringify([contentId, artworkType, candidates])
   const [failedCandidates, setFailedCandidates] = useState<{ key: string; urls: string[] }>({ key: '', urls: [] })
   const failedUrls = failedCandidates.key === candidateKey ? failedCandidates.urls : []
@@ -118,15 +129,17 @@ function ArtImage({
     return false
   }
 
-  const isRemote = Boolean(effectiveSrc && (effectiveSrc.startsWith('http://') || effectiveSrc.startsWith('https://')))
+  const stalkerArt=isOwnedStalkerArtwork(effectiveSrc)
+  const currentStalkerArt=!stalkerArt||isExactStalkerPoster(contentId,effectiveSrc)
+  const isRemote = stalkerArt||Boolean(effectiveSrc && (effectiveSrc.startsWith('http://') || effectiveSrc.startsWith('https://')))
   const native = inNativeShell()
 
   const renderOwnerKey = JSON.stringify([contentId, artworkType, effectiveSrc])
   const [resolvedImage, setResolvedImage] = useState(() => ({
     owner: renderOwnerKey,
-    src: !effectiveSrc || (isRemote && native) ? '' : effectiveSrc,
+    src: !effectiveSrc || stalkerArt || (isRemote && native) ? '' : effectiveSrc,
   }))
-  const resolvedSrc = resolvedImage.owner === renderOwnerKey ? resolvedImage.src : ''
+  const resolvedSrc = currentStalkerArt && resolvedImage.owner === renderOwnerKey ? resolvedImage.src : ''
   const setResolvedSrc = (value: string) => setResolvedImage({owner:renderOwnerKey,src:value})
 
   const [imageState, setImageState] = useState<ImageState>(() => {
@@ -156,7 +169,7 @@ function ArtImage({
 
   useEffect(() => {
     let active = true
-    if (!effectiveSrc) {
+    if (!effectiveSrc || !currentStalkerArt) {
       lastRequestedSrcRef.current = ''
       setResolvedSrc('')
       setImageState('error')
@@ -165,7 +178,7 @@ function ArtImage({
     }
 
     // Local/data assets are already immediate: never reset to 'loading' if already displaying this exact src
-    if (!isRemote || !native) {
+    if (!isRemote || (!native && !stalkerArt)) {
       const el = imgRef.current
       if (resolvedSrc === effectiveSrc && el && el.complete && el.naturalWidth > 0) {
         if (!admitDecodedStill(el)) return
@@ -199,8 +212,8 @@ function ArtImage({
       setResolvedSrc('')
       setImageState('loading')
       const cacheKey = contentId ? `art:${contentId}:${effectiveSrc}` : `url:${effectiveSrc}`
-      loadCachedArtwork(cacheKey, effectiveSrc)
-        .then((dataUri) => {
+      const artworkRequest = stalkerArt ? resolveOwnedStalkerArtwork(effectiveSrc) : loadCachedArtwork(cacheKey, effectiveSrc)
+      artworkRequest.then((dataUri) => {
           if (!active) return
           if (dataUri) {
             setResolvedSrc(dataUri)
@@ -246,7 +259,7 @@ function ArtImage({
       active = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveSrc, isRemote, native, renderOwnerKey, eager])
+  }, [effectiveSrc, isRemote, native, renderOwnerKey, eager, stalkerArt, currentStalkerArt])
 
   useEffect(() => {
     if (!resolvedSrc) return
@@ -725,14 +738,27 @@ export const ChannelMark = memo(function ChannelMark({ channel, size = 40 }: { c
   const [loaded, setLoaded] = useState<{ key: string; src: string | null } | null>(null)
   const [failed, setFailed] = useState<{ key: string; src: string } | null>(null)
   const [failedCustom, setFailedCustom] = useState<{ key: string; src: string } | null>(null)
-  const custom = useMemo(() =>
-    getCustomArtwork(channel.id, 'channel-logo') || (channel.tvgId ? getCustomArtwork(channel.tvgId, 'channel-logo') : undefined),
-  [channel.id, channel.tvgId, revision])
+  const stalkerChannel=isStalkerChannel(channel)
+  const stalkerLogo=isOwnedStalkerArtwork(channel.logoUrl)
+  const observesStalker=stalkerChannel||stalkerLogo
+  const readStalkerRevision=observesStalker?getStalkerRevision:noStalkerRevision
+  const stalkerRevision=useSyncExternalStore(observesStalker?subscribeStalkerRevision:subscribeNoStalkerRevision,readStalkerRevision,readStalkerRevision)
+  const custom = useMemo(() => {
+    const receipt=stalkerChannel?currentStalkerChannelAuthority(channel):null
+    if(stalkerChannel&&!receipt)return undefined
+    const tvgId=stalkerChannel?receipt?.tvgId:channel.tvgId
+    const exactCustom=(id:string)=>{
+      const record=getCustomArtwork(id,'channel-logo')
+      return !stalkerChannel||record?.contentId===id||record?.contentId==='channel:'+id||record?.contentId==='tvg:'+id?record:undefined
+    }
+    return exactCustom(channel.id) || (tvgId ? exactCustom(tvgId) : undefined)
+  },[channel.id, channel.tvgId, channel.sourceId, channel.streamUrl, revision, stalkerRevision, stalkerChannel])
   const customSrc = custom?.dataUrl || null
-  const key = JSON.stringify([channel.id, channel.tvgId, channel.logoUrl, custom?.id, custom?.updatedAt])
+  const key = JSON.stringify([channel.id, channel.tvgId, channel.sourceId, channel.streamUrl, channel.logoUrl, custom?.id, custom?.updatedAt])
   const useCustom = Boolean(customSrc && !(failedCustom?.key === key && failedCustom.src === customSrc))
-  const dataSource = channel.logoUrl?.startsWith('data:') ? channel.logoUrl : null
-  const source = dataSource || (loaded?.key === key ? loaded.src : null)
+  const currentStalkerLogo=!(stalkerLogo||stalkerChannel)||isExactStalkerLogo(channel)
+  const dataSource = !stalkerChannel&&channel.logoUrl?.startsWith('data:') ? channel.logoUrl : null
+  const source = dataSource || (currentStalkerLogo && loaded?.key === key ? loaded.src : null)
   const logo = useCustom ? customSrc : source
   useEffect(() => {
     const update = () => setRevision((previous) => previous + 1)
@@ -743,11 +769,11 @@ export const ChannelMark = memo(function ChannelMark({ channel, size = 40 }: { c
     // Native logo admission also refuses an absent declared URL, including
     // any old cache alias for this channel. Keep the neutral/custom fallback
     // without allocating an observer, IPC, or redundant null state update.
-    if (useCustom || dataSource || !channel.logoUrl) return
+    if (useCustom || dataSource || !channel.logoUrl || !currentStalkerLogo) return
     let active = true
     const load = () => {
-      void loadChannelLogo(channel.logoUrl, channel.id, channel.tvgId).then((data) => {
-        if (active) setLoaded({ key, src: data || (!inNativeShell() ? channel.logoUrl : null) })
+      void (stalkerLogo?resolveOwnedStalkerArtwork(channel.logoUrl!):loadChannelLogo(channel.logoUrl, channel.id, channel.tvgId)).then((data) => {
+        if (active) setLoaded({ key, src: data || (!stalkerLogo && !inNativeShell() ? channel.logoUrl : null) })
       })
     }
     if (typeof IntersectionObserver === 'undefined' || !mark.current) load()
@@ -759,7 +785,7 @@ export const ChannelMark = memo(function ChannelMark({ channel, size = 40 }: { c
       return () => { active = false; observer.disconnect() }
     }
     return () => { active = false }
-  }, [key, useCustom, dataSource, channel.id, channel.logoUrl, channel.tvgId])
+  }, [key, useCustom, dataSource, channel.id, channel.logoUrl, channel.tvgId, stalkerLogo,currentStalkerLogo])
   return (
     <span ref={mark} className="channel-mark" style={{ width: size, background: channel.mark.tone, fontSize: size * (channel.mark.text.length > 2 ? 0.3 : 0.36) }} aria-hidden="true">
       {logo && !(failed?.key === key && failed.src === logo)
@@ -775,6 +801,8 @@ export const ChannelMark = memo(function ChannelMark({ channel, size = 40 }: { c
   before.channel.id === after.channel.id &&
   before.channel.tvgId === after.channel.tvgId &&
   before.channel.logoUrl === after.channel.logoUrl &&
+  before.channel.sourceId === after.channel.sourceId &&
+  before.channel.streamUrl === after.channel.streamUrl &&
   before.channel.mark.tone === after.channel.mark.tone &&
   before.channel.mark.text === after.channel.mark.text,
 )

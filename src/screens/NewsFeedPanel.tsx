@@ -3,20 +3,20 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../state/store'
 import { inNativeShell } from '../lib/native'
 import { loadNewsFeed, type NewsArticle, type NewsFeed } from '../lib/newsFeeds'
-import { isSportsPublisherFeed } from '../lib/publisherFeeds'
+import { usePublisherSourceReceipt } from '../lib/publisherFeeds'
 import './NewsFeedPanel.css'
 
 type Snapshot = { feed: NewsFeed; readAt: number; url: string }
 
 export function NewsFeedPanel({ sports = false }: { sports?: boolean } = {}) {
-  const { activeProfile, isKidsMode, mediaLibrary } = useStore()
+  const { activeProfile, isKidsMode } = useStore()
+  const receipt=usePublisherSourceReceipt(activeProfile.id)
   if (isKidsMode) return null
-  const sources = mediaLibrary.mySources.filter(({ resource, enabled }) => enabled !== false &&
-    (sports ? isSportsPublisherFeed(resource) : resource.category === 'news' && resource.resourceType === 'rss' && resource.tags?.includes('news-feed')))
-  return <ProfileNewsFeedPanel key={activeProfile.id} sports={sports} sources={sources.map(({ resource }) => resource)} />
+  const sources=receipt.sources.filter(source=>source.enabled&&source.category===(sports?'sports':'news'))
+  return <ProfileNewsFeedPanel key={activeProfile.id} sports={sports} sources={sources} unavailable={receipt.status==='unavailable'} />
 }
 
-function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: Array<{ id: string; name: string; url: string }> }) {
+function ProfileNewsFeedPanel({ sources, sports, unavailable }: { sports: boolean; sources: readonly { id: string; name: string; url: string }[]; unavailable:boolean }) {
   const headingId = useId()
   const [sourceId, setSourceId] = useState('')
   const [snapshot, setSnapshot] = useState<Record<string, Snapshot>>({})
@@ -91,7 +91,7 @@ function ProfileNewsFeedPanel({ sources, sports }: { sports: boolean; sources: A
       <Link to={sports ? '/sources/add?kind=custom&sportsFeed=1' : '/sources/add?kind=custom&newsFeed=1'}
         className="btn btn-secondary">{sports ? 'Connect sports feed' : 'Connect news feed'}</Link>
     </header>
-    {!inNativeShell() ? <p>Reading connected feeds requires the native Kinora app.</p> : !chosen ? (
+    {!inNativeShell() ? <p>Reading connected feeds requires the native Kinora app.</p> : unavailable ? <p role="alert">Saved publisher feeds could not be verified. No feed count or availability is assumed.</p> : !chosen ? (
       <p>No {sports ? 'sports' : 'news'} feed connected. Add a public RSS or Atom address in Sources to start reading.</p>
     ) : <>
       <div className="news-feed-toolbar">

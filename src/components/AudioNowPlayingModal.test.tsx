@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AudioNowPlayingModal } from './AudioNowPlayingModal'
 import type { AudioTrackState } from '../state/mediaLibrary'
+import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,6 +39,34 @@ describe('AudioNowPlayingModal visualizer status', () => {
     expect(host.querySelector('.anp-bar')).toBeNull()
     expect(host.querySelector('.anp-live-badge')).toBeNull()
     expect(host.querySelector('.anp-media-badge')?.textContent).toBe('Podcast')
+  })
+
+  it('renders historical catalogue credit instead of capability prose without changing the track', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const source = DISCOVERED_RESOURCES.find(resource => resource.id === 'res-music-imslp')!
+    const legacy:AudioTrackState = { id:source.id, name:source.name, provider:source.provides,
+      streamUrl:source.playbackUrl!, mediaType:'music' }
+    const before = JSON.stringify(legacy)
+    const render = (track:AudioTrackState, phone:boolean) => act(async () => root.render(
+      <AudioNowPlayingModal isOpen phone={phone} track={track} isPlaying={false} onClose={()=>{}}
+        volume={0.8} onTogglePlay={()=>{}} onVolumeChange={()=>{}} />))
+    for (const phone of [false,true]) {
+      const credit=()=>host.querySelector(phone ? '.audio-phone-provider' : '.anp-provider')?.textContent
+      await render(legacy,phone)
+      expect(credit()).toBe(UNKNOWN_CATALOGUE_PUBLISHER)
+      expect(host.textContent).not.toContain(legacy.provider)
+      await render({...legacy,provider:'Owner supplied credit'},phone)
+      expect(credit()).toBe('Owner supplied credit')
+      await render({...legacy,streamUrl:'https://fixture.invalid/different.wav'},phone)
+      expect(credit()).toBe(legacy.provider)
+      await render({id:'authored-spoken',name:'Episode',provider:'Owner supplied publisher',
+        collectionTitle:'Authored collection',streamUrl:'https://fixture.invalid/episode.wav',mediaType:'podcast'},phone)
+      expect(credit()).toBe('Authored collection')
+      expect(host.querySelector(phone ? '.audio-phone-publisher' : '.anp-publisher')?.textContent).toBe('Owner supplied publisher')
+    }
+    expect(JSON.stringify(legacy)).toBe(before)
   })
 
   it('keeps the radio identity honest, compact and without on-demand controls', async () => {

@@ -726,6 +726,108 @@ describe('MediaServerManager', () => {
     expect(mediaServerManager.getCachedItems(testConfig.id).map((item) => item.id)).toEqual(['new-b', 'old-a'])
   })
 
+  it('refuses duplicate typed IDs across enabled libraries before publishing or recording success', async()=>{
+    const owner={...testConfig,authToken:'',lastConnected:'2026-01-01T00:00:00.000Z',libraries:[
+      {id:'lib-a',name:'A',kind:'movies' as const},{id:'lib-b',name:'B',kind:'movies' as const}]}
+    const manager=new MediaServerManager();await manager.saveServer(owner)
+    const old=JSON.stringify({[owner.id]:[{id:'prior',libraryId:'lib-a',serverId:owner.id,serverType:owner.serverType,kind:'movie',title:'Prior',streamUrl:''}]})
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,old)
+    const reply=(id:string,title:string,type='Movie')=>({ok:true,json:async()=>({Items:[{Id:id,Name:title,Type:type}]})}) as Response
+    global.fetch=vi.fn().mockResolvedValueOnce(reply('same','Different A')).mockResolvedValueOnce(reply('same','Different B'))
+    await expect(manager.syncServer(owner.id)).rejects.toThrow('ambiguous title identities')
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    expect(manager.loadServers()[0]?.lastConnected).toBe(owner.lastConnected)
+    expect(manager.getCachedItems(owner.id).map(x=>x.id)).toEqual(['prior'])
+    // Identical raw IDs in distinct type routes are not a typed duplicate.
+    global.fetch=vi.fn().mockResolvedValueOnce(reply('same','Movie A')).mockResolvedValueOnce(reply('same','Series B','Series'))
+    await expect(manager.syncServer(owner.id)).resolves.toMatchObject({status:'synced'})
+    expect(manager.getCachedItems(owner.id).map(x=>[x.kind,x.id,x.title])).toEqual([['movie','same','Movie A'],['series','same','Series B']])
+  })
+
+  it('rejects an identity that collides with a retained failed-library row and leaves all prior bytes',async()=>{
+    const owner={...testConfig,authToken:'',lastConnected:'2026-01-01T00:00:00.000Z',libraries:[
+      {id:'lib-a',name:'A',kind:'movies' as const},{id:'lib-b',name:'B',kind:'movies' as const}]}
+    const manager=new MediaServerManager();await manager.saveServer(owner)
+    const row=(id:string,libraryId:string,title:string)=>({id,libraryId,serverId:owner.id,serverType:owner.serverType,kind:'movie',title,streamUrl:''})
+    const old=JSON.stringify({[owner.id]:[row('same','lib-a','Kept A'),row('prior-b','lib-b','Kept B')]},null,2)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,old)
+    global.fetch=vi.fn().mockRejectedValueOnce(new Error('A unavailable')).mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'same',Name:'Wrong B',Type:'Movie'}]})} as Response)
+    await expect(manager.syncServer(owner.id)).rejects.toThrow('ambiguous title identities')
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    expect(manager.loadServers()[0]?.lastConnected).toBe(owner.lastConnected)
+    expect(manager.getCachedItems(owner.id).map(x=>x.title)).toEqual(['Kept A','Kept B'])
+  })
+
+  it('quarantines both cold duplicate rows without deleting them, preserves typed and sibling identities, and refuses raw access',async()=>{
+    const owner={...testConfig,id:'duplicate-owner',authToken:'',libraries:[
+      {id:'lib-a',name:'A',kind:'movies' as const},{id:'lib-b',name:'B',kind:'movies' as const}]}
+    const sibling={...owner,id:'duplicate-peer',url:'https://peer.fixture.invalid'}
+    const manager=new MediaServerManager();await manager.saveServer(owner);await manager.saveServer(sibling)
+    const row=(id:string,libraryId:string,title:string,kind='movie',serverId=owner.id)=>({id,libraryId,serverId,serverType:owner.serverType,kind,title,streamUrl:''})
+    const old=JSON.stringify({[owner.id]:[row('same','lib-a','Ambiguous A'),row('same','lib-b','Ambiguous B'),row('same','lib-a','Exact series','series'),row('other','lib-b','Exact movie')],[sibling.id]:[row('same','lib-a','Independent peer','movie',sibling.id)]},null,2)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,old)
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.getCachedItems(owner.id).map(x=>[x.kind,x.id,x.title])).toEqual([['series','same','Exact series'],['movie','other','Exact movie']])
+    expect(cold.getCachedItems(sibling.id).map(x=>x.title)).toEqual(['Independent peer'])
+    global.fetch=vi.fn()
+    await expect(cold.startPlaybackSession(owner.id,'same')).rejects.toThrow('ambiguous source identity')
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    // Genuine successful refresh can resolve the old ambiguity; no automatic rewrite.
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'new-a',Name:'Fresh A',Type:'Movie'}]})} as Response)
+      .mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'new-b',Name:'Fresh B',Type:'Movie'}]})} as Response)
+    await expect(cold.syncServer(owner.id)).resolves.toMatchObject({status:'synced'})
+    expect(cold.getCachedItems(owner.id).map(x=>x.id)).toEqual(['new-a','new-b'])
+    expect(cold.getCachedItems(sibling.id).map(x=>x.title)).toEqual(['Independent peer'])
+  })
+
+  it('quarantines removed and unsupported catalogue members without altering their cache bytes; absent legacy scope stays distinct',async()=>{
+    const base={...testConfig,authToken:'',id:'known-scope-owner'}
+    const known={...base,libraries:[{id:'current',name:'Current',kind:'movies' as const},{id:'music',name:'Unsupported music',kind:'music' as const}]}
+    const legacy={...base,id:'legacy-scope-owner'}
+    const manager=new MediaServerManager();await manager.saveServer(known);await manager.saveServer(legacy)
+    const row=(id:string,libraryId:string,serverId=known.id)=>({id,libraryId,serverId,serverType:base.serverType,kind:'movie',title:id,streamUrl:''})
+    const old=JSON.stringify({[known.id]:[row('current-title','current'),row('removed-title','removed'),row('unsupported-title','music')],[legacy.id]:[row('legacy-unscoped','old',legacy.id)]},null,2)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,old)
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.getCachedItems(known.id).map(x=>x.id)).toEqual(['current-title'])
+    expect(cold.getCachedItems(legacy.id).map(x=>x.id)).toEqual(['legacy-unscoped'])
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    await cold.updateServerSettings(known.id,{libraries:[{id:'music',name:'Unsupported music',kind:'music'}]})
+    expect(cold.getCachedItems(known.id)).toEqual([])
+    // A verified unsupported-only discovery is not a catalogue refresh and
+    // must not resurrect or silently delete stale title rows.
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'music',Name:'Music',CollectionType:'music'}]})} as Response)
+    await expect(cold.syncServer(known.id)).resolves.toMatchObject({status:'skipped',reason:'unsupported'})
+    expect(cold.getCachedItems(known.id)).toEqual([])
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+    await cold.updateServerSettings(known.id,{libraries:[{id:'current',name:'Current',kind:'movies',enabled:false}]})
+    global.fetch=vi.fn()
+    await expect(cold.syncServer(known.id)).resolves.toMatchObject({status:'skipped',reason:'disabled'})
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(cold.getCachedItems(known.id)).toEqual([])
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+  })
+
+  it('does not project a duplicate saved source ID twice or guess its config; independent source remains readable',async()=>{
+    const owner={...testConfig,authToken:'',id:'duplicate-config'}
+    const peer={...owner,id:'unique-config'}
+    const manager=new MediaServerManager();await manager.saveServer(owner);await manager.saveServer(peer)
+    const configs=JSON.parse(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!)
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,JSON.stringify([...configs,{...configs[0],name:'Conflicting duplicate'}]))
+    const row=(serverId:string)=>({id:'same',libraryId:'lib',serverId,serverType:owner.serverType,kind:'movie',title:serverId,streamUrl:''})
+    const old=JSON.stringify({[owner.id]:[row(owner.id)],[peer.id]:[row(peer.id)]},null,2)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,old)
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.loadServers().map(x=>x.id)).toEqual([peer.id])
+    expect(cold.getCachedItems(owner.id)).toEqual([])
+    expect(cold.getCachedItems().map(x=>x.serverId)).toEqual([peer.id])
+    global.fetch=vi.fn()
+    await expect(cold.syncServer(owner.id)).rejects.toThrow('not found')
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+  })
+
   it('does not report a successful media catalogue refresh when the cache cannot be written', async () => {
     const lastConnected = '2026-01-01T00:00:00.000Z'
     await mediaServerManager.saveServer({ ...testConfig, lastConnected, libraries:
@@ -811,8 +913,8 @@ describe('MediaServerManager', () => {
     })
     localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, snapshot)
 
-    expect(mediaServerManager.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'legacy-title'])
-    expect(mediaServerManager.getCachedItems().map(item => item.id)).toEqual(['enabled-title', 'legacy-title', 'matching-library-id'])
+    expect(mediaServerManager.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title'])
+    expect(mediaServerManager.getCachedItems().map(item => item.id)).toEqual(['enabled-title', 'matching-library-id'])
     expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
 
     const fetcher = vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response)
@@ -825,9 +927,9 @@ describe('MediaServerManager', () => {
       expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
       const reopened = new MediaServerManager()
       await reopened.hydrateCredentials()
-      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'legacy-title'])
+      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title'])
       await reopened.updateServerSettings(owner.id, { libraries: [active, { ...disabled, enabled: true }] })
-      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'disabled-title', 'legacy-title'])
+      expect(reopened.getCachedItems(owner.id).map(item => item.id)).toEqual(['enabled-title', 'disabled-title'])
       expect(fetcher).toHaveBeenCalledTimes(1)
       expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(snapshot)
     } finally {
@@ -841,9 +943,13 @@ describe('MediaServerManager', () => {
     const sibling = { ...owner, id: 'retained-server', libraries: [movies] }
     await mediaServerManager.saveServer(phase === 'discovery' ? owner : { ...owner, libraries: [movies] })
     await mediaServerManager.saveServer(sibling)
-    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({
-      [sibling.id]: [{ id: 'kept-title', serverId: sibling.id, kind: 'movie', title: 'Kept title' }],
-    }))
+    const siblingRows = [
+      { id: 'kept-title', serverId: sibling.id, serverType: sibling.serverType, libraryId: movies.id, kind: 'movie', title: 'Kept title', streamUrl: '' },
+      // A legacy row without the current configured library owner stays on
+      // disk, but cannot acquire the sibling's known Films membership.
+      { id: 'unbound-title', serverId: sibling.id, serverType: sibling.serverType, kind: 'movie', title: 'Unbound historical title', streamUrl: '' },
+    ]
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({ [sibling.id]: siblingRows }))
     let release!: (value: Response) => void
     let started!: () => void
     const reachedTransport = new Promise<void>((resolve) => { started = resolve })
@@ -866,7 +972,10 @@ describe('MediaServerManager', () => {
       expect(transport).toHaveBeenCalledTimes(1)
       expect(mediaServerManager.getCachedItems(owner.id)).toEqual([])
       expect(mediaServerManager.getCachedItems().map(({ id }) => id)).toEqual(['kept-title'])
-      expect(JSON.parse(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY) ?? '{}')[owner.id]).toBeUndefined()
+      expect(mediaServerManager.getCachedItems(sibling.id).map(({ id,libraryId }) => [id,libraryId])).toEqual([['kept-title',movies.id]])
+      const retained=JSON.parse(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY) ?? '{}')
+      expect(retained[owner.id]).toBeUndefined()
+      expect(retained[sibling.id]).toEqual(siblingRows)
     } finally {
       vi.unstubAllGlobals()
     }
@@ -1104,6 +1213,71 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
     expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('advances Plex using raw row count and publishes only exact complete sections', async () => {
+    const plex = new PlexAdapter({ url: 'http://media.fixture.invalid' })
+    const first = [{ ratingKey: 10, type: 'movie' }, { ratingKey: '11', type: 'track' }]
+    const second = [{ ratingKey: '12', type: 'show' }, { ratingKey: '13', type: 'movie' }]
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const request = new URL(String(url))
+      expect(request.pathname).toBe('/library/sections/one%20section/all')
+      expect(request.searchParams.get('includeMarkers')).toBe('1')
+      expect(request.searchParams.get('includeChapters')).toBe('1')
+      expect(request.searchParams.get('X-Plex-Container-Size')).toBe('200')
+      const offset = Number(request.searchParams.get('X-Plex-Container-Start'))
+      return { ok: true, json: async () => ({ MediaContainer: {
+        offset, size: 2, totalSize: 4, Metadata: offset === 0 ? first : second,
+      } }) } as Response
+    })
+    global.fetch = fetcher
+    const items = await plex.getItems('one section', 'one owner')
+    expect(items.map(({ id, kind, serverId, libraryId }) => [id, kind, serverId, libraryId])).toEqual([
+      ['10', 'movie', 'one owner', 'one section'],
+      ['12', 'series', 'one owner', 'one section'],
+      ['13', 'movie', 'one owner', 'one section'],
+    ])
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get('X-Plex-Container-Start'))).toEqual(['0', '2'])
+  })
+
+  it('distinguishes true Plex emptiness, incomplete page data and retired owner', async () => {
+    const plex = new PlexAdapter({ url: 'http://media.fixture.invalid' })
+    const first = { ratingKey: 10, type: 'movie' }
+    const next = { ratingKey: '12', type: 'show' }
+    const reply = (MediaContainer: unknown) => ({ ok: true, json: async () => ({ MediaContainer }) } as Response)
+    const start = reply({ offset: 0, size: 1, totalSize: 2, Metadata: [first] })
+    for (const invalid of [
+      { offset: 1, size: 0, totalSize: 2 },
+      { offset: 0, size: 1, totalSize: 2, Metadata: [next] },
+      { offset: 1, size: 1, totalSize: 3, Metadata: [next] },
+      { offset: 1, size: 2, totalSize: 2, Metadata: [next] },
+      { offset: 1, size: 1, totalSize: 2, Metadata: [{ ...first, ratingKey: '10' }] },
+      { size: 1, totalSize: 2, Metadata: [next] },
+      { offset: 1, size: 1, Metadata: [next] },
+    ]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(start).mockResolvedValueOnce(reply(invalid))
+      await expect(plex.getItems('library', 'owner')).rejects.toThrow('invalid library catalogue')
+      expect(global.fetch).toHaveBeenCalledTimes(2)
+    }
+    for (const invalid of [
+      { offset: 0, size: 1, totalSize: 25_001, Metadata: [first] },
+      { offset: 0, size: 1, Metadata: [first] },
+      { size: 1, totalSize: 2, Metadata: [first] },
+      { size: 200, Metadata: Array.from({ length: 200 }, (_, ratingKey) => ({ ratingKey, type: 'movie' })) },
+      { size: 1 },
+    ]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(reply(invalid))
+      await expect(plex.getItems('library', 'owner')).rejects.toThrow('invalid library catalogue')
+      expect(global.fetch).toHaveBeenCalledTimes(1)
+    }
+    for (const empty of [{ size: 0 }, { offset: 0, size: 0, totalSize: 0 }]) {
+      global.fetch = vi.fn().mockResolvedValueOnce(reply(empty))
+      await expect(plex.getItems('library', 'owner')).resolves.toEqual([])
+    }
+    let owned = true
+    global.fetch = vi.fn().mockImplementation(async () => { owned = false; return start })
+    await expect(plex.getItems('library', 'owner', () => owned)).rejects.toThrow('source changed')
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('extracts Jellyfin tick chapters and Plex chapters/skip markers', async () => {
     const jf = new JellyfinAdapter({ url: 'http://192.168.1.70:8096', authToken: 'jf-tok', userId: 'u1' })
     global.fetch = vi.fn().mockResolvedValueOnce({
@@ -1314,4 +1488,199 @@ describe('Server season response identity (#097)', () => {
       }
     })
   }
+})
+
+describe('exact per-source catalogue operation generations through native IPC boundary', () => {
+  it.each(['token', 'address-aba', 'remove-readd', 'disable-reenable', 'overlap', 'clear', 'cosmetic'] as const)(
+    'does not publish a superseded native page or access status: %s', async phase => {
+      localStorage.clear()
+      vi.restoreAllMocks()
+      const native = await import('../native')
+      const manager = new MediaServerManager()
+      const movies = { id: 'generation-video', name: 'Video', kind: 'movies' as const, enabled: true }
+      const owner: MediaServerConfig = {id:'generation-owner', name:'Owner', serverType:'jellyfin',url:'https://owner.example.test',authToken:'authored-token-a',userId:'authored-user',libraries:[movies]}
+      const sibling: MediaServerConfig = {...owner,id:'generation-sibling',url:'https://sibling.example.test',authToken:'authored-peer'}
+      let vault: Record<string,string> = {}
+      vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+      vi.spyOn(native,'loadMediaServerTokensVault').mockImplementation(async () => ({...vault}))
+      vi.spyOn(native,'saveMediaServerTokensVault').mockImplementation(async tokens => { vault = {...tokens}; return true })
+      const row = (Id:string, Name:string, TotalRecordCount=1, StartIndex=0) => ({
+        ok:true,status:200,body:JSON.stringify({Items:[{Id,Name,Type:'Movie'}],StartIndex,TotalRecordCount}),
+      })
+      let arrived!:()=>void
+      let release!: (response:ReturnType<typeof row>)=>void
+      const held = new Promise<ReturnType<typeof row>>(resolve=>{release=resolve})
+      const firstEntered = new Promise<void>(resolve=>{arrived=resolve})
+      let count=0
+      const request=vi.spyOn(native,'mediaServerRequest').mockImplementation(async (raw,method,headers)=>{
+        const url=new URL(raw)
+        expect(method).toBe('GET')
+        expect(url.hostname).toBe('owner.example.test')
+        expect(headers['X-MediaBrowser-Token']).toBe('authored-token-a')
+        count++
+        if(count===1){arrived();return held}
+        if(url.searchParams.get('StartIndex')==='1')return row('late-tail','Stale continuation',2,1)
+        return row('newest','Checked newer catalogue')
+      })
+      const browserFetch=vi.fn();vi.stubGlobal('fetch',browserFetch)
+      try {
+        await manager.saveServer(owner)
+        await manager.saveServer(sibling)
+        const before = { [owner.id]: [{id:'retained',serverId:owner.id,serverType:'jellyfin',libraryId:movies.id,kind:'movie',title:'Retained',streamUrl:''}],
+          [sibling.id]: [{id:'same-raw',serverId:sibling.id,serverType:'jellyfin',libraryId:movies.id,kind:'movie',title:'Sibling',streamUrl:''}] }
+        localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,JSON.stringify(before))
+        const pending=manager.syncServer(owner.id)
+        await firstEntered
+        if(phase==='token') await manager.saveServer({...owner,authToken:'authored-token-b'})
+        if(phase==='address-aba'){
+          await manager.saveServer({...owner,url:'https://changed.example.test'})
+          await manager.saveServer(owner)
+        }
+        if(phase==='remove-readd'){
+          await manager.removeServer(owner.id)
+          await manager.saveServer(owner)
+        }
+        if(phase==='disable-reenable'){
+          await manager.updateServerSettings(owner.id,{libraries:[{...movies,enabled:false}]})
+          await manager.updateServerSettings(owner.id,{libraries:[movies]})
+        }
+        if(phase==='overlap'){
+          await expect(manager.syncServer(owner.id)).resolves.toMatchObject({status:'synced',items:[{id:'newest'}]})
+        }
+        if(phase==='clear'){
+          await manager.removeServer(owner.id)
+        }
+        if(phase==='cosmetic'){
+          await manager.updateServerSettings(owner.id,{transcodeQuality:'720p'})
+        }
+        const admitted = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+        const saved = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+        release(row('late-first','Old held page',2,0))
+        if(phase==='cosmetic'){
+          await expect(pending).resolves.toMatchObject({status:'synced',items:[{id:'late-first'},{id:'late-tail'}]})
+          expect(request).toHaveBeenCalledTimes(2)
+          expect(manager.loadServers().find(x=>x.id===owner.id)?.transcodeQuality).toBe('720p')
+        } else {
+          await expect(pending).resolves.toMatchObject({status:'skipped',reason:'source-changed'})
+          expect(request).toHaveBeenCalledTimes(phase==='overlap'?2:1)
+          expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(admitted)
+          expect(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)).toBe(saved)
+        }
+        expect(JSON.parse(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)??'{}')[sibling.id]).toEqual(before[sibling.id])
+        expect(vault[sibling.id]).toBe('authored-peer')
+        expect(browserFetch).not.toHaveBeenCalled()
+      } finally {
+        release(row('late-first','Old held page',2,0))
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
+})
+
+describe('durable media catalogue owner fence against same-ID credential/address changes',()=>{
+  const owner:MediaServerConfig={id:'fence-owner',name:'Owned',serverType:'jellyfin',url:'https://owner.example.test',authToken:'authored-token-a',userId:'fixture-user'}
+  const peer:MediaServerConfig={...owner,id:'fence-peer',url:'https://peer.example.test',authToken:'peer-only'}
+  const fenceKey='kinora.media_server_catalogue_fence.v1.'+owner.id
+  const oldRows={
+    [owner.id]:[{id:'old-one',libraryId:'one',serverId:owner.id,serverType:'jellyfin',title:'Old owner',kind:'movie',streamUrl:''},
+      {id:'old-two',libraryId:'two',serverId:owner.id,serverType:'jellyfin',title:'Old owner partial',kind:'movie',streamUrl:''}],
+    [peer.id]:[{id:'peer-one',libraryId:'one',serverId:peer.id,serverType:'jellyfin',title:'Independent peer',kind:'movie',streamUrl:''}],
+  }
+  const oldRaw=JSON.stringify(oldRows)
+  const response=(body:unknown,status=200)=>({ok:status===200,status,body:JSON.stringify(body)})
+  async function setup(){
+    const native=await import('../native')
+    vi.restoreAllMocks();localStorage.clear()
+    let persisted:Record<string,string>={}
+    vi.spyOn(native,'inNativeShell').mockReturnValue(true)
+    vi.spyOn(native,'loadMediaServerTokensVault').mockImplementation(async()=>({...persisted}))
+    const save=vi.spyOn(native,'saveMediaServerTokensVault').mockImplementation(async tokens=>{persisted={...tokens};return true})
+    const manager=new MediaServerManager()
+    await manager.saveServer(owner);await manager.saveServer(peer)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,oldRaw)
+    expect(manager.getCachedItems(owner.id).map(x=>x.id)).toEqual(['old-one','old-two'])
+    return {native,manager,save,vault:()=>persisted}
+  }
+  it.each(['token','address-aba'] as const)('quarantines old rows on %s, including cold read and failed sibling-library continuation',async phase=>{
+    const {native,manager,vault}=await setup()
+    if(phase==='token')await manager.saveServer({...owner,authToken:'authored-token-b'})
+    else{
+      await manager.saveServer({...owner,url:'https://changed.example.test'})
+      await manager.saveServer(owner)
+    }
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(oldRaw)
+    const saved=manager.loadServers().find(s=>s.id===owner.id)!
+    expect(saved.catalogueGeneration).toMatch(/^[0-9a-f-]{36}$/)
+    expect(saved.lastConnected).toBeUndefined()
+    expect(JSON.parse(localStorage.getItem(fenceKey)!)).toEqual({generation:saved.catalogueGeneration,cache:null})
+    expect(localStorage.getItem(fenceKey)).not.toContain('token')
+    expect(manager.getCachedItems(owner.id)).toEqual([])
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.getCachedItems(owner.id)).toEqual([])
+    expect(cold.getCachedItems(peer.id).map(x=>x.id)).toEqual(['peer-one'])
+    const rpc=vi.spyOn(native,'mediaServerRequest').mockImplementation(async(raw,_method,headers)=>{
+      expect(headers['X-MediaBrowser-Token']).toBe(vault()[owner.id])
+      const u=new URL(raw)
+      if(u.pathname.endsWith('/Views'))return response({Items:[{Id:'one',Name:'One',CollectionType:'movies'},{Id:'two',Name:'Two',CollectionType:'movies'}]})
+      return u.searchParams.get('ParentId')==='one'?response({Items:[{Id:'current-one',Name:'New owner',Type:'Movie'}],TotalRecordCount:1,StartIndex:0}):response({},503)
+    })
+    await expect(cold.startPlaybackSession(owner.id,'old-one')).rejects.toThrow('catalogue has not been verified')
+    expect(rpc).not.toHaveBeenCalled()
+    await expect(cold.syncServer(owner.id)).rejects.toThrow('Could not sync 1 of 2 media libraries')
+    expect(cold.getCachedItems(owner.id).map(x=>x.id)).toEqual(['current-one'])
+    expect(JSON.parse(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)!)[peer.id]).toEqual(oldRows[peer.id])
+    const reopened=new MediaServerManager();await reopened.hydrateCredentials()
+    expect(reopened.getCachedItems(owner.id).map(x=>x.id)).toEqual(['current-one'])
+    expect(JSON.parse(localStorage.getItem(fenceKey)!)).toEqual({generation:saved.catalogueGeneration,cache:saved.catalogueGeneration})
+  })
+  it.each(['vault','configuration'] as const)('failed %s rotation cannot attach older cache to later credentials even cold',async phase=>{
+    const {native,manager,save}=await setup()
+    const storage=localStorage
+    if(phase==='vault')save.mockResolvedValueOnce(false)
+    else vi.stubGlobal('localStorage',{...storage,getItem:storage.getItem.bind(storage),setItem:(k:string,v:string)=>{
+      if(k===MEDIA_SERVERS_STORAGE_KEY)throw new Error('fixture config refusal')
+      storage.setItem(k,v)
+    }})
+    try{
+      await expect(manager.saveServer({...owner,authToken:'authored-token-b'})).rejects.toThrow()
+      expect(storage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(oldRaw)
+      expect(manager.loadServers().find(x=>x.id===owner.id)).toMatchObject({requiresReauthentication:true})
+      expect(manager.getCachedItems(owner.id)).toEqual([])
+    }finally{vi.unstubAllGlobals()}
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.getCachedItems(owner.id)).toEqual([])
+    expect(cold.getCachedItems(peer.id).map(x=>x.id)).toEqual(['peer-one'])
+    const rpc=vi.spyOn(native,'mediaServerRequest')
+    await expect(cold.syncServer(owner.id)).rejects.toThrow('fresh sign-in')
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it.each([false,true])('uncertain cache-admission receipt never restores old bytes under new generation (reclose refused=%s)',async refuseReclose=>{
+    const {native,manager}=await setup()
+    await manager.saveServer({...owner,authToken:'authored-token-b'})
+    vi.spyOn(native,'mediaServerRequest').mockImplementation(async(raw)=>{
+      if(new URL(raw).pathname.endsWith('/Views'))return response({Items:[{Id:'one',Name:'One',CollectionType:'movies'}]})
+      return response({Items:[{Id:'current-one',Name:'New owner',Type:'Movie'}],TotalRecordCount:1,StartIndex:0})
+    })
+    const storage=localStorage;let failedReadback=false
+    vi.stubGlobal('localStorage',{...storage,getItem:(key:string)=>{
+      const raw=storage.getItem(key)
+      if(key===fenceKey&&!failedReadback&&raw&&JSON.parse(raw).cache!==null){
+        failedReadback=true;throw new Error('fixture lost readback')
+      }
+      return raw
+    },setItem:(key:string,value:string)=>{
+      if(refuseReclose&&failedReadback&&key===fenceKey&&JSON.parse(value).cache===null)throw new Error('fixture reclose refusal')
+      storage.setItem(key,value)
+    }})
+    try{
+      await expect(manager.syncServer(owner.id)).rejects.toThrow('storage receipt was not confirmed')
+      expect(failedReadback).toBe(true)
+      const present=manager.getCachedItems(owner.id).map(x=>x.id)
+      expect(present).toEqual(refuseReclose?['current-one']:[])
+      if(!refuseReclose)expect(storage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(oldRaw)
+      expect(JSON.parse(storage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)!)[peer.id]).toEqual(oldRows[peer.id])
+    }finally{vi.unstubAllGlobals()}
+    const cold=new MediaServerManager();await cold.hydrateCredentials()
+    expect(cold.getCachedItems(owner.id).map(x=>x.id)).toEqual(refuseReclose?['current-one']:[])
+  })
 })

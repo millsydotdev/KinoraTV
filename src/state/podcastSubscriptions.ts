@@ -5,6 +5,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { useEffect, useMemo, useState } from 'react'
 import { fetchPodcastFeed } from '../lib/podcast/client'
 import {
   PODCAST_EPISODES_STORAGE_KEY,
@@ -15,6 +16,10 @@ import {
 import type { PodcastEpisode, PodcastFeed, PodcastSubscription } from '../lib/podcast/types'
 import { clearPodcastProfileVault, inNativeShell, loadPodcastProfileVault, savePodcastProfileVault } from '../lib/native'
 import type { AudioTrackState } from './mediaLibrary'
+import { PLAYLIST_RADIO_ID_PREFIX } from './playlists'
+
+const isImportedRadio = (track: unknown): boolean => Boolean(track && typeof track === 'object' &&
+  'id' in track && typeof track.id === 'string' && track.id.startsWith(PLAYLIST_RADIO_ID_PREFIX))
 import { isAudioQueueRevision } from '../lib/audioQueueOrder'
 import { readStoredProfileRegistry, sameProfileRegistryReceipt, type ProfileRegistryRead } from './profileRegistry'
 
@@ -77,7 +82,7 @@ function parseProfileData(raw: string | null): PodcastProfileData | null {
     if (Object.values(value.episodes).some((list) => !Array.isArray(list) || list.some((item) => !item || typeof item !== 'object' ||
       typeof item.id !== 'string' || !validUrl(item.audioUrl)))) return null
     const queue = Array.isArray(value.queue) ? value.queue : []
-    if (queue.some((track) => !track || typeof track.id !== 'string' || track.mediaType !== 'podcast' || !validUrl(track.streamUrl))) return null
+    if (queue.some((track) => !track || typeof track.id !== 'string' || isImportedRadio(track) || track.mediaType !== 'podcast' || !validUrl(track.streamUrl))) return null
     return { subscriptions: value.subscriptions, episodes: value.episodes, queue,
       queueRevision: isAudioQueueRevision(value.queueRevision) ? value.queueRevision : undefined }
   } catch { return null }
@@ -93,7 +98,7 @@ function legacyData(profileId: string): PodcastProfileData | null {
     const episodes = episodesRaw ? JSON.parse(episodesRaw) : {}
     const queue = queueRaw ? JSON.parse(queueRaw) : []
     if (!Array.isArray(subscriptions) || !episodes || typeof episodes !== 'object' || Array.isArray(episodes) || !Array.isArray(queue)) return null
-    const data = { subscriptions, episodes, queue: queue.filter((track: AudioTrackState) => track?.mediaType === 'podcast') }
+    const data = { subscriptions, episodes, queue: queue.filter((track: AudioTrackState) => !isImportedRadio(track) && track?.mediaType === 'podcast') }
     return parseProfileData(JSON.stringify(data))
   } catch { return null }
 }
@@ -115,6 +120,10 @@ function clearLegacyPodcastData(profileId: string, before: readonly (string | nu
     if(raw!==null){
       const queue:unknown=JSON.parse(raw)
       if(!Array.isArray(queue))return false
+      // Unknown imported-radio ownership quarantines the entire exact ordinary
+      // snapshot. Legitimate podcast records may migrate, but never rewrite
+      // this raw queue or move its private station address into the vault.
+      if(queue.some(isImportedRadio))return true
       // Do not rewrite an already ordinary-only exact receipt.
       if(queue.some((track:AudioTrackState)=>track?.mediaType==='podcast')){
         const next=JSON.stringify(queue.filter((track:AudioTrackState)=>track?.mediaType!=='podcast'))
@@ -126,10 +135,18 @@ function clearLegacyPodcastData(profileId: string, before: readonly (string | nu
   }catch{return false}
 }
 
+const PODCAST_SOURCE_RECEIPT_EVENT='kinora:podcast-source-receipt-changed'
+const podcastSourceEpochs=new Map<string,object>()
+function notifyPodcastSourceReceipt(profileId:string){
+  podcastSourceEpochs.set(profileId,{})
+  if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent(PODCAST_SOURCE_RECEIPT_EVENT,{detail:profileId}))
+}
+
 function quarantineNativeProfile(profileId:string):void {
   blockedProfiles.add(profileId)
   nativeProfiles.delete(profileId)
   nativeProfileRaw.delete(profileId)
+  notifyPodcastSourceReceipt(profileId)
 }
 
 type ReadyRegistry = Extract<ProfileRegistryRead, { status: 'ready' }>
@@ -173,6 +190,7 @@ export async function initializePodcastStorage(expected?: ReadyRegistry): Promis
         nativeProfiles.set(profileId, emptyProfile())
         nativeProfileRaw.set(profileId, null)
         blockedProfiles.delete(profileId)
+        notifyPodcastSourceReceipt(profileId)
         continue // Preserve existing plaintext bytes, including nonpodcast queue.
       }
       const sameLegacy = () => legacySnapshot(profileId).every((raw, index) => raw === before[index])
@@ -209,6 +227,7 @@ export async function initializePodcastStorage(expected?: ReadyRegistry): Promis
       nativeProfiles.set(profileId, data)
       nativeProfileRaw.set(profileId, savedRaw ?? JSON.stringify(data))
       blockedProfiles.delete(profileId)
+      notifyPodcastSourceReceipt(profileId)
     } catch {
       if (!isCurrent()) return false
       quarantineNativeProfile(profileId)
@@ -239,6 +258,7 @@ export async function reloadPodcastProfile(profileId: string, expectedRaw?: stri
         nativeProfiles.set(profileId,emptyProfile())
         nativeProfileRaw.set(profileId,null)
         blockedProfiles.delete(profileId)
+        notifyPodcastSourceReceipt(profileId)
         return true
       }
       const data = parseProfileData(raw)
@@ -246,6 +266,7 @@ export async function reloadPodcastProfile(profileId: string, expectedRaw?: stri
       nativeProfiles.set(profileId,data)
       nativeProfileRaw.set(profileId,raw)
       blockedProfiles.delete(profileId)
+      notifyPodcastSourceReceipt(profileId)
       return true
     }catch{quarantineNativeProfile(profileId);return false}
   })
@@ -271,6 +292,7 @@ async function updateNativeProfile(profileId: string, update: (current: PodcastP
         quarantineNativeProfile(profileId);return false
       }
       nativeProfiles.set(profileId,next);nativeProfileRaw.set(profileId,raw)
+      if(next.subscriptions!==current.subscriptions || next.episodes!==current.episodes)notifyPodcastSourceReceipt(profileId)
       // Legacy cleanup belongs ONLY to checked startup migration, not queue or subscription updates.
       return true
     }catch{quarantineNativeProfile(profileId);return false}
@@ -307,7 +329,7 @@ export function hasConfirmedRetiredPodcastLegacy(profileId = 'default'): boolean
 }
 
 export async function savePodcastQueue(queue: AudioTrackState[], profileId = 'default', revision?: string, ownerCurrent?: () => boolean): Promise<boolean> {
-  if (!isNativePodcastStore()) return false
+  if (!isNativePodcastStore() || queue.some(isImportedRadio)) return false
   return updateNativeProfile(profileId, (data) => ({
     ...data,
     queue: queue.filter((track) => track.mediaType === 'podcast'),
@@ -326,7 +348,64 @@ export async function clearPodcastProfile(profileId: string): Promise<boolean> {
   }
   nativeProfiles.delete(profileId)
   nativeProfileRaw.delete(profileId)
+  notifyPodcastSourceReceipt(profileId)
   return true
+}
+
+export type PodcastSourceReceipt = {status:'ready';subscriptions:readonly PodcastSubscription[]} | {status:'unavailable';subscriptions:readonly []}
+
+/** A read of the one actual source index; absence is not evidence of emptiness when native storage was refused. */
+export function readPodcastSourceReceipt(profileId:string):PodcastSourceReceipt {
+  const unavailable:PodcastSourceReceipt={status:'unavailable',subscriptions:[]}
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(profileId))return unavailable
+  let data:PodcastProfileData|null|undefined
+  if(isNativePodcastStore()){
+    if(blockedProfiles.has(profileId)||!nativeProfileRaw.has(profileId))return unavailable
+    data=nativeProfiles.get(profileId)
+  }else{
+    try{
+      const raw=localStorage.getItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY,profileId))
+      const episodes=localStorage.getItem(podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY,profileId))
+      data=parseProfileData(JSON.stringify({subscriptions:raw===null?[]:JSON.parse(raw),episodes:episodes===null?{}:JSON.parse(episodes),queue:[]}))
+    }catch{return unavailable}
+  }
+  if(!data)return unavailable
+  const ids=new Set<string>(),urls=new Set<string>()
+  for(const row of data.subscriptions){
+    if(!row.id || ids.has(row.id) || urls.has(row.feedUrl))return unavailable
+    ids.add(row.id);urls.add(row.feedUrl)
+  }
+  return {status:'ready',subscriptions:data.subscriptions}
+}
+
+/** A refresh may replace only the exact subscribed source which admitted
+ * that request. Removal/re-add, cache recovery and owner retirement cannot
+ * turn an earlier fetch into a fresh subscription. */
+export function capturePodcastSourceOwner(profileId:string,feedUrl:string):()=>boolean {
+  const receipt=readPodcastSourceReceipt(profileId)
+  const source=receipt.status==='ready'?receipt.subscriptions.find(row=>row.feedUrl===feedUrl):undefined
+  if(!source)return ()=>false
+  const epoch=podcastSourceEpochs.get(profileId)??{}
+  podcastSourceEpochs.set(profileId,epoch)
+  const exact=JSON.stringify(source)
+  return ()=>{
+    if(podcastSourceEpochs.get(profileId)!==epoch)return false
+    const current=readPodcastSourceReceipt(profileId)
+    return current.status==='ready'&&current.subscriptions.some(row=>row.id===source.id&&row.feedUrl===feedUrl&&JSON.stringify(row)===exact)
+  }
+}
+
+/** React views read the same receipt, never create a second source list. */
+export function usePodcastSourceReceipt(profileId:string):PodcastSourceReceipt {
+  const [revision,bump]=useState(0)
+  useEffect(()=>{
+    const changed=(event:Event)=>{if((event as CustomEvent<string>).detail===profileId)bump(v=>v+1)}
+    const storage=(event:StorageEvent)=>{if(event.key===null || event.key===podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY,profileId)||event.key===podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY,profileId))bump(v=>v+1)}
+    window.addEventListener(PODCAST_SOURCE_RECEIPT_EVENT,changed);window.addEventListener('storage',storage)
+    bump(v=>v+1)
+    return()=>{window.removeEventListener(PODCAST_SOURCE_RECEIPT_EVENT,changed);window.removeEventListener('storage',storage)}
+  },[profileId])
+  return useMemo(()=>readPodcastSourceReceipt(profileId),[profileId,revision])
 }
 
 export function getPodcastSubscriptions(profileId = 'default'): PodcastSubscription[] {
@@ -366,14 +445,15 @@ function alignPodcastIdentity(
   }
 }
 
-export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpisode[], profileId = 'default'): boolean | Promise<boolean> {
+export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpisode[], profileId = 'default', ownerCurrent:()=>boolean=()=>true): boolean | Promise<boolean> {
+  if(!ownerCurrent())return false
   if (isNativePodcastStore()) {
     return updateNativeProfile(profileId, (data) => {
       const existing = data.subscriptions.find((s) => s.feedUrl === feed.feedUrl)
       const aligned = alignPodcastIdentity(feed, episodes, existing, existing ? data.episodes[existing.id] ?? [] : [])
       const subscriptions = [...data.subscriptions.filter((s) => s.feedUrl !== feed.feedUrl), aligned.subscription]
       return { ...data, subscriptions, episodes: { ...data.episodes, [aligned.subscription.id]: aligned.episodes } }
-    })
+    }, ownerCurrent)
   }
   const subscriptionsKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId)
   const episodesKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId)
@@ -402,6 +482,7 @@ export function savePodcastSubscription(feed: PodcastFeed, episodes: PodcastEpis
   try {
     localStorage.setItem(subscriptionsKey, JSON.stringify(subs))
     localStorage.setItem(episodesKey, JSON.stringify(episodeMap))
+    notifyPodcastSourceReceipt(profileId)
     return true
   } catch {
     for (const [key, previous] of [[subscriptionsKey, previousSubscriptions], [episodesKey, previousEpisodes]] as const) {
@@ -462,6 +543,7 @@ export function removePodcastSubscription(feedId: string, profileId = 'default')
       }
       return false
     }
+    notifyPodcastSourceReceipt(profileId)
     return true
   } catch {
     return false
@@ -502,10 +584,14 @@ export function getEpisodePlaybackProgress(episodeId: string, profileId = 'defau
   return loadEpisodeProgress(profileId)[episodeId] ?? null
 }
 
-export async function refreshPodcastSubscription(feedUrl: string, profileId = 'default'): Promise<PodcastEpisode[]> {
+export async function refreshPodcastSubscription(feedUrl: string, profileId = 'default', viewCurrent:()=>boolean=()=>true): Promise<PodcastEpisode[]> {
+  const sourceCurrent=capturePodcastSourceOwner(profileId,feedUrl)
+  const ownerCurrent=()=>viewCurrent()&&sourceCurrent()
+  if(!ownerCurrent())throw Error('The saved feed changed. Reopen the current source before refreshing.')
   const result = await fetchPodcastFeed(feedUrl)
   if (!result.episodes.length) throw new Error('The feed returned no playable audio episodes.')
-  if (!await savePodcastSubscription(result.podcast, result.episodes, profileId)) {
+  if(result.podcast.feedUrl!==feedUrl||!ownerCurrent())throw Error('The saved feed changed before refresh completed.')
+  if (!await savePodcastSubscription(result.podcast, result.episodes, profileId,ownerCurrent)) {
     throw new Error('The refreshed feed could not be saved.')
   }
   return result.episodes

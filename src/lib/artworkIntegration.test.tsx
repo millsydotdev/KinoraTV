@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import * as native from './native'
+import { loadStalkerVodItems, publishOwnedStalkerVod, retireOwnedStalkerVod } from './stalker'
 import {
   DEFAULT_METADATA_CONFIG,
   METADATA_PROVIDERS_REGISTRY,
@@ -370,10 +371,49 @@ describe('Unified Metadata Providers, Priority & Fallback', () => {
     expect(resolveArtwork({ ...options, contentId: record.contentId }).src).toBe(record.sourceUrl)
     expect(resolveArtwork({ ...options, contentId: record.contentId, imdbId: 'tt1234567' }).src).toBe(record.sourceUrl)
     expect(resolveArtwork({ ...options, contentId: record.contentId, imdbId: 'tt7654321' }).src).toBeNull()
-    for (const contentId of ['movie:xt:two:1', 'movie:ms:one:1', 'movie:stalker:1', 'local-movie:1', 'xt:two:1']) {
+    for (const contentId of ['movie:xt:two:1', 'movie:ms:one:1', 'local-movie:1', 'xt:two:1']) {
       const result = resolveArtwork({ ...options, contentId, providerArt: 'https://provider.example/own.jpg' })
       expect(result.src).toBe('https://provider.example/own.jpg')
       expect(result.candidateSrcs).not.toContain(record.sourceUrl)
+    }
+    // A historical raw Stalker identity cannot supply a provider URL or
+    // borrow same-title metadata. Only a current typed receipt is admitted.
+    expect(resolveArtwork({ ...options, contentId: 'movie:stalker:1',
+      providerArt: 'https://provider.example/own.jpg' })).toMatchObject({src:null,candidateSrcs:[],provider:'fallback'})
+    const ownerA='pl-artwork-import-owner-a',ownerB='pl-artwork-import-owner-b'
+    const receipt=(owner:string,publication:number)=>native.parseOwnedStalkerSourceReceipt({
+      source:{id:owner,name:owner,origin:'url',url:'https://'+owner+'.example.test/portal',label:'Stalker Portal',
+        addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:[]},
+      catalogue:{ownerId:owner,publication,name:owner,genres:[],channels:[],vod:['7','8'].map(id=>({
+        id,name:record.title,year:'2026',categoryId:null,hasPoster:true,
+      }))},
+    },owner)
+    const row=(owner:string,rawHex='37')=>loadStalkerVodItems().find(item=>item.id==='stalker-vod-'+owner+'.'+rawHex)!
+    try {
+      expect(publishOwnedStalkerVod(receipt(ownerA,1))).toBe(true)
+      expect(publishOwnedStalkerVod(receipt(ownerB,1))).toBe(true)
+      const a=row(ownerA),b=row(ownerB),wrongItem=row(ownerA,'38')
+      const contentId='movie:stalker:'+a.id
+      const exact=(providerArt:string)=>resolveArtwork({...options,contentId,providerArt})
+      expect(a.poster).toBeTruthy()
+      expect(b.poster).toBeTruthy()
+      expect(a.poster).not.toBe(b.poster)
+      expect(exact(a.poster!)).toMatchObject({src:a.poster,provider:'provider',isGenuine:true})
+      expect(exact(a.poster!).candidateSrcs).not.toContain(record.sourceUrl)
+      for(const rejected of [b.poster!,wrongItem.poster!,'https://provider.example/own.jpg']){
+        expect(exact(rejected)).toMatchObject({src:null,candidateSrcs:[],provider:'fallback'})
+      }
+      expect(publishOwnedStalkerVod(receipt(ownerA,2))).toBe(true)
+      const current=row(ownerA)
+      expect(current.poster).not.toBe(a.poster)
+      expect(exact(a.poster!)).toMatchObject({src:null,candidateSrcs:[]})
+      expect(exact(current.poster!)).toMatchObject({src:current.poster,provider:'provider'})
+      retireOwnedStalkerVod(ownerA)
+      expect(exact(current.poster!)).toMatchObject({src:null,candidateSrcs:[]})
+      expect(resolveArtwork({...options,contentId:'movie:stalker:'+b.id,providerArt:b.poster!})).toMatchObject({src:b.poster,provider:'provider'})
+    } finally {
+      retireOwnedStalkerVod(ownerA)
+      retireOwnedStalkerVod(ownerB)
     }
   })
 

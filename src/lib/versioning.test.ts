@@ -6,6 +6,7 @@ import {
   getVersionChannel,
 } from './native'
 import packageJson from '../../package.json'
+import { normalizeReleaseVersion } from './strictVersion'
 
 describe('Centralised Versioning System (Frontend)', () => {
   it('exposes the authoritative version from package.json', () => {
@@ -26,6 +27,21 @@ describe('Centralised Versioning System (Frontend)', () => {
     expect(getVersionChannel('1.0.0-dev.12', 'release')).toBe('development')
     // Debug profile always marks build as development
     expect(getVersionChannel('1.0.0', 'debug')).toBe('development')
+  })
+
+  it('rejects malformed versions without misclassifying arbitrary prerelease or build identifiers', () => {
+    for (const invalid of ['', 'v', 'vv1.2.3', '1.2', '1.2.3.4', '01.2.3', '1.02.3', '1.2.03',
+      '1.2.3-', '1.2.3+', '1.2.3-alpha..1', '1.2.3-alpha.01', '1.2.3+build..1',
+      '1.2.3+one+two', '1.2.3-α', '4294967296.0.0', '1\n.2.3', '1.2.3-foo\n+build']) {
+      expect(normalizeReleaseVersion(invalid)).toBeNull()
+      expect(getVersionChannel(invalid, 'release')).toBe('unknown')
+    }
+    expect(normalizeReleaseVersion('V1.2.3-alpha-1.0+001')).toBe('1.2.3-alpha-1.0+001')
+    expect(normalizeReleaseVersion('4294967295.0.0')).toBe('4294967295.0.0')
+    expect(getVersionChannel('1.2.3+build-rc', 'release')).toBe('stable')
+    expect(getVersionChannel('1.2.3-preview', 'release')).toBe('prerelease')
+    expect(getVersionChannel('1.2.3-rcother', 'release')).toBe('prerelease')
+    expect(getVersionChannel('1.2.3-devtool', 'release')).toBe('prerelease')
   })
 
   it('formats channel names appropriately for presentation', () => {

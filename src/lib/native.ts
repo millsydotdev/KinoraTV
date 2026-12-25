@@ -4,6 +4,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 export { isTauri }
 import packageInfo from '../../package.json'
 import type { ProgrammeArtworkOrigin } from '../data/types'
+import { normalizeReleaseVersion, releasePrerelease } from './strictVersion'
+import { validXtreamPublication } from './xtreamPlaybackRef'
+import { exactCatchupReceipt, validCatchupOwner, type CatchupSelection, type CatchupOwnerReceipt, type CatchupOwnerProof } from './xtreamCatchupIdentity'
+export { ownedXtreamStreamUrl } from './xtreamPlaybackRef'
 
 /** Single authoritative application version read directly from root package.json. */
 export const AUTHORITATIVE_VERSION: string = packageInfo.version
@@ -19,16 +23,19 @@ export const isDevelopment = (): boolean => APP_ENV === 'development'
 export const isStaging = (): boolean => APP_ENV === 'staging'
 export const isProduction = (): boolean => APP_ENV === 'production'
 
-export type VersionChannel = 'stable' | 'rc' | 'beta' | 'alpha' | 'development'
+export type VersionChannel = 'stable' | 'rc' | 'beta' | 'alpha' | 'development' | 'prerelease' | 'unknown'
 
 export function getVersionChannel(version: string, profile?: string): VersionChannel {
   if (profile === 'debug') return 'development'
-  const lower = version.toLowerCase()
-  if (lower.includes('-dev')) return 'development'
-  if (lower.includes('-alpha')) return 'alpha'
-  if (lower.includes('-beta')) return 'beta'
-  if (lower.includes('-rc')) return 'rc'
-  return 'stable'
+  const pre = releasePrerelease(version)
+  if (pre === undefined) return 'unknown'
+  if (pre === null) return 'stable'
+  const first = pre.toLowerCase().split('.')[0] ?? ''
+  if (first === 'dev') return 'development'
+  if (first === 'alpha') return 'alpha'
+  if (first === 'beta') return 'beta'
+  if (first === 'rc') return 'rc'
+  return 'prerelease'
 }
 
 export function formatChannelName(channel: VersionChannel): string {
@@ -38,6 +45,8 @@ export function formatChannelName(channel: VersionChannel): string {
     case 'beta': return 'Beta'
     case 'alpha': return 'Alpha'
     case 'development': return 'Development'
+    case 'prerelease': return 'Prerelease'
+    case 'unknown': return 'Unknown'
   }
 }
 
@@ -58,21 +67,22 @@ const isText = (v: unknown, max = 64): v is string => typeof v === 'string' && v
 /** Data crossing IPC is checked on arrival rather than trusted from the type annotation. */
 export function parseAppInfo(raw: unknown): AppInfo {
   const v = raw as Record<string, unknown> | null
+  const version = typeof v?.version === 'string' ? normalizeReleaseVersion(v.version) : null
   if (
     typeof v !== 'object' || v === null ||
-    !isText(v.name) || !isText(v.version) || !isText(v.os) || !isText(v.arch) || !isText(v.tauriVersion) ||
+    !isText(v.name) || !isText(v.version) || version === null || !isText(v.os) || !isText(v.arch) || !isText(v.tauriVersion) ||
     (v.profile !== 'debug' && v.profile !== 'release')
   ) {
     throw new Error('The native shell returned app information in an unexpected shape.')
   }
   return {
     name: v.name,
-    version: v.version,
+    version,
     profile: v.profile,
     os: v.os,
     arch: v.arch,
     tauriVersion: v.tauriVersion,
-    commitHash: typeof v.commitHash === 'string' && v.commitHash.length > 0 ? v.commitHash : undefined,
+    commitHash: typeof v.commitHash === 'string' && /^[a-fA-F0-9]{8}$/.test(v.commitHash) ? v.commitHash : undefined,
     dataDir: typeof v.dataDir === 'string' && v.dataDir.length > 0 ? v.dataDir : undefined,
   }
 }
@@ -89,6 +99,8 @@ export async function getAppInfo(): Promise<AppInfo | null> {
 export const MAX_PLAYLIST_BYTES = 25 * 1024 * 1024
 const MAX_CHANNELS = 50_000
 
+export type PlaylistBroadcastRole = 'channel' | 'radio' | 'unknown'
+
 /** Mirrors `Channel` in src-tauri/src/m3u.rs. Parsed metadata only: nothing here has been played. */
 export interface PlaylistChannel {
   key: string
@@ -99,6 +111,7 @@ export interface PlaylistChannel {
   language: string | null
   country: string | null
   chno: number | null
+  broadcastRole?: PlaylistBroadcastRole
   catchup?: string | null
   catchupDays?: number | null
   catchupSource?: string | null
@@ -145,6 +158,7 @@ export interface XtreamCategory {
 }
 
 export interface XtreamLiveStream {
+  playbackPublication?: string
   id: string
   num: number | null
   name: string
@@ -233,6 +247,7 @@ export interface XtreamConnectionReport {
 }
 
 export interface XtreamEntry {
+  playbackPublication?: string
   id: string
   name: string
   categoryId: string | null
@@ -246,6 +261,7 @@ export interface XtreamEntry {
 }
 
 export interface XtreamCatalogue {
+  playbackPublication?: string
   movies: XtreamEntry[]
   series: XtreamEntry[]
   liveStreams?: XtreamLiveStream[]
@@ -257,6 +273,9 @@ export interface XtreamCatalogue {
   capabilities?: XtreamCapabilities | null
 }
 export interface XtreamEpisode {
+  playbackPublication?: string
+  parentSeries?: string
+  detailPublication?: string
   id: string; number: number; title: string; plot: string | null; runtimeSeconds: number | null; releaseDate: string | null; extension: string; artworkKey: string
 }
 export interface XtreamSeason { number: number; episodes: XtreamEpisode[] }
@@ -608,10 +627,12 @@ const parseXtreamCatalogue = (raw: unknown, sourceId:string): XtreamCatalogue =>
   if (typeof v !== 'object' || v === null || !Array.isArray(v.movies) || !Array.isArray(v.series) || v.movies.length > 25_000 || v.series.length > 25_000) {
     throw new Error('The native shell returned provider catalogue data in an unexpected shape.')
   }
+  const publication=validXtreamPublication(v.playbackPublication)?v.playbackPublication:undefined
   return {
-    movies: v.movies.map(entry=>parseXtreamEntry(entry,sourceId,'movie')),
-    series: v.series.map(entry=>parseXtreamEntry(entry,sourceId,'series')),
-    liveStreams: Array.isArray(v.liveStreams) ? v.liveStreams.map(stream=>parseXtreamLiveStream(stream,sourceId)) : [],
+    playbackPublication:publication,
+    movies: v.movies.map(entry=>({...parseXtreamEntry(entry,sourceId,'movie'),playbackPublication:publication})),
+    series: v.series.map(entry=>({...parseXtreamEntry(entry,sourceId,'series'),playbackPublication:publication})),
+    liveStreams: Array.isArray(v.liveStreams) ? v.liveStreams.map(stream=>({...parseXtreamLiveStream(stream,sourceId),playbackPublication:publication})) : [],
     liveCategories: Array.isArray(v.liveCategories) ? v.liveCategories.map(parseXtreamCategory) : [],
     vodCategories: Array.isArray(v.vodCategories) ? v.vodCategories.map(parseXtreamCategory) : [],
     seriesCategories: Array.isArray(v.seriesCategories) ? v.seriesCategories.map(parseXtreamCategory) : [],
@@ -621,15 +642,53 @@ const parseXtreamCatalogue = (raw: unknown, sourceId:string): XtreamCatalogue =>
   }
 }
 
-export async function connectXtream(sourceId: string, server: string, username: string, password: string): Promise<XtreamCatalogue | null> {
-  if (!isTauri()) return null
-  try { return parseXtreamCatalogue(await invoke('connect_xtream', { sourceId, server, username, password }),sourceId) }
-  catch (e) { throw toIngestError(e, 'Kinora could not read this provider catalogue.') }
+export interface PreparedXtreamSource {
+  token:string; sourceId:string; movies:number; series:number; liveChannels:number
+  liveCategories:number; vodCategories:number; seriesCategories:number
+  hasEpg:boolean; hasCatchup:boolean; status:string|null; expDate:string|null
+}
+export interface CommittedXtreamSource {
+  source:SavedXtreamSource; catalogue:XtreamCatalogue
+}
+export async function prepareXtreamSource(sourceId:string,reconnect:boolean,server:string,username:string,password:string):Promise<PreparedXtreamSource|null>{
+  if(!isTauri())return null
+  try{
+    const v=await invoke('prepare_xtream_source',{sourceId,reconnect,server,username,password}) as Record<string,unknown>|null
+    if(!v||v.sourceId!==sourceId||typeof v.token!=='string'||!/^[a-f0-9]{32}$/.test(v.token)||
+      !isCount(v.movies,25000)||!isCount(v.series,25000)||!isCount(v.liveChannels,25000)||
+      !isCount(v.liveCategories,25000)||!isCount(v.vodCategories,25000)||!isCount(v.seriesCategories,25000)||
+      typeof v.hasEpg!=='boolean'||typeof v.hasCatchup!=='boolean'||!isOptText(v.status,64)||!isOptText(v.expDate,20))
+      throw new Error('Unexpected provider preview')
+    return {token:v.token,sourceId,movies:v.movies,series:v.series,liveChannels:v.liveChannels,
+      liveCategories:v.liveCategories,vodCategories:v.vodCategories,seriesCategories:v.seriesCategories,
+      hasEpg:v.hasEpg,hasCatchup:v.hasCatchup,status:v.status,expDate:v.expDate}
+  }catch(e){throw toIngestError(e,'Kinora could not prepare this provider catalogue.')}
+}
+export async function cancelPreparedXtreamSource(token:string):Promise<boolean>{
+  if(!isTauri()||!/^[a-f0-9]{32}$/.test(token))return false
+  return (await invoke('cancel_prepared_xtream_source',{token}))===true
+}
+export async function commitPreparedXtreamSource(sourceId:string,token:string,name:string,lease:SavedSourceWriteLease):Promise<CommittedXtreamSource>{
+  if(!isTauri()||lease!==sourceWriteLease)throw new Error('The current source writer is unavailable.')
+  try{
+    const receipt=await invoke('commit_prepared_xtream_source',{sourceId,token,name}) as Record<string,unknown>|null
+    if(!receipt)throw new Error('Missing provider receipt')
+    const source=parseSavedXtreamSource(receipt.source)
+    const catalogue=parseXtreamCatalogue(receipt.catalogue,sourceId)
+    if(!catalogue.playbackPublication||source.id!==sourceId||source.name!==name.trim()||source.movies!==catalogue.movies.length||
+      source.series!==catalogue.series.length||source.liveChannels!==(catalogue.liveStreams?.length??0)||source.lastSuccess===null)
+      throw new Error('Provider receipt does not match the requested owner')
+    return {source,catalogue}
+  }catch(e){throw toIngestError(e,'The provider setup could not be confirmed. Reload Sources before retrying.')}
 }
 
 export async function refreshXtream(sourceId: string): Promise<XtreamCatalogue | null> {
   if (!isTauri()) return null
-  try { return parseXtreamCatalogue(await invoke('refresh_xtream', { sourceId }),sourceId) }
+  try {
+    const catalogue=parseXtreamCatalogue(await invoke('refresh_xtream',{sourceId}),sourceId)
+    if(!catalogue.playbackPublication)throw new Error('Current provider publication unavailable')
+    return catalogue
+  }
   catch (e) { throw toIngestError(e, 'Kinora could not refresh this provider catalogue.') }
 }
 
@@ -637,7 +696,8 @@ export async function loadXtreamCatalogue(sourceId: string): Promise<XtreamCatal
   if (!isTauri()) return null
   try {
     const raw = await invoke('load_xtream_catalogue', { sourceId })
-    return raw ? parseXtreamCatalogue(raw,sourceId) : null
+    const catalogue=raw?parseXtreamCatalogue(raw,sourceId):null
+    return catalogue?.playbackPublication?catalogue:null
   } catch {
     return null
   }
@@ -651,6 +711,9 @@ export async function loadXtreamSeries(sourceId: string, seriesId: string): Prom
         !(raw.cast === undefined || isOptText(raw.cast, 2048)) || !Array.isArray(raw.seasons) || raw.seasons.length > 200) {
       throw new Error('The native shell returned series data in an unexpected shape.')
     }
+    const publication=validXtreamPublication(raw.playbackPublication)?raw.playbackPublication:undefined
+    if(!publication||raw.sourceId!==sourceId||raw.seriesId!==seriesId||!validXtreamPublication(raw.detailPublication))throw new Error('Current provider series publication unavailable')
+    const detailPublication=raw.detailPublication
     const seasons = raw.seasons.map((s: unknown): XtreamSeason => {
       const v = s as Record<string, unknown>
       if (!isCount(v.number, 1000) || !Array.isArray(v.episodes) || v.episodes.length > 25_000) throw new Error('The native shell returned series data in an unexpected shape.')
@@ -661,7 +724,7 @@ export async function loadXtreamSeries(sourceId: string, seriesId: string): Prom
             !(ep.releaseDate === undefined || isOptText(ep.releaseDate, 64)) || !isText(ep.extension, 12) || !(typeof ep.artworkKey === 'string' && ep.artworkKey.length <= 256)) {
           throw new Error('The native shell returned episode data in an unexpected shape.')
         }
-        return { id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, releaseDate: typeof ep.releaseDate === 'string' ? ep.releaseDate : null, extension: ep.extension, artworkKey: ownedXtreamPosterKey(ep.artworkKey,sourceId,"episode",ep.id) }
+        return { playbackPublication:publication,parentSeries:seriesId,detailPublication,id: ep.id, number: ep.number, title: ep.title, plot: ep.plot, runtimeSeconds: ep.runtimeSeconds, releaseDate: typeof ep.releaseDate === 'string' ? ep.releaseDate : null, extension: ep.extension, artworkKey: ownedXtreamPosterKey(ep.artworkKey,sourceId,"episode",ep.id) }
       })
       return { number: v.number, episodes }
     })
@@ -750,24 +813,172 @@ export async function isXtreamConnected(sourceId: string): Promise<boolean | nul
   }
 }
 
-export async function connectStalker(portalUrl: string, mac: string): Promise<StalkerProfile | null> {
-  if (!isTauri()) return null
-  try {
-    const raw = await invoke('connect_stalker', { portalUrl, mac })
-    return raw ? parseStalkerProfile(raw) : null
-  } catch (e) {
-    throw toIngestError(e, 'Kinora could not connect to this Stalker portal.')
-  }
+export type OwnedStalkerRole = 'live' | 'vod'
+export interface OwnedStalkerChannel { id: string; number: number; name: string; hasLogo: boolean; genreId: string }
+export interface OwnedStalkerVod { id: string; name: string; hasPoster: boolean; year: string | null; categoryId: string | null }
+export interface OwnedStalkerCatalogue {
+  ownerId: string; publication: number; name: string;
+  genres: StalkerGenre[]; channels: OwnedStalkerChannel[]; vod: OwnedStalkerVod[]
+}
+export interface OwnedStalkerSourceReceipt { source: SavedSource; catalogue: OwnedStalkerCatalogue }
+export type OwnedStalkerStatus = { status: 'ready'; publication: number } | { status: 'saved' | 'reconnect-required' }
+export interface OwnedStalkerItem { ownerId: string; role: OwnedStalkerRole; itemId: string }
+export interface OwnedStalkerRef extends OwnedStalkerItem { publication: number }
+
+const stalkerOwnerId = (v: unknown): v is string => typeof v === 'string' && v.length <= 48 && /^pl-[a-z0-9-]+$/.test(v)
+const stalkerText = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.trim().length > 0 && Array.from(v).length <= max && !/\p{Cc}/u.test(v)
+const stalkerEncode = (v: string) => encodeURIComponent(v).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+const stalkerItemId = (v: unknown): v is string => {
+  try { return stalkerText(v,256) && stalkerEncode(v).length <= 512 } catch { return false }
+}
+const stalkerRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const stalkerFields = (v:Record<string,unknown>, fields:string[])=>Object.keys(v).every(key=>fields.includes(key))
+const stalkerPublication = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+const stalkerInvalid = () => new IngestError('storage','The Stalker source receipt could not be verified. Reload the saved source before retrying.')
+
+function ownedStalkerItemAddress(ref: OwnedStalkerItem): string {
+  if (!stalkerOwnerId(ref.ownerId) || !stalkerItemId(ref.itemId) || (ref.role !== 'live' && ref.role !== 'vod')) throw stalkerInvalid()
+  return `stalker-owned://${ref.ownerId}/${ref.role}/${stalkerEncode(ref.itemId)}`
 }
 
-export async function loadStalkerCatalogue(): Promise<StalkerCatalogue | null> {
-  if (!isTauri()) return null
+/** Metadata identity only, never accepted by openStream without a publication. */
+export function parseOwnedStalkerItemAddress(raw: string): OwnedStalkerItem | null {
   try {
-    const raw = await invoke('load_stalker_catalogue')
-    return raw ? parseStalkerCatalogue(raw) : null
-  } catch (e) {
-    throw toIngestError(e, 'Kinora could not load the Stalker catalogue.')
-  }
+    const match = /^stalker-owned:\/\/([^/]+)\/(live|vod)\/([^/?#]+)$/.exec(raw)
+    if (!match) return null
+    const ref = { ownerId:match[1]!, role:match[2] as OwnedStalkerRole, itemId:decodeURIComponent(match[3]!) }
+    return ownedStalkerItemAddress(ref)===raw ? ref : null
+  } catch { return null }
+}
+
+export function ownedStalkerStreamUrl(ref: OwnedStalkerRef): string {
+  if (!stalkerPublication(ref.publication)) throw stalkerInvalid()
+  return `${ownedStalkerItemAddress(ref)}?publication=${ref.publication}`
+}
+
+/** Never interprets legacy raw commands or unbound metadata as playback references. */
+export function parseOwnedStalkerStreamUrl(raw: string): OwnedStalkerRef | null {
+  try {
+    const match = /^(stalker-owned:\/\/[^?]+)\?publication=([1-9]\d*)$/.exec(raw)
+    if (!match) return null
+    const item = parseOwnedStalkerItemAddress(match[1]!)
+    if (!item) return null
+    const ref = {...item,publication:Number(match[2])}
+    return ownedStalkerStreamUrl(ref) === raw ? ref : null
+  } catch { return null }
+}
+
+export function ownedStalkerCatchupUrl(ownerId: string, itemId: string, startTimestamp: number, durationSec: number, publication:number): string {
+  if (!Number.isSafeInteger(startTimestamp) || startTimestamp < 0 || !Number.isSafeInteger(durationSec) || durationSec < 1 || durationSec > 0xffffffff) throw stalkerInvalid()
+  return ownedStalkerStreamUrl({ ownerId,role:'live',itemId,publication }).replace('stalker-owned://','stalker-owned-catchup://') +
+    `&start=${startTimestamp}&duration=${durationSec}`
+}
+
+function parseOwnedStalkerCatchupUrl(raw: string): {ownerId:string;itemId:string;startTimestamp:number;durationSec:number;publication:number} | null {
+  const match=/^(stalker-owned-catchup:\/\/[^?]+\?publication=[1-9]\d*)&start=(\d+)&duration=(\d+)$/.exec(raw)
+  if (!match) return null
+  const ref=parseOwnedStalkerStreamUrl(match[1]!.replace('stalker-owned-catchup://','stalker-owned://'))
+  if (!ref || ref.role!=='live') return null
+  const startTimestamp=Number(match[2]), durationSec=Number(match[3])
+  try { return ownedStalkerCatchupUrl(ref.ownerId,ref.itemId,startTimestamp,durationSec,ref.publication)===raw ? {ownerId:ref.ownerId,itemId:ref.itemId,startTimestamp,durationSec,publication:ref.publication} : null } catch { return null }
+}
+
+export function parseOwnedStalkerSourceReceipt(raw: unknown, expectedOwner: string): OwnedStalkerSourceReceipt {
+  if (!stalkerOwnerId(expectedOwner) || !stalkerRecord(raw) || !stalkerFields(raw,['source','catalogue']) ||
+      !stalkerRecord(raw.source) || !stalkerFields(raw.source,['id','name','origin','url','label','addedAt','lastSuccess','skipped','duplicates','channels']) ||
+      !Array.isArray(raw.source.channels) || raw.source.channels.some(row=>!stalkerRecord(row)||!stalkerFields(row,['key','tvgId','name','group','chno','broadcastRole','logo'])) ||
+      !stalkerRecord(raw.catalogue) || !stalkerFields(raw.catalogue,['ownerId','publication','name','genres','channels','vod'])) throw stalkerInvalid()
+  const source = parseSavedSource(raw.source)
+  const cat = raw.catalogue
+  if (source.id !== expectedOwner || source.label !== 'Stalker Portal' || source.origin !== 'url' || !source.url ||
+      cat.ownerId !== expectedOwner || !stalkerPublication(cat.publication) || !stalkerText(cat.name,256) ||
+      !Array.isArray(cat.genres) || cat.genres.length > 10_000 || !Array.isArray(cat.channels) || cat.channels.length > MAX_CHANNELS ||
+      !Array.isArray(cat.vod) || cat.vod.length > 500 || cat.channels.length !== source.channels.length) throw stalkerInvalid()
+  try {
+    const url = new URL(source.url)
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw stalkerInvalid()
+  } catch { throw stalkerInvalid() }
+  const genres: StalkerGenre[] = cat.genres.map((row: unknown) => {
+    if (!stalkerRecord(row) || !stalkerFields(row,['id','title','alias']) || !stalkerItemId(row.id) || !stalkerText(row.title,1024) || !stalkerText(row.alias,1024)) throw stalkerInvalid()
+    return {id:row.id,title:row.title,alias:row.alias}
+  })
+  const genreNames = new Map(genres.map(row=>[row.id,row.title]))
+  if (genreNames.size !== genres.length) throw stalkerInvalid()
+  const channels:OwnedStalkerChannel[] = cat.channels.map((row:unknown, index:number) => {
+    if (!stalkerRecord(row) || !stalkerFields(row,['id','number','name','hasLogo','genreId']) || !stalkerItemId(row.id) || !isCount(row.number,0xffffffff) || !stalkerText(row.name,256) ||
+        typeof row.hasLogo !== 'boolean' || !stalkerItemId(row.genreId)) throw stalkerInvalid()
+    const saved=source.channels[index]
+    const encoded=stalkerEncode(row.id)
+    if (!saved || saved.key!==`stalker-live:${encoded}` || saved.tvgId!==`stalker:${expectedOwner}/${encoded}` ||
+        saved.name!==row.name || saved.group!==(genreNames.get(row.genreId)??'Uncategorised') ||
+        saved.chno!==(row.number>0&&row.number<=99_999?row.number:null) || saved.broadcastRole!=='channel' || saved.logo) throw stalkerInvalid()
+    return {id:row.id,number:row.number,name:row.name,hasLogo:row.hasLogo,genreId:row.genreId}
+  })
+  const vod:OwnedStalkerVod[] = cat.vod.map((row:unknown) => {
+    if (!stalkerRecord(row) || !stalkerFields(row,['id','name','hasPoster','year','categoryId']) || !stalkerItemId(row.id) || !stalkerText(row.name,256) || typeof row.hasPoster!=='boolean' ||
+        !(row.year===null || stalkerText(row.year,32)) || !(row.categoryId===null || stalkerItemId(row.categoryId))) throw stalkerInvalid()
+    return {id:row.id,name:row.name,hasPoster:row.hasPoster,year:row.year,categoryId:row.categoryId}
+  })
+  if (new Set(channels.map(row=>row.id)).size!==channels.length || new Set(vod.map(row=>row.id)).size!==vod.length) throw stalkerInvalid()
+  return {source,catalogue:{ownerId:expectedOwner,publication:cat.publication,name:cat.name,genres,channels,vod}}
+}
+
+async function invokeOwnedStalkerSource(command:'stalker_add_saved'|'stalker_reconnect_legacy'|'stalker_refresh_saved', ownerId:string, operationId:string, lease:SavedSourceWriteLease, params:Record<string,string>):Promise<OwnedStalkerSourceReceipt>{
+  if (!isTauri() || !stalkerOwnerId(ownerId) || sourceWriteLease!==lease || !/^stalker-[a-z0-9-]{1,64}$/.test(operationId)) throw stalkerInvalid()
+  await lease.ready
+  if (sourceWriteLease!==lease) throw stalkerInvalid()
+  try {
+    const raw=await invoke(command,{ownerId,operationId,...params})
+    if (sourceWriteLease!==lease) throw stalkerInvalid()
+    return parseOwnedStalkerSourceReceipt(raw,ownerId)
+  } catch(error) { throw toIngestError(error,'Stalker source could not be verified. Reload Sources before retrying.') }
+}
+export function addOwnedStalkerSource(ownerId:string,portalUrl:string,mac:string,name:string,operationId:string,lease:SavedSourceWriteLease) {
+  return invokeOwnedStalkerSource('stalker_add_saved',ownerId,operationId,lease,{portalUrl,mac,name})
+}
+export function reconnectLegacyStalkerSource(ownerId:string,mac:string,operationId:string,lease:SavedSourceWriteLease) {
+  return invokeOwnedStalkerSource('stalker_reconnect_legacy',ownerId,operationId,lease,{mac})
+}
+export function refreshOwnedStalkerSource(ownerId:string,operationId:string,lease:SavedSourceWriteLease) {
+  return invokeOwnedStalkerSource('stalker_refresh_saved',ownerId,operationId,lease,{})
+}
+export async function getOwnedStalkerStatus(ownerId:string):Promise<OwnedStalkerStatus> {
+  if (!isTauri() || !stalkerOwnerId(ownerId)) throw stalkerInvalid()
+  const raw=await invoke('stalker_owner_status',{ownerId})
+  if (!stalkerRecord(raw) || raw.ownerId!==ownerId) throw stalkerInvalid()
+  if (raw.status==='ready' && stalkerPublication(raw.publication)) return {status:'ready',publication:raw.publication}
+  if (raw.status==='saved' || raw.status==='reconnect-required') return {status:raw.status}
+  throw stalkerInvalid()
+}
+export async function loadOwnedStalkerArtwork(ownerId:string,publication:number,role:'logo'|'poster',itemId:string):Promise<string|null> {
+  if(!isTauri()||!stalkerOwnerId(ownerId)||!stalkerItemId(itemId)||!stalkerPublication(publication)||(role!=='logo'&&role!=='poster'))return null
+  try {
+    const raw=await invoke('stalker_artwork_saved',{ownerId,publication,role,itemId})
+    if(!stalkerRecord(raw)||!stalkerFields(raw,['ownerId','publication','role','itemId','artwork'])||
+      raw.ownerId!==ownerId||raw.publication!==publication||raw.role!==role||raw.itemId!==itemId)return null
+    const parsed=parseArtwork(raw.artwork)
+    return parsed?bytesToDataUri(parsed.mimeType,parsed.bytes):null
+  }catch{return null}
+}
+export async function getOwnedStalkerEpg(ownerId:string,itemId:string,expectedPublication:number):Promise<StalkerEpgProgramme[]> {
+  if (!isTauri() || !stalkerOwnerId(ownerId) || !stalkerItemId(itemId) || !stalkerPublication(expectedPublication)) throw stalkerInvalid()
+  const raw=await invoke('stalker_epg_saved',{ownerId,itemId})
+  if (!stalkerRecord(raw) || raw.ownerId!==ownerId || raw.publication!==expectedPublication || !Array.isArray(raw.entries) || raw.entries.length>50_000) throw stalkerInvalid()
+  return raw.entries.map((entry:unknown)=>{
+    if (!stalkerRecord(entry) || entry.channelId!==itemId || !stalkerText(entry.id,256) || !stalkerText(entry.name,1024) ||
+        !stalkerText(entry.time,128) || !stalkerText(entry.timeTo,128) || !isCount(entry.duration,0xffffffff) ||
+        !(entry.desc===null || typeof entry.desc==='string')) throw stalkerInvalid()
+    return {id:entry.id,channelId:itemId,name:entry.name,time:entry.time,timeTo:entry.timeTo,duration:entry.duration,desc:entry.desc}
+  })
+}
+
+/** Deprecated raw-session entry points cannot authorize an exact source. */
+export async function connectStalker(_portalUrl:string,_mac:string):Promise<StalkerProfile|null>{
+  throw new IngestError('storage','Use Sources to reconnect the exact saved Stalker portal.')
+}
+export async function loadStalkerCatalogue():Promise<StalkerCatalogue|null>{
+  throw new IngestError('storage','Use the exact saved Stalker source to refresh.')
 }
 
 export interface StalkerCapabilities {
@@ -788,98 +999,13 @@ export interface StalkerEpgProgramme {
   desc: string | null
 }
 
-export async function openStalkerStream(cmd: string): Promise<OpenedStream | null> {
-  if (!isTauri()) return null
-  return queued(async () => {
-    let raw: unknown
-    try {
-      raw = await invoke('open_stalker_stream', { cmd })
-    } catch (e) {
-      throw toIngestError(e)
-    }
-    return parseOpenedStream(raw)
-  })
-}
-
-export async function openStalkerVodStream(cmd: string): Promise<OpenedStream | null> {
-  if (!isTauri()) return null
-  return queued(async () => {
-    let raw: unknown
-    try {
-      raw = await invoke('open_stalker_vod_stream', { cmd })
-    } catch (e) {
-      throw toIngestError(e)
-    }
-    return parseOpenedStream(raw)
-  })
-}
-
-export async function openStalkerCatchup(
-  cmd: string,
-  startTimestamp: number,
-  durationSec: number,
-): Promise<OpenedStream | null> {
-  if (!isTauri()) return null
-  return queued(async () => {
-    let raw: unknown
-    try {
-      raw = await invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
-    } catch (e) {
-      throw toIngestError(e)
-    }
-    return parseOpenedStream(raw)
-  })
-}
-
-export async function getStalkerCapabilities(): Promise<StalkerCapabilities | null> {
-  if (!isTauri()) return null
-  try {
-    const raw = (await invoke('get_stalker_capabilities')) as Record<string, unknown> | null
-    if (!raw || typeof raw !== 'object') return null
-    return {
-      supportsItv: Boolean(raw.supportsItv),
-      supportsVod: Boolean(raw.supportsVod),
-      supportsEpg: Boolean(raw.supportsEpg),
-      supportsCatchup: Boolean(raw.supportsCatchup),
-      serverVersion: typeof raw.serverVersion === 'string' ? raw.serverVersion : null,
-    }
-  } catch {
-    return null
-  }
-}
-
-export async function getStalkerEpg(channelId: string): Promise<StalkerEpgProgramme[]> {
-  if (!isTauri()) return []
-  try {
-    const raw = await invoke('get_stalker_epg', { channelId })
-    if (!Array.isArray(raw)) return []
-    return raw.map((item: Record<string, unknown>) => ({
-      id: String(item.id ?? ''),
-      channelId: String(item.channelId ?? channelId),
-      name: String(item.name ?? 'Untitled Programme'),
-      time: String(item.time ?? ''),
-      timeTo: String(item.timeTo ?? ''),
-      duration: typeof item.duration === 'number' ? item.duration : 3600,
-      desc: typeof item.desc === 'string' ? item.desc : null,
-    }))
-  } catch {
-    return []
-  }
-}
-
-export async function disconnectStalker(): Promise<void> {
-  if (!isTauri()) return
-  await invoke('disconnect_stalker')
-}
-
-export async function isStalkerConnected(): Promise<boolean> {
-  if (!isTauri()) return false
-  try {
-    return Boolean(await invoke('is_stalker_connected'))
-  } catch {
-    return false
-  }
-}
+export async function openStalkerStream(_cmd:string):Promise<OpenedStream|null>{throw stalkerInvalid()}
+export async function openStalkerVodStream(_cmd:string):Promise<OpenedStream|null>{throw stalkerInvalid()}
+export async function openStalkerCatchup(_cmd:string,_startTimestamp:number,_durationSec:number):Promise<OpenedStream|null>{throw stalkerInvalid()}
+export async function getStalkerCapabilities():Promise<StalkerCapabilities|null>{return null}
+export async function getStalkerEpg(_channelId:string):Promise<StalkerEpgProgramme[]>{throw stalkerInvalid()}
+export async function disconnectStalker():Promise<void>{}
+export async function isStalkerConnected():Promise<boolean>{return false}
 
 export async function startDownload(
   url: string,
@@ -1004,12 +1130,16 @@ export async function openXtreamStream(
   streamType: string,
   itemId: string,
   extension?: string,
+  publication?:string,
+  episode?:{parentSeries:string;detailPublication:string},
 ): Promise<OpenedStream | null> {
   if (!isTauri()) return null
+  if(streamType==='series'&&(!episode||!extension||!/^[A-Za-z0-9]{1,12}$/.test(extension)||!/^[A-Za-z0-9_-]{1,128}$/.test(episode.parentSeries)||!validXtreamPublication(episode.detailPublication)))throw new IngestError('storage','Select the current series episode again.')
+  if(!validXtreamPublication(publication))throw new IngestError('storage','Select the current provider catalogue item again.')
   return queued(async () => {
     let raw: unknown
     try {
-      raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension })
+      raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension,publication,...(streamType==='series'?episode:{}) })
     } catch (e) {
       throw toIngestError(e)
     }
@@ -1017,22 +1147,31 @@ export async function openXtreamStream(
   })
 }
 
+export async function resolveXtreamCatchupOwner(selection:CatchupSelection):Promise<CatchupOwnerReceipt>{
+  if(!isTauri()||(selection.kind==='legacy'&&!validXtreamPublication(selection.publication)))throw new IngestError('storage','Select the current provider guide item again.')
+  try {
+    const {sourceId,streamId,startTimestamp,durationMins}=selection
+    const raw=await invoke('resolve_xtream_catchup_owner',{sourceId,streamId,startTimestamp,durationMins,
+      publication:selection.kind==='legacy'?selection.publication:null,owner:selection.kind==='owned'?selection.owner:null})
+    const receipt=exactCatchupReceipt(raw,selection)
+    if(!receipt)throw new IngestError('storage','Catch-up ownership could not be verified.')
+    return receipt
+  }catch(e){throw toIngestError(e,'Catch-up is unavailable. Select the current guide item again.')}
+}
 export async function openXtreamCatchup(
   sourceId: string,
   streamId: string,
   startTimestamp: number,
   durationMins: number,
+  publication?:string,
+  owner?:CatchupOwnerProof,
 ): Promise<OpenedStream | null> {
-  if (!isTauri()) {
-    return {
-      url: `kstream://localhost/mock-catchup-${streamId}`,
-      session: 1,
-    }
-  }
+  if (!isTauri()) return null
+  if(!validXtreamPublication(publication)||!validCatchupOwner(owner))throw new IngestError('storage','Select the current provider guide item again.')
   return queued(async () => {
     let raw: unknown
     try {
-      raw = await invoke('open_xtream_catchup', { sourceId, streamId, startTimestamp, durationMins })
+      raw = await invoke('open_xtream_catchup', { sourceId, streamId, startTimestamp, durationMins,publication,owner })
     } catch (e) {
       throw toIngestError(e)
     }
@@ -1514,6 +1653,8 @@ const isIngestCode = (v: unknown): v is (typeof INGEST_CODES)[number] => INGEST_
 const isCount = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max
 const isOptText = (v: unknown, max: number): v is string | null => v === null || isText(v, max)
 
+const validBroadcastRole = (value: unknown): value is PlaylistBroadcastRole => value === 'channel' || value === 'radio' || value === 'unknown'
+
 function parseChannel(raw: unknown): PlaylistChannel {
   const v = raw as Record<string, unknown> | null
   if (
@@ -1522,6 +1663,7 @@ function parseChannel(raw: unknown): PlaylistChannel {
     !isOptText(v.tvgId, 1024) || !isOptText(v.group, 1024) || !isOptText(v.logo, 2048) ||
     !isOptText(v.language, 1024) || !isOptText(v.country, 1024) ||
     !(v.chno === null || (isCount(v.chno, 99_999) && v.chno > 0)) ||
+    !(v.broadcastRole === undefined || validBroadcastRole(v.broadcastRole)) ||
     !(v.catchup === undefined || isOptText(v.catchup, 128)) ||
     !(v.catchupDays === null || typeof v.catchupDays === 'undefined' || (isCount(v.catchupDays, 365) && v.catchupDays > 0)) ||
     !(v.catchupSource === undefined || isOptText(v.catchupSource, 4096)) ||
@@ -1539,6 +1681,7 @@ function parseChannel(raw: unknown): PlaylistChannel {
     language: v.language,
     country: v.country,
     chno: v.chno,
+    ...(validBroadcastRole(v.broadcastRole) ? { broadcastRole: v.broadcastRole } : {}),
     ...(v.catchup !== undefined ? { catchup: v.catchup as string | null } : {}),
     ...(v.catchupDays !== undefined ? { catchupDays: v.catchupDays as number | null } : {}),
     ...(v.catchupSource !== undefined ? { catchupSource: v.catchupSource as string | null } : {}),
@@ -2156,53 +2299,23 @@ export async function openStream(streamUrl: string, options?: StreamOptions): Pr
         const [sourceId = '', streamType = 'live', itemId = ''] = (hostAndPath ?? '').split('/')
         const params = new URLSearchParams(search ?? '')
         const extension = params.get('ext') ?? undefined
-        raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension })
-      } else if (
-        streamUrl.startsWith('stalker://') ||
-        streamUrl.startsWith('stalker-vod://') ||
-        streamUrl.startsWith('stalker-catchup://')
-      ) {
-        const invokeStalker = async () => {
-          if (streamUrl.startsWith('stalker-vod://')) {
-            const cmd = decodeURIComponent(streamUrl.slice('stalker-vod://'.length))
-            return invoke('open_stalker_vod_stream', { cmd })
-          }
-          if (streamUrl.startsWith('stalker-catchup://')) {
-            const parsed = new URL(streamUrl)
-            const cmd = parsed.searchParams.get('cmd') ?? ''
-            const startTimestamp = Number.parseInt(parsed.searchParams.get('start') ?? '0', 10) || 0
-            const durationSec = Number.parseInt(parsed.searchParams.get('dur') ?? '3600', 10) || 3600
-            return invoke('open_stalker_catchup', { cmd, startTimestamp, durationSec })
-          }
-          const cmd = decodeURIComponent(streamUrl.slice('stalker://'.length))
-          return invoke('open_stalker_stream', { cmd })
-        }
-
-        try {
-          raw = await invokeStalker()
-        } catch (err) {
-          // If the app restarted and Rust session was cleared, auto-reconnect saved portal once
-          const errMsg = toIngestError(err).message
-          if (errMsg.toLowerCase().includes('no active stalker')) {
-            try {
-              const savedRaw = typeof localStorage !== 'undefined'
-                ? localStorage.getItem('kinora.stalker.portals.v1')
-                : null
-              const portals = savedRaw ? (JSON.parse(savedRaw) as Array<{ portalUrl?: string; mac?: string }>) : []
-              const first = portals.find((p) => p?.portalUrl && p?.mac)
-              if (first?.portalUrl && first?.mac) {
-                await invoke('connect_stalker', { portalUrl: first.portalUrl, mac: first.mac })
-                raw = await invokeStalker()
-              } else {
-                throw err
-              }
-            } catch {
-              throw err
-            }
-          } else {
-            throw err
-          }
-        }
+        const publication=params.get('publication')
+        if(!validXtreamPublication(publication))throw new IngestError('storage','Select the current provider catalogue item again.')
+        const parentSeries=params.get('parentSeries'), detailPublication=params.get('detailPublication')
+        const series=streamType==='series'
+        if(withoutPrefix.split('?').length!==2||(hostAndPath??'').split('/').length!==3||[...params.keys()].some(key=>!['ext','publication',...(series?['parentSeries','detailPublication']:[])].includes(key))||params.getAll('publication').length!==1||params.getAll('ext').length>1||
+          (series&&(!extension||!/^[A-Za-z0-9]{1,12}$/.test(extension)||!parentSeries||!/^[A-Za-z0-9_-]{1,128}$/.test(parentSeries)||!validXtreamPublication(detailPublication)||params.getAll('parentSeries').length!==1||params.getAll('detailPublication').length!==1)))throw new IngestError('storage','Invalid provider selection.')
+        raw = await invoke('open_xtream_stream', { sourceId, streamType, itemId, extension,publication,...(series?{parentSeries,detailPublication}:{}) })
+      } else if (streamUrl.startsWith('stalker-owned://')) {
+        const ref = parseOwnedStalkerStreamUrl(streamUrl)
+        if (!ref) throw stalkerInvalid()
+        raw = await invoke('stalker_open_saved', { ...ref })
+      } else if (streamUrl.startsWith('stalker-owned-catchup://')) {
+        const ref = parseOwnedStalkerCatchupUrl(streamUrl)
+        if (!ref) throw stalkerInvalid()
+        raw = await invoke('stalker_open_catchup_saved', ref)
+      } else if (streamUrl.startsWith('stalker://') || streamUrl.startsWith('stalker-vod://') || streamUrl.startsWith('stalker-catchup://')) {
+        throw new IngestError('storage','Reconnect the exact saved Stalker source in Sources. Legacy command-only addresses cannot be played.')
       } else {
         const payload: { url: string; options?: StreamOptions | null } = { url: streamUrl }
         if (options !== undefined) payload.options = options
@@ -2228,6 +2341,7 @@ export interface SavedChannel {
   name: string
   group: string | null
   chno: number | null
+  broadcastRole?: PlaylistBroadcastRole
   logo?: string | null
 }
 
@@ -2256,10 +2370,11 @@ function parseSavedChannel(raw: unknown): SavedChannel {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.key, 600) || !isText(v.name, 1024) || !isOptText(v.tvgId, 1024) ||
       !(v.group === null || (typeof v.group === 'string' && v.group.length <= 1024)) || !(v.chno === null || (isCount(v.chno, 99_999) && v.chno > 0)) ||
+      !(v.broadcastRole === undefined || validBroadcastRole(v.broadcastRole)) ||
       !(v.logo === undefined || v.logo === null || isText(v.logo, 2048))) {
     throw new Error('Saved channel data is in an unexpected shape.')
   }
-  return { key: v.key, tvgId: v.tvgId, name: v.name, group: v.group, chno: v.chno, ...(v.logo ? { logo: v.logo as string } : {}) }
+  return { key: v.key, tvgId: v.tvgId, name: v.name, group: v.group, chno: v.chno, ...(validBroadcastRole(v.broadcastRole) ? { broadcastRole: v.broadcastRole } : {}), ...(v.logo ? { logo: v.logo as string } : {}) }
 }
 
 export function parseSavedSource(raw: unknown): SavedSource {
@@ -2404,14 +2519,14 @@ export function acquireSavedSourceWriteLease(): SavedSourceWriteLease | null {
 }
 
 /** Replaces the saved sources, guides and matches. Saves run in order. */
-export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease): Promise<void> {
+export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease, checked = false): Promise<void> {
   if (sourceWriteLease ? sourceWriteLease !== lease : lease !== undefined) {
     throw new Error('Saved source restoration owns the writer. Wait and reload sources before making changes.')
   }
   if (!isTauri()) return
   await saves(async () => {
     try {
-      await invoke('save_sources', { saved })
+      await invoke('save_sources', checked ? { saved, checked: true } : { saved })
     } catch (e) {
       throw toIngestError(e)
     }
@@ -3143,10 +3258,20 @@ export async function checkForUpdates(
     const raw = await invoke('check_for_updates', payload)
     if (!raw || typeof raw !== 'object') return null
     const r = raw as Record<string, unknown>
+    const status = r.status
+    const current = typeof r.currentVersion === 'string' ? normalizeReleaseVersion(r.currentVersion) : null
+    const latest = typeof r.latestVersion === 'string' ? normalizeReleaseVersion(r.latestVersion) : null
+    if (typeof status !== 'string' || !['upToDate', 'available', 'unsupportedPlatform', 'error'].includes(status) ||
+        !current || (r.latestVersion != null && !latest) ||
+        (status === 'available' && !latest) ||
+        typeof r.hasSignature !== 'boolean' || typeof r.platformSupported !== 'boolean' ||
+        ['cached', 'sameVersionRefresh', 'canSelfInstall'].some(key => key in r && r[key] != null && typeof r[key] !== 'boolean') ||
+        ['buildCommit', 'currentBuildCommit'].some(key => r[key] != null && (typeof r[key] !== 'string' || !/^[a-fA-F0-9]{8}$/.test(r[key] as string))) ||
+        (r.sameVersionRefresh === true && !r.buildCommit)) return null
     const result: UpdateCheckResult = {
-      status: (r.status as UpdateCheckResult['status']) ?? 'error',
-      currentVersion: typeof r.currentVersion === 'string' ? r.currentVersion : APP_VERSION,
-      latestVersion: typeof r.latestVersion === 'string' ? r.latestVersion : null,
+      status: status as UpdateCheckResult['status'],
+      currentVersion: current,
+      latestVersion: latest,
       releaseDate: typeof r.releaseDate === 'string' ? r.releaseDate : null,
       releaseNotes: typeof r.releaseNotes === 'string' ? r.releaseNotes : null,
       downloadUrl: typeof r.downloadUrl === 'string' ? r.downloadUrl : null,
@@ -3189,7 +3314,7 @@ export async function checkForUpdates(
   } catch (e) {
     return {
       status: 'error',
-      currentVersion: APP_VERSION,
+      currentVersion: "unknown",
       latestVersion: null,
       releaseDate: null,
       releaseNotes: null,
@@ -3213,6 +3338,7 @@ export interface UpdateInstallResult {
   success: boolean
   restartRequired?: boolean
   installedVersion?: string | null
+  installedBuildCommit?: string | null
   error?: string
 }
 
@@ -3224,9 +3350,15 @@ export interface UpdateInstallResult {
 export async function installUpdate(
   onProgress?: (progress: UpdateInstallProgress) => void,
   manifestUrl?: string | null,
+  expectedVersion?: string | null,
+  expectedCommit?: string | null,
+  allowPrereleases = false,
 ): Promise<UpdateInstallResult> {
   if (!inNativeShell()) {
     return { success: false, error: 'Cannot install updates in web preview.' }
+  }
+  if (!expectedVersion || normalizeReleaseVersion(expectedVersion) !== expectedVersion || !expectedCommit || !/^[a-fA-F0-9]{8}$/.test(expectedCommit)) {
+    return { success: false, error: 'No exact update version and build were selected.' }
   }
   let unlisten: (() => void) | null = null
   try {
@@ -3265,16 +3397,27 @@ export async function installUpdate(
 
     const raw = await invoke('install_discovered_update', {
       manifestUrl: manifestUrl ?? null,
+      expectedVersion: expectedVersion ?? null,
+      expectedCommit,
+      allowPrereleases,
     })
     if (!raw || typeof raw !== 'object') {
       return { success: false, error: 'Unexpected response from native updater.' }
     }
     const r = raw as Record<string, unknown>
-    const success = Boolean(r.success)
+    const installedVersion = typeof r.installedVersion === 'string' ? normalizeReleaseVersion(r.installedVersion) : null
+    const installedBuildCommit = typeof r.installedBuildCommit === 'string' && /^[a-fA-F0-9]{8}$/.test(r.installedBuildCommit) ? r.installedBuildCommit : null
+    if (typeof r.success !== 'boolean' || typeof r.restartRequired !== 'boolean' ||
+        (r.success && (!r.restartRequired || !installedVersion || installedVersion !== expectedVersion ||
+          installedBuildCommit !== expectedCommit))) {
+      return { success: false, error: 'Native updater returned an unverified installation receipt.' }
+    }
+    const success = r.success
     return {
       success,
       restartRequired: Boolean(r.restartRequired),
-      installedVersion: typeof r.installedVersion === 'string' ? r.installedVersion : null,
+      installedVersion,
+      installedBuildCommit,
       error: typeof r.error === 'string' ? r.error : success ? undefined : 'Update installation failed.',
     }
   } catch (e) {
@@ -3293,7 +3436,7 @@ export async function installUpdate(
   }
 }
 
-/** Cleanly restarts the native Kinora desktop application to apply an installed update. */
+/** Cleanly restarts native Kinora after an installed update or to recover uncertain saved-source state. */
 export async function restartApp(): Promise<void> {
   if (!inNativeShell()) return
   await invoke('restart_app')
@@ -3416,20 +3559,22 @@ export interface StorageVolumesSummary {
   mediaItemCount: number
 }
 
-export async function getLocalLibraries(options?: { requireReceipt?: boolean; requireDurableReceipt?: boolean }): Promise<LocalLibrary[]> {
+export async function getLocalLibraries(options?: { requireReceipt?: boolean; requireDurableReceipt?: boolean; requireNativeDurableReceipt?: boolean }): Promise<LocalLibrary[]> {
   try {
     if (options?.requireDurableReceipt && !isTauri()) throw new Error('Native folder storage is unavailable.')
-    const raw = isTauri()
-      ? await invoke<unknown>(options?.requireDurableReceipt ? 'get_backup_local_libraries' : 'get_local_libraries')
+    const native = isTauri()
+    const strict = options?.requireReceipt || options?.requireDurableReceipt || options?.requireNativeDurableReceipt
+    const raw = native
+      ? await invoke<unknown>(options?.requireDurableReceipt || options?.requireNativeDurableReceipt ? 'get_backup_local_libraries' : 'get_local_libraries')
       : JSON.parse(localStorage.getItem('kinora.local_libraries.v1') ?? '[]')
-    if ((options?.requireReceipt || options?.requireDurableReceipt) && (!Array.isArray(raw) || !raw.every(entry => (
-      entry && typeof entry.id === 'string' && typeof entry.name === 'string' &&
-      ['movies', 'tv', 'music'].includes(entry.mediaType) && Array.isArray(entry.folders) &&
-      entry.folders.every((folder: unknown) => typeof folder === 'string')
-    )))) throw new Error('Unconfirmed local folder list.')
+    if (strict && (!Array.isArray(raw) || !raw.every(entry => (
+      entry && typeof entry.id === 'string' && entry.id.trim() && typeof entry.name === 'string' && entry.name.trim() &&
+      ['movies', 'tv', 'music'].includes(entry.mediaType) && Array.isArray(entry.folders) && entry.folders.length > 0 &&
+      entry.folders.every((folder: unknown) => typeof folder === 'string' && folder.trim())
+    )) || new Set(raw.map(entry => entry.id)).size !== raw.length)) throw new Error('Unconfirmed local folder list.')
     return (raw as LocalLibrary[] | null) ?? []
   } catch {
-    if (options?.requireReceipt || options?.requireDurableReceipt) throw new Error('Could not read local media folders.')
+    if (options?.requireReceipt || options?.requireDurableReceipt || options?.requireNativeDurableReceipt) throw new Error('Could not read local media folders.')
     return []
   }
 }
@@ -3491,8 +3636,14 @@ export async function checkLocalMediaChanges(): Promise<LocalScanResult[]> {
   }
 }
 
+export const MAX_LOCAL_CATALOGUE_MUSIC_TRACKS = 25_000
+const LOCAL_CATALOGUE_LIMIT_MESSAGE = 'Local music catalogue exceeds the 25,000-track aggregate limit. Remove an unneeded library or select smaller folders; no entries were silently truncated.'
+const localMusicText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length > 0 && Array.from(value).length <= max
+
 export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolean }): Promise<LocalMediaCatalogue> {
   if (!isTauri()) {
+    if (options?.requireReceipt) throw new Error('Native local catalogue storage is unavailable.')
     return {
       movies: [],
       series: [],
@@ -3538,30 +3689,40 @@ export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolea
         })),
       })),
     }))
-    const music = (Array.isArray(raw?.music) ? raw.music.slice(0, 10_000) : [])
+    const musicRows: unknown[] = Array.isArray(raw?.music) ? raw.music : []
+    if (musicRows.length > MAX_LOCAL_CATALOGUE_MUSIC_TRACKS) throw new IngestError('too-large', LOCAL_CATALOGUE_LIMIT_MESSAGE)
+    const music = musicRows
       .flatMap((entry: unknown): LocalMusicTrack[] => {
         if (!entry || typeof entry !== 'object') return []
         const track = entry as Record<string, unknown>
         if (typeof track.id !== 'string' || !/^la_[A-Za-z0-9]{1,32}$/.test(track.id) ||
-            !isText(track.libraryId, 128) || !isText(track.title, 200) || !isCount(track.durationSecs, 24 * 3600)) return []
+            !localMusicText(track.libraryId, 128) || !localMusicText(track.title, 200) || !isCount(track.durationSecs, 24 * 3600) ||
+            (track.format !== undefined && track.format !== 'wav' && track.format !== 'flac')) return []
         return [{
           id: track.id, libraryId: track.libraryId, title: track.title,
-          artist: isText(track.artist, 200) ? track.artist : null,
-          album: isText(track.album, 200) ? track.album : null,
+          artist: localMusicText(track.artist, 200) ? track.artist : null,
+          album: localMusicText(track.album, 200) ? track.album : null,
           trackNumber: isCount(track.trackNumber, 999) && track.trackNumber > 0 ? track.trackNumber : null,
           discNumber: isCount(track.discNumber, 999) && track.discNumber > 0 ? track.discNumber : null,
           durationSecs: track.durationSecs, format: track.format === 'flac' ? 'flac' : 'wav',
           ...(track.format === 'flac' && isNativeEmbeddedCoverOwnerId(track.id) && typeof track.embeddedCoverSha256 === 'string' && /^[a-f0-9]{64}$/.test(track.embeddedCoverSha256) ? {embeddedCoverSha256:track.embeddedCoverSha256} : {}), streamUrl: `${origin}/local/${track.id}/stream`,
         }]
       })
+    // Receipt means all admitted native rows, not a silently reduced subset.
+    if (options?.requireReceipt && (music.length !== musicRows.length || new Set(music.map(row => row.id)).size !== music.length)) {
+      throw new Error('Local catalogue could not be verified.')
+    }
     return {
       movies,
       series,
       music,
       totalMediaBytes: typeof raw?.totalMediaBytes === 'number' ? raw.totalMediaBytes : 0,
     }
-  } catch {
-    if (options?.requireReceipt) throw new Error('Local catalogue could not be verified.')
+  } catch (error) {
+    if (options?.requireReceipt) {
+      if (toIngestError(error).code === 'too-large') throw new IngestError('too-large', LOCAL_CATALOGUE_LIMIT_MESSAGE)
+      throw new Error('Local catalogue could not be verified.')
+    }
     return { movies: [], series: [], totalMediaBytes: 0 }
   }
 }
@@ -3872,6 +4033,35 @@ export async function updateRemoteChannels(channels: RemoteChannelSummary[]): Pr
   } catch {
     return false
   }
+}
+
+export interface RemoteChannelOwner {
+  id: string
+  kind: 'playlist' | 'xtream'
+  pending: boolean
+}
+export interface RemoteOwnedChannel {
+  ownerId: string
+  memberId: string
+  role: 'channel'
+  channel: RemoteChannelSummary
+}
+export interface RemoteOwnedChannelReceipt {
+  published: number
+  retainedPending: number
+  omittedReady: number
+  retiredLegacyUnowned: number
+}
+
+export async function updateRemoteOwnedChannels(owners: RemoteChannelOwner[], rows: RemoteOwnedChannel[], sources?: RemoteSourceSummary[]): Promise<RemoteOwnedChannelReceipt | null> {
+  if (!isTauri()) return null
+  try {
+    const receipt=await invoke<RemoteOwnedChannelReceipt>('update_remote_owned_channels',{owners,rows,...(sources===undefined?{}:{sources})})
+    if (!receipt||![receipt.published,receipt.retainedPending,receipt.omittedReady,receipt.retiredLegacyUnowned].every(value=>Number.isSafeInteger(value)&&value>=0)) return null
+    if(receipt.published>300||receipt.retainedPending>receipt.published||receipt.omittedReady>rows.length||
+      receipt.published!==receipt.retainedPending+rows.length-receipt.omittedReady)return null
+    return receipt
+  } catch { return null }
 }
 
 export interface RemoteSourceSummary {

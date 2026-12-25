@@ -3,6 +3,19 @@
 
 import type { DownloadItem, DownloadStatus } from './native'
 
+const CANCEL_CLEANUP_PENDING = 'Cancellation cleanup is pending. Saved progress may remain; retry cleanup.'
+const DELETE_CLEANUP_PENDING = 'Download removal is pending. Saved data may remain; retry Delete.'
+
+/** A cancelled writer is not a confirmed cleanup receipt until all owned
+ * progress fields have cleared. Older cancelled records may retain bytes. */
+export function downloadCleanupPending(item: DownloadItem): 'cancel' | 'delete' | null {
+  if (item.status !== 'cancelled') return null
+  if (item.errorMessage === DELETE_CLEANUP_PENDING) return 'delete'
+  if (item.errorMessage === CANCEL_CLEANUP_PENDING || item.filePath !== null ||
+      item.downloadedBytes !== 0 || item.totalBytes !== 0) return 'cancel'
+  return null
+}
+
 /**
  * Formats a byte quantity into a human-readable string (B, KB, MB, GB).
  */

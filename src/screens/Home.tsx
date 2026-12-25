@@ -1,6 +1,7 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { isPairedArtworkContentId } from '../lib/pairedXtreamArtwork'
 import { uiScrollBehavior } from '../lib/motion'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { addDays, startOfDay } from '../data/channels'
@@ -32,7 +33,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { inNativeShell } from '../lib/native'
 import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { useMediaServers } from '../state/mediaServers'
-import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
+import { loadStalkerVodItems, isExactStalkerPoster, isCurrentStalkerVodEntry, getStalkerRevision, subscribeStalkerRevision } from '../lib/stalker'
 import { isLogoArtwork } from '../components/ResourceCard'
 import { radioStationDetailsHref } from '../lib/radioStationLinks'
 import type { MediaResource } from '../data/personalLibrary'
@@ -42,7 +43,7 @@ import { HomeHubCurrentActivity, HomeHubLivePlaybackBadge, presentHomeHubLivePla
 import { HomeSampleStatus } from '../components/HomeSampleStatus'
 import { GenreCard } from '../components/GenreCard'
 import { DEFAULT_HOME_SECTIONS, homeHubScheduleSize, homeHubScheduleVisible, normalizeHomeSections } from '../state/userPreferences'
-import { HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, type HomeHubScheduleSize } from '../lib/contentWidgetRegistry'
+import { HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, normalizeHomeHubActivityVisibility, type HomeHubActivityVisibility, type HomeHubScheduleSize } from '../lib/contentWidgetRegistry'
 import {
   buildHomeFeed,
   type FeaturedSlide,
@@ -112,7 +113,7 @@ function HomeHero({
   }
   const secondaryHref = primaryAction.kind === 'live'
     ? featuredLiveAction(liveChannel, undefined, true).to
-    : primaryAction.kind === 'movie' ? currentSlide?.to : undefined
+    : primaryAction.kind === 'movie' && currentSlide?.to !== primaryAction.to ? currentSlide?.to : undefined
   const secondaryLabel = primaryAction.kind === 'live' ? 'View schedule' : 'More Info'
 
   const isLiveMovie = currentSlide?.kind === 'live' && Boolean(
@@ -125,15 +126,17 @@ function HomeHero({
       ? 'series-backdrop'
       : 'movie-backdrop'
   const pairedHero=isPairedArtworkContentId(currentSlide?.ref)
+  const stalkerHero = Boolean(currentSlide?.ref.startsWith('movie:stalker:'))
+  const ownerBoundHero = pairedHero || stalkerHero
   const resourceHero = currentSlide?.kind === 'media'
   const resolvedHero = useArtwork({
-    contentId: pairedHero || resourceHero ? undefined : currentSlide?.ref,
-    title: pairedHero || resourceHero ? '' : currentSlide?.title || '',
+    contentId: ownerBoundHero || resourceHero ? undefined : currentSlide?.ref,
+    title: ownerBoundHero || resourceHero ? '' : currentSlide?.title || '',
     type: heroArtType,
-    providerArt: pairedHero?undefined:currentSlide?.backdropUrl,
-    imdbId: pairedHero?undefined:currentSlide?.imdbId,
+    providerArt: ownerBoundHero?undefined:currentSlide?.backdropUrl,
+    imdbId: ownerBoundHero?undefined:currentSlide?.imdbId,
     year: typeof currentSlide?.yearOrYears === 'number' ? currentSlide.yearOrYears : Number(String(currentSlide?.yearOrYears ?? '').slice(0, 4)) || null,
-    autoEnrich: !pairedHero && Boolean(currentSlide && (currentSlide.kind === 'movie' || currentSlide.kind === 'series' || (currentSlide.kind === 'live' && currentSlide.title))),
+    autoEnrich: !ownerBoundHero && Boolean(currentSlide && (currentSlide.kind === 'movie' || currentSlide.kind === 'series' || (currentSlide.kind === 'live' && currentSlide.title))),
   })
 
   // A genuine same-title landscape is first choice. When a catalogue supplies
@@ -141,21 +144,23 @@ function HomeHero({
   // Never enlarge a title logo or unrelated article image into a landscape.
   const ownPosterType = currentSlide?.kind === 'series' ? 'series-poster' : 'movie-poster'
   const ownPoster = useArtwork({
-    contentId: pairedHero || resourceHero ? undefined : currentSlide?.ref,
-    title: pairedHero || resourceHero ? '' : currentSlide?.title || '',
+    contentId: ownerBoundHero || resourceHero ? undefined : currentSlide?.ref,
+    title: ownerBoundHero || resourceHero ? '' : currentSlide?.title || '',
     type: ownPosterType,
-    providerArt: !pairedHero && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series') ? currentSlide.posterUrl || currentSlide.art : undefined,
+    providerArt: !ownerBoundHero && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series') ? currentSlide.posterUrl || currentSlide.art : undefined,
     year: typeof currentSlide?.yearOrYears === 'number' ? currentSlide.yearOrYears : Number(String(currentSlide?.yearOrYears ?? '').slice(0, 4)) || null,
     autoEnrich: false,
   })
   const sampleStill = sampleMode && currentSlide ? bundledEditorialStill(currentSlide.art) : undefined
-  const stills = (pairedHero || resourceHero ? [] : [
+  const stills = (ownerBoundHero || resourceHero ? [] : [
     ...(resolvedHero.isGenuine ? [resolvedHero.src, ...(resolvedHero.candidateSrcs ?? [])] : []),
     sampleStill,
   ]).filter((url): url is string => Boolean(url))
   // The resolver has already checked all these candidates against the exact title and role.
   // Do not reapply public-URL heuristics to legitimate local or provider-owned artwork.
-  const posters = !pairedHero && ownPoster.isGenuine && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series')
+  const posters = stalkerHero
+    ? (currentSlide?.posterUrl && isExactStalkerPoster(currentSlide.ref,currentSlide.posterUrl) ? [currentSlide.posterUrl] : [])
+    : !ownerBoundHero && ownPoster.isGenuine && (currentSlide?.kind === 'movie' || currentSlide?.kind === 'series')
     ? [ownPoster.src, ...(ownPoster.candidateSrcs ?? [])].filter((url): url is string => Boolean(url))
     : []
   const candidateHeroArt = stills[0]
@@ -169,7 +174,7 @@ function HomeHero({
     if (/poster|cover|backdrop|still|thumb|fanart|banner|folder|\.jpg|\.jpeg/i.test(url)) return false
     return /\/logos?\/|title[-_]logo|wordmark|clearart|\.svg/i.test(url)
   }
-  const heroTitleLogo = !pairedHero && isWordmarkLogo(currentSlide?.logoUrl)
+  const heroTitleLogo = !ownerBoundHero && isWordmarkLogo(currentSlide?.logoUrl)
     ? currentSlide?.logoUrl
     : null
 
@@ -365,6 +370,7 @@ interface HomeSideHubProps {
   channels: Channel[]
   showChannelSchedule: boolean
   channelScheduleSize: HomeHubScheduleSize
+  activityVisibility: HomeHubActivityVisibility
   now: number
   previewChannel?: Channel
   totalMovies: number
@@ -380,6 +386,7 @@ function HomeSideHub({
   channels,
   showChannelSchedule,
   channelScheduleSize,
+  activityVisibility,
   now,
   previewChannel,
   totalMovies,
@@ -497,6 +504,7 @@ function HomeSideHub({
           playbackLabel={activityWidget.playbackLabel}
           tasksLabel={activityWidget.tasksLabel}
           activityStatus={activityStatus}
+          visibility={activityVisibility}
         />
       )}
 
@@ -599,7 +607,7 @@ function HomeAudioCard({
         data-rail-primary
         className={`card channel-card home-audio-card${isPlaying ? ' is-selected' : ''}`}
         onClick={() => onPlay(resource)}
-        aria-label={`${resource.name}, ${resource.provider || 'Radio'}${isPlaying ? ', playing' : isTuning ? ', tuning' : ''}`}
+        aria-label={`${resource.name}, ${cataloguePublisherLabel(resource)}${isPlaying ? ', playing' : isTuning ? ', tuning' : ''}`}
       >
         <div
           className="card-media card-shade home-audio-card-media"
@@ -634,7 +642,7 @@ function HomeAudioCard({
           </span>
           <span className="card-overlay home-audio-card-caption">
             <strong>{resource.name}</strong>
-            <span className="faint">{resource.provider || 'Live Broadcast'}</span>
+            <span className="faint">{cataloguePublisherLabel(resource)}</span>
           </span>
           <span className="home-audio-play-badge" aria-hidden="true">
             <Icon name={isPlaying || isTuning ? 'pause' : 'play'} size={16} />
@@ -700,13 +708,8 @@ export function Home() {
     catalogueStatus, catalogueHasReceipt, librariesStatus, refreshCatalogue,
   } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
-  const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
-
-  useEffect(() => {
-    const refresh = () => setStalkerVodItems(loadStalkerVodItems())
-    window.addEventListener('kinora:stalker-vod-updated', refresh)
-    return () => window.removeEventListener('kinora:stalker-vod-updated', refresh)
-  }, [])
+  const stalkerRevision=useSyncExternalStore(subscribeStalkerRevision,getStalkerRevision,getStalkerRevision)
+  const stalkerVodItems=useMemo(()=>loadStalkerVodItems(),[stalkerRevision])
   const {
     library,
     prefs,
@@ -728,7 +731,9 @@ export function Home() {
     () => browsableXtreamCatalogue(xtreamCatalogue, xtreamSources),
     [xtreamCatalogue, xtreamSources],
   )
-  const providerTitlesPresent = providerCatalogue.movies.length > 0 || providerCatalogue.series.length > 0
+  const { isKidsMode } = useProfiles()
+  const currentStalkerTitleCount = isKidsMode ? 0 : stalkerVodItems.filter(isCurrentStalkerVodEntry).length
+  const providerTitlesPresent = providerCatalogue.movies.length > 0 || providerCatalogue.series.length > 0 || currentStalkerTitleCount > 0
 
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const customizeTriggerRef = useRef<HTMLButtonElement>(null)
@@ -739,7 +744,6 @@ export function Home() {
     }
     customizeWasOpen.current = customizeOpen
   }, [customizeOpen])
-  const { isKidsMode } = useProfiles()
   const hasLocalVideo = (localCatalogue?.movies?.length ?? 0) + (localCatalogue?.series?.length ?? 0) > 0
   const showLocalIndex = !demoTitles && !isKidsMode && inNativeShell() &&
     (hasLocalVideo || localLibraries.some(library => (library.mediaType === 'movies' || library.mediaType === 'tv') && library.folders.length > 0))
@@ -1397,9 +1401,10 @@ export function Home() {
           channels={channels}
           showChannelSchedule={homeHubScheduleVisible(homeSections)}
           channelScheduleSize={homeHubScheduleSize(homeSections)}
+          activityVisibility={normalizeHomeHubActivityVisibility(userPreferences?.preferences.homeHubActivityVisibility)}
           now={now}
           previewChannel={previewChannel}
-          totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0) + feed.personalServerCounts.movies}
+          totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0) + feed.personalServerCounts.movies + currentStalkerTitleCount}
           totalSeries={(demoTitles ? series.length : 0) + providerCatalogue.series.length + (localCatalogue?.series?.length || 0) + feed.personalServerCounts.series}
           totalChannels={channels.length || (demoTitles ? 45 : 0)}
           storageText={

@@ -99,7 +99,17 @@ if(onlySources) for(const touch of [false,true]){
      const view=svg.viewBox.baseVal,r=target.getBoundingClientRect(),b=host.getBoundingClientRect()
      const v=visualViewport
      const permitted=[v?.offsetLeft??0,v?.offsetTop??0,(v?.offsetLeft??0)+(v?.width??innerWidth),(v?.offsetTop??0)+(v?.height??innerHeight)]
-     const coordinates=[Math.max(0,r.left-10),Math.max(0,r.top-10),r.width+20,r.height+20]
+     let left=Math.max(r.left,permitted[0]),top=Math.max(r.top,permitted[1]),right=Math.min(r.right,permitted[2]),bottom=Math.min(r.bottom,permitted[3])
+     const clips=new Set(['auto','scroll','hidden','clip','overlay'])
+     for(let parent=target.parentElement;parent&&parent!==document.body&&parent!==document.documentElement;parent=parent.parentElement){
+      const s=getComputedStyle(parent),p=parent.getBoundingClientRect(),x=p.left+parent.clientLeft,y=p.top+parent.clientTop
+      if(clips.has(s.overflowX||s.overflow)){left=Math.max(left,x);right=Math.min(right,x+parent.clientWidth)}
+      if(clips.has(s.overflowY||s.overflow)){top=Math.max(top,y);bottom=Math.min(bottom,y+parent.clientHeight)}
+     }
+     if(right<=left||bottom<=top)return false
+     const margin=left!==r.left||right!==r.right||top!==r.top||bottom!==r.bottom?0:10
+     const x=Math.max(permitted[0],left-margin),y=Math.max(permitted[1],top-margin)
+     const coordinates=[x,y,Math.min(permitted[2],right+margin)-x,Math.min(permitted[3],bottom+margin)-y]
      return view.width===innerWidth && view.height===innerHeight &&
       ['x','y','width','height'].every((name,i)=>Math.abs(Number(cut.getAttribute(name))-coordinates[i])<1) &&
       b.left>=permitted[0]-1 && b.top>=permitted[1]-1 && b.right<=permitted[2]+1 && b.bottom<=permitted[3]+1
@@ -113,6 +123,39 @@ if(onlySources) for(const touch of [false,true]){
     assert.deepEqual(proof.mask,proof.wash);assert.deepEqual(proof.mask,proof.ring)
     assert.equal(await saved(),beforeStep)
     if(evidence) await p.screenshot({path:path.join(evidence,'tour-reflow-'+width+'-'+forcedColors+'.png'),animations:'disabled'})
+    if(touch){
+     // Real Chromium visual-viewport change without changing the layout
+     // viewport. This is a pinch/zoom proxy, NOT an installed soft keyboard.
+     const cdp=await p.context().newCDPSession(p)
+     try{
+      const layoutBefore=await p.evaluate(()=>({width:innerWidth,height:innerHeight}))
+      await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2})
+      await p.waitForFunction(()=>visualViewport&&visualViewport.scale>1.5)
+      await p.waitForFunction(()=>{
+       const v=visualViewport,host=document.querySelector('.guided-tour-callout'),target=document.querySelector('[data-tour="appearance-product-preset"]')
+       if(!v||!host||!target)return false
+       const b=host.getBoundingClientRect(),r=target.getBoundingClientRect()
+       const left=v.offsetLeft,top=v.offsetTop,right=left+v.width,bottom=top+v.height
+       let l=Math.max(left,r.left),t=Math.max(top,r.top),rr=Math.min(right,r.right),bb=Math.min(bottom,r.bottom)
+       const clips=new Set(['auto','scroll','hidden','clip','overlay'])
+       for(let parent=target.parentElement;parent&&parent!==document.body&&parent!==document.documentElement;parent=parent.parentElement){
+        const s=getComputedStyle(parent),p=parent.getBoundingClientRect(),x=p.left+parent.clientLeft,y=p.top+parent.clientTop
+        if(clips.has(s.overflowX||s.overflow)){l=Math.max(l,x);rr=Math.min(rr,x+parent.clientWidth)}
+        if(clips.has(s.overflowY||s.overflow)){t=Math.max(t,y);bb=Math.min(bb,y+parent.clientHeight)}
+       }
+       const outside=rr<=l||bb<=t
+       const ring=document.querySelector('[data-tour-spotlight]')
+       const hidden=host.getAttribute('data-target-obscured')==='true'
+       const bounded=b.left>=left-1&&b.top>=top-1&&b.right<=right+1&&b.bottom<=bottom+1
+       return bounded&&(outside?hidden&&!ring:!hidden&&Boolean(ring))
+      })
+      const pinched=await p.evaluate(()=>({layout:[innerWidth,innerHeight],visual:[visualViewport.offsetLeft,visualViewport.offsetTop,visualViewport.width,visualViewport.height,visualViewport.scale],targetObscured:document.querySelector('.guided-tour-callout')?.getAttribute('data-target-obscured')??null,spotlight:Boolean(document.querySelector('[data-tour-spotlight]'))}))
+      assert.deepEqual(pinched.layout,[layoutBefore.width,layoutBefore.height])
+      assert.equal(await saved(),beforeStep)
+      if(evidence)await p.screenshot({path:path.join(evidence,'tour-visual-viewport-pinch-'+width+'-'+forcedColors+'.png'),animations:'disabled'})
+      console.log('Visual viewport pinch receipt (not OS keyboard)',JSON.stringify(pinched))
+     }finally{await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});await cdp.detach()}
+    }
    }   await click(panel.getByRole('button',{name:'Pause tour',exact:true}))
    await panel.waitFor({state:'hidden'})
    console.log('PASS shared active guidance material, preference preview/restore or forced colors',width,forcedColors)

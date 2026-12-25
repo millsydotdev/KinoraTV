@@ -374,19 +374,27 @@ describe('saving', () => {
     } finally { pending.resolve() }
   })
 
-  it('a saved file written by a newer Kinora is left alone: a notice, and no saves', async () => {
-    native.loadSources.mockResolvedValue(loaded([], 'newer-version'))
+  it.each(['newer-version','unreadable'] as const)('leaves %s saved source bytes alone and refuses unsafe Add before file read or save', async (notice) => {
+    native.loadSources.mockResolvedValue(loaded([], notice))
     await mount('/sources/add')
-    native.readPlaylistFile.mockResolvedValue(report(entry('tvg:x', 'Xray')))
-    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
-    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['#EXTM3U'], 'mine.m3u')] })
-    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
-    await settle()
-    await click(button('Continue'))
-    await click(button('Add Source'))
-    await settle()
+    expect(native.loadSources).toHaveBeenCalled()
+    expect(text()).toContain('Source configuration unavailable')
+    if(notice==='newer-version'){
+      expect(text()).toContain('written by a newer version of Kinora')
+      expect(text()).toContain('another compatible version, before editing')
+      expect(text()).not.toContain('Restart Kinora to try reading')
+    }else{
+      expect(text()).toContain('Your saved sources could not be read')
+      expect(text()).toContain('Restart Kinora to try reading the saved sources again')
+      expect(text()).not.toContain('written by a newer version')
+    }
+    expect(text()).toContain('They are left untouched, and changes are not saved this session.')
+    expect(document.querySelector('input[type=file]')).toBeNull()
+    expect(button('Continue')).toBeUndefined()
+    expect(button('Add Source')).toBeUndefined()
+    expect(native.readPlaylistFile).not.toHaveBeenCalled()
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(native.saveSources).not.toHaveBeenCalled()
-    expect(text()).toContain('written by a newer version of Kinora')
   })
 
   it('a damaged file that was set aside is reported, and saving works again', async () => {

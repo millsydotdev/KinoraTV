@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MediaResource } from '../data/personalLibrary'
 import { usePersonalMediaLibrary, type PersonalMediaLibrary } from '../state/mediaLibrary'
 import {
-  isSportsPublisherFeed, loadPublisherFeed, parsePublisherFeed, publisherFeedHostname, publisherFeedUrl, SPORTS_PUBLISHER_FEED,
+  isSportsPublisherFeed, loadPublisherFeed, parsePublisherFeed, publisherFeedHostname, publisherFeedUrl, SPORTS_PUBLISHER_FEED, readPublisherSourceReceipt,
 } from './publisherFeeds'
 
 const guarded = vi.hoisted(() => ({ fetchFeedXml: vi.fn() }))
@@ -62,6 +62,38 @@ describe('publisher-only Sports RSS/Atom', () => {
     expect(guarded.fetchFeedXml).toHaveBeenCalledExactlyOnceWith(endpoint, 'application/rss+xml, application/atom+xml, application/xml, text/xml')
     guarded.fetchFeedXml.mockResolvedValueOnce(atom)
     await expect(loadPublisherFeed(endpoint)).resolves.toMatchObject({ title: 'Local fixture' })
+  })
+
+  it('admits exactly one publisher endpoint across declared News/Sports, including disabled owners, and refuses cross-kind replacement', async()=>{
+    localStorage.clear()
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    let state!:PersonalMediaLibrary
+    function Test(){state=usePersonalMediaLibrary();return null}
+    const news:Omit<MediaResource,'id'>={...sports,name:'News owner',category:'news',subcategory:'General',tags:['news-feed','news','personal']}
+    try{
+      await act(async()=>root.render(<Test/>))
+      await act(async()=>{
+        expect(state.savePublisherFeed(news)).toBe('saved')
+        expect(state.savePublisherFeed({...sports,url:endpoint+'#same'})).toBe('exists')
+      })
+      const newsId=state.mySources[0]!.resourceId
+      expect(readPublisherSourceReceipt('default')).toEqual({status:'ready',sources:[{id:newsId,name:'News owner',url:endpoint,category:'news',enabled:true}]})
+      await act(async()=>state.toggleSourceEnabled(newsId))
+      expect(state.savePublisherFeed(sports)).toBe('exists')
+      const different='https://publisher.example/other.xml'
+      await act(async()=>{expect(state.savePublisherFeed({...sports,url:different})).toBe('saved')})
+      const sportId=state.mySources.find(x=>x.resource.category==='sports')!.resourceId
+      expect(state.updateSourceConfig(sportId,{url:endpoint})).toBe(false)
+      expect(state.updateSourceConfig(newsId,{url:different})).toBe(false)
+      expect(readPublisherSourceReceipt('default').sources.map(x=>x.url)).toEqual([endpoint,different])
+      const key='kinora.personalMediaLibrary.v1'
+      const raw=localStorage.getItem(key)!
+      localStorage.setItem(key,'{malformed')
+      expect(readPublisherSourceReceipt('default').status).toBe('unavailable')
+      expect(state.savePublisherFeed({...sports,url:'https://publisher.example/fresh.xml'})).toBe('failed')
+      expect(localStorage.getItem(key)).toBe('{malformed')
+      localStorage.setItem(key,raw)
+    }finally{await act(async()=>root.unmount());host.remove();localStorage.clear()}
   })
 
   it('saves exactly one current-profile source, checking storage and allowing normal disable/removal', async () => {

@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as podcastClient from '../lib/podcast/client'
+import type { PodcastParseResult } from '../lib/podcast/types'
 
 const vault = vi.hoisted(() => ({
   value: null as string | null, failWrites: false,
@@ -33,6 +35,8 @@ import {
   getPodcastSubscriptions,
   initializePodcastStorage,
   reloadPodcastProfile,
+  refreshPodcastSubscription,
+  removePodcastSubscription,
   savePodcastQueue,
   savePodcastSubscription,
 } from './podcastSubscriptions'
@@ -172,6 +176,81 @@ describe('native podcast storage migration', () => {
     expect(localStorage.getItem('kinora.podcast.subscriptions.v1')).toBeNull()
     expect(localStorage.getItem('kinora.podcast.episodes.v1')).toBeNull()
     expect(JSON.parse(localStorage.getItem('kinora.audio_queue.v1') ?? '[]')).toEqual([])
+  })
+
+  it('preserves exact mixed legacy queue bytes while migrating only legitimate podcast records', async () => {
+    seedRegistry('legacy-radio-owner')
+    const key = 'kinora.audio_queue.v1.legacy-radio-owner'
+    const feedKey = 'kinora.podcast.subscriptions.v1.legacy-radio-owner'
+    const station = { ...track, id: 'playlist-radio:a~radio', streamUrl: 'https://media.example/station?token=PRIVATE', mediaType: 'radio' as const }
+    const mislabeled = { ...station, id: 'playlist-radio:a~wrong-kind', mediaType: 'podcast' as const }
+    const raw = JSON.stringify([station, track, mislabeled])
+    localStorage.setItem(key,raw)
+    localStorage.setItem(feedKey,JSON.stringify([feed]))
+    expect(await initializePodcastStorage()).toBe(true)
+    expect(getPodcastSubscriptions('legacy-radio-owner')).toEqual([feed])
+    expect(getPodcastQueue('legacy-radio-owner')).toEqual([track])
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(vault.value).not.toContain('PRIVATE')
+    expect(await savePodcastQueue([track,mislabeled], 'legacy-radio-owner')).toBe(false)
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(await reloadPodcastProfile('legacy-radio-owner')).toBe(true)
+    expect(getPodcastQueue('legacy-radio-owner')).toEqual([track])
+  })
+
+  it('rejects an already corrupt native podcast queue containing an imported radio identity on initial read and Retry', async () => {
+    seedRegistry('native-radio-owner')
+    const mislabeled = { ...track, id:'playlist-radio:a~wrong-kind', streamUrl:'https://media.example/station?token=PRIVATE' }
+    const raw=JSON.stringify({subscriptions:[feed],episodes:{},queue:[track,mislabeled]})
+    vault.value=raw
+    expect(await initializePodcastStorage()).toBe(true)
+    expect(getPodcastQueue('native-radio-owner')).toEqual([])
+    expect(await reloadPodcastProfile('native-radio-owner')).toBe(false)
+    expect(vault.value).toBe(raw)
+    expect(vault.writes).toEqual([])
+  })
+
+  it('refuses a held RSS refresh after exact source removal and re-add, preserving the new owner', async () => {
+    const profile='held-rss-owner'
+    seedRegistry(profile)
+    vault.value=JSON.stringify({subscriptions:[feed],episodes:{show:[episode]},queue:[]})
+    expect(await initializePodcastStorage()).toBe(true)
+    const replacement={id:feed.id,feedUrl:feed.feedUrl,title:'Fresh user subscription',description:'',categories:[],episodesCount:1}
+    let release!:(value:PodcastParseResult)=>void
+    const held=new Promise<PodcastParseResult>(resolve=>{release=resolve})
+    const fetcher=vi.spyOn(podcastClient,'fetchPodcastFeed').mockImplementationOnce(()=>held)
+    try {
+      const pending=refreshPodcastSubscription(feed.feedUrl,profile)
+      expect(fetcher).toHaveBeenCalledWith(feed.feedUrl)
+      expect(await removePodcastSubscription(feed.id,profile)).toBe(true)
+      expect(await savePodcastSubscription(replacement,[episode],profile)).toBe(true)
+      const preserved=vault.value
+      release({podcast:{...replacement,title:'Stale fetched title'},episodes:[{...episode,title:'Stale fetched episode'}]})
+      await expect(pending).rejects.toThrow('saved feed changed')
+      expect(vault.value).toBe(preserved)
+      expect(getPodcastSubscriptions(profile)[0]?.title).toBe('Fresh user subscription')
+      expect(getPodcastEpisodes(feed.id,profile)[0]?.title).toBe(episode.title)
+    }finally{fetcher.mockRestore()}
+  })
+
+  it('refuses a held RSS refresh when its source view retires, without publishing or saving stale metadata', async () => {
+    const profile='retired-rss-view'
+    seedRegistry(profile)
+    vault.value=JSON.stringify({subscriptions:[feed],episodes:{show:[episode]},queue:[]})
+    expect(await initializePodcastStorage()).toBe(true)
+    const preserved=vault.value
+    let release!:(value:PodcastParseResult)=>void
+    let current=true
+    const held=new Promise<PodcastParseResult>(resolve=>{release=resolve})
+    const fetcher=vi.spyOn(podcastClient,'fetchPodcastFeed').mockImplementationOnce(()=>held)
+    try{
+      const pending=refreshPodcastSubscription(feed.feedUrl,profile,()=>current)
+      current=false
+      release({podcast:{id:feed.id,feedUrl:feed.feedUrl,title:'Stale result',description:'',categories:[],episodesCount:1},episodes:[episode]})
+      await expect(pending).rejects.toThrow('saved feed changed')
+      expect(vault.value).toBe(preserved)
+      expect(getPodcastSubscriptions(profile)[0]?.title).toBe(feed.title)
+    }finally{fetcher.mockRestore()}
   })
 
   it('leaves legacy plaintext intact when encrypted migration fails', async () => {

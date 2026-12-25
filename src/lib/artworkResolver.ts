@@ -17,6 +17,7 @@
  */
 
 import { getCustomArtwork, type CustomArtworkType } from '../state/customArtwork'
+import { isExactStalkerPoster, isOwnedStalkerArtwork } from './stalker'
 import { artworkEngine, isSourceQualifiedArtworkIdentity, hasImportedMetadataBinding, canonicalizeTitle, type ArtworkRecord, type ArtworkType } from '../data/artworkEngine'
 import { curatedMovies, curatedSeries } from '../data/catalog'
 import { METADATA_ATTRIBUTIONS, loadMetadataConfig, getArtworkSourcePreference, normalizeArtworkImdbId } from '../data/metadataProviders'
@@ -388,7 +389,8 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
         }
       : null
 
-  const metadataResult = lookupMetadataEngine(options, config)
+  const stalkerOwner = Boolean(contentId?.startsWith('movie:stalker:'))
+  const metadataResult = stalkerOwner ? null : lookupMetadataEngine(options, config)
   const embeddedResult = type === 'season-artwork' || type === 'episode-still'
     ? lookupMetadataEngine(options, config, 'bundled')
     : null
@@ -400,11 +402,11 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
   const providerResult: ArtworkResolution | null =
     effectiveProviderArt &&
     effectiveProviderArt.trim() &&
-    validateArtworkSuitability(effectiveProviderArt, type as ArtworkRole, {
+    (stalkerOwner || isOwnedStalkerArtwork(effectiveProviderArt) ? type==='movie-poster'&&isExactStalkerPoster(contentId,effectiveProviderArt) : validateArtworkSuitability(effectiveProviderArt, type as ArtworkRole, {
       contentTitle: title,
       acceptSourceArtwork: true,
       allowLocalNetwork: true,
-    }).isValid
+    }).isValid)
       ? {
           src: effectiveProviderArt.trim(),
           provider: 'provider',
@@ -481,7 +483,7 @@ export function resolveArtwork(options: ResolveArtworkOptions): ArtworkResolutio
     }
   }
 
-  const sourceResults = preference === 'provider-first'
+  const sourceResults = stalkerOwner ? [providerResult] : preference === 'provider-first'
     ? [providerResult, metadataResult, localResult, bundledResult]
     : preference === 'metadata-first'
       ? [metadataResult, localResult, providerResult, bundledResult]

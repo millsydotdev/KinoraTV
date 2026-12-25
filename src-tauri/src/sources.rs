@@ -3,8 +3,8 @@
 //! 0600 on Unix). Guide programme caches live beside it (see guides.rs).
 //!
 //! Schema 2 (D6) adds XMLTV guides and manual matches. Schema 3 adds Xtream provider labels and
-//! catalogue counts. Schema 4 encrypts playlist and guide addresses at rest. Login credentials are
-//! held for the current app session only and never saved.
+//! catalogue counts. Schema 4 encrypts playlist and guide addresses at rest. Schema 5 adds a
+//! private encrypted exact Stalker source binding; ordinary login tokens remain session-only.
 //!
 //! Saved: each source's id, name, origin, label, times and counts, an authenticated encrypted
 //! playlist or guide address (needed to refresh it; it may carry a token), and channel metadata (key,
@@ -17,11 +17,15 @@
 //! and reported, and one written by a newer schema (or one that cannot be read) makes the store
 //! read-only for the session. Nothing here logs or returns a path or a playlist address.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +34,8 @@ use reqwest::Url;
 use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
 
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
+const STALKER_LABEL: &str = "Stalker Portal";
 const FILE_NAME: &str = "sources.json";
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SOURCES: usize = 100;
@@ -55,6 +60,8 @@ pub struct SavedChannel {
     pub name: String,
     pub group: Option<String>,
     pub chno: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadcast_role: Option<crate::m3u::BroadcastRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
 }
@@ -185,6 +192,35 @@ struct SavedFile {
     mappings: Vec<SavedMapping>,
     #[serde(default, rename = "xtreamSources", alias = "xtream_sources")]
     xtream_sources: Vec<SavedXtreamSource>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stalker_bindings: BTreeMap<String, String>,
+}
+
+/// Native-only exact source binding. Never serialized to the renderer: this
+/// type is serialized only inside the source-ID authenticated encryption.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StalkerBinding {
+    pub portal_url: String,
+    pub mac: String,
+    pub generation: String,
+}
+
+/// Captured before network work by the native add/reconnect/refresh command.
+/// Its exact source owner cannot be swapped or recreated by a late response.
+pub enum StalkerBindIntent {
+    New {
+        source_id: String,
+        revision: u64,
+    },
+    LegacyReconnect {
+        source: SavedSource,
+        revision: u64,
+    },
+    Refresh {
+        source_id: String,
+        expected: StalkerBinding,
+    },
 }
 
 impl SavedFile {
@@ -195,6 +231,7 @@ impl SavedFile {
             guides: saved.guides,
             mappings: saved.mappings,
             xtream_sources: saved.xtream_sources,
+            stalker_bindings: BTreeMap::new(),
         }
     }
     fn into_saved(self) -> Saved {
@@ -226,14 +263,67 @@ pub struct Loaded {
     pub notice: Option<Notice>,
 }
 
+/// In-process authority derived only from a successful native source load or
+/// durable source-document write. Consumers share it with the actual Store;
+/// they do not read or decrypt the large source document for every artwork.
+#[derive(Clone, Default)]
+pub(crate) struct XtreamAuthority(Arc<Mutex<XtreamAuthorityRows>>);
+type XtreamAuthorityRows = BTreeMap<String, (bool, Arc<()>)>;
+impl XtreamAuthority {
+    fn replace(&self, rows: &[SavedXtreamSource]) {
+        let mut live = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut next = BTreeMap::new();
+        for row in rows {
+            let epoch = live
+                .get(&row.id)
+                .filter(|(enabled, _)| *enabled == row.enabled)
+                .map(|(_, epoch)| epoch.clone())
+                .unwrap_or_default();
+            next.insert(row.id.clone(), (row.enabled, epoch));
+        }
+        *live = next;
+    }
+    pub(crate) fn configured(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(id)
+    }
+    pub(crate) fn enabled_epoch(&self, id: &str) -> Option<Arc<()>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)
+            .filter(|(enabled, _)| *enabled)
+            .map(|(_, epoch)| epoch.clone())
+    }
+    pub(crate) fn with_enabled<T>(
+        &self,
+        id: &str,
+        expected: &Arc<()>,
+        run: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let live = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (enabled, epoch) = live.get(id)?;
+        if !enabled || !Arc::ptr_eq(epoch, expected) {
+            return None;
+        }
+        Some(run())
+    }
+}
+
 pub struct Store {
     dir: Option<PathBuf>,
     /// Set when the file on disk must not be overwritten this session.
     read_only: Mutex<bool>,
+    // A provider transaction with an uncertain outcome requires native recovery.
+    provider_recovery_required: AtomicBool,
     /// The first notice this session: a later load (the page remounting) must still report it.
     notice: Mutex<Option<Notice>>,
     /// One write at a time.
     writing: Mutex<()>,
+    revision: AtomicU64,
+    xtream_authority: XtreamAuthority,
 }
 
 fn storage_error(message: &str) -> IngestError {
@@ -320,6 +410,85 @@ fn open_saved_urls(dir: &Path, saved: &mut Saved) -> Result<(), IngestError> {
         }
     }
     Ok(())
+}
+
+fn stalker_binding_error() -> IngestError {
+    storage_error("Stalker source authority could not be verified.")
+}
+
+fn canonical_stalker_url(raw: &str) -> Result<String, IngestError> {
+    let mut url = fetch::check_url(raw.trim(), &Policy::default())?;
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(stalker_binding_error());
+    }
+    let path = url.path().trim_end_matches('/').to_string();
+    url.set_path(&path);
+    Ok(url.to_string())
+}
+
+fn verify_stalker_binding(
+    source: &SavedSource,
+    binding: &StalkerBinding,
+) -> Result<(), IngestError> {
+    if source.origin != Origin::Url
+        || source.label != STALKER_LABEL
+        || source
+            .url
+            .as_deref()
+            .map(canonical_stalker_url)
+            .transpose()?
+            .as_deref()
+            != Some(binding.portal_url.as_str())
+        || crate::stalker::StalkerEngine::normalize_mac(&binding.mac)? != binding.mac
+        || binding.generation.len() != 32
+        || !binding
+            .generation
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(stalker_binding_error());
+    }
+    Ok(())
+}
+fn open_stalker_bindings(
+    dir: &Path,
+    saved: &Saved,
+    sealed: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, StalkerBinding>, IngestError> {
+    if sealed.len() > MAX_SOURCES {
+        return Err(stalker_binding_error());
+    }
+    let mut result = BTreeMap::new();
+    for (id, ciphertext) in sealed {
+        let source = saved
+            .sources
+            .iter()
+            .find(|s| s.id == *id)
+            .ok_or_else(stalker_binding_error)?;
+        if ciphertext.len() > 8192 {
+            return Err(stalker_binding_error());
+        }
+        let plaintext = crate::metadata_vault::open_source_url(
+            dir,
+            &format!("stalker-owner:{id}"),
+            ciphertext,
+        )?;
+        let binding: StalkerBinding =
+            serde_json::from_str(&plaintext).map_err(|_| stalker_binding_error())?;
+        verify_stalker_binding(source, &binding)?;
+        result.insert(id.clone(), binding);
+    }
+    Ok(result)
+}
+fn fresh_stalker_binding(portal_url: String, mac: String) -> Result<StalkerBinding, IngestError> {
+    let mut bytes = [0u8; 16];
+    openssl::rand::rand_bytes(&mut bytes).map_err(|_| stalker_binding_error())?;
+    let generation = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(StalkerBinding {
+        portal_url,
+        mac,
+        generation,
+    })
 }
 
 /// Returns true only if the URL is a safe, public, credential-free HTTP(S) address.
@@ -518,29 +687,74 @@ impl Store {
         Self {
             dir,
             read_only: Mutex::new(read_only),
+            provider_recovery_required: AtomicBool::new(false),
             notice: Mutex::new(None),
             writing: Mutex::new(()),
+            revision: AtomicU64::new(0),
+            xtream_authority: XtreamAuthority::default(),
         }
     }
 
-    fn mark_read_only(&self) {
+    pub(crate) fn mark_read_only(&self) {
         *self.read_only.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        self.xtream_authority.replace(&[]);
+    }
+    /// An uncertain provider transaction must not enter ordinary source recovery.
+    pub(crate) fn mark_provider_recovery_required(&self) {
+        self.provider_recovery_required
+            .store(true, Ordering::Release);
+        self.mark_read_only();
+    }
+
+    fn provider_recovery_required(&self) -> bool {
+        self.provider_recovery_required.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn xtream_authority(&self) -> XtreamAuthority {
+        self.xtream_authority.clone()
     }
 
     /// Reads the saved sources. Never deletes or overwrites anything it cannot use.
     pub fn load(&self) -> Loaded {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        if self.provider_recovery_required() {
+            self.xtream_authority.replace(&[]);
+            return Loaded {
+                saved: Saved::default(),
+                notice: Some(Notice::Unreadable),
+            };
+        }
         let mut loaded = self.read();
         let mut first = self.notice.lock().unwrap_or_else(|p| p.into_inner());
         loaded.notice = loaded.notice.or(*first);
         *first = first.or(loaded.notice);
+        if *self.read_only.lock().unwrap_or_else(|p| p.into_inner()) {
+            self.xtream_authority.replace(&[]);
+        } else {
+            self.xtream_authority.replace(&loaded.saved.xtream_sources);
+        }
         loaded
+    }
+
+    /// Only a verified configuration may prune unowned guide caches.
+    pub(crate) fn load_with_guide_prune(
+        &self,
+        guides: &crate::guides::GuideStore,
+    ) -> Result<Loaded, IngestError> {
+        let loaded = self.load();
+        if loaded.notice.is_none() {
+            let keep: Vec<&str> = loaded.saved.guides.iter().map(|g| g.id.as_str()).collect();
+            guides.prune(&keep)?;
+        }
+        Ok(loaded)
     }
 
     /// A backup receipt never prunes programme caches, migrates schemas,
     /// creates a salt, discards a temp file or moves a damaged file aside.
     pub fn read_receipt(&self) -> Result<Loaded, IngestError> {
         let failed = || storage_error("Saved source configuration could not be verified.");
-        if *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
+        if self.provider_recovery_required()
+            || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
             || self
                 .notice
                 .lock()
@@ -551,6 +765,16 @@ impl Store {
         }
         let dir = self.dir.as_ref().ok_or_else(failed)?;
         let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        if self.provider_recovery_required()
+            || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
+            || self
+                .notice
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+        {
+            return Err(failed());
+        }
         // lstat distinguishes absent data from a dangling symlink or a
         // special file. In particular a FIFO cannot block a receipt read.
         match fs::symlink_metadata(dir) {
@@ -575,9 +799,11 @@ impl Store {
         if parsed.version != SCHEMA_VERSION {
             return Err(failed());
         }
+        let sealed = parsed.stalker_bindings.clone();
         let mut saved = parsed.into_saved();
         open_saved_urls(dir, &mut saved).map_err(|_| failed())?;
         validate(&saved).map_err(|_| failed())?;
+        open_stalker_bindings(dir, &saved, &sealed).map_err(|_| failed())?;
         Ok(Loaded {
             saved,
             notice: None,
@@ -624,7 +850,7 @@ impl Store {
                 empty(Some(Notice::NewerVersion))
             }
             // Schemas 1 and 2 have no Xtream sources. Their missing fields default to empty.
-            Some(v @ 1..=4) => {
+            Some(v @ 1..=5) => {
                 let data_file = match File::open(&path) {
                     Ok(f) => f,
                     Err(_) => {
@@ -632,12 +858,17 @@ impl Store {
                         return empty(Some(Notice::Unreadable));
                     }
                 };
-                let parsed = serde_json::from_reader::<_, SavedFile>(BufReader::new(data_file))
-                    .map(SavedFile::into_saved);
-                let Ok(mut saved) = parsed else {
+                let parsed = serde_json::from_reader::<_, SavedFile>(BufReader::new(data_file));
+                let Ok(parsed) = parsed else {
                     return self.set_aside(&path);
                 };
-                if v == 4 && open_saved_urls(dir, &mut saved).is_err() {
+                let sealed = parsed.stalker_bindings.clone();
+                if v < 5 && !sealed.is_empty() {
+                    self.mark_read_only();
+                    return empty(Some(Notice::Unreadable));
+                }
+                let mut saved = parsed.into_saved();
+                if v >= 4 && open_saved_urls(dir, &mut saved).is_err() {
                     self.mark_read_only();
                     return empty(Some(Notice::Unreadable));
                 }
@@ -646,8 +877,15 @@ impl Store {
                 {
                     return self.set_aside(&path);
                 }
+                let Ok(bindings) = open_stalker_bindings(dir, &saved, &sealed) else {
+                    self.mark_read_only();
+                    return empty(Some(Notice::Unreadable));
+                };
                 if v < u64::from(SCHEMA_VERSION) {
-                    if self.save(&saved).is_err() {
+                    if self
+                        .write_document_locked(saved.clone(), &bindings, false)
+                        .is_err()
+                    {
                         self.mark_read_only();
                         Loaded {
                             saved,
@@ -695,16 +933,362 @@ impl Store {
         self.save_owned(saved.clone())
     }
 
-    /// Consuming variant of [`Self::save`] that avoids cloning large channel lists in IPC callers.
-    pub fn save_owned(&self, mut saved: Saved) -> Result<(), IngestError> {
-        if *self.read_only.lock().unwrap_or_else(|p| p.into_inner()) {
+    /// Consuming variant. The renderer cannot write credentials; preserving or
+    /// retiring native source bindings is part of the same atomic document write.
+    pub fn save_owned(&self, saved: Saved) -> Result<(), IngestError> {
+        self.save_owned_with_receipt(saved, false)
+    }
+
+    /// An Add Source acknowledgement requires durable replacement and an
+    /// exact sealed-document readback, even with no Stalker bindings.
+    pub fn save_owned_with_receipt(
+        &self,
+        saved: Saved,
+        require_receipt: bool,
+    ) -> Result<(), IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (_, mut bindings) = self.read_document_locked()?;
+        let checked = require_receipt || !bindings.is_empty();
+        bindings.retain(|id, _| saved.sources.iter().any(|source| source.id == *id));
+        for (id, binding) in &bindings {
+            let source = saved
+                .sources
+                .iter()
+                .find(|s| s.id == *id)
+                .ok_or_else(stalker_binding_error)?;
+            verify_stalker_binding(source, binding)?;
+        }
+        self.write_document_locked(saved, &bindings, checked)
+    }
+
+    fn read_document_locked(
+        &self,
+    ) -> Result<(Saved, BTreeMap<String, StalkerBinding>), IngestError> {
+        if self.provider_recovery_required()
+            || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
+        {
             return Err(storage_error(
                 "Saved sources are read-only this session, so changes were not saved.",
             ));
         }
-        let Some(dir) = &self.dir else {
-            return Err(storage_error("There is nowhere to save sources."));
+        let dir = self.dir.as_ref().ok_or_else(stalker_binding_error)?;
+        match fs::symlink_metadata(dir) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Saved::default(), BTreeMap::new()))
+            }
+            _ => return Err(stalker_binding_error()),
+        }
+        let Some(file) = open_regular_receipt_file(&dir.join(FILE_NAME), MAX_FILE_BYTES)? else {
+            return Ok((Saved::default(), BTreeMap::new()));
         };
+        let parsed: SavedFile =
+            serde_json::from_reader(BufReader::new(file)).map_err(|_| stalker_binding_error())?;
+        if !(1..=SCHEMA_VERSION).contains(&parsed.version)
+            || (parsed.version < 5 && !parsed.stalker_bindings.is_empty())
+        {
+            return Err(stalker_binding_error());
+        }
+        let version = parsed.version;
+        let sealed = parsed.stalker_bindings.clone();
+        let mut saved = parsed.into_saved();
+        if version >= 4 {
+            open_saved_urls(dir, &mut saved)?;
+        }
+        validate(&saved).map_err(|_| stalker_binding_error())?;
+        if version == 1 && (!saved.guides.is_empty() || !saved.mappings.is_empty()) {
+            return Err(stalker_binding_error());
+        }
+        let bindings = open_stalker_bindings(dir, &saved, &sealed)?;
+        Ok((saved, bindings))
+    }
+
+    /// Exact native source-row snapshot. No credential data is returned.
+    pub(crate) fn xtream_row(&self, id: &str) -> Result<Option<SavedXtreamSource>, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, _) = self.read_document_locked()?;
+        Ok(saved.xtream_sources.into_iter().find(|row| row.id == id))
+    }
+
+    /// Commit one provider row while preserving all unrelated native rows and
+    /// holding the source writer across the corresponding vault commit.
+    /// A known vault refusal rolls back the exact original document. An
+    /// uncertain vault result stays fenced for journal recovery on restart.
+    pub(crate) fn xtream_row_transaction(
+        &self,
+        id: &str,
+        expected: Option<&SavedXtreamSource>,
+        replacement: Option<&SavedXtreamSource>,
+        vault: impl FnOnce() -> Result<(), (IngestError, bool)>,
+    ) -> Result<(), IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut saved, bindings) = self.read_document_locked()?;
+        let fail = || {
+            storage_error(
+                "The saved provider changed before the transaction completed. Reload Sources.",
+            )
+        };
+        if !id_ok(id, "xt-")
+            || saved.xtream_sources.iter().find(|row| row.id == id) != expected
+            || replacement.is_some_and(|row| row.id != id)
+        {
+            return Err(fail());
+        }
+        if let Some(row) = replacement {
+            if saved
+                .xtream_sources
+                .iter()
+                .any(|other| other.id != id && other.name.eq_ignore_ascii_case(&row.name))
+                || saved
+                    .sources
+                    .iter()
+                    .any(|other| other.name.eq_ignore_ascii_case(&row.name))
+                || saved
+                    .guides
+                    .iter()
+                    .any(|other| other.name.eq_ignore_ascii_case(&row.name))
+            {
+                return Err(fail());
+            }
+        }
+        let previous = saved.clone();
+        if let Some(index) = saved.xtream_sources.iter().position(|row| row.id == id) {
+            if let Some(row) = replacement {
+                saved.xtream_sources[index] = row.clone();
+            } else {
+                saved.xtream_sources.remove(index);
+            }
+        } else if let Some(row) = replacement {
+            saved.xtream_sources.push(row.clone());
+        }
+        self.write_document_locked(saved, &bindings, true)?;
+        match vault() {
+            Ok(()) => Ok(()),
+            Err((error, uncertain)) => {
+                if uncertain {
+                    self.mark_provider_recovery_required();
+                    return Err(error);
+                }
+                if self
+                    .write_document_locked(previous, &bindings, true)
+                    .is_err()
+                {
+                    self.mark_provider_recovery_required();
+                    return Err(storage_error(
+                        "Provider transaction recovery is required; restart Kinora.",
+                    ));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Restore only the native provider authority for background scheduled
+    /// capture, before the renderer has loaded or rebound any channels.
+    /// Never recover, migrate, prune or change the source document here.
+    pub(crate) fn initialize_xtream_authority(&self) -> Result<(), IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, _) = self.read_document_locked()?;
+        self.xtream_authority.replace(&saved.xtream_sources);
+        Ok(())
+    }
+
+    /// New setup is a different operation from reconnecting a saved legacy
+    /// source. This snapshot is native-only and cannot be forged by the UI.
+    pub fn prepare_stalker_new(&self, id: &str) -> Result<StalkerBindIntent, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, bindings) = self.read_document_locked()?;
+        if !id_ok(id, "pl-")
+            || saved.sources.iter().any(|row| row.id == id)
+            || bindings.contains_key(id)
+        {
+            return Err(stalker_binding_error());
+        }
+        Ok(StalkerBindIntent::New {
+            source_id: id.to_string(),
+            revision: self.revision.load(Ordering::SeqCst),
+        })
+    }
+
+    /// Caller must have an explicit user action on the exact saved source.
+    /// No first-portal, URL-only or unbound fallback is performed.
+    pub fn prepare_stalker_existing(
+        &self,
+        id: &str,
+        allow_legacy_reconnect: bool,
+    ) -> Result<StalkerBindIntent, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, mut bindings) = self.read_document_locked()?;
+        let source = saved
+            .sources
+            .into_iter()
+            .find(|row| row.id == id && row.label == STALKER_LABEL && row.origin == Origin::Url)
+            .ok_or_else(stalker_binding_error)?;
+        if let Some(expected) = bindings.remove(id) {
+            return Ok(StalkerBindIntent::Refresh {
+                source_id: id.to_string(),
+                expected,
+            });
+        }
+        if !allow_legacy_reconnect {
+            return Err(stalker_binding_error());
+        }
+        Ok(StalkerBindIntent::LegacyReconnect {
+            source,
+            revision: self.revision.load(Ordering::SeqCst),
+        })
+    }
+
+    /// Native-only admission after a complete Stalker catalogue was fetched.
+    /// Existing exact saved source ID + address requires an explicit MAC input
+    /// on legacy reconnect; a different MAC/address may not overwrite a binding.
+    #[cfg(test)]
+    pub fn bind_stalker_source(
+        &self,
+        source: SavedSource,
+        mac: &str,
+        intent: &StalkerBindIntent,
+    ) -> Result<StalkerBinding, IngestError> {
+        self.bind_stalker_source_receipt(source, mac, intent)
+            .map(|(binding, _)| binding)
+    }
+
+    pub fn bind_stalker_source_receipt(
+        &self,
+        mut source: SavedSource,
+        mac: &str,
+        intent: &StalkerBindIntent,
+    ) -> Result<(StalkerBinding, SavedSource), IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut saved, mut bindings) = self.read_document_locked()?;
+        let current = saved.sources.iter().find(|row| row.id == source.id);
+        match intent {
+            StalkerBindIntent::New {
+                source_id,
+                revision,
+            } if source_id == &source.id
+                && *revision == self.revision.load(Ordering::SeqCst)
+                && current.is_none()
+                && !bindings.contains_key(source_id) => {}
+            StalkerBindIntent::LegacyReconnect {
+                source: prior,
+                revision,
+            } if prior.id == source.id
+                && *revision == self.revision.load(Ordering::SeqCst)
+                && current == Some(prior)
+                && !bindings.contains_key(&source.id) => {}
+            StalkerBindIntent::Refresh {
+                source_id,
+                expected,
+            } if source_id == &source.id
+                && current.is_some()
+                && bindings.get(source_id) == Some(expected) => {}
+            _ => return Err(stalker_binding_error()),
+        }
+        let url = canonical_stalker_url(source.url.as_deref().ok_or_else(stalker_binding_error)?)?;
+        let mac = crate::stalker::StalkerEngine::normalize_mac(mac)?;
+        let binding = match bindings.get(&source.id) {
+            Some(binding) if binding.portal_url == url && binding.mac == mac => binding.clone(),
+            Some(_) => return Err(stalker_binding_error()),
+            None => fresh_stalker_binding(url, mac)?,
+        };
+        verify_stalker_binding(&source, &binding)?;
+        if let Some(old) = saved.sources.iter_mut().find(|row| row.id == source.id) {
+            if old.label != STALKER_LABEL
+                || old.origin != Origin::Url
+                || canonical_stalker_url(old.url.as_deref().ok_or_else(stalker_binding_error)?)?
+                    != binding.portal_url
+            {
+                return Err(stalker_binding_error());
+            }
+            // Preserve current user-owned naming and original creation.
+            source.name = old.name.clone();
+            source.added_at = old.added_at;
+            *old = source.clone();
+        } else {
+            saved.sources.push(source.clone());
+            // Match the existing addPlaylist behavior in the same transaction.
+            for guide in &mut saved.guides {
+                if !guide.playlists.contains(&source.id) {
+                    guide.playlists.push(source.id.clone());
+                }
+            }
+        }
+        bindings.insert(source.id.clone(), binding.clone());
+        self.write_document_locked(saved, &bindings, true)?;
+        Ok((binding, source))
+    }
+
+    /// Internal native read; never expose the returned credential via IPC.
+    pub fn stalker_owner(&self, id: &str) -> Result<Option<StalkerBinding>, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(self.read_document_locked()?.1.remove(id))
+    }
+
+    /// Current and historical saved Stalker source identities, without
+    /// credentials. Run admission under the same source writer lock.
+    pub(crate) fn with_stalker_recording_sources<T>(
+        &self,
+        apply: impl FnOnce(&std::collections::BTreeSet<String>) -> T,
+    ) -> Result<T, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, bindings) = self.read_document_locked()?;
+        let mut ids: std::collections::BTreeSet<String> = bindings.into_keys().collect();
+        ids.extend(
+            saved
+                .sources
+                .into_iter()
+                .filter(|source| source.label == STALKER_LABEL)
+                .map(|source| source.id),
+        );
+        Ok(apply(&ids))
+    }
+
+    /// Native-only read of current bindings under the checked source writer
+    /// lock for exact in-process owner retirement. Never expose via IPC.
+    pub(crate) fn with_stalker_bindings<T>(
+        &self,
+        apply: impl FnOnce(&BTreeMap<String, StalkerBinding>) -> T,
+    ) -> Result<T, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (_, bindings) = self.read_document_locked()?;
+        Ok(apply(&bindings))
+    }
+
+    /// Final synchronous sink admission: the exact persisted incarnation must
+    /// still exist while the caller admits playback or publishes a new owner.
+    pub fn with_stalker_owner<T>(
+        &self,
+        id: &str,
+        expected: &StalkerBinding,
+        admit: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let binding = self
+            .read_document_locked()?
+            .1
+            .remove(id)
+            .ok_or_else(stalker_binding_error)?;
+        if &binding != expected {
+            return Err(stalker_binding_error());
+        }
+        admit()
+    }
+
+    fn write_document_locked(
+        &self,
+        mut saved: Saved,
+        bindings: &BTreeMap<String, StalkerBinding>,
+        checked: bool,
+    ) -> Result<(), IngestError> {
+        if self.provider_recovery_required()
+            || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
+        {
+            return Err(storage_error(
+                "Saved sources are read-only this session, so changes were not saved.",
+            ));
+        }
+        let dir = self.dir.as_ref().ok_or_else(stalker_binding_error)?;
         let channel_count: usize = saved.sources.iter().map(|s| s.channels.len()).sum();
         for s in &mut saved.sources {
             for c in &mut s.channels {
@@ -717,15 +1301,68 @@ impl Store {
         }
         validate(&saved)
             .map_err(|_| storage_error("Kinora refused to save sources in an unexpected shape."))?;
+        let mut sealed = BTreeMap::new();
+        for (id, binding) in bindings {
+            let row = saved
+                .sources
+                .iter()
+                .find(|s| s.id == *id)
+                .ok_or_else(stalker_binding_error)?;
+            verify_stalker_binding(row, binding)?;
+            let plaintext = serde_json::to_string(binding).map_err(|_| stalker_binding_error())?;
+            let ciphertext = crate::metadata_vault::seal_source_url(
+                dir,
+                &format!("stalker-owner:{id}"),
+                &plaintext,
+            )?;
+            sealed.insert(id.clone(), ciphertext);
+        }
         seal_saved_urls(dir, &mut saved)?;
-        let saved_file = SavedFile::new(SCHEMA_VERSION, saved);
+        let mut saved_file = SavedFile::new(SCHEMA_VERSION, saved);
+        saved_file.stalker_bindings = sealed;
         let failed = || storage_error("Kinora could not save your sources.");
-        let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        write_atomically_with(dir, FILE_NAME, |writer| {
-            serde_json::to_writer(writer, &saved_file).map_err(std::io::Error::other)
-        })
-        .map_err(|_| failed())?;
+        if checked {
+            let committed = write_stalker_document(dir, &saved_file);
+            if let Err((_, maybe_committed)) = committed {
+                if maybe_committed {
+                    self.mark_read_only();
+                    return Err(storage_error(
+                        "Source commit could not be verified; restart for recovery.",
+                    ));
+                }
+                return Err(failed());
+            }
+            let verified = (|| -> Result<(), IngestError> {
+                let file = open_regular_receipt_file(&dir.join(FILE_NAME), MAX_FILE_BYTES)?
+                    .ok_or_else(stalker_binding_error)?;
+                let reread: SavedFile = serde_json::from_reader(BufReader::new(file))
+                    .map_err(|_| stalker_binding_error())?;
+                if reread.version != saved_file.version
+                    || reread.sources != saved_file.sources
+                    || reread.guides != saved_file.guides
+                    || reread.mappings != saved_file.mappings
+                    || reread.xtream_sources != saved_file.xtream_sources
+                    || reread.stalker_bindings != saved_file.stalker_bindings
+                {
+                    return Err(stalker_binding_error());
+                }
+                Ok(())
+            })();
+            if verified.is_err() {
+                self.mark_read_only();
+                return Err(storage_error(
+                    "Source commit could not be verified; restart for recovery.",
+                ));
+            }
+        } else {
+            write_atomically_with(dir, FILE_NAME, |writer| {
+                serde_json::to_writer(writer, &saved_file).map_err(std::io::Error::other)
+            })
+            .map_err(|_| failed())?;
+        }
+        self.xtream_authority.replace(&saved_file.xtream_sources);
         drop(saved_file);
+        self.revision.fetch_add(1, Ordering::SeqCst);
         if channel_count > 1000 {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             // SAFETY: `malloc_trim(0)` is a thread-safe glibc hint that releases unused freed arenas.
@@ -815,6 +1452,48 @@ where
     Ok(())
 }
 
+/// Checked Stalker authority transaction. A private create-new temporary is
+/// never opened through an existing link. Before rename the old document is
+/// untouched; afterward any uncertainty is fenced, not reported as rollback.
+fn write_stalker_document(dir: &Path, saved: &SavedFile) -> Result<(), (std::io::Error, bool)> {
+    fs::create_dir_all(dir).map_err(|e| (e, false))?;
+    private(dir, 0o700).map_err(|e| (e, false))?;
+    let mut nonce = [0u8; 16];
+    openssl::rand::rand_bytes(&mut nonce).map_err(|_| {
+        (
+            std::io::Error::other("Could not allocate private source transaction."),
+            false,
+        )
+    })?;
+    let suffix: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    let temp = dir.join(format!(".stalker-sources-{suffix}.tmp"));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&temp).map_err(|e| (e, false))?;
+    let prepared = (|| -> std::io::Result<()> {
+        private(&temp, 0o600)?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, saved).map_err(std::io::Error::other)?;
+        let file = writer.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()
+    })();
+    if let Err(error) = prepared {
+        let _ = fs::remove_file(&temp);
+        return Err((error, false));
+    }
+    if let Err(error) = fs::rename(&temp, dir.join(FILE_NAME)) {
+        let _ = fs::remove_file(&temp);
+        return Err((error, false));
+    }
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| (error, true))?;
+    Ok(())
+}
+
 /// Writes `dir/name` atomically from a byte slice.
 pub(crate) fn write_atomically(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     write_atomically_with(dir, name, |writer| writer.write_all(bytes))
@@ -870,6 +1549,7 @@ mod tests {
                     name: "One".into(),
                     group: Some("News;Sport".into()),
                     chno: Some(101),
+                    broadcast_role: None,
                     logo: None,
                 },
                 SavedChannel {
@@ -878,6 +1558,7 @@ mod tests {
                     name: "Ünïcode ✓".into(),
                     group: None,
                     chno: None,
+                    broadcast_role: None,
                     logo: None,
                 },
             ],
@@ -918,6 +1599,159 @@ mod tests {
             Store::new(Some(tmp.store_dir())).load().saved.sources[0].channels[1].name
                 == "Ünïcode ✓"
         );
+    }
+
+    #[test]
+    fn stalker_binding_is_private_exact_and_atomic_across_cold_removal() {
+        let tmp = TempDir::new("stalker-authority");
+        let dir = tmp.store_dir();
+        let store = Store::new(Some(dir.clone()));
+        let mut a = source("pl-a1");
+        a.label = STALKER_LABEL.into();
+        a.url = Some("https://portal.example/c".into());
+        let mut b = a.clone();
+        b.id = "pl-b2".into();
+        let a_binding = store
+            .bind_stalker_source(
+                a.clone(),
+                "00:00:00:00:00:01",
+                &store.prepare_stalker_new("pl-a1").unwrap(),
+            )
+            .unwrap();
+        let b_binding = store
+            .bind_stalker_source(
+                b.clone(),
+                "00:00:00:00:00:02",
+                &store.prepare_stalker_new("pl-b2").unwrap(),
+            )
+            .unwrap();
+        assert_ne!(a_binding.generation, b_binding.generation);
+        let text = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(
+            !text.contains("00:00:00:00:00:01")
+                && !text.contains("00:00:00:00:00:02")
+                && !text.contains("portal.example")
+        );
+        let native = Store::new(Some(dir.clone()));
+        assert!(native.stalker_owner("pl-a1").unwrap().as_ref() == Some(&a_binding));
+        assert!(native.stalker_owner("pl-b2").unwrap().as_ref() == Some(&b_binding));
+        assert!(native.stalker_owner("pl-missing").unwrap().is_none());
+        let json = serde_json::to_string(&native.load()).unwrap();
+        assert!(
+            !json.contains("stalker_bindings")
+                && !json.contains(&a_binding.generation)
+                && !json.contains("00:00:00")
+        );
+        assert!(native
+            .bind_stalker_source(
+                a.clone(),
+                "00:00:00:00:00:02",
+                &native.prepare_stalker_existing("pl-a1", false).unwrap()
+            )
+            .is_err());
+        let mut mismatched = a.clone();
+        mismatched.url = Some("https://other.example/c".into());
+        assert!(native.save(&only(vec![mismatched, b.clone()])).is_err());
+        assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), text);
+        let mut renamed = a.clone();
+        renamed.name = "Renamed".into();
+        native.save(&only(vec![renamed, b.clone()])).unwrap();
+        assert!(native.stalker_owner("pl-a1").unwrap().as_ref() == Some(&a_binding));
+        let held_refresh = native.prepare_stalker_existing("pl-a1", false).unwrap();
+        native.save(&only(vec![b.clone()])).unwrap();
+        assert!(native.stalker_owner("pl-a1").unwrap().is_none());
+        assert!(native
+            .with_stalker_owner("pl-a1", &a_binding, || Ok(()))
+            .is_err());
+        assert!(native
+            .bind_stalker_source(a.clone(), "00:00:00:00:00:01", &held_refresh)
+            .is_err());
+        let fresh = native.prepare_stalker_new("pl-a1").unwrap();
+        let new_binding = native
+            .bind_stalker_source(a.clone(), "00:00:00:00:00:01", &fresh)
+            .unwrap();
+        assert!(native
+            .bind_stalker_source(a, "00:00:00:00:00:01", &held_refresh)
+            .is_err());
+        assert_ne!(new_binding.generation, a_binding.generation);
+        assert!(native
+            .with_stalker_owner("pl-a1", &a_binding, || Ok(()))
+            .is_err());
+        assert!(native
+            .with_stalker_owner("pl-a1", &new_binding, || Ok(()))
+            .is_ok());
+    }
+
+    #[test]
+    fn new_stalker_source_and_existing_guide_association_commit_together() {
+        let tmp = TempDir::new("stalker-guide-association");
+        let store = Store::new(Some(tmp.store_dir()));
+        let saved = with_guide();
+        store.save(&saved).unwrap();
+        let mut row = source("pl-stalker");
+        row.label = STALKER_LABEL.into();
+        row.url = Some("https://portal.example/c".into());
+        let intent = store.prepare_stalker_new(&row.id).unwrap();
+        store
+            .bind_stalker_source(row.clone(), "00:00:00:00:00:01", &intent)
+            .unwrap();
+        let read = store.read_receipt().unwrap();
+        assert!(read.saved.sources.iter().any(|source| source.id == row.id));
+        assert!(read
+            .saved
+            .guides
+            .iter()
+            .all(|guide| guide.playlists.contains(&row.id)));
+    }
+
+    #[test]
+    fn schema_four_stalker_rows_are_not_inferred_and_ciphertext_swap_refuses() {
+        let tmp = TempDir::new("stalker-legacy");
+        let dir = tmp.store_dir();
+        let mut a = source("pl-a1");
+        a.label = STALKER_LABEL.into();
+        a.url = Some("https://portal.example/c".into());
+        let mut b = a.clone();
+        b.id = "pl-b2".into();
+        let mut legacy = only(vec![a.clone(), b.clone()]);
+        seal_saved_urls(&dir, &mut legacy).unwrap();
+        write_atomically(
+            &dir,
+            FILE_NAME,
+            &serde_json::to_vec(&SavedFile::new(4, legacy)).unwrap(),
+        )
+        .unwrap();
+        let store = Store::new(Some(dir.clone()));
+        assert_eq!(store.load().notice, None);
+        assert!(store.stalker_owner("pl-a1").unwrap().is_none());
+        assert!(store.stalker_owner("pl-b2").unwrap().is_none());
+        assert!(store.prepare_stalker_existing("pl-a1", false).is_err());
+        let legacy_a = store.prepare_stalker_existing("pl-a1", true).unwrap();
+        let legacy_b = store.prepare_stalker_existing("pl-b2", true).unwrap();
+        store
+            .bind_stalker_source(a, "00:00:00:00:00:01", &legacy_a)
+            .unwrap();
+        assert!(store
+            .bind_stalker_source(b.clone(), "00:00:00:00:00:02", &legacy_b)
+            .is_err());
+        store
+            .bind_stalker_source(
+                b,
+                "00:00:00:00:00:02",
+                &store.prepare_stalker_existing("pl-b2", true).unwrap(),
+            )
+            .unwrap();
+        let mut file: SavedFile =
+            serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
+        file.stalker_bindings
+            .insert("pl-a1".into(), file.stalker_bindings["pl-b2"].clone());
+        let corrupted = serde_json::to_vec(&file).unwrap();
+        fs::write(dir.join(FILE_NAME), &corrupted).unwrap();
+        let cold = Store::new(Some(dir.clone()));
+        assert_eq!(cold.load().notice, Some(Notice::Unreadable));
+        assert!(cold.stalker_owner("pl-a1").is_err());
+        assert!(cold.save(&Saved::default()).is_err());
+        assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), corrupted);
     }
 
     #[test]
@@ -1013,7 +1847,7 @@ mod tests {
         let tmp = TempDir::new("newer");
         let dir = tmp.store_dir();
         fs::create_dir_all(&dir).unwrap();
-        let future = b"{\"version\":5,\"sources\":[],\"somethingNew\":true}";
+        let future = b"{\"version\":6,\"sources\":[],\"somethingNew\":true}";
         fs::write(dir.join(FILE_NAME), future).unwrap();
         let store = Store::new(Some(dir.clone()));
         assert_eq!(store.load().notice, Some(Notice::NewerVersion));
@@ -1036,7 +1870,7 @@ mod tests {
         assert_eq!(loaded.saved, saved);
         let raw: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
-        assert_eq!(raw["version"], 4);
+        assert_eq!(raw["version"], 5);
         assert!(raw["sources"][0]["url"]
             .as_str()
             .unwrap()
@@ -1072,6 +1906,27 @@ mod tests {
             store.save(&Saved::default()).unwrap_err().code,
             ErrorCode::Storage
         );
+    }
+
+    #[test]
+    fn checked_source_save_without_stalker_binding_round_trips_exact_sealed_document() {
+        let temp = TempDir::new("checked-add");
+        let store = Store::new(Some(temp.store_dir()));
+        let initial = Saved {
+            sources: vec![source("pl-old")],
+            ..Saved::default()
+        };
+        store
+            .save_owned_with_receipt(initial.clone(), true)
+            .unwrap();
+        let mut next = initial;
+        next.sources.push(source("pl-new"));
+        next.sources[1].name = "Second lineup".into();
+        store.save_owned_with_receipt(next.clone(), true).unwrap();
+        let reopened = Store::new(Some(temp.store_dir()));
+        assert_eq!(reopened.read_receipt().unwrap().saved.sources, next.sources);
+        let disk = fs::read_to_string(temp.store_dir().join(FILE_NAME)).unwrap();
+        assert!(!disk.contains("hunter2") && !disk.contains("SECRET123"));
     }
 
     #[test]
@@ -1337,7 +2192,7 @@ mod tests {
         assert_eq!(loaded.notice, None);
         assert_eq!(loaded.saved, with_guide());
         let text = fs::read_to_string(tmp.store_dir().join(FILE_NAME)).unwrap();
-        assert!(text.starts_with("{\"version\":4,"), "{text}");
+        assert!(text.starts_with("{\"version\":5,"), "{text}");
     }
 
     #[test]
@@ -1356,7 +2211,7 @@ mod tests {
         assert_eq!(loaded.saved, only(vec![source("pl-a1")]));
         let migrated: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(FILE_NAME)).unwrap()).unwrap();
-        assert_eq!(migrated["version"], 4);
+        assert_eq!(migrated["version"], 5);
         assert!(migrated["sources"][0]["url"]
             .as_str()
             .unwrap()

@@ -339,6 +339,9 @@
 .ds-save-error {
   color: var(--bad);
 }
+.ds-save-unconfirmed {
+  color: var(--warn);
+}
 .ds-save-retry-btn {
   background: none;
   border: none;

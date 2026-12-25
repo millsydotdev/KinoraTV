@@ -1597,6 +1597,90 @@ describe('adding a guide', () => {
     expect(text()).toContain('My guide')
   })
 
+  it('retains preview cache while a checked source commit is pending and after acknowledged save', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    await click(button('Scan & Validate'))
+    const [id]=native.fetchGuide.mock.calls[0]!
+    await click(button('Continue'))
+    const pending=deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    expect(button('Saving…').disabled).toBe(true)
+    expect(text()).not.toContain('Added ')
+    await navigate('/sources')
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    await act(async()=>pending.resolve())
+    await settle()
+    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(lastState().guides.some(g=>g.id===id)).toBe(true)
+    expect(text()).not.toContain('Added ')
+  })
+
+  it('cleans only the exact uncommitted guide after a held native read settles following route exit', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    const pending = deferred<GuideSummary>()
+    native.fetchGuide.mockReturnValueOnce(pending.promise)
+    await click(button('Scan & Validate'))
+    const [id] = native.fetchGuide.mock.calls[0]!
+    expect(id).toMatch(/^gd-[a-z0-9-]+$/)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    await navigate('/sources')
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(native.saveSources.mock.calls.every(([saved]) => (saved as SavedState).guides.length === 0)).toBe(true)
+    await act(async () => pending.resolve(summary()))
+    await settle()
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(id)
+    expect(native.saveSources.mock.calls.every(([saved]) => (saved as SavedState).guides.length === 0)).toBe(true)
+    expect(locationKey).toBe('/sources')
+    expect(text()).not.toContain('Guide read:')
+  })
+
+  it('retains the exact guide cache and fences further source writes after route exit and an uncertain checked commit', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    await click(button('Scan & Validate'))
+    const [id] = native.fetchGuide.mock.calls[0]!
+    await click(button('Continue'))
+    const pending = deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    expect(button('Saving…').disabled).toBe(true)
+    const attempted = lastState()
+    expect(attempted.guides).toEqual([expect.objectContaining({ id })])
+    expect(native.saveSources).toHaveBeenLastCalledWith(attempted, undefined, true)
+    const writes = native.saveSources.mock.calls.length
+    const reads = native.loadSources.mock.calls.length
+    await navigate('/sources')
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    // Native may already have persisted this exact row despite losing the IPC
+    // reply. Its checked receipt must not be treated as a safe refusal.
+    native.loadSources.mockResolvedValueOnce({ ...attempted, notice: null })
+    await act(async () => pending.reject(new Error('Authored checked commit receipt lost')))
+    await settle()
+    expect(native.loadSources).toHaveBeenCalledTimes(reads + 1)
+    expect(native.loadSources).toHaveBeenLastCalledWith({ receiptOnly: true })
+    expect(native.saveSources).toHaveBeenCalledTimes(writes)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(text()).toContain('The source save could not be verified.')
+    expect(button('Restart Kinora')).toBeDefined()
+    expect(text()).not.toContain('Added ')
+    await act(async () => {
+      expect(await activeStore.addCheckedGuide('gd-after-uncertain', {
+        name: 'Other guide', origin: 'url', url: 'https://guides.example/other.xml', label: 'Other guide', playlists: ['pl-url1'],
+      }, summary(), () => true)).toEqual({ status: 'failed' })
+    })
+    expect(native.saveSources).toHaveBeenCalledTimes(writes)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+  })
+
   it('a guide read but not added is forgotten by Rust', async () => {
     native.loadSources.mockResolvedValue(loaded([]))
     await mount('/sources/add')

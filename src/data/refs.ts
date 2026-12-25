@@ -2,6 +2,8 @@ import { findEpisode, movieById, nextEpisode as nextDemoEpisode, seriesById } fr
 import { OPEN_MOVIES, OPEN_SERIES } from './openCatalogue'
 import { channelById, programmeAt } from './channels'
 import type { Channel, Episode, Movie, Programme, Series, TitleClassification } from './types'
+import { parseCatchupIdentity } from '../lib/xtreamCatchupIdentity'
+import { ownedXtreamStreamUrl } from '../lib/xtreamPlaybackRef'
 import type { LocalEpisode, LocalMovie, LocalSeries, LocalSubtitleTrack } from '../lib/native'
 import { mediaServerManager, type MediaServerEpisode } from '../lib/mediaServer'
 import { findStalkerVodItem } from '../lib/stalker'
@@ -116,7 +118,7 @@ export function registerResourceLookup(
 }
 
 export type Resolved =
-  | { kind: 'movie'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; backdropArtworkKey?: string; focus: number; href: string; play: string; item: Movie | { name: string; year: number | null; artworkKey: string | null; extension: string }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
+  | { kind: 'movie'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; backdropArtworkKey?: string; focus: number; href: string; play: string; item: Movie | { name: string; year: number | null; artworkKey: string | null; extension: string; kidSafetySourceUnverified?: boolean }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
   | { kind: 'series'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; backdropArtworkKey?: string; focus: number; href: string; play: string; item: Series | { name: string; year: number | null; artworkKey: string | null; titleClassification?: TitleClassification; kidSafetySourceUnverified?: boolean } }
   | { kind: 'episode'; ref: string; title: string; meta: string; art: string; artworkKey?: string | null; focus: number; href: string; play: string; item: Episode | { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null }; series?: Series | { name: string; year: number | null; artworkKey: string | null; titleClassification?: TitleClassification; kidSafetySourceUnverified?: boolean }; streamUrl?: string | null; localSubtitles?: LocalSubtitleTrack[] }
   | { kind: 'channel'; ref: string; title: string; meta: string; art: string; focus: number; href: string; play: string; item: Channel }
@@ -137,8 +139,8 @@ export const mediaServerSeriesRef = (serverId: string, itemId: string) => `serie
 export const mediaServerEpisodeRef = (serverId: string, seriesId: string, episodeId: string) =>
   `episode:ms:${serverId}:${seriesId}/${episodeId}`
 export const stalkerVodRef = (id: string) => `movie:stalker:${id}`
-export const catchupRef = (sourceId: string, streamId: string, startTimestamp: number, durationMins: number) =>
-  `catchup:xt:${sourceId}:${streamId}:${startTimestamp}:${durationMins}`
+export const catchupRef = (sourceId: string, streamId: string, startTimestamp: number, durationMins: number,publication?:string) =>
+  `catchup:xt:${sourceId}:${streamId}:${startTimestamp}:${durationMins}${publication?`:${publication}`:''}`
 export const m3uCatchupRef = (channelId: string, startTimestamp: number, durationMins: number, stopTimestamp: number) =>
   `catchup:m3u:${channelId}:${startTimestamp}:${durationMins}:${stopTimestamp}`
 
@@ -179,9 +181,9 @@ export function resolve(
   ref: string, now = Date.now(), findChannel: (id: string) => Channel | undefined = channelById,
   at: (c: Channel, t: number) => Programme | undefined = programmeAt,
   titles = true,
-  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string; extension: string } | undefined,
+  findXtreamMovie?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string; extension: string; playbackPublication?:string } | undefined,
   findXtreamSeries?: (sourceId: string, id: string) => { name: string; year: number | null; artworkKey: string | null; backdropArtworkKey?: string } | undefined,
-  findXtreamEpisode?: (sourceId: string, seriesId: string, episodeId: string) => { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null } | undefined,
+  findXtreamEpisode?: (sourceId: string, seriesId: string, episodeId: string) => { id: string; number: number; seasonNumber: number; title: string; plot: string | null; runtimeSeconds: number | null; extension: string; artworkKey: string | null; playbackPublication?:string; parentSeries?:string;detailPublication?:string } | undefined,
 ): Resolved | undefined {
   const colonIndex = ref.indexOf(':')
   const kind = colonIndex >= 0 ? ref.slice(0, colonIndex) : ref
@@ -402,23 +404,15 @@ export function resolve(
         },
       }
     }
-    const [, sourceId = '', streamId = '', startStr = '0', durStr = '60'] = parts
+    const selection=parseCatchupIdentity(ref)
+    if(!selection)return undefined
+    // Metadata only. Player must obtain explicit fresh native admission; a
+    // stored history/deep link never carries the actual transport capability.
     return {
-      kind,
-      ref,
-      title: 'Catch-up Programme',
-      meta: 'Past broadcast',
-      art: '',
-      focus: 50,
-      href: '/live',
-      play,
-      streamUrl: `catchup://${sourceId}/${streamId}/${startStr}/${durStr}`,
-      item: {
-        sourceId,
-        streamId,
-        startTimestamp: parseInt(startStr, 10) || 0,
-        durationMins: parseInt(durStr, 10) || 60,
-      },
+      kind,ref,title:'Catch-up Programme',meta:'Past broadcast',art:'',focus:50,
+      href:play,play,streamUrl:'',
+      item:{sourceId:selection.sourceId,streamId:selection.streamId,
+        startTimestamp:selection.startTimestamp,durationMins:selection.durationMins},
     }
   }
   if (kind === 'movie') {
@@ -436,23 +430,10 @@ export function resolve(
           href: '/movies',
           play,
           streamUrl: vod.streamUrl,
-          item: {
-            kind: 'movie',
-            id: rest,
-            title: vod.name,
-            year: vod.year ?? new Date().getFullYear(),
-            runtime: 110,
-            genres: [vod.portalName],
-            tagline: vod.portalName,
-            synopsis: 'On-demand title from your Stalker / MAG portal.',
-            art: vod.poster ?? '',
-            focus: 50,
-            added: new Date().toISOString(),
-            audio: ['Original'],
-            subtitles: [],
-          },
+          item: { name:vod.name,year:vod.year,artworkKey:null,extension:'',kidSafetySourceUnverified:true },
         }
       }
+      return undefined
     }
     if (isMediaServer) {
       const [, serverId = '', ...idParts] = rest.split(':')
@@ -514,7 +495,7 @@ export function resolve(
           kind, ref, title: m.name, meta: m.year ? `${m.year} · ${paired ? sourceLabel : 'Provider'}` : sourceLabel,
           art: '', artworkKey: m.artworkKey, backdropArtworkKey: m.backdropArtworkKey, focus: 50, href: `/movies/${encodeURIComponent(rest)}`, play,
           item: m,
-          streamUrl: paired ? `client-sync-media://${idStr}` : `xtream://${sourceId}/movie/${idStr}${m.extension ? `?ext=${m.extension}` : ''}`,
+          streamUrl: paired ? `client-sync-media://${idStr}` : ownedXtreamStreamUrl(sourceId,'movie',idStr,m.playbackPublication,m.extension),
         }
       }
     }
@@ -627,7 +608,7 @@ export function resolve(
           art: '', artworkKey: ep.artworkKey, focus: 50,
           href: `/series/${encodeURIComponent(`xt:${sourceId}:${seriesId}`)}?season=${ep.seasonNumber}`, play,
           item: ep, series: s,
-          streamUrl: `xtream://${sourceId}/series/${episodeId}${ep.extension ? `?ext=${ep.extension}` : ''}`,
+          streamUrl: ownedXtreamStreamUrl(sourceId,'series',episodeId,ep.playbackPublication,ep.extension,ep.parentSeries===seriesId&&ep.detailPublication?{parentSeries:seriesId,detailPublication:ep.detailPublication}:undefined),
         }
       }
     }

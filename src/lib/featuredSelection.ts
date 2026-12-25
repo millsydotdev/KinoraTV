@@ -1,5 +1,5 @@
 import type { Movie, Series, Channel, Programme, XtreamTitle, StreamVariant } from '../data/types'
-import { movieRef, seriesRef, channelRef } from '../data/refs'
+import { movieRef, seriesRef, channelRef, stalkerVodRef } from '../data/refs'
 import { featured, movies, series } from '../data/catalog'
 import { OPEN_MOVIES } from '../data/openCatalogue'
 import { verifiedOpenTitlePoster } from './openTitleArtwork'
@@ -9,6 +9,8 @@ import { categoryLabel } from '../state/playlists'
 import type { MediaResource } from '../data/personalLibrary'
 import { isImgurUrl } from './mediaUrl'
 import { displayClassificationForTitle, type TitleClassificationDisplay } from './titleClassification'
+
+import { isExactStalkerPoster, currentStalkerVodEntry, type StalkerVodEntry } from './stalker'
 
 function isHeroEligibleMediaResource(r: MediaResource): boolean {
   const type = (r.resourceType || '').toLowerCase()
@@ -87,6 +89,7 @@ export interface FeaturedSelectionInputs {
     movies: XtreamTitle[]
     series: XtreamTitle[]
   }
+  stalkerVodItems?: StalkerVodEntry[]
   mediaLibrary?: MediaResource[]
   favourites?: string[]
   timeFormat?: '12h' | '24h'
@@ -132,6 +135,7 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
     channels = [],
     programmeAt,
     xtreamCatalogue = { movies: [], series: [] },
+    stalkerVodItems = [],
     mediaLibrary = [],
     favourites = [],
     timeFormat = '24h',
@@ -249,6 +253,24 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
         genres: ['On Demand'],
         to: `/series/${encodeURIComponent(routeId)}`,
         primaryAction: { kind: 'title', to: `/series/${encodeURIComponent(routeId)}` },
+      })
+    }
+  }
+
+  // Stalker titles are eligible only while the exact native owner receipt is current.
+  // Prefer its own poster, never a similarly named title's metadata or channel logo.
+  if (!isKidsMode && slides.length === 0) {
+    const candidates = stalkerVodItems.map(currentStalkerVodEntry).filter((item):item is StalkerVodEntry=>item!==null)
+      .map(item => ({ item, poster: item.poster && isExactStalkerPoster(stalkerVodRef(item.id), item.poster) ? item.poster : undefined }))
+      .sort((a,b) => Number(Boolean(b.poster))-Number(Boolean(a.poster)))
+    const top = candidates[0]
+    if (top) {
+      const ref = stalkerVodRef(top.item.id)
+      const to = '/watch/' + encodeURIComponent(ref)
+      slides.push({
+        id: top.item.id, kind: 'movie', ref, title: top.item.name, kicker: 'Featured movie',
+        badgeIcon: 'film', posterUrl: top.poster, yearOrYears: top.item.year ?? undefined,
+        to, primaryAction: {kind:'movie',to},
       })
     }
   }

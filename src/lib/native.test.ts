@@ -3,7 +3,7 @@ import { createHash, webcrypto } from 'node:crypto'
 import {
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -42,9 +42,10 @@ it('admits only exact source-kind-item opaque backdrop keys for catalogue and de
   const digest='0123456789abcdef01234567'
   const backdrop=(source:string,kind:string,id:string)=>`${source}:${kind}:${id}:backdrop:${digest}`
   const item=(id:string,kind:string,key:unknown)=>({id,name:'Fixture',categoryId:null,year:2024,plot:null,extension:'webm',artworkKey:`xt-fixture:${kind}:${id}`,backdropArtworkKey:key,backdropUrl:'https://redacted.fixture.invalid/art?secret=fixture'})
+  const publication='a'.repeat(32)
   const movieKey=backdrop('xt-fixture','movie','7')
   const seriesKey=backdrop('xt-fixture','series','7')
-  shell.invoke.mockResolvedValueOnce({movies:[item('7','movie',movieKey),item('8','movie',movieKey),item('9','movie','https://fixture.invalid/raw')],series:[item('7','series',seriesKey),item('8','series',backdrop('other-provider','series','8'))]})
+  shell.invoke.mockResolvedValueOnce({playbackPublication:publication,movies:[item('7','movie',movieKey),item('8','movie',movieKey),item('9','movie','https://fixture.invalid/raw')],series:[item('7','series',seriesKey),item('8','series',backdrop('other-provider','series','8'))]})
   const cat=await loadXtreamCatalogue('xt-fixture')
   expect(cat?.movies[0]).toMatchObject({artworkKey:'xt-fixture:movie:7',backdropArtworkKey:movieKey})
   expect(cat?.movies.slice(1).every(x=>x.backdropArtworkKey===undefined)).toBe(true)
@@ -55,9 +56,9 @@ it('admits only exact source-kind-item opaque backdrop keys for catalogue and de
   expect(await loadXtreamVodDetails('xt-fixture','7')).toMatchObject({backdrop:null,backdropArtworkKey:movieKey})
   shell.invoke.mockResolvedValueOnce({id:'7',name:'Fixture',backdropArtworkKey:seriesKey})
   expect((await loadXtreamVodDetails('xt-fixture','7'))?.backdropArtworkKey).toBeUndefined()
-  shell.invoke.mockResolvedValueOnce({plot:null,seasons:[],backdropArtworkKey:seriesKey})
+  shell.invoke.mockResolvedValueOnce({playbackPublication:publication,sourceId:'xt-fixture',seriesId:'7',detailPublication:'d'.repeat(32),plot:null,seasons:[],backdropArtworkKey:seriesKey})
   expect((await loadXtreamSeries('xt-fixture','7'))?.backdropArtworkKey).toBe(seriesKey)
-  shell.invoke.mockResolvedValueOnce({plot:null,seasons:[],backdropArtworkKey:movieKey})
+  shell.invoke.mockResolvedValueOnce({playbackPublication:publication,sourceId:'xt-fixture',seriesId:'7',detailPublication:'d'.repeat(32),plot:null,seasons:[],backdropArtworkKey:movieKey})
   expect((await loadXtreamSeries('xt-fixture','7'))?.backdropArtworkKey).toBeUndefined()
 })
 
@@ -68,7 +69,7 @@ it('keeps typed poster revisions source-owned and user artwork refs stable', asy
   const base = 'xt-fixture:movie:7'
   const row = (id: string, artworkKey: string) => ({ id, name:'Fixture', categoryId:null,
     year:2024, plot:null, extension:'webm', artworkKey })
-  shell.invoke.mockResolvedValueOnce({movies:[
+  shell.invoke.mockResolvedValueOnce({playbackPublication:'b'.repeat(32),movies:[
     row('7', a), row('8',a), row('9','xt-other:movie:9:poster:aaaaaaaaaaaaaaaaaaaaaaaa'),
     row('10','xt-fixture:movie:10:backdrop:0123456789abcdef01234567'), row('11',''),
     row('12','xt-fixture:movie:12'), row('13','xt-other:movie:13'),
@@ -238,6 +239,31 @@ it('admits only bounded checked local music disc numbers without dropping legacy
   expect(catalogue.music?.every(track => track.trackNumber === 1 && track.format === 'flac')).toBe(true)
 })
 
+it('receives every admitted local music owner after the old 10,000 cutoff and refuses oversized or malformed receipts', async () => {
+  shell.inside = true
+  const track = (i: number, libraryId = 'owner-first') => ({ id: 'la_track' + i, libraryId, title: 'Track ' + i, durationSecs: 1, format: 'wav' })
+  const head = Array.from({ length: 10_000 }, (_, i) => track(i))
+  const tail = track(10_000, 'owner-later')
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: [...head, tail], totalMediaBytes: 0 })
+  const receipt = await getLocalMediaCatalogue({ requireReceipt: true })
+  expect(receipt.music).toHaveLength(10_001)
+  expect(receipt.music?.at(-1)).toMatchObject({ id: tail.id, libraryId: 'owner-later' })
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: Array.from({ length: 25_001 }, (_, i) => track(i)), totalMediaBytes: 0 })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/25,000-track/)
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: [track(0), { ...track(1), title: '' }], totalMediaBytes: 0 })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/could not be verified/)
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: [track(0), track(0,'other')], totalMediaBytes: 0 })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/could not be verified/)
+  shell.invoke.mockRejectedValueOnce({ code: 'storage', message: 'Local catalogue could not be verified.' })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/could not be verified/)
+  shell.invoke.mockRejectedValueOnce({ code: 'too-large', message: 'Local music catalogue exceeds the limit.' })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/25,000-track/)
+  shell.invoke.mockResolvedValueOnce({ movies: [], series: [], music: [], totalMediaBytes: 0 })
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).resolves.toEqual({ movies: [], series: [], music: [], totalMediaBytes: 0 })
+  shell.inside = false
+  await expect(getLocalMediaCatalogue({ requireReceipt: true })).rejects.toThrow(/Native local catalogue/)
+})
+
 it('admits exact FLAC cover digests only and verifies native returned bytes independently', async () => {
   shell.inside = true
   vi.stubGlobal('crypto',webcrypto)
@@ -319,6 +345,9 @@ describe('native boundary', () => {
     expect(() => parseAppInfo(null)).toThrow()
     expect(() => parseAppInfo({ ...valid, profile: 'staging' })).toThrow()
     expect(() => parseAppInfo({ ...valid, version: 1 })).toThrow()
+    expect(() => parseAppInfo({ ...valid, version: 'vv1.2.3' })).toThrow()
+    expect(() => parseAppInfo({ ...valid, version: '1.2.3-' })).toThrow()
+    expect(parseAppInfo({ ...valid, version: 'v1.2.3' }).version).toBe('1.2.3')
     expect(() => parseAppInfo({ ...valid, os: 'x'.repeat(65) })).toThrow()
     const { arch: _arch, ...missing } = valid
     expect(() => parseAppInfo(missing)).toThrow()
@@ -354,10 +383,36 @@ describe('native boundary', () => {
     await expect(loadProgrammeArtwork('https://img.example/prog.jpg')).resolves.toBeNull()
   })
 
+  it('refuses an unversioned Xtream playback command and forwards the exact current publication',async()=>{
+    shell.inside=true
+    const publication='a'.repeat(32)
+    const opened={url:"kstream://localhost/0123456789abcdef0123456789abcdef",session:1}
+    await expect(openStream('xtream://xt-fixture/movie/7?ext=mp4')).rejects.toMatchObject({code:'storage'})
+    expect(shell.invoke).not.toHaveBeenCalled()
+    shell.invoke.mockResolvedValueOnce(opened)
+    await expect(openStream(`xtream://xt-fixture/movie/7?ext=mp4&publication=${publication}`)).resolves.toEqual(opened)
+    expect(shell.invoke).toHaveBeenLastCalledWith('open_xtream_stream',{sourceId:'xt-fixture',streamType:'movie',itemId:'7',extension:'mp4',publication})
+  })
+
+  it('requires exact episode detail receipt and parent for native playback',async()=>{
+    shell.inside=true
+    const publication='a'.repeat(32),detailPublication='b'.repeat(32),parentSeries='series-a'
+    const base=`xtream://xt-fixture/series/same?ext=mp4&publication=${publication}`
+    await expect(openStream(base)).rejects.toMatchObject({code:'storage'})
+    await expect(openStream(`${base}&parentSeries=${parentSeries}&detailPublication=${detailPublication}&parentSeries=series-b`)).rejects.toMatchObject({code:'storage'})
+    expect(shell.invoke).not.toHaveBeenCalled()
+    const opened={url:"kstream://localhost/0123456789abcdef0123456789abcdef",session:1}
+    shell.invoke.mockResolvedValueOnce(opened)
+    await expect(openStream(`${base}&parentSeries=${parentSeries}&detailPublication=${detailPublication}`)).resolves.toEqual(opened)
+    expect(shell.invoke).toHaveBeenLastCalledWith('open_xtream_stream',{sourceId:'xt-fixture',streamType:'series',itemId:'same',extension:'mp4',publication,parentSeries,detailPublication})
+    shell.invoke.mockResolvedValueOnce({sourceId:'xt-fixture',seriesId:'series-b',playbackPublication:publication,detailPublication,plot:null,seasons:[]})
+    await expect(loadXtreamSeries('xt-fixture',parentSeries)).rejects.toThrow()
+  })
+
   it('validates bounded series genres, cast, and episode release dates from native metadata', async () => {
     shell.inside = true
     shell.invoke.mockResolvedValueOnce({
-      plot: 'Orbiting colonies.',
+      playbackPublication:'c'.repeat(32),sourceId:'source-1',seriesId:'series-1',detailPublication:'d'.repeat(32),plot: 'Orbiting colonies.',
       genre: 'Drama, Mystery',
       cast: 'Ada Actor, Bo Performer',
       seasons: [{ number: 1, episodes: [{
@@ -368,7 +423,7 @@ describe('native boundary', () => {
     await expect(loadXtreamSeries('source-1', 'series-1')).resolves.toMatchObject({
       genre: 'Drama, Mystery',
       cast: 'Ada Actor, Bo Performer',
-      seasons: [{ episodes: [{ releaseDate: '2026-12-08' }] }],
+      seasons: [{ episodes: [{ releaseDate: '2026-12-08',parentSeries:'series-1',detailPublication:'d'.repeat(32) }] }],
     })
 
     shell.invoke.mockResolvedValueOnce({
@@ -629,6 +684,86 @@ describe('playlist boundary', () => {
   })
 })
 
+describe('exact persisted Stalker native bridge', () => {
+  const owner = 'pl-alpha'
+  const itemId = "7/'"
+  const receipt = (sourceId=owner, publication=1) => ({
+    source: { id:sourceId,name:'Fixture A',origin:'url',url:'https://portal.example/c',label:'Stalker Portal',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,
+      channels:[{key:'stalker-live:7%2F%27',tvgId:`stalker:${sourceId}/7%2F%27`,name:'Owned live',group:'Fixture',chno:1,broadcastRole:'channel'}] },
+    catalogue: { ownerId:sourceId,publication,name:'Fixture',genres:[{id:'genre',title:'Fixture',alias:'Fixture'}],
+      channels:[{id:itemId,number:1,name:'Owned live',hasLogo:false,genreId:'genre'}],
+      vod:[{id:itemId,name:'Owned VOD',hasPoster:true,year:null,categoryId:null}] },
+  })
+  it('accepts exact saved row and owner route only, no raw credentials or source aliases', () => {
+    expect(parseOwnedStalkerSourceReceipt(receipt(),owner).catalogue.vod[0]?.id).toBe(itemId)
+    expect(()=>parseOwnedStalkerSourceReceipt(receipt('pl-other'),owner)).toThrow()
+    const wrong=receipt(); const wrongChannel=wrong.source.channels[0]; if(!wrongChannel) throw new Error('Missing fixture channel'); wrongChannel.tvgId='stalker:pl-other/7%2F%27'
+    expect(()=>parseOwnedStalkerSourceReceipt(wrong,owner)).toThrow()
+    const wrongRole=receipt(); const wrongRoleChannel=wrongRole.source.channels[0]; if(!wrongRoleChannel) throw new Error('Missing fixture channel'); wrongRoleChannel.broadcastRole='radio'
+    expect(()=>parseOwnedStalkerSourceReceipt(wrongRole,owner)).toThrow()
+    const hidden=receipt()
+    expect(()=>parseOwnedStalkerSourceReceipt({...hidden,catalogue:{...hidden.catalogue,mac:'00:00:00:00:00:01'}},owner)).toThrow()
+    expect(()=>parseOwnedStalkerSourceReceipt({...hidden,catalogue:{...hidden.catalogue,vod:[{...hidden.catalogue.vod[0],cmd:'provider-command'}]}},owner)).toThrow()
+    expect(()=>parseOwnedStalkerSourceReceipt(receipt(owner,0),owner)).toThrow()
+  })
+  it('requires the current source write lease, explicit MAC for add/reconnect only, and refreshes by durable ID',async()=>{
+    shell.inside=true
+    const lease=acquireSavedSourceWriteLease()!
+    try {
+      shell.invoke.mockResolvedValueOnce(receipt())
+      await expect(addOwnedStalkerSource(owner,'https://portal.example/c','00:00:00:00:00:01','Fixture A','stalker-add',lease)).resolves.toMatchObject({source:{id:owner}})
+      expect(shell.invoke).toHaveBeenLastCalledWith('stalker_add_saved',{ownerId:owner,portalUrl:'https://portal.example/c',mac:'00:00:00:00:00:01',name:'Fixture A',operationId:'stalker-add'})
+      shell.invoke.mockResolvedValueOnce(receipt(owner,2))
+      await refreshOwnedStalkerSource(owner,'stalker-refresh',lease)
+      expect(shell.invoke).toHaveBeenLastCalledWith('stalker_refresh_saved',{ownerId:owner,operationId:'stalker-refresh'})
+      shell.invoke.mockResolvedValueOnce(receipt(owner,3))
+      await reconnectLegacyStalkerSource(owner,'00:00:00:00:00:01','stalker-legacy',lease)
+      expect(shell.invoke).toHaveBeenLastCalledWith('stalker_reconnect_legacy',{ownerId:owner,mac:'00:00:00:00:00:01',operationId:'stalker-legacy'})
+      shell.invoke.mockResolvedValueOnce(receipt('pl-other',4))
+      await expect(refreshOwnedStalkerSource(owner,'stalker-refresh-2',lease)).rejects.toThrow(/Stalker/)
+    } finally { lease.release() }
+    shell.invoke.mockClear()
+    await expect(refreshOwnedStalkerSource(owner,'stalker-refresh',lease)).rejects.toThrow()
+    expect(shell.invoke).not.toHaveBeenCalled()
+  })
+  it('dispatches exact current typed live/VOD/catch-up, never falls back to a legacy saved portal',async()=>{
+    shell.inside=true
+    const opened={url:`kstream://localhost/${'0123456789abcdef'.repeat(2)}`,session:3}
+    const live=ownedStalkerStreamUrl({ownerId:owner,role:'live',itemId,publication:4})
+    const vod=ownedStalkerStreamUrl({ownerId:'pl-other',role:'vod',itemId,publication:5})
+    expect(parseOwnedStalkerStreamUrl(live)).toEqual({ownerId:owner,role:'live',itemId,publication:4})
+    expect(parseOwnedStalkerStreamUrl(live.replace('%2F','%2f'))).toBeNull()
+    expect(parseOwnedStalkerStreamUrl('stalker://raw-command')).toBeNull()
+    expect(parseOwnedStalkerStreamUrl(live.split('?')[0]!)).toBeNull()
+    shell.invoke.mockResolvedValueOnce(opened)
+    await expect(openStream(live)).resolves.toEqual(opened)
+    expect(shell.invoke).toHaveBeenLastCalledWith('stalker_open_saved',{ownerId:owner,role:'live',itemId,publication:4})
+    shell.invoke.mockRejectedValueOnce({code:'storage',message:'Owner retired'})
+    await expect(openStream(vod)).rejects.toMatchObject({code:'storage'})
+    expect(shell.invoke.mock.calls.map(([command])=>command)).toEqual(['stalker_open_saved','stalker_open_saved'])
+    shell.invoke.mockResolvedValueOnce(opened)
+    await expect(openStream(ownedStalkerCatchupUrl(owner,itemId,100,60,4))).resolves.toEqual(opened)
+    expect(shell.invoke).toHaveBeenLastCalledWith('stalker_open_catchup_saved',{ownerId:owner,itemId,startTimestamp:100,durationSec:60,publication:4})
+    shell.invoke.mockClear()
+    await expect(openStream(live+'?raw=bad')).rejects.toThrow()
+    expect(shell.invoke).not.toHaveBeenCalled()
+  })
+  it('rejects another source or retired publication in status and EPG',async()=>{
+    shell.inside=true
+    shell.invoke.mockResolvedValueOnce({ownerId:'pl-other',status:'ready',publication:2})
+    await expect(getOwnedStalkerStatus(owner)).rejects.toThrow()
+    shell.invoke.mockResolvedValueOnce({ownerId:owner,status:'reconnect-required'})
+    await expect(getOwnedStalkerStatus(owner)).resolves.toEqual({status:'reconnect-required'})
+    const entry={id:'programme',channelId:itemId,name:'Exact show',time:'2026-01-01 00:00:00',timeTo:'2026-01-01 01:00:00',duration:3600,desc:null}
+    shell.invoke.mockResolvedValueOnce({ownerId:owner,publication:2,entries:[entry]})
+    await expect(getOwnedStalkerEpg(owner,itemId,1)).rejects.toThrow()
+    shell.invoke.mockResolvedValueOnce({ownerId:owner,publication:2,entries:[{...entry,channelId:'other'}]})
+    await expect(getOwnedStalkerEpg(owner,itemId,2)).rejects.toThrow()
+    shell.invoke.mockResolvedValueOnce({ownerId:owner,publication:2,entries:[entry]})
+    await expect(getOwnedStalkerEpg(owner,itemId,2)).resolves.toEqual([entry])
+  })
+})
+
 describe('stream session boundary', () => {
   const ok = { url: `kstream://localhost/${'0123456789abcdef'.repeat(2)}`, session: 3 }
 
@@ -671,23 +806,15 @@ describe('stream session boundary', () => {
     })
   })
 
-  it('reconnects a saved Stalker portal when Rust returns a structured inactive-session error', async () => {
-    shell.inside = true
-    vi.stubGlobal('localStorage', {
-      getItem: () => JSON.stringify([
-        { portalUrl: 'https://portal.example/c', mac: '00:11:22:33:44:55' },
-      ]),
-    })
-    shell.invoke
-      .mockRejectedValueOnce({ code: 'network', message: 'No active Stalker session.' })
-      .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce(ok)
-
-    await expect(openStream('stalker://create_link?cmd=live')).resolves.toEqual(ok)
-    expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual([
-      'open_stalker_stream', 'connect_stalker', 'open_stalker_stream',
-    ])
-    vi.unstubAllGlobals()
+  it('refuses legacy command-only Stalker playback without reading saved portal credentials or guessing a portal',async()=>{
+    shell.inside=true
+    const getItem=vi.fn(()=>JSON.stringify([{portalUrl:'https://portal.example/c',mac:'00:11:22:33:44:55'}]))
+    vi.stubGlobal('localStorage',{getItem})
+    await expect(openStream('stalker://create_link?cmd=live')).rejects.toMatchObject({code:'storage'})
+    await expect(openStream('stalker-vod://old-command')).rejects.toMatchObject({code:'storage'})
+    await expect(openStream('stalker-catchup://archive?cmd=old')).rejects.toMatchObject({code:'storage'})
+    expect(getItem).not.toHaveBeenCalled()
+    expect(shell.invoke).not.toHaveBeenCalled()
   })
 
   it('sends stream commands one at a time, so the session Rust keeps is the last one asked for', async () => {
@@ -736,6 +863,18 @@ describe('saved sources boundary', () => {
   it('accepts what Rust saves and drops unknown fields', () => {
     expect(parseSavedSource({ ...saved, streamUrl: 'x', channels: saved.channels.map((c) => ({ ...c, streamUrl: 'x' })) })).toEqual(saved)
     expect(parseSavedSource({ ...saved, origin: 'file', url: null, label: 'f.m3u' }).url).toBeNull()
+  })
+
+  it('retains only explicit supported broadcast declaration on the metadata-only saved boundary', () => {
+    const channelSecret = 'PRIVATE_CHANNEL_STREAM_987'
+    const value = { ...saved, channels: [{ ...saved.channels[0], broadcastRole: 'radio', streamUrl: 'https://private.example/live?token=' + channelSecret }] }
+    const parsed = parseSavedSource(value)
+    expect(parsed.channels[0]).toEqual({ ...saved.channels[0], broadcastRole: 'radio' })
+    expect(parsed.channels[0]).not.toHaveProperty('streamUrl')
+    expect(JSON.stringify(parsed)).not.toContain(channelSecret)
+    // The independently authorized playlist endpoint must remain exact for refresh.
+    expect(parsed.url).toBe(saved.url)
+    expect(() => parseSavedSource({ ...value, channels: [{ ...value.channels[0], broadcastRole: 'movie' }] })).toThrow()
   })
 
   it('rejects malformed saved data', () => {
@@ -1081,6 +1220,21 @@ describe('platform and device management boundary', () => {
     await expect(getLocalLibraries({ requireDurableReceipt: true })).rejects.toThrow('Could not read local media folders.')
   })
 
+  it('uses durable native folder authority for app browsing without changing browser-only checked fallback', async () => {
+    const { getLocalLibraries } = await import('./native')
+    const folder={id:'owned',name:'Owned local',mediaType:'movies',folders:['/owned/media']}
+    shell.inside=true
+    shell.invoke.mockRejectedValueOnce(new Error('unreadable native state')).mockResolvedValueOnce([folder,folder]).mockResolvedValueOnce([folder])
+    await expect(getLocalLibraries({requireNativeDurableReceipt:true})).rejects.toThrow('Could not read local media folders.')
+    await expect(getLocalLibraries({requireNativeDurableReceipt:true})).rejects.toThrow('Could not read local media folders.')
+    await expect(getLocalLibraries({requireNativeDurableReceipt:true})).resolves.toEqual([folder])
+    expect(shell.invoke.mock.calls).toEqual(Array.from({length:3},()=>['get_backup_local_libraries']))
+    shell.inside=false
+    vi.stubGlobal('localStorage',{getItem:vi.fn(()=>JSON.stringify([folder]))})
+    await expect(getLocalLibraries({requireNativeDurableReceipt:true})).resolves.toEqual([folder])
+    expect(shell.invoke.mock.calls).toHaveLength(3)
+  })
+
   it('reads a combined durable DVR configuration without falling back to ordinary getters', async () => {
     const { dvrGetBackupConfiguration } = await import('./native')
     const config = { storagePath:'/authored/dvr',maxStorageBytes:100000,minFreeDiskSpaceBytes:100,defaultPaddingStartMins:2,defaultPaddingEndMins:5,retentionDays:30,autoDeleteUnprotected:true,timeshiftBufferMins:60 }
@@ -1293,6 +1447,23 @@ describe('updater boundary', () => {
     expect(shell.invoke).toHaveBeenCalledWith('check_for_updates', {})
   })
 
+  it.each([
+    { status: 'madeUp' },
+    { currentVersion: '0.7' },
+    { latestVersion: '0.8.0+' },
+    { hasSignature: 'false' },
+    { platformSupported: 'true' },
+    { sameVersionRefresh: true },
+    { currentBuildCommit: 'not-a-commit' },
+  ])('refuses malformed updater IPC fields (%j)', async (override) => {
+    shell.inside = true
+    shell.invoke.mockResolvedValueOnce({
+      status: 'available', currentVersion: '0.7.0', latestVersion: '0.8.0',
+      hasSignature: true, platformSupported: true, ...override,
+    })
+    expect(await checkForUpdates()).toBeNull()
+  })
+
   it('handles IPC errors gracefully with safe fallback', async () => {
     shell.inside = true
     shell.invoke.mockRejectedValueOnce(new Error('Network unreachable'))
@@ -1338,19 +1509,23 @@ describe('updater boundary', () => {
       success: true,
       restartRequired: true,
       installedVersion: '0.6.5',
+      installedBuildCommit: 'abcdef12',
       error: null,
     })
     const outcome = await installUpdate(
       undefined,
       'https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.5/latest.json',
+      '0.6.5', 'abcdef12', false,
     )
     expect(shell.invoke).toHaveBeenCalledWith('install_discovered_update', {
       manifestUrl: 'https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.5/latest.json',
+      expectedVersion: '0.6.5', expectedCommit: 'abcdef12', allowPrereleases: false,
     })
     expect(outcome).toEqual({
       success: true,
       restartRequired: true,
       installedVersion: '0.6.5',
+      installedBuildCommit: 'abcdef12',
       error: undefined,
     })
 

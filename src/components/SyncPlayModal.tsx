@@ -4,9 +4,9 @@
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { writeClipboardText } from '../lib/clipboard'
+import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import {
   syncPlayManager,
   type SyncRoom,
@@ -37,8 +37,14 @@ export function SyncPlayModal({
   const [roomName, setRoomName] = useState('Kinora Movie Night')
   const [roomCode, setRoomCode] = useState('')
   const [userName, setUserName] = useState(() => syncPlayManager.getPeerName())
-  const [copied, setCopied] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
+  const { copy: copyRoom, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = useCheckedClipboardWrite({
+    text: room?.id, scope: room?.id, enabled: open && !!room?.id,
+  })
+  const copied = clipboardStatus === 'copied'
+  const copyFailed = clipboardStatus === 'denied'
+  const copyPending = clipboardStatus === 'pending'
+  const roomIdRef = useRef(room?.id)
+  const closeModal = () => { retireCopy(); onClose() }
 
   useEffect(() => {
     if (!open) return
@@ -46,19 +52,21 @@ export function SyncPlayModal({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
+        retireCopy()
         onClose()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose])
+  }, [open, onClose, retireCopy])
 
   useEffect(() => {
     const unsub = syncPlayManager.subscribe((r) => {
+      if (roomIdRef.current !== r?.id) { retireCopy(); roomIdRef.current = r?.id }
       setRoom(r)
     })
     return () => unsub()
-  }, [])
+  }, [retireCopy])
 
   if (!open) return null
 
@@ -86,13 +94,7 @@ export function SyncPlayModal({
     syncPlayManager.leaveRoom()
   }
 
-  const handleCopyCode = async () => {
-    if (!room?.id) return
-    const success = await writeClipboardText(room.id)
-    setCopied(success)
-    setCopyFailed(!success)
-    if (success) setTimeout(() => setCopied(false), 2000)
-  }
+  const handleCopyCode = () => { if (syncPlayManager.getRoom()?.id === room?.id) void copyRoom() }
 
   const handleBroadcastSync = () => {
     syncPlayManager.sendAction(
@@ -108,7 +110,7 @@ export function SyncPlayModal({
   return (
     <div
       className="syncplay-backdrop"
-      onClick={onClose}
+      onClick={closeModal}
       role="dialog"
       aria-modal="true"
       aria-label="SyncPlay Co-Watching"
@@ -122,7 +124,7 @@ export function SyncPlayModal({
           <button
             type="button"
             className="syncplay-close-btn"
-            onClick={onClose}
+            onClick={closeModal}
             aria-label="Close SyncPlay dialog"
           >
             <Icon name="x" size={18} />
@@ -143,12 +145,15 @@ export function SyncPlayModal({
                     type="button"
                     className="syncplay-action-btn"
                     onClick={handleCopyCode}
+                    disabled={!copyAvailable || copyPending}
+                    aria-busy={copyPending}
                     style={{ padding: '6px 12px', fontSize: '0.8125rem' }}
                   >
                     <Icon name={copied ? 'check' : 'layers'} size={14} />
-                    {copied ? 'Copied' : 'Copy Code'}
+                    {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
                   </button>
                   {copyFailed && <span role="status">Clipboard access unavailable</span>}
+                  {!copyAvailable && <span role="status">Copy unavailable until the active profile is confirmed.</span>}
                 </div>
                 <div className="syncplay-media-title">
                   Watching: <strong>{room.mediaTitle || mediaTitle || 'Live Stream'}</strong>

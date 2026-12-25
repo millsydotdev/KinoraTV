@@ -14,7 +14,7 @@ import { StoreProvider } from '../state/store'
 import { LiveTV } from './LiveTV'
 import { AddSource, Sources } from './Sources'
 
-const native = vi.hoisted(() => ({ inNativeShell: vi.fn(() => false), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(), testSourceConnection: vi.fn() }))
+const native = vi.hoisted(() => ({ inNativeShell: vi.fn(() => false), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(), testSourceConnection: vi.fn(), loadSources:vi.fn(), saveSources:vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -91,6 +91,8 @@ beforeEach(() => {
   native.fetchPlaylist.mockReset()
   native.readPlaylistFile.mockReset()
   native.testSourceConnection.mockReset()
+  native.loadSources.mockReset().mockImplementation(async()=>native.inNativeShell()?{sources:[],guides:[],mappings:[],notice:null}:null)
+  native.saveSources.mockReset().mockResolvedValue(undefined)
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -190,6 +192,33 @@ describe('adding a playlist by address', () => {
     expect(text()).toContain('Added playlists.example: 2 channels. Streams have not been playback-tested.')
   })
 
+  it('does not publish or toast an uncommitted playlist; rejects, retains draft, and retries once', async () => {
+    await mount('/sources/add')
+    native.fetchPlaylist.mockResolvedValue(report(entry('tvg:a','Alpha One')))
+    await typeUrl('https://playlists.example/list.m3u')
+    await click(button('Scan & Validate'))
+    await click(button('Continue'))
+    const pending=deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    expect(button('Saving…').disabled).toBe(true)
+    expect(text()).not.toContain('Added playlists.example')
+    const before=native.saveSources.mock.calls.length
+    await click(button('Saving…'))
+    expect(native.saveSources.mock.calls.length).toBe(before)
+    await act(async()=>pending.reject(new IngestError('storage','Refused')))
+    expect(text()).toContain('Your source could not be saved.')
+    expect(text()).not.toContain('Added playlists.example')
+    const accepted=deferred<void>()
+    native.saveSources.mockReturnValueOnce(accepted.promise)
+    await click(button('Add Source'))
+    expect(text()).not.toContain('Added playlists.example')
+    await act(async()=>accepted.resolve())
+    expect(text()).toContain('Added playlists.example: 1 channel.')
+    expect(text()).toContain('Parsed · 1 channel')
+    expect(native.saveSources.mock.calls.some(([saved,lease,checked])=>saved.sources.length===1&&lease===undefined&&checked===true)).toBe(true)
+  })
+
   it('refuses invalid addresses before anything is fetched', async () => {
     await mount('/sources/add')
     await typeUrl('https://alice:hunter2@playlists.example/list.m3u')
@@ -236,7 +265,7 @@ describe('importing a playlist file', () => {
     const file = new File(['#EXTM3U'], 'my lineup.m3u', { type: 'audio/x-mpegurl' })
     await pickFile(file)
     expect(native.readPlaylistFile).toHaveBeenCalledWith(file)
-    expect(text()).toContain('Playlist read: 1 channels')
+    expect(text()).toContain('Playlist read: 1 channel')
     expect(text()).toContain('including Uncategorised')
     await click(button('Continue'))
     expect(text()).toContain('my lineup.m3u')

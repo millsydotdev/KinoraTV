@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { reserveProfilePreferenceMutation, useProfilePreferenceAuthority } from './profilePreferenceAuthority'
+import type { ReservedPreferenceMutationLease } from './preferenceWriteAuthority'
 import type { IconName } from '../components/Icon'
 import { isLocalOnlyFactoryResetSupported } from './factoryLibraryErase'
 import { ProfileRegistryOpening, ProfileRegistryUnavailable } from '../components/ProfileRegistryUnavailable'
@@ -30,7 +32,7 @@ export class ProfilePermissionError extends Error {
   constructor(message:string){super(message);this.name='ProfilePermissionError'}
 }
 
-export type ProfileRestoreLease={isCurrent:()=>boolean;release:()=>void}
+export type ProfileRestoreLease={isCurrent:()=>boolean;release:()=>void;preferenceWriteLease:ReservedPreferenceMutationLease}
 type ProfileOwnershipSnapshot={profileId:string;epoch:number}
 const RESTORE_BUSY='A backup restoration is in progress. Wait for it to finish.'
 // One renderer-wide lease, not tied to a route/modal lifetime. Its operation
@@ -38,9 +40,12 @@ const RESTORE_BUSY='A backup restoration is in progress. Wait for it to finish.'
 let activeRestoreLease:ProfileRestoreLease|null=null
 function acquireSharedRestoreLease(check:()=>boolean):ProfileRestoreLease|null{
   if(activeRestoreLease||!check())return null
+  const preferenceWriteLease=reserveProfilePreferenceMutation()
+  if(!preferenceWriteLease)return null
   const lease:ProfileRestoreLease={
-    isCurrent:()=>activeRestoreLease===lease&&check(),
-    release:()=>{if(activeRestoreLease===lease)activeRestoreLease=null},
+    preferenceWriteLease,
+    isCurrent:()=>activeRestoreLease===lease&&preferenceWriteLease.isHeld()&&check(),
+    release:()=>{if(activeRestoreLease===lease){activeRestoreLease=null;preferenceWriteLease.release()}},
   }
   activeRestoreLease=lease
   return lease
@@ -149,6 +154,7 @@ function allKinoraRecordsAbsent():boolean{
   }catch{return false}
 }
 export function ProfileProvider({ children }: { children: ReactNode }) {
+  useProfilePreferenceAuthority()
   const [registry,setRegistry]=useState(readRegistry)
   // A vanished previously-admitted registry is not a new installation. Only
   // positive first admission or the exact authorized reset handshake permits
@@ -533,6 +539,8 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     const fallback=next[0]!
     if(protectedKids()&&!target.isKids)throw adultRequired()
     if(deletingActive&&needsPin(fallback))throw new ProfilePermissionError('Switch to another unlocked profile before deleting this active profile.')
+    const preferenceWriteLease=reserveProfilePreferenceMutation()
+    if(!preferenceWriteLease)return false
     deletingProfile.current=true;ownerEpoch.current++
     try{
     let scopedEntries: Array<[string, string]> = []
@@ -543,7 +551,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
           && (key.endsWith(suffix) || (id === 'default' && PRIMARY_PROFILE_STORAGE_KEYS.has(key))))
       scopedEntries = keys.map(key=>{const value=localStorage.getItem(key);if(value===null)throw Error('Profile data changed.');return [key,value]})
       for (const [key,value] of scopedEntries){
-        if(localStorage.getItem(key)!==value)throw Error('Profile data changed.')
+        if(!preferenceWriteLease.isHeld()||localStorage.getItem(key)!==value)throw Error('Profile data changed.')
         localStorage.removeItem(key)
         if(localStorage.getItem(key)!==null)throw Error('Profile data removal not confirmed.')
       }
@@ -574,7 +582,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       try{for(const [key,value] of scopedEntries)if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}catch{/* Unconfirmed cleanup remains a failure. */}
       return false
     }
-    }finally{deletingProfile.current=false;ownerEpoch.current++}
+    }finally{deletingProfile.current=false;ownerEpoch.current++;preferenceWriteLease.release()}
   }
 
   return (

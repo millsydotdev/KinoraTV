@@ -13,10 +13,20 @@ import {
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+// Happy DOM's Storage proxy can retain a vi.spyOn replacement after global
+// restoreAllMocks. Capture the real methods once and explicitly replace and
+// restore fixture adapters, as the local music favourites tests do.
+const originalSetItem=localStorage.setItem.bind(localStorage)
+const originalGetItem=localStorage.getItem.bind(localStorage)
+const fixtureSetItem=(writer:typeof localStorage.setItem)=>Object.defineProperty(localStorage,'setItem',{value:writer,configurable:true,writable:true})
+const fixtureGetItem=(reader:typeof localStorage.getItem)=>Object.defineProperty(localStorage,'getItem',{value:reader,configurable:true,writable:true})
+const restoreStorageFixture=()=>{fixtureSetItem(originalSetItem);fixtureGetItem(originalGetItem)}
+
 describe('Home customization persistence feedback', () => {
   afterEach(() => {
-    localStorage.clear()
     vi.restoreAllMocks()
+    restoreStorageFixture()
+    localStorage.clear()
   })
 
   it('recovers corrupt rail shapes without dropping a valid hidden ordered section', () => {
@@ -68,7 +78,7 @@ describe('Home customization persistence feedback', () => {
     localStorage.setItem(guestKey, original)
     const nativeSetItem = localStorage.setItem.bind(localStorage)
     let refuse = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((storageKey, value) => {
+    fixtureSetItem((storageKey, value) => {
       if (storageKey === key && refuse) throw new Error('Storage unavailable')
       nativeSetItem(storageKey, value)
     })
@@ -88,7 +98,7 @@ describe('Home customization persistence feedback', () => {
       await act(async () => root.render(<ProfileProvider><StoreProvider><ToastProvider><Ctl /></ToastProvider></StoreProvider></ProfileProvider>))
       const gallery = host.querySelector('section[aria-label="Widget gallery"]')!
       expect([...gallery.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')))
-        .toEqual(['Continue Watching', 'Live TV Right Now'])
+        .toEqual(['Continue Watching', 'Live TV Right Now', 'Current activity'])
       const size = gallery.querySelector<HTMLSelectElement>('select')!
       const choose = () => act(async () => {
         size.value = 'compact'
@@ -121,14 +131,85 @@ describe('Home customization persistence feedback', () => {
       expect(size.disabled).toBe(false)
       expect(size.value).toBe('compact')
       await act(async () => panelButton(true)!.click())
+      const activityButton = (part: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${part} summary"]`)!
+      const activityBefore = localStorage.getItem(key)
+      refuse = true
+      await act(async () => activityButton('Show Background tasks').click())
+      expect(activityButton('Show Background tasks').getAttribute('aria-pressed')).toBe('true')
+      expect(localStorage.getItem(key)).toBe(activityBefore)
+      refuse = false
+      await act(async () => activityButton('Show Background tasks').click())
+      expect(activityButton('Show Background tasks').getAttribute('aria-pressed')).toBe('false')
+      expect(activityButton('Show Live TV playback').getAttribute('aria-pressed')).toBe('true')
+      expect(loadUserPreferences().homeHubActivityVisibility).toEqual({ playback: true, tasks: false })
+      expect(loadUserPreferences().homeSectionsConfig).toEqual(JSON.parse(activityBefore!).homeSectionsConfig)
+      refuse = true
+      await act(async () => activityButton('Show Background tasks').click())
+      expect(host.querySelector('[role="status"]')?.textContent).toContain('Save failed')
       await act(async () => host.querySelector<HTMLButtonElement>('#switch-guest')!.click())
+      expect(host.querySelector('[role="status"]')?.textContent ?? '').not.toContain('Save failed')
+      expect(activityButton('Show Background tasks').getAttribute('aria-pressed')).toBe('true')
+      expect(loadUserPreferences('default').homeHubActivityVisibility?.tasks).toBe(false)
       expect(panelButton(true)).not.toBeNull()
       expect(localStorage.getItem(guestKey)).toBe(original)
       expect(host.querySelector<HTMLSelectElement>('section[aria-label="Widget gallery"] select')?.value).toBe('standard')
       expect(homeHubScheduleVisible(loadUserPreferences('default').homeSectionsConfig)).toBe(false)
     } finally {
+      try { await act(async () => root.unmount()) }
+      finally { restoreStorageFixture();host.remove() }
+    }
+  })
+
+  it('locks Home edits after an unconfirmed durable attempt, then reloads the canonical result', async () => {
+    const key = 'kinora.userPreferences.v1.default'
+    const initial = JSON.stringify({ version: 1, ratings: { 'movie:keep': 'like' } })
+    // Existing preference bytes require a valid admitted profile registry.
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{
+      id: 'default', name: 'Default', avatarColor: '#e50d24', avatarIcon: 'user', isKids: false, createdAt: 1,
+    }]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    localStorage.setItem(key, initial)
+    const get = localStorage.getItem.bind(localStorage)
+    const set = localStorage.setItem.bind(localStorage)
+    let failReadback = false
+    let armWrite = false
+    let writes = 0
+    fixtureGetItem(storageKey => {
+      if (storageKey === key && failReadback) throw new Error('Readback unavailable')
+      return get(storageKey)
+    })
+    fixtureSetItem((storageKey, value) => {
+      set(storageKey, value)
+      if (storageKey === key && armWrite) { writes++; failReadback = true }
+    })
+    const host = document.body.appendChild(document.createElement('div'))
+    let root = createRoot(host)
+    const mount = () => act(async () => root.render(<ProfileProvider><StoreProvider><ToastProvider><HomeCustomizeModal open onClose={() => {}} /></ToastProvider></StoreProvider></ProfileProvider>))
+    const button = () => host.querySelector<HTMLButtonElement>('[aria-label="Show Background tasks summary"]')!
+    try {
+      await mount()
+      expect(button()).not.toBeNull()
+      expect(button().disabled).toBe(false)
+      expect(button().getAttribute('aria-pressed')).toBe('true')
+      expect(writes).toBe(0)
+      armWrite = true
+      await act(async () => button().click())
+      expect(host.textContent).toContain('Save not confirmed')
+      expect(button().disabled).toBe(true)
+      expect(button().getAttribute('aria-pressed')).toBe('true')
+      await act(async () => button().click())
+      expect(writes).toBe(1)
+      armWrite = false
+      failReadback = false
+      expect(JSON.parse(get(key)!)).toMatchObject({ ratings: { 'movie:keep': 'like' }, homeHubActivityVisibility: { tasks: false } })
       await act(async () => root.unmount())
-      host.remove()
+      root = createRoot(host)
+      await mount()
+      expect(button().disabled).toBe(false)
+      expect(button().getAttribute('aria-pressed')).toBe('false')
+    } finally {
+      try { await act(async () => root.unmount()) }
+      finally { restoreStorageFixture();host.remove() }
     }
   })
 
@@ -169,8 +250,8 @@ describe('Home customization persistence feedback', () => {
       expect(read('guest').find((section) => section.id === 'trending-popular')?.visible).toBe(true)
       expect(read('guest').find((section) => section.id === 'explore-genres')?.visible).toBe(false)
     } finally {
-      await act(async () => root.unmount())
-      host.remove()
+      try { await act(async () => root.unmount()) }
+      finally { restoreStorageFixture();host.remove() }
     }
   })
 
@@ -187,7 +268,7 @@ describe('Home customization persistence feedback', () => {
     localStorage.setItem(legacyKey, legacy)
     const set = localStorage.setItem.bind(localStorage)
     let refuse = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
+    fixtureSetItem((target, value) => {
       if (target === key && refuse) throw new Error('Storage unavailable')
       set(target, value)
     })
@@ -223,8 +304,8 @@ describe('Home customization persistence feedback', () => {
       expect(localStorage.getItem(legacyKey)).toBe(legacy)
       expect(button('Add to Home: Continue Watching')).not.toBeNull()
     } finally {
-      await act(async () => root.unmount())
-      host.remove()
+      try { await act(async () => root.unmount()) }
+      finally { restoreStorageFixture();host.remove() }
     }
   })
 
@@ -243,8 +324,8 @@ describe('Home customization persistence feedback', () => {
       expect(moveUp.disabled).toBe(true)
       expect(document.activeElement).toBe(moveDown)
     } finally {
-      await act(async () => root.unmount())
-      host.remove()
+      try { await act(async () => root.unmount()) }
+      finally { restoreStorageFixture();host.remove() }
     }
   })
 
@@ -264,7 +345,7 @@ describe('Home customization persistence feedback', () => {
     const root = createRoot(host)
     const nativeSetItem = localStorage.setItem.bind(localStorage)
     let refuse = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    fixtureSetItem((key, value) => {
       if (key === name && refuse) throw new Error('Storage unavailable')
       nativeSetItem(key, value)
     })
@@ -316,8 +397,8 @@ describe('Home customization persistence feedback', () => {
       expect(loadUserPreferences().homeSectionsConfig[0]?.id).toBe('continue-watching')
       expect(localStorage.getItem(legacyName)).toBe(legacyBytes)
     } finally {
-      await act(async () => { root.unmount() })
-      host.remove()
+      try { await act(async () => { root.unmount() }) }
+      finally { restoreStorageFixture();host.remove() }
     }
   })
 })

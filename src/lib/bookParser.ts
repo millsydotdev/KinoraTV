@@ -50,7 +50,7 @@ export interface BookReadingProgress {
 }
 
 import { isSafeComicRaster } from './comicRaster'
-import { htmlToText } from './htmlText'
+import { htmlFragmentToText, parseInertHtml, isReadableHtmlElement } from './htmlText'
 import { MAX_BOOK_FILE_BYTES, MAX_BOOK_SHELF_COVER_BYTES } from './bookLimits'
 
 const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
@@ -111,9 +111,12 @@ export function saveBookProgress(entry: BookReadingProgress, profileId = 'defaul
 
 /** Strips HTML/XHTML tags safely into clean paragraph arrays. */
 export function extractParagraphsFromHtml(html: string): { title?: string; paragraphs: string[] } {
-  const doc = typeof DOMParser === 'undefined' ? null : new DOMParser().parseFromString(html, 'text/html')
-  const title = doc?.querySelector('h1')?.textContent?.trim() || doc?.title?.trim()
-  const paragraphs = htmlToText(html, true)
+  const fragment = parseInertHtml(html)
+  const heading = fragment && Array.from(fragment.querySelectorAll('h1')).find(isReadableHtmlElement)
+  const documentTitle = fragment && Array.from(fragment.querySelectorAll('title')).find((element) =>
+    element.namespaceURI === 'http://www.w3.org/1999/xhtml' && !element.parentElement)
+  const title = (heading ? htmlFragmentToText(heading) : '') || documentTitle?.textContent?.trim()
+  const paragraphs = (fragment ? htmlFragmentToText(fragment, true) : '')
     .split(/\n{2,}/)
     .map((p) => p.replace(/\s+/g, ' ').trim())
     .filter((p) => p.length > 0)
@@ -191,6 +194,8 @@ export function parsePlainTextToChapters(text: string, fallbackTitle: string): B
 interface ZipEntry {
   name: string
   compressionMethod: number
+  flags: number
+  crc32: number
   compressedSize: number
   uncompressedSize: number
   localHeaderOffset: number
@@ -207,6 +212,18 @@ function readU32LE(bytes: Uint8Array, offset: number): number {
       ((bytes[offset + 2] ?? 0) << 16) |
       ((bytes[offset + 3] ?? 0) << 24)) >>> 0
   )
+}
+
+const ZIP_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  let crc = index
+  for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+  return crc >>> 0
+})
+
+function zipCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) crc = (crc >>> 8) ^ ZIP_CRC_TABLE[(crc ^ byte) & 0xff]!
+  return (crc ^ 0xffffffff) >>> 0
 }
 
 async function inflateRawBytes(compressed: Uint8Array, maxBytes: number, limitMessage = 'EPUB text content exceeds the supported size limit.'): Promise<Uint8Array> {
@@ -262,7 +279,7 @@ export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | '
       bytes[i] === 0x50 &&
       bytes[i + 1] === 0x4b &&
       bytes[i + 2] === 0x05 &&
-      bytes[i + 3] === 0x06
+      bytes[i + 3] === 0x06 && i + 22 + readU16LE(bytes, i + 20) === bytes.length
     ) {
       eocdOffset = i
       break
@@ -277,25 +294,40 @@ export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | '
     throw new Error('EPUB archive contains too many entries to read safely.')
   }
   const cdOffset = readU32LE(bytes, eocdOffset + 16)
+  const cdSize = readU32LE(bytes, eocdOffset + 12)
+  if (readU16LE(bytes, eocdOffset + 4) !== 0 || readU16LE(bytes, eocdOffset + 6) !== 0 ||
+      readU16LE(bytes, eocdOffset + 8) !== cdEntries || cdOffset + cdSize !== eocdOffset) {
+    throw new Error('Invalid book archive: unsupported or incomplete ZIP directory.')
+  }
+  const names = new Set<string>()
   const entries: ZipEntry[] = []
 
   let cursor = cdOffset
-  for (let i = 0; i < cdEntries && cursor + 46 <= bytes.length; i++) {
+  for (let i = 0; i < cdEntries && cursor + 46 <= eocdOffset; i++) {
     if (readU32LE(bytes, cursor) !== 0x02014b50) break
+    const flags = readU16LE(bytes, cursor + 8)
     const compressionMethod = readU16LE(bytes, cursor + 10)
+    const crc32 = readU32LE(bytes, cursor + 16)
     const compressedSize = readU32LE(bytes, cursor + 20)
     const uncompressedSize = readU32LE(bytes, cursor + 24)
     const nameLen = readU16LE(bytes, cursor + 28)
     const extraLen = readU16LE(bytes, cursor + 30)
     const commentLen = readU16LE(bytes, cursor + 32)
     const localHeaderOffset = readU32LE(bytes, cursor + 42)
+    const end = cursor + 46 + nameLen + extraLen + commentLen
+    if (end > eocdOffset) throw new Error('Invalid book archive: incomplete ZIP entry.')
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen))
-    entries.push({ name, compressionMethod, compressedSize, uncompressedSize, localHeaderOffset })
-    cursor += 46 + nameLen + extraLen + commentLen
+    const parts = name.replace(/\/$/, '').split('/')
+    if (!name || /[\\\u0000-\u001f\u007f]/.test(name) || parts.some((part) => !part || part === '.' || part === '..') || names.has(name)) {
+      throw new Error('Invalid book archive: duplicate or unsafe entry path.')
+    }
+    names.add(name)
+    entries.push({ name, compressionMethod, flags, crc32, compressedSize, uncompressedSize, localHeaderOffset })
+    cursor = end
   }
 
-  if (strictComic && (entries.length !== cdEntries || cursor > eocdOffset)) {
-    throw new Error('Invalid CBZ archive: incomplete ZIP directory.')
+  if (entries.length !== cdEntries || cursor !== eocdOffset) {
+    throw new Error('Invalid book archive: incomplete ZIP directory.')
   }
 
   const files = new Map<string, Uint8Array>()
@@ -321,17 +353,36 @@ export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | '
     }
     if (isText) declaredTextBytes += entry.uncompressedSize
     const lh = entry.localHeaderOffset
-    if (lh + 30 > bytes.length || readU32LE(bytes, lh) !== 0x04034b50) {
-      if (strictComic) throw new Error('The CBZ contains an unreadable page entry.')
-      continue
+    if (lh + 30 > cdOffset || readU32LE(bytes, lh) !== 0x04034b50 ||
+        (entry.flags & 1) !== 0 || readU16LE(bytes, lh + 6) !== entry.flags ||
+        readU16LE(bytes, lh + 8) !== entry.compressionMethod) {
+      throw new Error('Invalid book archive: unreadable, encrypted, or inconsistent ZIP entry.')
+    }
+    const hasDescriptor = (entry.flags & 8) !== 0
+    const localFields = [readU32LE(bytes, lh + 14), readU32LE(bytes, lh + 18), readU32LE(bytes, lh + 22)]
+    const expectedFields = [entry.crc32, entry.compressedSize, entry.uncompressedSize]
+    if (localFields.some((actual, index) => actual !== expectedFields[index] && (!hasDescriptor || actual !== 0))) {
+      throw new Error('Invalid book archive: local ZIP checksum or sizes disagree with its directory.')
     }
     const lhNameLen = readU16LE(bytes, lh + 26)
     const lhExtraLen = readU16LE(bytes, lh + 28)
     const dataStart = lh + 30 + lhNameLen + lhExtraLen
-    if (dataStart + entry.compressedSize > bytes.length) {
+    if (dataStart > cdOffset || decoder.decode(bytes.subarray(lh + 30, lh + 30 + lhNameLen)) !== entry.name) {
+      throw new Error('Invalid book archive: inconsistent ZIP entry name.')
+    }
+    if (dataStart + entry.compressedSize > cdOffset) {
       throw new Error('Invalid EPUB archive: entry extends beyond the ZIP data.')
     }
-    const slice = bytes.subarray(dataStart, dataStart + entry.compressedSize)
+    const dataEnd = dataStart + entry.compressedSize
+    if (hasDescriptor) {
+      const matchesDescriptor = (start: number) => start + 12 <= cdOffset &&
+        expectedFields.every((value, index) => readU32LE(bytes, start + index * 4) === value)
+      // The optional descriptor signature is not part of the CRC. Accept either
+      // classic layout only if the exact central values agree. ZIP64 is unsupported.
+      const signed = readU32LE(bytes, dataEnd) === 0x08074b50 && matchesDescriptor(dataEnd + 4)
+      if (!signed && !matchesDescriptor(dataEnd)) throw new Error('Invalid book archive: inconsistent ZIP data descriptor.')
+    }
+    const slice = bytes.subarray(dataStart, dataEnd)
 
     let content: Uint8Array | null = null
     if (entry.compressionMethod === 0) {
@@ -344,12 +395,18 @@ export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | '
     }
     if (!content) {
       if (strictComic) throw new Error('The CBZ uses unsupported ZIP compression for a page.')
+      // The presence of unreadable package declarations must never be mistaken
+      // for the legacy undeclared loose-HTML case.
+      if (entry.name === 'META-INF/container.xml' || /\.opf$/i.test(entry.name)) {
+        throw new Error('EPUB package declaration uses unsupported ZIP compression.')
+      }
       continue
     }
     if (strictComic && (files.has(entry.name) || !isSafeComicRaster(content, entry.name))) {
       throw new Error('The CBZ contains a duplicate, invalid, or oversized raster page.')
     }
     if (content.byteLength !== entry.uncompressedSize) throw new Error('Invalid EPUB archive: entry size does not match its ZIP directory.')
+    if (zipCrc32(content) !== entry.crc32) throw new Error('Invalid book archive: ZIP payload checksum does not match its directory.')
     if (isText && expandedTextBytes + content.byteLength > MAX_EPUB_TEXT_BYTES) {
       throw new Error('EPUB text content exceeds the supported size limit.')
     }
@@ -364,13 +421,17 @@ export async function extractZipEntries(buffer: ArrayBuffer, purpose: 'epub' | '
 
 function resolveRelativeZipPath(baseDir: string, href: string): string {
   const cleanHref = decodeURIComponent(href.split('#')[0] ?? href)
-  if (!baseDir) return cleanHref.replace(/^\/+/, '')
+  if (!cleanHref || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(cleanHref) || /[?#\\\u0000-\u001f\u007f]/.test(cleanHref)) {
+    throw new Error('Invalid book resource path.')
+  }
   const parts = `${baseDir}/${cleanHref}`.split('/')
   const resolved: string[] = []
   for (const part of parts) {
     if (!part || part === '.') continue
-    if (part === '..') resolved.pop()
-    else resolved.push(part)
+    if (part === '..') {
+      if (resolved.length === 0) throw new Error('Book resource path escapes its archive.')
+      resolved.pop()
+    } else resolved.push(part)
   }
   return resolved.join('/')
 }
@@ -391,11 +452,12 @@ function epubRasterDataUrl(bytes: Uint8Array): string | null {
 }
 
 function epubIllustrations(html: string, chapterPath: string, files: Map<string, Uint8Array>, imageUrls: Map<string, string>, paragraphCount: number): { src: string; alt: string; afterParagraph: number }[] {
-  if (typeof DOMParser === 'undefined') return []
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const doc = parseInertHtml(html)
+  if (!doc) return []
   const chapterDir = chapterPath.includes('/') ? chapterPath.slice(0, chapterPath.lastIndexOf('/')) : ''
   const illustrations: { src: string; alt: string; afterParagraph: number }[] = []
-  for (const image of Array.from(doc.querySelectorAll('img[src]')).slice(0, 8)) {
+  const paragraphs = Array.from(doc.querySelectorAll('p')).filter(isReadableHtmlElement)
+  for (const image of Array.from(doc.querySelectorAll('img[src]')).filter(isReadableHtmlElement).slice(0, 8)) {
     const href = image.getAttribute('src')?.trim() ?? ''
     if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|\/)/i.test(href) || /[?#\\]/.test(href)) continue
     let path: string
@@ -414,7 +476,7 @@ function epubIllustrations(html: string, chapterPath: string, files: Map<string,
       imageUrls.set(path, src)
     }
     const alt = (image.getAttribute('alt') ?? image.getAttribute('title') ?? 'Book illustration').trim().slice(0, 240)
-    const afterParagraph = Array.from(doc.querySelectorAll('p')).filter((paragraph) =>
+    const afterParagraph = paragraphs.filter((paragraph) =>
       Boolean(paragraph.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).length
     illustrations.push({ src, alt, afterParagraph: Math.min(afterParagraph, paragraphCount) })
@@ -496,51 +558,66 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
   const chapterPaths: string[] = []
 
   const containerBytes = files.get('META-INF/container.xml')
-  if (containerBytes) {
-    const containerXml = decoder.decode(containerBytes)
-    const opfMatch = containerXml.match(/full-path=["']([^"']+)["']/i)
-    if (opfMatch && opfMatch[1]) {
-      const opfPath = opfMatch[1]
-      const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : ''
-      const opfBytes = files.get(opfPath)
-      if (opfBytes) {
-        const opfXml = decoder.decode(opfBytes)
-        shelfMetadata = await readEpubShelfMetadata(opfXml, opfDir, files)
-        const titleMatch = opfXml.match(/<dc:title[^>]*>([\s\S]*?)<\/dc:title>/i)
-        if (titleMatch?.[1]) title = htmlToText(titleMatch[1]).trim() || title
-        const creatorMatch = opfXml.match(/<dc:creator[^>]*>([\s\S]*?)<\/dc:creator>/i)
-        if (creatorMatch?.[1]) author = htmlToText(creatorMatch[1]).trim() || author
-
-        // Build manifest id -> href map
-        const manifest = new Map<string, string>()
-        const itemRegex = /<item\s+([^>]+)\/?>/gi
-        let m: RegExpExecArray | null
-        while ((m = itemRegex.exec(opfXml)) !== null) {
-          const attrs = m[1] ?? ''
-          const idMatch = attrs.match(/\bid=["']([^"']+)["']/i)
-          const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i)
-          if (idMatch?.[1] && hrefMatch?.[1]) {
-            manifest.set(idMatch[1], resolveRelativeZipPath(opfDir, hrefMatch[1]))
-          }
-        }
-
-        // Read spine order
-        const spineRegex = /<itemref\s+[^>]*idref=["']([^"']+)["'][^>]*\/?>/gi
-        while ((m = spineRegex.exec(opfXml)) !== null) {
-          const idref = m[1]
-          const resolved = idref ? manifest.get(idref) : undefined
-          if (resolved) chapterPaths.push(resolved)
-        }
-      }
-    }
+  const readXml = (bytes: Uint8Array, expectedRoot: string, namespace: string): Element => {
+    const xml = decoder.decode(bytes)
+    if (typeof DOMParser === 'undefined' || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error('Invalid EPUB package XML.')
+    const doc = new DOMParser().parseFromString(xml, 'application/xml')
+    const root = doc.documentElement
+    if (doc.querySelector('parsererror') || root.localName !== expectedRoot ||
+        (root.namespaceURI && root.namespaceURI !== namespace)) throw new Error('Invalid EPUB package XML.')
+    return root
   }
+  const children = (node: Element, localName: string): Element[] => Array.from(node.children).filter((child) =>
+    child.localName === localName && child.namespaceURI === node.namespaceURI)
 
-  // Fallback if OPF spine was empty: pick sorted xhtml/html files
-  if (chapterPaths.length === 0) {
-    for (const name of Array.from(files.keys()).sort()) {
-      if (/\.(xhtml|html|htm)$/i.test(name)) {
-        chapterPaths.push(name)
+  if (containerBytes) {
+    const container = readXml(containerBytes, 'container', 'urn:oasis:names:tc:opendocument:xmlns:container')
+    const rootfiles = children(container, 'rootfiles')
+    const roots = rootfiles.length === 1 ? children(rootfiles[0]!, 'rootfile') : []
+    const rootHref = roots.find((root) => root.getAttribute('media-type') === 'application/oebps-package+xml')?.getAttribute('full-path') ?? roots[0]?.getAttribute('full-path')
+    // Resolve a root-relative package path only within the archive.
+    if (!rootHref) throw new Error('Invalid EPUB package path.')
+    const opfPath = resolveRelativeZipPath('', rootHref)
+    if (!/\.opf$/i.test(opfPath)) throw new Error('Invalid EPUB package path.')
+    const opfBytes = files.get(opfPath)
+    if (!opfBytes) throw new Error('EPUB package file is missing or unreadable.')
+    const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/')) : ''
+    const packageElement = readXml(opfBytes, 'package', 'http://www.idpf.org/2007/opf')
+    shelfMetadata = await readEpubShelfMetadata(decoder.decode(opfBytes), opfDir, files)
+    const metadata = children(packageElement, 'metadata')[0]
+    const dcNamespace = 'http://purl.org/dc/elements/1.1/'
+    const metadataText = (name: string) => metadata && Array.from(metadata.children).find((element) =>
+      element.namespaceURI === dcNamespace && element.localName === name)?.textContent?.trim()
+    title = metadataText('title') || title
+    author = metadataText('creator') || author
+    const manifests = children(packageElement, 'manifest')
+    const spines = children(packageElement, 'spine')
+    if (manifests.length !== 1 || spines.length !== 1) throw new Error('EPUB package must declare one manifest and reading spine.')
+    const manifest = new Map<string, string | null>()
+    for (const item of children(manifests[0]!, 'item')) {
+      const id = item.getAttribute('id')
+      const href = item.getAttribute('href')
+      if (!id || !href || manifest.has(id)) throw new Error('Invalid or duplicate EPUB manifest identity.')
+      let resolved: string | null = null
+      try { resolved = resolveRelativeZipPath(opfDir, href) } catch { /* Invalid unused resources are never opened. */ }
+      manifest.set(id, resolved)
+    }
+    const spineItems = children(spines[0]!, 'itemref')
+    if (!spineItems.length) throw new Error('EPUB declares an empty reading spine.')
+    for (const item of spineItems) {
+      const id = item.getAttribute('idref')
+      const resolved = id ? manifest.get(id) : null
+      if (!resolved || !/\.(?:xhtml|html?|htm)$/i.test(resolved) || !files.has(resolved)) {
+        throw new Error('EPUB reading spine contains a missing, external, or unsupported section.')
       }
+      chapterPaths.push(resolved)
+    }
+  } else {
+    // Preserve the historical loose HTML archive behavior only when no package
+    // was declared. Never replace a declared broken reading order with a guess.
+    if (Array.from(files.keys()).some((name) => /\.opf$/i.test(name))) throw new Error('EPUB package has no readable container.')
+    for (const name of Array.from(files.keys()).sort()) {
+      if (/\.(xhtml|html|htm)$/i.test(name)) chapterPaths.push(name)
     }
   }
 
@@ -549,7 +626,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
   for (let idx = 0; idx < chapterPaths.length; idx++) {
     const path = chapterPaths[idx]!
     const bytes = files.get(path)
-    if (!bytes) continue
+    if (!bytes) throw new Error('EPUB reading section is unavailable.')
     const html = decoder.decode(bytes)
     const extracted = extractParagraphsFromHtml(html)
     const illustrations = epubIllustrations(html, path, files, imageUrls, extracted.paragraphs.length)
@@ -559,6 +636,11 @@ export async function parseEpubBuffer(buffer: ArrayBuffer, fallbackTitle: string
         content: extracted.paragraphs,
         illustrations,
       })
+    } else if (containerBytes) {
+      // A valid blank or unsupported-only section still occupies its declared
+      // place in the spine. Do not present a fabricated passage or skip it.
+      chapters.push({ title: extracted.title || `Section ${chapters.length + 1}`,
+        content: ['This section has no readable text or supported local illustrations.'] })
     }
   }
 

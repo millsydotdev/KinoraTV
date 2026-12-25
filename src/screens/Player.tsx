@@ -26,7 +26,9 @@ import { programmeSleepTarget, useVideoSleepTimer } from '../state/useVideoSleep
 import { categoryLabel, unavailableReason } from '../state/playlists'
 import { activeCalibrationKey, calibrationOwnerKey, calibrationStorageKey, readCalibration, writeCalibration, isCalibration, CALIBRATION_RESTORED_EVENT } from '../lib/playerCalibration'
 import { useStore } from '../state/store'
-import { isTauri } from '../lib/native'
+import { isTauri, resolveXtreamCatchupOwner } from '../lib/native'
+import { parseCatchupIdentity, stableCatchupRef, ownedCatchupTransport, type CatchupOwnerReceipt } from '../lib/xtreamCatchupIdentity'
+import { useProfiles } from '../state/profiles'
 import { isResolvedPlaybackRestrictedForKids } from '../lib/resolvedKidsMode'
 import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 
@@ -289,8 +291,87 @@ export function Player() {
       </StateBlock>
     </div>
   )
+  if (ref.startsWith('catchup:xt:')||ref.startsWith('catchup:xt2:'))return <OwnedCatchupPlayer refId={ref}/>
   if (ref.startsWith('recording:')) return <RecordingPlayer refId={ref} />
   return ref.startsWith('download:') ? <SavedVideoPlayer refId={ref} /> : <PlayerScreen />
+}
+
+/** A cold/deep-linked archive is metadata only until a real button press.
+ * One in-memory receipt follows the immediate legacy -> stable navigation.
+ * It is not router state and cannot be replayed by reload or Back/Forward.
+ */
+function OwnedCatchupPlayer({refId}:{refId:string}){
+  const store=useStore(),profiles=useProfiles(),location=useLocation(),navigate=useNavigate()
+  const {activeStream,stopPlayback}=useUniversalPlayback()
+  const snapshot=profiles.getProfileOwnershipSnapshot()
+  const profileKey=snapshot?JSON.stringify([snapshot.profileId,snapshot.epoch]):''
+  const current=useRef({refId,key:location.key,profileKey})
+  current.current={refId,key:location.key,profileKey}
+  const pending=useRef<{from:string;to:string;profileKey:string;receipt:CatchupOwnerReceipt}|null>(null)
+  const [admitted,setAdmitted]=useState<{key:string;refId:string;profileKey:string;receipt:CatchupOwnerReceipt}|null>(null)
+  const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null)
+  const [collisionRef,setCollisionRef]=useState<string|null>(null)
+  const mounted=useRef(true)
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;pending.current=null}},[])
+  useLayoutEffect(()=>{
+    const next=pending.current
+    pending.current=null
+    if(next&&next.to===refId&&next.from!==location.key&&next.profileKey===profileKey){
+      setAdmitted({key:location.key,refId,profileKey,receipt:next.receipt})
+    }else setAdmitted(null)
+    setBusy(false);setError(null);setCollisionRef(null)
+  },[location.key,refId,profileKey])
+  const selection=parseCatchupIdentity(refId)
+  const active=admitted&&admitted.refId===refId&&admitted.key===location.key&&admitted.profileKey===profileKey&&profileKey
+  const sourceRow=selection&&store.xtreamSources.find(row=>row.id===selection.sourceId)
+  const allowed=Boolean(profileKey&&!store.isKidsMode&&sourceRow&&sourceRow.enabled!==false&&!sourceRow.connectionUnknown&&
+    selection&&(selection.kind==='owned'||selection.publication))
+  useEffect(()=>{
+    if(admitted&&!allowed&&activeStream?.ref===admitted.refId)stopPlayback()
+  },[admitted,allowed,activeStream?.ref,stopPlayback])
+  const click=async()=>{
+    if(!allowed||!selection||busy||!profileKey)return
+    const request={...current.current}
+    const stillCurrent=()=>mounted.current&&current.current.refId===request.refId&&current.current.key===request.key&&
+      current.current.profileKey===request.profileKey&&profiles.isProfileOwnershipCurrent()&&
+      JSON.stringify([profiles.getProfileOwnershipSnapshot()?.profileId,profiles.getProfileOwnershipSnapshot()?.epoch])===request.profileKey
+    setBusy(true);setError(null);setCollisionRef(null)
+    try {
+      const receipt=await resolveXtreamCatchupOwner(selection)
+      if(!stillCurrent())return
+      const stable=stableCatchupRef(receipt)
+      if(selection.kind==='legacy'){
+        const migration=store.migrateCurrentCatchup(refId,receipt)
+        if(migration==='collision'){
+          setCollisionRef(stable);setError('This archive already has a saved record. The older history and progress are unchanged.');return
+        }
+        if(migration==='storage'||migration==='refused'){
+          setError('Saved history could not be safely updated. Nothing was removed.');return
+        }
+        if(!stillCurrent())return
+        pending.current={from:location.key,to:stable,profileKey,receipt}
+        navigate('/watch/'+encodeURIComponent(stable),{replace:true})
+      }else{
+        if(stable!==refId)throw new Error('Source ownership changed')
+        setAdmitted({key:location.key,refId,profileKey,receipt})
+      }
+    }catch{if(stillCurrent())setError('Catch-up is unavailable or the source changed. Return to the current TV Guide.')}
+    finally{if(stillCurrent())setBusy(false)}
+  }
+  if(admitted&&active&&allowed){
+    const item=resolve(refId,Date.now(),store.findChannel,store.programmeAt,false)
+    if(item?.kind==='catchup')return <PlayerScreen key={JSON.stringify([profileKey,location.key,refId])}
+      catchupVideoItem={{...item,streamUrl:ownedCatchupTransport(admitted.receipt)}}/>
+  }
+  return <div className="page">
+    <StateBlock icon="sources" title={allowed?'Watch catch-up':'Catch-up unavailable'}
+      action={<><Link to="/live" className="btn btn-secondary">TV Guide</Link>
+        {allowed&&<button className="btn btn-primary" type="button" disabled={busy} onClick={()=>void click()}>{busy?'Checking source…':'Watch / Resume'}</button>}
+        {collisionRef&&<Link to={'/watch/'+encodeURIComponent(collisionRef)} className="btn btn-secondary">Open existing saved record</Link>}
+      </>}>
+      {error?<span role="alert">{error}</span>:allowed?'Select Watch / Resume to verify the current source and archive before playing.':'This saved archive cannot be automatically rebound. Your history stays unchanged.'}
+    </StateBlock>
+  </div>
 }
 
 function DisabledProviderPlayback({ sourceName, itemRef }: { sourceName: string; itemRef: string }) {
@@ -410,9 +491,10 @@ function RecordingPlayer({ refId }: { refId: string }) {
   )
 }
 
-function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
+function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: {
   savedVideoItem?: ReturnType<typeof describeSavedVideo>
   recordingVideoItem?: RecordingVideoItem
+  catchupVideoItem?: Extract<Resolved,{kind:'catchup'}>
 }) {
   const { ref = '' } = useParams()
   const navigate = useNavigate()
@@ -432,9 +514,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
   }
   const [resumeChoice, setResumeChoice] = useState<{ key: string; position: number } | null>(null)
   const lessonRoute = ref.startsWith(EDUCATION_LESSON_REF)
-  const item = lessonRoute
+  const resolvedItem = lessonRoute
     ? resolveEducationLesson(ref, store.mediaLibrary.mySources, store.isKidsMode)
-    : savedVideoItem ?? recordingVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
+    : catchupVideoItem ?? savedVideoItem ?? recordingVideoItem ?? resolve(ref, now, store.findChannel, store.programmeAt, store.demoTitles, store.findXtreamMovie, store.findXtreamSeries, store.findXtreamEpisode)
+  const selection=ref.startsWith('episode:xt:')&&location.state&&typeof location.state==='object'&&'xtreamEpisodeSelection' in location.state
+    ? location.state.xtreamEpisodeSelection : undefined
+  const staleEpisodeSelection=selection!==undefined&&(!resolvedItem||!('streamUrl' in resolvedItem)||selection!==resolvedItem.streamUrl)
+  const item=staleEpisodeSelection?undefined:resolvedItem
   const shell = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(80)
@@ -655,7 +741,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
 
   const isRestricted = Boolean(store.isKidsMode && item && isResolvedPlaybackRestrictedForKids(item))
 
-  const isHistoryOwnedVideo = item?.kind === 'movie' || item?.kind === 'episode'
+  const isHistoryOwnedVideo = item?.kind === 'movie' || item?.kind === 'episode' || (item?.kind==='catchup'&&item.ref.startsWith('catchup:xt2:'))
   // Other entry types retain their existing policy. A film/episode needs its own advancing decoder.
   const viewed = isRestricted || isHistoryOwnedVideo ? undefined : item?.ref
   const record = store.recordView
@@ -1089,13 +1175,13 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
     if(request.channelId===null){finish(connected);return}
     if(request.preferenceIntent!==serverPreferenceIntent.current){
       if(newerPreferenceSaved.current===true)finish(connected+' Newer preferred-server choice retained.')
-      else finish(connected+' Newer preferred-server change could not be saved. Last confirmed default retained. Retry that action.',true)
+      else finish(connected+(store.userPreferences?.isWriteUnconfirmed?.()?' Newer preferred-server change could not be confirmed. Reload this profile before retrying.':' Newer preferred-server change could not be saved. Last confirmed default retained. Retry that action.'),true)
       return
     }
     const saved=store.setPreferredServer(request.channelId,request.targetId)
-    finish(connected+(saved?' Saved as preferred server.':' Preferred server could not be saved. Playback continues. Retry selecting this server.'),!saved)
+    finish(connected+(saved?' Saved as preferred server.':store.userPreferences?.isWriteUnconfirmed?.()?' Preferred server change could not be confirmed. Playback continues. Reload this profile before retrying.':' Preferred server could not be saved. Playback continues. Retry selecting this server.'),!saved)
   },[serverRequest,serverRouteOwner,activeStream,playbackCtx.telemetryOwner,playbackCtx.telemetryStateCurrent,
-    playbackCtx.telemetryReady,playbackState.status,isCalibrationOwnerCurrent,videoRef,entryProfileMatches,publishPlayerFeedback,store.setPreferredServer,hasConfirmedServerDecoder])
+    playbackCtx.telemetryReady,playbackState.status,isCalibrationOwnerCurrent,videoRef,entryProfileMatches,publishPlayerFeedback,store.setPreferredServer,store.userPreferences,hasConfirmedServerDecoder])
   const choosePlaybackSpeed = (rate:number) => {
     const receipt = speedTarget ? setPlaybackSpeed(rate,speedTarget) : 'unavailable'
     publishPlayerFeedback('speed',receipt === 'applied' ? `Playback speed set to ${rate}x` : receipt === 'unavailable'
@@ -2439,7 +2525,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
           </StateBlock>
         ) : (
           <StateBlock icon="warning" title="Nothing to play here" action={<Link to="/" className="btn btn-primary">Back to Home</Link>}>
-            This link does not point to anything in the current catalogue. If it was a playlist channel, its source may have been removed.
+            {staleEpisodeSelection?'The provider’s episode list changed after selection. Open the series again and select the current episode.':'This link does not point to anything in the current catalogue. If it was a playlist channel, its source may have been removed.'}
           </StateBlock>
         )}
       </div>
@@ -2483,7 +2569,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
       if(hasConfirmedServerDecoder(current)){
         const saved=channelItem?store.setPreferredServer(channelItem.id,variant.id):true
         publishPlayerFeedback('server',`${label} is already the selected server.`+(channelItem?
-          saved?' Saved as preferred server.':' Preferred server could not be saved. Playback continues. Retry selecting this server.':''),!saved)
+          saved?' Saved as preferred server.':store.userPreferences?.isWriteUnconfirmed?.()?' Preferred server change could not be confirmed. Playback continues. Reload this profile before retrying.':' Preferred server could not be saved. Playback continues. Retry selecting this server.':''),!saved)
       }else publishPlayerFeedback('server',`${label} is already selected. Decoder connection is not confirmed.`)
       return
     }
@@ -4410,7 +4496,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem }: {
                         newerPreferenceSaved.current=saved
                         publishPlayerFeedback('server',saved?
                           isPreferred?'Reset to default server order.':`Saved ${variant.name || 'Server'} as preferred default.`
-                          :'Preferred server could not be saved. Last confirmed default retained. Retry this action.',!saved)
+                          :store.userPreferences?.isWriteUnconfirmed?.()?'Preferred server change could not be confirmed. Reload this profile before retrying.':'Preferred server could not be saved. Last confirmed default retained. Retry this action.',!saved)
                       }}
                       title={isPreferred ? 'Reset default' : 'Set as preferred server for this channel'}
                     >

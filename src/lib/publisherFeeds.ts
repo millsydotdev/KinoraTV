@@ -1,4 +1,5 @@
-import { isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
+import { useEffect, useState } from 'react'
+import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, type MediaResource } from '../data/personalLibrary'
 export { SPORTS_PUBLISHER_FEED } from '../data/personalLibrary'
 import { fetchFeedXml } from './native'
 
@@ -91,4 +92,55 @@ export function isSportsPublisherFeed(resource: Pick<MediaResource, 'category' |
 export function publisherFeedHostname(address: string): string {
   const current = publisherFeedUrl(address)
   return current ? new URL(current).hostname : ''
+}
+
+
+/** Declared source kind, never inferred from headline text or hostname. */
+export function isPublisherFeed(resource: Pick<MediaResource,'category'|'resourceType'|'tags'|'playbackUrl'|'playbackType'>): boolean {
+  return (isNewsPublisherFeedRecord(resource) || isSportsPublisherFeedRecord(resource)) && !resource.playbackUrl && !resource.playbackType
+}
+export type PublisherSourceRow = { id:string; name:string; url:string; category:'news'|'sports'; enabled:boolean }
+export type PublisherSourceReceipt = {status:'ready';sources:readonly PublisherSourceRow[]} | {status:'unavailable';sources:readonly []}
+export function readPublisherSourceReceipt(profileId:string):PublisherSourceReceipt {
+  const unavailable:PublisherSourceReceipt={status:'unavailable',sources:[]}
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(profileId))return unavailable
+  const record=(value:unknown):value is Record<string,unknown>=>Boolean(value&&typeof value==='object'&&!Array.isArray(value))
+  try{
+    const key=profileId==='default'?'kinora.personalMediaLibrary.v1':`kinora.personalMediaLibrary.v1.${profileId}`
+    const raw=localStorage.getItem(key)
+    if(raw===null)return{status:'ready',sources:[]}
+    const state=JSON.parse(raw)
+    if(!record(state)||state.version!==1||!record(state.items)||!record(state.customResources))return unavailable
+    const sources:PublisherSourceRow[]=[],urls=new Set<string>()
+    for(const [id,item] of Object.entries(state.items)){
+      if(!record(item)||item.resourceId!==id)return unavailable
+      const mirror=state.customResources[id], embedded=item.customResource
+      if(mirror!==undefined&&!record(mirror)||embedded!==undefined&&!record(embedded))return unavailable
+      const candidate=(mirror??embedded) as MediaResource|undefined
+      const isDeclared=(value:unknown)=>record(value)&&Array.isArray(value.tags)&&
+        (value.tags.includes('news-feed')||value.tags.includes('sports-publisher-feed'))
+      if(!isDeclared(candidate)&&!isDeclared(embedded))continue
+      if(!candidate||!isPublisherFeed(candidate)||candidate.id!==id||typeof candidate.name!=='string'||!candidate.name.trim()||typeof candidate.url!=='string')return unavailable
+      if(embedded!==undefined&&JSON.stringify(embedded)!==JSON.stringify(candidate))return unavailable
+      const url=publisherFeedUrl(candidate.url)
+      if(!url||urls.has(url))return unavailable
+      urls.add(url);sources.push({id,name:candidate.name,url,category:candidate.category as 'news'|'sports',enabled:item.enabled!==false})
+    }
+    for(const [id,value] of Object.entries(state.customResources)){
+      if(record(value)&&Array.isArray(value.tags)&&(value.tags.includes('news-feed')||value.tags.includes('sports-publisher-feed'))&&!Object.hasOwn(state.items,id))return unavailable
+    }
+    return{status:'ready',sources}
+  }catch{return unavailable}
+}
+/** A render follows same-window committed resource changes; a storage event
+ * also invalidates another document's removed/replaced source projection. */
+export function usePublisherSourceReceipt(profileId:string):PublisherSourceReceipt {
+  const [,bump]=useState(0)
+  useEffect(()=>{
+    const key=profileId==='default'?'kinora.personalMediaLibrary.v1':`kinora.personalMediaLibrary.v1.${profileId}`
+    const changed=(event:StorageEvent)=>{if(event.key===null||event.key===key)bump(n=>n+1)}
+    window.addEventListener('storage',changed)
+    return()=>window.removeEventListener('storage',changed)
+  },[profileId])
+  return readPublisherSourceReceipt(profileId)
 }

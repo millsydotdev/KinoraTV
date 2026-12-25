@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SyncPlayModal } from './SyncPlayModal'
 import { syncPlayManager } from '../lib/syncPlay'
 
@@ -118,4 +118,34 @@ describe('SyncPlayModal component', () => {
 
     expect(syncPlayManager.getRoom()).toBeNull()
   })
+  it('never labels a newly created room copied after the retired room clipboard request resolves', async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let finish: (() => void) | undefined
+    const write = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve })).mockRejectedValueOnce(new Error('denied'))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    try {
+      await act(async () => root.render(<SyncPlayModal open onClose={() => {}} mediaTitle="Fixture" />))
+      await act(async () => { host.querySelector<HTMLButtonElement>('button[type=submit]')!.click() })
+      const old = syncPlayManager.getRoom()!.id
+      const copy = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Copy'))
+      await act(async () => { copy()!.click() })
+      expect(copy()?.textContent).toContain('Copying')
+      expect(copy()?.disabled).toBe(true)
+      await act(async () => {
+        syncPlayManager.leaveRoom()
+        syncPlayManager.createRoom('New room', { ref: 'new', title: 'New title' })
+      })
+      expect(syncPlayManager.getRoom()!.id).not.toBe(old)
+      await act(async () => finish?.())
+      expect(host.textContent).not.toContain('Copied')
+      expect(write).toHaveBeenCalledTimes(1)
+      await act(async () => { copy()!.click() })
+      expect(host.textContent).toContain('Clipboard access unavailable')
+      expect(host.textContent).not.toContain('Copied')
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
 })

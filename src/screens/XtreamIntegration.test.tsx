@@ -15,6 +15,10 @@ import { AddSource, Sources } from './Sources'
 const mockNative = vi.hoisted(() => ({
   testXtreamConnection: vi.fn(),
   connectXtream: vi.fn(),
+  inNativeShell:vi.fn(()=>false),
+  prepareXtreamSource:vi.fn(),
+  cancelPreparedXtreamSource:vi.fn(),
+  commitPreparedXtreamSource:vi.fn(),
   disconnectXtream: vi.fn(),
   openXtreamStream: vi.fn(),
   openStream: vi.fn(),
@@ -28,6 +32,10 @@ vi.mock('../lib/native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/native')>()),
   testXtreamConnection: mockNative.testXtreamConnection,
   connectXtream: mockNative.connectXtream,
+  inNativeShell:mockNative.inNativeShell,
+  prepareXtreamSource:mockNative.prepareXtreamSource,
+  cancelPreparedXtreamSource:mockNative.cancelPreparedXtreamSource,
+  commitPreparedXtreamSource:mockNative.commitPreparedXtreamSource,
   disconnectXtream: mockNative.disconnectXtream,
   openXtreamStream: mockNative.openXtreamStream,
   openStream: mockNative.openStream,
@@ -158,6 +166,8 @@ const sampleCatalogue: XtreamCatalogue = {
 describe('Xtream Codes IPTV Provider Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockNative.inNativeShell.mockReturnValue(false)
+    mockNative.cancelPreparedXtreamSource.mockResolvedValue(true)
     mockNative.loadSources.mockResolvedValue({
       version: 2,
       playlists: [],
@@ -165,6 +175,7 @@ describe('Xtream Codes IPTV Provider Integration', () => {
       guides: [],
       mappings: [],
       xtream: [],
+      notice:null,
     })
     mockNative.saveSources.mockResolvedValue(undefined)
     mockNative.disconnectXtream.mockResolvedValue(undefined)
@@ -227,7 +238,8 @@ describe('Xtream Codes IPTV Provider Integration', () => {
 
     const bodyText = host.textContent ?? ''
     expect(bodyText).toContain('Provider connected successfully.')
-    expect(bodyText).toContain('Live TV: 120 channels across 8 categories')
+    expect(bodyText).toContain('Live services: 120 entries across 8 categories')
+    expect(bodyText).toContain('Saved credentials are encrypted by the native app')
     expect(bodyText).toContain('Movies / VOD: 450 titles across 12 categories')
     expect(bodyText).toContain('Series: 35 series across 5 categories')
     expect(bodyText).toContain('EPG Guide: Available')
@@ -236,7 +248,16 @@ describe('Xtream Codes IPTV Provider Integration', () => {
   })
 
   it('imports an Xtream provider as ONE managed source and integrates Live TV into store.channels', async () => {
-    mockNative.connectXtream.mockResolvedValue(sampleCatalogue)
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.prepareXtreamSource.mockImplementation(async (sourceId:string)=>({
+      token:'a'.repeat(32),sourceId,movies:1,series:1,liveChannels:2,liveCategories:2,vodCategories:1,seriesCategories:1,
+      hasEpg:true,hasCatchup:true,status:'Active',expDate:'1798761600',
+    }))
+    let resolveCommit!:(value:unknown)=>void
+    mockNative.commitPreparedXtreamSource.mockImplementation((sourceId:string,_token:string,name:string)=>new Promise(resolve=>{
+      resolveCommit=()=>resolve({source:{id:sourceId,name,addedAt:1000,lastSuccess:2000,movies:1,series:1,liveChannels:2,
+        hasLive:true,hasVod:true,hasSeries:true,hasEpg:true,hasCatchup:true,status:'Active',enabled:true,expDate:'1798761600'},catalogue:sampleCatalogue})
+    }))
 
     let storeRef: ReturnType<typeof useStore> | null = null
 
@@ -282,7 +303,7 @@ describe('Xtream Codes IPTV Provider Integration', () => {
 
     // Advance to Step 2
     expect(host.textContent).toContain('Provider services discovered')
-    expect(host.textContent).toContain('Live TV: 2 channels across 2 categories')
+    expect(host.textContent).toContain('Live services: 2 across 2 categories')
     expect(host.textContent).toContain('Movies / VOD: 1 titles across 1 categories')
     expect(host.textContent).toContain('Series: 1 series across 1 categories')
 
@@ -291,12 +312,18 @@ describe('Xtream Codes IPTV Provider Integration', () => {
       continueBtn.click()
     })
 
-    // Advance to Step 3
+    // Advance to Step 3: preview never connects or publishes the provider.
+    expect(mockNative.connectXtream).not.toHaveBeenCalled()
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
+    expect(storeRef!.xtreamSources).toHaveLength(0)
     expect(host.textContent).toContain('Single unified provider source')
     const addBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Add Provider Source'))!
     await act(async () => {
       addBtn.click()
     })
+    expect(storeRef!.xtreamSources).toHaveLength(0)
+    expect(host.textContent).not.toContain('Added My provider')
+    await act(async()=>resolveCommit(undefined))
 
     // Verify unified managed source exists in store
     expect(storeRef).not.toBeNull()

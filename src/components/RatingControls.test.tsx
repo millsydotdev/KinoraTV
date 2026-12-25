@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
-import { ToastProvider } from './Toast'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ToastContext, ToastProvider, type ToastPush } from './Toast'
 import { RatingControls } from './RatingControls'
 import { StoreProvider } from '../state/store'
 import { ProfileProvider } from '../state/profiles'
@@ -71,6 +71,60 @@ describe('rating undo feedback', () => {
       expect(host.querySelector('button[aria-label="Love this"]')).toBeTruthy()
     } finally {
       await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('reports refusal without success and escaped undo cannot mutate a remounted owner', async () => {
+    seedProfileRegistryFixture()
+    const key = 'kinora.userPreferences.v1.default'
+    const item = 'movie:rating-lifecycle-fixture'
+    const baseline = JSON.stringify({ version: 1, ratings: { [item]: 'dislike' } })
+    localStorage.setItem(key, baseline)
+    const push = vi.fn<ToastPush>()
+    const set = localStorage.setItem.bind(localStorage)
+    let refuse = true
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((storageKey, value) => {
+      if (storageKey === key && refuse) throw Error('storage refused')
+      set(storageKey, value)
+    })
+    const host = document.body.appendChild(document.createElement('div'))
+    let root = createRoot(host)
+    const mount = () => act(async () => root.render(
+      <ProfileProvider><StoreProvider><ToastContext.Provider value={push}>
+        <RatingControls itemRef={item} title="Fixture Film" />
+      </ToastContext.Provider></StoreProvider></ProfileProvider>
+    ))
+    const click = (label: string) => act(async () => {
+      const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+      expect(button).not.toBeNull()
+      button!.click()
+    })
+    try {
+      await mount()
+      await click('Like this')
+      expect(localStorage.getItem(key)).toBe(baseline)
+      expect(push.mock.calls.some(([message]) => message.includes('Liked'))).toBe(false)
+      expect(push).toHaveBeenCalledWith('Rating change could not be confirmed.')
+      refuse = false
+      await click('Like this')
+      expect(loadUserPreferences().ratings[item]).toBe('like')
+      const action = push.mock.calls.at(-1)?.[1]
+      expect(action && 'run' in action).toBe(true)
+      if (!action || !('run' in action)) throw Error('No real Undo action')
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      await mount()
+      await click('Love this')
+      const current = localStorage.getItem(key)
+      expect(loadUserPreferences().ratings[item]).toBe('strong-like')
+      action.run()
+      expect(localStorage.getItem(key)).toBe(current)
+      expect(loadUserPreferences().ratings[item]).toBe('strong-like')
+      expect(push).toHaveBeenCalledWith('Rating undo could not be confirmed.')
+    } finally {
+      spy.mockRestore()
+      await act(async () => root.unmount())
       host.remove()
     }
   })

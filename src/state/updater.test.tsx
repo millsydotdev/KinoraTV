@@ -25,9 +25,10 @@ const nativeMocks = vi.hoisted(() => ({
     (endpoint?: string | null, allowPrereleases?: boolean, force?: boolean) => Promise<UpdateCheckResult | null>
   >(),
   installUpdate: vi.fn<
-    (onProgress?: (p: UpdateInstallProgress) => void, manifestUrl?: string | null) => Promise<UpdateInstallResult>
+    (onProgress?: (p: UpdateInstallProgress) => void, manifestUrl?: string | null, expectedVersion?: string | null, expectedCommit?: string | null, allowPrereleases?: boolean) => Promise<UpdateInstallResult>
   >(),
   restartApp: vi.fn<() => Promise<void>>(),
+  getAppInfo: vi.fn(),
 }))
 
 vi.mock('../lib/native', async (importOriginal) => {
@@ -37,7 +38,8 @@ vi.mock('../lib/native', async (importOriginal) => {
     inNativeShell: () => nativeMocks.inside,
     checkForUpdates: (...args: [string | null | undefined, boolean | undefined, boolean | undefined]) =>
       nativeMocks.checkForUpdates(...args),
-    installUpdate: (...args: [((p: UpdateInstallProgress) => void) | undefined, string | null | undefined]) =>
+    getAppInfo: () => nativeMocks.getAppInfo(),
+    installUpdate: (...args: Parameters<typeof nativeMocks.installUpdate>) =>
       nativeMocks.installUpdate(...args),
     restartApp: () => nativeMocks.restartApp(),
   }
@@ -108,6 +110,7 @@ const SIGNED_AVAILABLE: UpdateCheckResult = {
   status: 'available',
   currentVersion: APP_VERSION,
   latestVersion: '0.6.5',
+  buildCommit: 'abcdef12',
   releaseDate: '2026-12-01T10:00:00Z',
   releaseNotes: 'Signed desktop release with performance and reliability fixes.',
   downloadUrl: 'https://github.com/millsydotdev/KinoraTV/releases/download/v0.6.5/Kinora_0.6.5_amd64.AppImage',
@@ -127,6 +130,7 @@ beforeEach(() => {
   nativeMocks.checkForUpdates.mockReset()
   nativeMocks.installUpdate.mockReset()
   nativeMocks.restartApp.mockReset()
+  nativeMocks.getAppInfo.mockReset().mockResolvedValue({ version: APP_VERSION, commitHash: "12345678" })
   Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
 })
 
@@ -226,7 +230,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
       onProgress?.({ stage: 'verified', percent: 100, downloadedBytes: 52_428_800, totalBytes: 52_428_800 })
       onProgress?.({ stage: 'installing', percent: 100, downloadedBytes: 52_428_800, totalBytes: 52_428_800 })
       onProgress?.({ stage: 'restartRequired', percent: 100, downloadedBytes: 52_428_800, totalBytes: 52_428_800 })
-      return { success: true, restartRequired: true, installedVersion: '0.6.5' }
+      return { success: true, restartRequired: true, installedVersion: '0.6.5', installedBuildCommit: 'abcdef12' }
     })
     nativeMocks.restartApp.mockResolvedValueOnce()
 
@@ -240,7 +244,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     await clickButton('Download & Install')
 
     expect(textOf('stage')).toBe('restartRequired')
-    expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBe('0.6.5')
+    expect(JSON.parse(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)!)).toEqual({ kind: 'version', version: '0.6.5', commit: 'abcdef12' })
     const history = loadUpdateHistory()
     expect(history[0]?.stage).toBe('restartRequired')
     expect(history[0]?.toVersion).toBe('0.6.5')
@@ -273,8 +277,8 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(history[0]?.stage).toBe('failed')
   })
 
-  it('confirms post-restart upgrade when pending version matches running APP_VERSION', async () => {
-    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, APP_VERSION)
+  it('confirms post-restart upgrade when typed receipt matches native app_info', async () => {
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify({ kind: 'version', version: APP_VERSION, commit: '12345678' }))
     localStorage.setItem(UPDATE_DISMISSED_KEY, APP_VERSION)
 
     await mount(
@@ -289,6 +293,43 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     const history = JSON.parse(localStorage.getItem(UPDATE_HISTORY_KEY) ?? '[]')
     expect(history[0]?.stage).toBe('updated')
     expect(history[0]?.toVersion).toBe(APP_VERSION)
+  })
+
+  it.each<[boolean, string, string, string]>([
+    [false, APP_VERSION, APP_VERSION, '12345678'],
+    [true, APP_VERSION, '1.0.0', '12345678'],
+    [true, APP_VERSION, APP_VERSION, '12345678'],
+    [true, `${APP_VERSION}+12345678`, APP_VERSION, '12345678'],
+    [true, JSON.stringify({ kind: 'build', version: APP_VERSION, commit: 'aaaaaaaa' }), APP_VERSION, '12345678'],
+  ])('retains unmatched or ambiguous receipts without recording success (%s %s)', async (inside, receipt, version, commitHash) => {
+    nativeMocks.inside = inside
+    nativeMocks.getAppInfo.mockResolvedValue({ version, commitHash })
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, receipt)
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+    expect(textOf('stage')).not.toBe('updated')
+    expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBe(receipt)
+    expect(loadUpdateHistory()).toHaveLength(0)
+  })
+
+  it('retains the newer pending receipt if native startup readback returns late', async () => {
+    let resolveInfo: ((info: { version: string; commitHash: string }) => void) | undefined
+    nativeMocks.getAppInfo.mockImplementationOnce(() => new Promise(resolve => { resolveInfo = resolve }))
+    const first = JSON.stringify({kind: 'build', version: APP_VERSION, commit: '12345678'})
+    const second = JSON.stringify({kind: 'build', version: APP_VERSION, commit: 'deadbeef'})
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, first)
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, second)
+    await act(async () => { resolveInfo?.({version: APP_VERSION, commitHash: '12345678'}) })
+    expect(textOf('stage')).not.toBe('updated')
+    expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBe(second)
+    expect(loadUpdateHistory()).toHaveLength(0)
+  })
+
+  it('confirms a typed same-version build only from exact native app_info', async () => {
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify({ kind: 'build', version: APP_VERSION, commit: '12345678' }))
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+    expect(textOf('stage')).toBe('updated')
+    expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
   })
 
   it('deduplicates concurrent checks, persists channel & auto-check settings, and handles offline state', async () => {
@@ -418,6 +459,18 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(hasSeenWhatsNew(APP_VERSION)).toBe(true)
     expect(hasPendingWhatsNew(APP_VERSION, 'default')).toBe(false)
     expect(prepareWhatsNewForStartup(APP_VERSION, APP_VERSION, 'default')).toMatchObject({ open: false, canRecordInstalledVersion: true })
+  })
+
+  it.each([null, '999.8.7'])('browses unknown version history without claiming or acknowledging an installed release (%s)', async (version) => {
+    const onClose = vi.fn()
+    await mount(<WhatsNewModal open version={version} onClose={onClose} />)
+    expect(document.body.textContent).toContain('Browsing bundled history only.')
+    expect(document.querySelector('[title="Installed version"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('Remind me later')
+    await clickButton('Close history')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(hasSeenWhatsNew(APP_VERSION)).toBe(false)
+    expect(hasPendingWhatsNew(APP_VERSION)).toBe(false)
   })
 
   it('opens release notes in a native modal and focuses its close button', async () => {
@@ -579,7 +632,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
       .mockResolvedValueOnce(SIGNED_AVAILABLE)
     nativeMocks.installUpdate
       .mockResolvedValueOnce({ success: false, error: 'Network dropped during download.' })
-      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
+      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5', installedBuildCommit: 'abcdef12' })
 
     await mount(
       <NotificationProvider>
@@ -611,7 +664,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
   })
 
   it('emits a confirmation toast after restart when pending version matches APP_VERSION', async () => {
-    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, APP_VERSION)
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify({ kind: 'version', version: APP_VERSION, commit: '12345678' }))
     await mount(
       <NotificationProvider>
         <UpdaterProvider>
@@ -676,7 +729,7 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
       .mockResolvedValueOnce(SIGNED_AVAILABLE)
     nativeMocks.installUpdate
       .mockResolvedValueOnce({ success: false, error: 'Transient download timeout.' })
-      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
+      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5', installedBuildCommit: 'abcdef12' })
 
     await mount(
       <NotificationProvider>

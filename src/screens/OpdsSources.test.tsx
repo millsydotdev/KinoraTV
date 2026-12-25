@@ -3,8 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { OPDS_CATALOGS_STORAGE_KEY, getOpdsCatalogs } from '../state/opdsCatalogs'
+import { OPDS_CATALOGS_STORAGE_KEY, OPDS_CATALOG_RECOVERY_KEY, getOpdsCatalogs } from '../state/opdsCatalogs'
 import { configuredOpdsCatalogs, OpdsSources } from './OpdsSources'
+import { ProfileProvider } from '../state/profiles'
 
 const { fetchFeedXml } = vi.hoisted(() => ({ fetchFeedXml: vi.fn() }))
 vi.mock('../lib/native', async (actual) => ({ ...await actual<typeof import('../lib/native')>(), inNativeShell: () => true, fetchFeedXml }))
@@ -19,14 +20,16 @@ describe('shared OPDS source authority', () => {
   let revision = 0
   const scrollToSource = () => render()
   const render = (canManage = true) => root.render(
-    <MemoryRouter>
+    <MemoryRouter><ProfileProvider>
       <OpdsSources key={revision} focused canManage={canManage}
         catalogues={canManage ? configuredOpdsCatalogs(getOpdsCatalogs()) : []} onChanged={scrollToSource} />
-    </MemoryRouter>,
+    </ProfileProvider></MemoryRouter>,
   )
   beforeEach(async () => {
     revision = 0
     localStorage.clear()
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Owner',avatarColor:'#e32643',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
     fetchFeedXml.mockReset().mockResolvedValue(atom)
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -83,6 +86,21 @@ describe('shared OPDS source authority', () => {
     expect(localStorage.getItem(progressKey)).toBe('{"owned":{"chapterIndex":5}}')
   })
 
+  it('exposes unavailable source index and restores only explicit defaults after preserving exact corrupt bytes',async()=>{
+    const raw='{"corrupt":true}'
+    localStorage.setItem(OPDS_CATALOGS_STORAGE_KEY,raw)
+    await act(async()=>render())
+    expect(host.textContent).toContain('No saved catalogue count or default restoration is assumed')
+    expect(button('Connect catalogue')).toBeUndefined()
+    expect(fetchFeedXml).not.toHaveBeenCalled()
+    expect(localStorage.getItem(OPDS_CATALOGS_STORAGE_KEY)).toBe(raw)
+    await act(async()=>button('Recover default catalogues')!.click())
+    expect(host.textContent).toContain('The exact previous unreadable settings will be kept locally')
+    await act(async()=>button('Restore defaults and retain previous settings')!.click())
+    expect(localStorage.getItem(OPDS_CATALOG_RECOVERY_KEY)).toBe(raw)
+    expect(getOpdsCatalogs().filter(item=>item.isDefault)).toHaveLength(2)
+    expect(host.textContent).toContain('Previous unreadable settings were retained locally')
+  })
   it('does not save a typed refusal or an interrupted source check after the view owner changes', async () => {
     fetchFeedXml.mockRejectedValueOnce({ code: 'http-status', message: 'Owned host answered with HTTP 403 instead of a feed document.' })
     await addressInput(address)

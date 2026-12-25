@@ -93,9 +93,17 @@
 .source-url-full { word-break: break-all; }
 
 .source-detail { display: grid; gap: 22px; padding-bottom: 32px; }
-.sheet:has(.playlist-detail) .dialog-head h2 { min-inline-size: 0; overflow-wrap: anywhere; }
-.sheet:has(.playlist-detail) .dialog-head .icon-btn { flex: none; }
-.sheet:has(.playlist-detail) .dialog-body { max-block-size: none; }
+.xtream-detail { min-inline-size: 0; gap: 16px; }
+.xtream-detail-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.xtream-detail-enabled > .switch { flex: none; }
+.xtream-detail .playlist-detail-facts,
+.xtream-detail .playlist-detail-actions { border-block-start: 1px solid var(--line); padding-block-start: 14px; }
+.sheet:has(.playlist-detail) .dialog-head h2,
+.sheet:has(.xtream-detail) .dialog-head h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+.sheet:has(.playlist-detail) .dialog-head .icon-btn,
+.sheet:has(.xtream-detail) .dialog-head .icon-btn { flex: none; }
+.sheet:has(.playlist-detail) .dialog-body,
+.sheet:has(.xtream-detail) .dialog-body { max-block-size: none; }
 .playlist-detail {
   display: grid;
   gap: 20px;
@@ -219,6 +227,14 @@
   text-underline-offset: 0.18em;
 }
 .add-form { display: grid; gap: 20px; }
+.add-source { min-inline-size: 0; }
+.add-source .add-form { min-inline-size: 0; grid-template-columns: minmax(0, 1fr); }
+.add-source .add-form > .field, .add-source .add-form > .validate-box { min-inline-size: 0; }
+.add-source .add-form .field > .input { min-inline-size: 0; max-inline-size: 100%; }
+.add-source .add-form .field-error, .add-source .add-form .field-hint { overflow-wrap: anywhere; }
+.add-source .provider-add-actions { display: flex; gap: 10px; margin-top: 8px; }
+.add-source .provider-add-actions > .btn { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.add-source .provider-add-actions > .btn > svg, .add-source .type-picker > button > svg { flex: none; }
 .input-lg { min-height: 48px; }
 .type-picker { flex-wrap: wrap; }
 .type-picker button { flex: 1 1 140px; justify-content: center; min-height: 44px; }
@@ -250,7 +266,13 @@
 
   .steps li { min-width: 0; gap: 6px; font-size: 0.75rem; white-space: nowrap; }
   .type-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .type-picker button { min-width: 0; min-height: 48px; padding-inline: 6px; white-space: normal; }
+  .type-picker button { min-width: 0; min-height: 48px; padding-inline: 6px; white-space: normal; overflow-wrap: anywhere; }
+  .add-source .provider-add-actions { flex-direction: column; }
+  .add-source .provider-add-actions > .btn { inline-size: 100%; min-block-size: 44px; }
+  .add-source .add-actions { flex-wrap: wrap; }
+  .add-source .add-actions > .btn { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .xtream-detail .playlist-detail-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .xtream-detail .playlist-detail-actions > .btn { flex: 1 1 100%; }
 
   .page-header-tabs-row .sources-tabs {
     display: grid;
@@ -860,4 +882,20 @@
 
 .podcast-sources-list .title-actions {
   flex-wrap: wrap;
+}
+
+/* Keep the complete destructive recovery label inside its wrapping dialog footer. */
+.opds-recovery-confirm.ds-btn {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: max(44px, var(--space-touch-target, 44px));
+  white-space: normal;
+  text-align: center;
+}
+
+.opds-recovery-confirm .ds-btn-label {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

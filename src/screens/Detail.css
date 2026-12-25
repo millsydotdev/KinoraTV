@@ -16,7 +16,8 @@
 .detail-backdrop { position: absolute !important; inset: 0; z-index: -1; background: #090b10; overflow: hidden; }
 .detail-backdrop img { object-position: 70% 35% !important; }
 /* A missing decorative image should not put a second title behind the details. */
-.detail-local-series-backdrop .art-fallback { display: none; }
+.detail-local-series-backdrop .art-fallback,
+.detail-media-server-backdrop .art-fallback { display: none; }
 .detail-backdrop.xtream-art.is-portrait,
 .detail-backdrop.is-portrait-art {
   display: flex;

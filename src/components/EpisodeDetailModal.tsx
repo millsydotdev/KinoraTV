@@ -22,6 +22,7 @@ import './EpisodeDetailModal.css'
 
 export interface EpisodeModalItem {
   id: string
+  playbackSelection?: {xtreamEpisodeSelection:string}
   number: number
   title: string
   synopsis?: string
@@ -287,6 +288,7 @@ export function EpisodeDetailModal({
               {playable ? (
                 <Link
                   to={playRoute}
+                  state={episode.playbackSelection}
                   className="btn btn-primary episode-detail-hero-play"
                   aria-label={`${prog != null ? 'Resume' : 'Play'} ${epCode}: ${episode.title}`}
                 >

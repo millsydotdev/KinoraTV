@@ -1,3 +1,4 @@
+import { findStalkerVodItem, getStalkerRevision, subscribeStalkerRevision } from '../lib/stalker'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
@@ -322,7 +323,23 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string, 
 }
 
 /** Poster card: clean 2:3 artwork with optional caption underneath. */
+const noStalkerCardSubscription=()=>()=>{}
+const noStalkerCardRevision=()=>0
+export function useStalkerCardPoster(ref:string|undefined):string|null|undefined {
+  const stalker=Boolean(ref?.startsWith('movie:stalker:'))
+  const readStalkerRevision=stalker?getStalkerRevision:noStalkerCardRevision
+  useSyncExternalStore(stalker?subscribeStalkerRevision:noStalkerCardSubscription,readStalkerRevision,readStalkerRevision)
+  return stalker?findStalkerVodItem(ref!.slice('movie:stalker:'.length))?.poster:undefined
+}
+
 export function artworkRefFromDetailRoute(to: string): string | undefined {
+  const watch=to.match(/^\/watch\/([^?#]+)(?:[?#].*)?$/)
+  if(watch){
+    try {
+      const ref=decodeURIComponent(watch[1]!)
+      return ref.startsWith('movie:stalker:')?ref:undefined
+    }catch{return undefined}
+  }
   const match = to.match(/^\/(movies|series)\/([^?#]+)(?:[?#].*)?$/)
   if (!match) return undefined
   try {
@@ -337,7 +354,9 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
 }) {
   const { onContextMenu, touchProps, menu } = useCardContextMenu(to, title, itemRef)
   const routeOwner=artworkRefFromDetailRoute(to)
-  const resolvedId = isPairedArtworkContentId(routeOwner)?routeOwner:itemRef || routeOwner
+  const resolvedId = routeOwner&&(routeOwner.startsWith('movie:stalker:')||itemRef?.startsWith('movie:stalker:')||isPairedArtworkContentId(routeOwner))?routeOwner:itemRef || routeOwner
+  const stalkerCard=Boolean(resolvedId?.startsWith('movie:stalker:'))
+  const stalkerPoster=useStalkerCardPoster(resolvedId)
   const paired=isPairedArtworkContentId(resolvedId)
   const localOwner = resolvedId?.match(/^local-(?:movie|series|episode):(.+)$/)?.[1]
   const localEpisode = Boolean(localOwner && resolvedId?.startsWith('local-episode:'))
@@ -348,16 +367,16 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
   const resolved = useArtwork({
     contentId: paired?undefined:resolvedId,
     title:paired?'':title,
-    autoEnrich:!paired && !localOwner,
+    autoEnrich:!paired && !localOwner && !stalkerCard,
     type: artType,
-    providerArt: paired || localOwner ? undefined : posterUrl || art,
+    providerArt: stalkerCard ? stalkerPoster : paired || localOwner ? undefined : posterUrl || art,
     localMediaId: localOwner,
     localArt: localOwner ? (localMedia ? (localMedia.id === localOwner ? localMedia.artworkPath : undefined) : art) : undefined,
     localCatalogueKey: localOwner ? localCatalogueKey : undefined,
     imdbId:paired?undefined:imdbId,
     year,
   })
-  const effectiveArt = resolved.src || ''
+  const effectiveArt = stalkerCard ? (stalkerPoster || '') : resolved.src || ''
   return (
     <>
       <Link to={to} className={compactRow ? 'card card-poster material-surface' : 'card card-poster'} data-material-surface={compactRow ? 'mediaCard' : undefined} data-rail-primary data-nav-id={navigationId} aria-label={line ? `${title}, ${line}` : title} onContextMenu={onContextMenu} {...touchProps}>
@@ -369,7 +388,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
             ))}
           </span>
         )}
-        {!localOwner && (artworkKey || paired) ? (
+        {!stalkerCard && !localOwner && (artworkKey || paired) ? (
           <XtreamArt artworkKey={artworkKey} alt={title} contentId={resolvedId} artType={artType} className="card-media" fallbackTitle={title} fallbackYear={year} fallbackIcon={isSeries ? 'series' : 'film'} />
         ) : (
           <Art
@@ -377,7 +396,7 @@ export function PosterCard({ to, title, art, posterUrl, artworkKey, focus = 50, 
             alt={title}
             contentId={resolvedId || to}
             artworkType={toCustomArtworkType(artType)}
-            candidateSrcs={resolved.candidateSrcs}
+            candidateSrcs={stalkerCard?undefined:resolved.candidateSrcs}
             requireLandscapeStill={localEpisode}
             posterFallbackSources={localOwner ? [] : undefined}
             artworkGeneration={localOwner ? localCatalogueKey : undefined}
@@ -859,6 +878,7 @@ export function XtreamPosterCard({ to, title, artworkKey, line, year, flag, comp
 
 export interface EpisodeCardProps {
   to: string
+  playbackSelection?: {xtreamEpisodeSelection:string}
   seriesId: string
   seriesTitle: string
   episodeId: string
@@ -933,6 +953,7 @@ function EpisodeCardStill({ id, descriptionId, episodeSources, seriesBackdropUrl
  */
 export function EpisodeCard({
   to,
+  playbackSelection,
   seriesId,
   seriesTitle,
   episodeId,
@@ -999,7 +1020,7 @@ export function EpisodeCard({
         {...touchProps}
       >
         <div className="episode-still-container">
-          {playable ? <Link to={to} className="episode-still" data-rail-primary aria-label={`Play ${epCode}, ${episodeTitle}`} aria-describedby={stillDescription}>
+          {playable ? <Link to={to} state={playbackSelection} className="episode-still" data-rail-primary aria-label={`Play ${epCode}, ${episodeTitle}`} aria-describedby={stillDescription}>
             {episodeArt}
             <span className="episode-still-badge">{epCode}</span>
 
@@ -1039,7 +1060,7 @@ export function EpisodeCard({
                 {episodeTitle}
               </button>
             ) : (
-              <Link to={to} className="episode-title-link" title={episodeTitle}>
+              <Link to={to} state={playbackSelection} className="episode-title-link" title={episodeTitle}>
                 {episodeTitle}
               </Link>
             )}
@@ -1048,7 +1069,7 @@ export function EpisodeCard({
           {synopsis && <p className="episode-card-plot">{synopsis}</p>}
 
           <div className="episode-card-btn-row">
-            {playable && <Link to={to} className="btn btn-primary btn-small episode-btn-play" aria-label={`Play ${episodeTitle}`}>
+            {playable && <Link to={to} state={playbackSelection} className="btn btn-primary btn-small episode-btn-play" aria-label={`Play ${episodeTitle}`}>
               <Icon name="play" size={13} />
               <span>{progress != null ? 'Resume' : 'Play'}</span>
             </Link>}
@@ -1097,7 +1118,9 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, backdro
   const { demoTitles } = useStore()
   const identity = artworkRef || itemRef
   const routeOwner=artworkRefFromDetailRoute(to)
-  const resolvedId = isPairedArtworkContentId(routeOwner)?routeOwner:identity || routeOwner
+  const resolvedId = routeOwner&&(routeOwner.startsWith('movie:stalker:')||identity?.startsWith('movie:stalker:')||isPairedArtworkContentId(routeOwner))?routeOwner:identity || routeOwner
+  const stalkerCard=Boolean(resolvedId?.startsWith('movie:stalker:'))
+  const stalkerPoster=useStalkerCardPoster(resolvedId)
   const paired=isPairedArtworkContentId(resolvedId)
   const localOwner = resolvedId?.match(/^local-(?:movie|series|episode):(.+)$/)?.[1]
   const isSeries = localOwner ? resolvedId?.startsWith('local-series:') : to.startsWith('/series') || Boolean(identity && /^series:/.test(identity))
@@ -1112,12 +1135,12 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, backdro
   const resolved = useArtwork({
     contentId: paired?undefined:resolvedId,
     title:paired?'':title,
-    autoEnrich:!paired && !localOwner,
+    autoEnrich:!paired && !localOwner && !stalkerCard,
     type: artType,
     localMediaId: localOwner,
     localCatalogueKey: localOwner ? localCatalogueKey : undefined,
     localArt: localOwner && !isEpisode ? backdropUrl : undefined,
-    providerArt: paired || localOwner ? undefined : backdropUrl || (isEpisode ? art : undefined),
+    providerArt: stalkerCard || paired || localOwner ? undefined : backdropUrl || (isEpisode ? art : undefined),
   })
   const poster = useArtwork({
     contentId: paired ? undefined : resolvedId,
@@ -1126,14 +1149,14 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, backdro
     localMediaId: !isEpisode ? localOwner : undefined,
     localCatalogueKey: !isEpisode && localOwner ? localCatalogueKey : undefined,
     localArt: localOwner && !isEpisode ? art : undefined,
-    providerArt: !paired && !localOwner && !isEpisode ? art : undefined,
+    providerArt: stalkerCard ? stalkerPoster : !paired && !localOwner && !isEpisode ? art : undefined,
     autoEnrich: false,
   })
   const ownPoster = !isEpisode ? poster.src : undefined
-  const effectiveArt = resolved.src || (!localOwner ? ownPoster : undefined) || ''
+  const effectiveArt = stalkerCard ? stalkerPoster || '' : resolved.src || (!localOwner ? ownPoster : undefined) || ''
   const localPosterFallback = localOwner && !isEpisode && !resolved.localArtworkChecking && poster.isGenuine && poster.provider !== 'bundled'
     ? [poster.src, ...(poster.candidateSrcs ?? [])].filter((value): value is string => Boolean(value)) : []
-  const fallbackCandidates = [...(resolved.candidateSrcs ?? []),...(ownPoster?[ownPoster]:[]),...(!isEpisode?poster.candidateSrcs??[]:[])]
+  const fallbackCandidates = stalkerCard ? [] : [...(resolved.candidateSrcs ?? []),...(ownPoster?[ownPoster]:[]),...(!isEpisode?poster.candidateSrcs??[]:[])]
   const sampleArtwork = useSampleEpisodeArtwork(demoTitles && isEpisode ? resolvedId : undefined, effectiveArt, fallbackCandidates)
   const sampleStatus = sampleArtwork.label
   const linkLabel = [title, sub, sampleStatus].filter(Boolean).join(', ')
@@ -1143,7 +1166,7 @@ export function WideCard({ to, title, sub, art, backdropUrl, artworkKey, backdro
       <article className="card card-wide" onContextMenu={onContextMenu} {...touchProps}>
         <Link data-sample-episode-art-owner={sampleArtwork.fallback ? resolvedId : undefined} data-sample-episode-art-role={sampleArtwork.role} to={to} className="card-wide-primary" data-rail-primary aria-label={linkLabel}>
         {flag && <span className="card-flag">{flag}</span>}
-        {!localOwner && (backdropArtworkKey || artworkKey || providerOwner) ? (
+        {!stalkerCard && !localOwner && (backdropArtworkKey || artworkKey || providerOwner) ? (
           <div className={`card-media${captionBelow ? '' : ' card-shade'}`}>
             <XtreamArt artworkKey={ownedBackdropKey || ownedPosterKey} fallbackArtworkKey={ownedBackdropKey ? ownedPosterKey : undefined} alt={title} className="card-media" contentId={providerOwner} allowMetadataFallback={Boolean(expectedProviderOwner)} eager={eager} artType={artType} fallbackTitle={title} fallbackIcon={isSeries||isEpisode ? "series" : "film"} />
             {playable && <span className="card-play" aria-hidden="true"><Icon name="play" size={18} /></span>}

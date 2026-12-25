@@ -86,13 +86,26 @@ describe('portable backup section writes', () => {
     expect(storage.getItem('prefs')).toBe('{ "theme" : "light" }')
     expect(storage.getItem('offsets')).toBe('newer bytes')
   })
-  it('retires stale owner midtransaction and rolls back only its exact attempted writes',()=>{
+  it('retires stale owner midtransaction, never performs a second write or rollback as that owner, and reports incomplete recovery',()=>{
     const storage=fixture()
     let admitted=true
-    const set=storage.setItem
-    storage.setItem=(key,value)=>{set(key,value);if(key==='ratings')admitted=false}
-    expect(writePortableBackupSections(storage,sections,{ownerCurrent:()=>admitted})).toBe('rolled-back')
-    expect([...storage.bytes]).toEqual([['prefs','{ "theme" : "light" }'],['sibling','never rewrite']])
+    const actions:string[]=[]
+    const set=storage.setItem,remove=storage.removeItem
+    storage.setItem=(key,value)=>{
+      actions.push('set:'+key)
+      expect(admitted).toBe(true)
+      set(key,value)
+      if(key==='ratings')admitted=false
+    }
+    storage.removeItem=key=>{actions.push('remove:'+key);remove(key)}
+    expect(writePortableBackupSections(storage,sections,{ownerCurrent:()=>admitted})).toBe('rollback-incomplete')
+    // The previous owner may have durably written these sections. It has
+    // lost permission to erase them, even if their bytes still match.
+    expect(actions).toEqual(['set:prefs','set:ratings'])
+    expect(storage.getItem('prefs')).toBe('{"theme":"dark"}')
+    expect(storage.getItem('ratings')).toBe('{"version":1}')
+    expect(storage.getItem('offsets')).toBeNull()
+    expect(storage.getItem('sibling')).toBe('never rewrite')
   })
 
   it('refuses duplicate section identities before changing any bytes', () => {

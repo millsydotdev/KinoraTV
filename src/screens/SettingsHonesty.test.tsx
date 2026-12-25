@@ -9,11 +9,12 @@ import { createSource } from '../state/playlists'
 import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
-import { Settings } from './Settings'
+import { Settings, SETTING_DIRECT_LINKS } from './Settings'
 import { Sources } from './Sources'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
+import { DEFAULT_AI_VOICE_CONFIG, voiceAndAgentManager } from '../lib/voiceAndAgent'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
 
@@ -52,6 +53,7 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 let rootAttributes: [string, string][] = []
 const heldChannelReads = new Set<(response: Response) => void>()
+let restoreAiFixture = false
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -125,6 +127,10 @@ afterEach(() => {
       for (const resolve of heldChannelReads) resolve({ ok: false, json: async () => [] } as Response)
       heldChannelReads.clear()
       ownedRoot?.unmount()
+      if (restoreAiFixture) {
+        restoreAiFixture = false
+        voiceAndAgentManager.updateConfig(DEFAULT_AI_VOICE_CONFIG)
+      }
     })
   } finally {
     ownedHost?.remove()
@@ -955,7 +961,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     Object.defineProperty(fileInput!, 'files', { configurable: true, value: [backup] })
     await readSelectedFixture(fileInput!)
 
-    expect(document.body.textContent).toContain('Could not restore user preferences to this profile')
+    expect(document.body.textContent).toContain('User preference restoration could not be confirmed.')
     expect(document.body.textContent).not.toContain('Backup restored successfully')
     expect(localStorage.getItem('kinora.userPreferences.v1')).toBeNull()
     expect(currentUserRatings()?.['movie:fixture-title']).toBeUndefined()
@@ -1973,6 +1979,102 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
     expect(localStorage.getItem('kinora.kids_curfew.v1')).toBe(curfewBefore)
     expect(localStorage.getItem('kinora.ai_voice_config.v1')).toBe(voiceBefore)
+    expect(native.setPlatformMode).not.toHaveBeenCalled()
+    expect(native.startRemoteServer).not.toHaveBeenCalled()
+  })
+
+  // Generated from the same catalogue used in the real search UI. Every
+  // indexed identity must resolve inside its actual owning mounted section
+  // or to its declared prerequisite; a missing row is a regression.
+  it.each([...new Set(SETTING_DIRECT_LINKS.map(link => link.section))])(
+    'resolves every indexed %s setting in its real mounted owner', async (section) => {
+      const entries = SETTING_DIRECT_LINKS.filter(link => link.section === section)
+      await renderSettingsLocalMediaFlow('/settings/' + section)
+      await settle()
+      const owner = document.querySelector('.settings-center-col')!
+      expect(owner).not.toBeNull()
+      const ids = [...owner.querySelectorAll<HTMLElement>('[id]')].map(node => node.id)
+      const problems: string[] = []
+      for (const entry of entries) {
+        if (!entry.label.trim() || !entry.keywords.trim() ||
+            !(entry.description?.trim() || entry.defaultValue?.trim() || entry.dependency?.trim())) problems.push(entry.rowId + ': missing searchable metadata')
+        if (SETTING_DIRECT_LINKS.filter(link => link.rowId === entry.rowId).length !== 1) problems.push(entry.rowId + ': duplicate catalogue identity')
+        const count = ids.filter(id => id === entry.rowId).length
+        if (count > 1) problems.push(entry.rowId + ': duplicate mounted identity')
+        if (count === 0 && (!entry.fallbackRowId || ids.filter(id => id === entry.fallbackRowId).length !== 1)) problems.push(entry.rowId + ': no mounted setting or declared prerequisite')
+      }
+      // Inverse inventory: real actionable rows must be indexed either by
+      // their row identity or by actual child controls. Dynamic private
+      // collection records use their stable owning action instead of names.
+      const collectionOwners: Record<string, string> = {
+        'saved-look':'set-save-this-preview',
+        'household-profile':'set-add-household-profile',
+        'available-update':'set-updates',
+        'discovered-receiver':'setting-cast-scan',
+      }
+      for (const row of owner.querySelectorAll<HTMLElement>('.set-row')) {
+        if (!row.querySelector('button, input:not([type="hidden"]), select, textarea, a[href], [role="switch"]')) continue
+        const recordKind = row.dataset.settingRecordKind
+        if (recordKind) {
+          const anchor = collectionOwners[recordKind]
+          if (!anchor || !entries.some(link => link.rowId === anchor) || !ids.includes(anchor)) problems.push(recordKind + ': collection owner missing')
+        } else if (!entries.some(link => link.rowId === row.id || [...row.querySelectorAll<HTMLElement>('[id]')].some(node => node.id === link.rowId))) {
+          problems.push((row.id || row.querySelector('.set-title')?.textContent || '(anonymous row)') + ': actionable mounted row missing from index')
+        }
+      }
+      expect(problems).toEqual([])
+    },
+  )
+
+  // Positive condition matrix: these are real mounted renderer controls
+  // with test-owned configuration/native receipts, NOT a physical device or
+  // a native capability certification. Each search must select the present
+  // target instead of its unavailable-state fallback without activating it.
+  it.each([
+    ['custom-agent', 'playback', 'Custom User-Agent', 'set-custom-user-agent', 'input', 'FixturePlayer/1'],
+    ['curfew', 'profiles', 'Daily screen-time allowance', 'set-daily-screen-time-allowance', 'select', '90'],
+    ['sample', 'data', 'Restore sample library', 'set-restore-sample-library', 'button', null],
+    ['external-ai', 'data', 'External AI endpoint', 'settings-ai-endpoint', 'input', 'https://example.invalid/v1'],
+    ['native-client', 'data', 'Server TLS fingerprint', 'settings-server-fingerprint', 'input', ''],
+    ['native-storage', 'storage', 'Scan Library', 'set-scan-library', 'button', null],
+  ] as const)('uses the direct real setting when %s is available', async (scenario, section, label, rowId, kind, expectedValue) => {
+    if (scenario === 'custom-agent') localStorage.setItem('kinora.prefs.v2',JSON.stringify({...defaultPrefs,customUserAgent:'FixturePlayer/1'}))
+    if (scenario === 'curfew') localStorage.setItem('kinora.kids_curfew.v1',JSON.stringify({enabled:true,bedtimeHour:21,dailyLimitMinutes:90}))
+    if (scenario === 'sample') localStorage.setItem('kinora.prefs.v2',JSON.stringify({...defaultPrefs,demoMode:true}))
+    if (scenario === 'external-ai') {
+      // The real singleton hydrates at module load: configure through its
+      // production persistence API, not a stale direct storage write.
+      restoreAiFixture = true
+      voiceAndAgentManager.updateConfig({...DEFAULT_AI_VOICE_CONFIG,providerKind:'openai-compatible',providerEndpoint:'https://example.invalid/v1'})
+    }
+    if (scenario === 'native-client' || scenario === 'native-storage') vi.mocked(native.inNativeShell).mockReturnValue(true)
+    if (scenario === 'native-client') vi.mocked(native.getPlatformMode).mockResolvedValue({mode:'client',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0})
+
+    await renderSettingsLocalMediaFlow('/settings/'+section)
+    const keys = ['kinora.prefs.v2','kinora.kids_curfew.v1','kinora.ai_voice_config.v1','kinora.platform.mode.v1','kinora.library.v2']
+    const before = keys.map(key=>localStorage.getItem(key))
+    const scope = document.querySelector('.settings-nav-col')!
+    const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,label)
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    const option = [...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(button=>button.getAttribute('aria-label')===label)
+    expect(option).toBeDefined()
+    expect(option!.getAttribute('aria-description')).toBeTruthy()
+    await act(async()=>option!.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/'+section+'?highlight='+rowId)
+    const target=document.getElementById(rowId)!
+    expect(target).not.toBeNull()
+    expect(document.activeElement).toBe(target)
+    expect(target.closest('[inert]')).toBeNull()
+    const control = target.matches(kind) ? target : target.querySelector(kind)
+    expect(control).not.toBeNull()
+    if (expectedValue!==null) expect((control as HTMLInputElement|HTMLSelectElement).value).toBe(expectedValue)
+    if(scenario==='native-storage') expect((control as HTMLButtonElement).disabled).toBe(true) // no folders in fixture
+    expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
+    expect(keys.map(key=>localStorage.getItem(key))).toEqual(before)
     expect(native.setPlatformMode).not.toHaveBeenCalled()
     expect(native.startRemoteServer).not.toHaveBeenCalled()
   })

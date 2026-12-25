@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { APP_VERSION, checkForUpdates, inNativeShell, installUpdate, restartApp } from '../lib/native'
+import { APP_VERSION, getAppInfo, checkForUpdates, inNativeShell, installUpdate, restartApp } from '../lib/native'
 import { useNotifications } from '../components/Notifications'
 import {
   createInitialUpdaterState,
   loadDismissedUpdateVersion,
-  loadPendingUpdateVersion,
+  readPendingUpdateRaw,
+  parsePendingUpdate,
+  validUpdateCommit,
   recordUpdateHistory,
   reduceUpdateCheckResult,
   saveAutoCheckEnabled,
@@ -50,7 +52,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const notifications = useNotifications()
   const notificationsRef = useRef(notifications)
   notificationsRef.current = notifications
-  const [state, setState] = useState<UpdaterState>(() => createInitialUpdaterState(APP_VERSION))
+  const [state, setState] = useState<UpdaterState>(() => createInitialUpdaterState(inNativeShell() ? 'unknown' : APP_VERSION))
   const checkInFlightRef = useRef(false)
   const installInFlightRef = useRef(false)
   const checkGenerationRef = useRef(0)
@@ -64,10 +66,10 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   const checkNowRef = useRef<(opts?: { force?: boolean; silent?: boolean }) => Promise<void>>(async () => {})
   const downloadAndInstallRef = useRef<() => Promise<{ success: boolean; error?: string }>>(async () => ({ success: false }))
 
-  const confirmInstalledVersion = useCallback((versionLabel: string, note: string) => {
+  const confirmInstalledVersion = useCallback((versionLabel: string, note: string, version: string) => {
     recordUpdateHistory({
       fromVersion: 'previous',
-      toVersion: versionLabel,
+      toVersion: version,
       stage: 'updated',
       note,
     })
@@ -76,6 +78,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({
       ...prev,
       stage: 'updated',
+      currentVersion: version,
       message: `Successfully updated to Kinora v${versionLabel}.`,
       dismissedVersion: null,
     }))
@@ -99,12 +102,22 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  // Confirm post-restart installation on startup when running the newly installed version
+  // Only fresh native app_info can confirm a post-restart receipt. No browser preview writes.
   useEffect(() => {
-    const pending = loadPendingUpdateVersion()
-    if (pending && pending === APP_VERSION) {
-      confirmInstalledVersion(APP_VERSION, `Verified restart on Kinora v${APP_VERSION}.`)
-    }
+    if (!inNativeShell()) return
+    const receipt = readPendingUpdateRaw()
+    let active = true
+    const generation = checkGenerationRef.current
+    void getAppInfo().then((info) => {
+      if (!active || !info || generation !== checkGenerationRef.current || installInFlightRef.current || checkInFlightRef.current) return
+      setState((prev) => ({ ...prev, currentVersion: info.version }))
+      if (!receipt || readPendingUpdateRaw() !== receipt) return
+      const pending = parsePendingUpdate(receipt)
+      if (!pending || pending.version !== info.version || !validUpdateCommit(pending.commit) || pending.commit !== info.commitHash) return
+      const label = pending.commit ? `${info.version} (${pending.commit})` : info.version
+      confirmInstalledVersion(label, `Verified native restart on Kinora v${label}.`, info.version)
+    }).catch(() => { /* Keep an unavailable or ambiguous receipt for recovery. */ })
+    return () => { active = false }
   }, [confirmInstalledVersion])
 
   const checkNow = useCallback(async (opts?: { force?: boolean; silent?: boolean }) => {
@@ -159,19 +172,6 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     try {
       const res = await checkForUpdates(null, allowPrereleases, force)
       if (generation !== checkGenerationRef.current) return
-
-      // Confirm same-version maintenance refresh after restart once Rust reports the running commit
-      const pending = loadPendingUpdateVersion()
-      if (
-        pending &&
-        res?.currentBuildCommit &&
-        pending === `${APP_VERSION}+${res.currentBuildCommit}`
-      ) {
-        confirmInstalledVersion(
-          `${APP_VERSION} (${res.currentBuildCommit})`,
-          `Verified restart on Kinora v${APP_VERSION} build ${res.currentBuildCommit}.`,
-        )
-      }
 
       setState((prev) => {
         const next = reduceUpdateCheckResult(prev, res)
@@ -292,7 +292,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     } finally {
       checkInFlightRef.current = false
     }
-  }, [confirmInstalledVersion])
+  }, [])
   checkNowRef.current = checkNow
 
   // Startup delayed check + periodic 6-hour background check + automatic reconnect recovery
@@ -322,7 +322,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [state.autoCheckEnabled, state.channel, checkNow])
 
   const setChannel = useCallback((channel: UpdateChannel) => {
-    if (channel === channelRef.current) return
+    if (channel === channelRef.current || installInFlightRef.current) return
     checkGenerationRef.current++
     saveUpdateChannel(channel)
     channelRef.current = channel
@@ -397,6 +397,14 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
       return { success: false, error: err }
     }
 
+    if (!state.targetVersion || !validUpdateCommit(state.buildCommit)) {
+      const err = 'Refused to install update: missing exact release version or build commit. Check for updates again.'
+      setState((prev) => ({ ...prev, stage: 'failed', error: err, message: err }))
+      return { success: false, error: err }
+    }
+    const expectedVersion = state.targetVersion
+    const expectedCommit = state.buildCommit
+    const allowPrereleases = channelRef.current === 'prerelease'
     installInFlightRef.current = true
     notificationsRef.current.dismissByKey('update-install-error')
     setState((prev) => ({
@@ -441,24 +449,27 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
             if (progress.stage === 'restartRequired' || progress.stage === 'done') {
               return {
                 ...prev,
-                stage: 'restartRequired',
+                stage: 'installing',
                 signatureVerified: true,
-                message: 'Update verified and installed. Restart Kinora to apply the new version.',
+                message: 'Waiting for the exact native installation receipt...',
               }
             }
             return prev
           })
         },
         state.manifestUrl,
+        expectedVersion,
+        expectedCommit,
+        allowPrereleases,
       )
 
-      if (res.success) {
-        const installedVer = res.installedVersion ?? state.targetVersion ?? 'latest'
-        const pendingKey =
-          state.sameVersionRefresh && state.buildCommit
-            ? `${installedVer}+${state.buildCommit}`
-            : installedVer
-        savePendingUpdateVersion(pendingKey)
+      if (res.success && res.restartRequired === true && res.installedVersion && res.installedVersion === expectedVersion && res.installedBuildCommit === expectedCommit) {
+        const installedVer = res.installedVersion
+        savePendingUpdateVersion({
+          kind: state.sameVersionRefresh ? 'build' : 'version',
+          version: installedVer,
+          commit: expectedCommit,
+        })
         recordUpdateHistory({
           fromVersion: state.currentVersion,
           toVersion: installedVer,
@@ -478,7 +489,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
             level: 'success',
             category: 'system',
             duration: 9000,
-            dedupeKey: `update-restart:${pendingKey}`,
+            dedupeKey: `update-restart:${JSON.stringify([installedVer, state.buildCommit ?? null])}`,
             action: {
               label: 'Restart Now',
               run: () => {
@@ -490,7 +501,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
         return { success: true }
       }
 
-      const err = res.error ?? 'Unknown installation error.'
+      const err = res.error ?? (res.success ? 'Installation receipt did not match the selected release.' : 'Unknown installation error.')
       recordUpdateHistory({
         fromVersion: state.currentVersion,
         toVersion: state.targetVersion ?? 'unknown',

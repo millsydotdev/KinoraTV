@@ -60,8 +60,25 @@ export function useVideoSleepTimer(owner: string | null, onElapsed: () => void) 
 
   useEffect(() => {
     if (!schedule) return
-    const interval = window.setInterval(() => check(schedule), 250)
-    return () => window.clearInterval(interval)
+    // Background rendering and suspended/throttled timers can defer interval
+    // callbacks. Reconcile the owned elapsed deadline when the page returns,
+    // without interpreting a wall-clock adjustment as an elapsed duration.
+    const reconcile = () => check(schedule)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reconcile()
+    }
+    reconcile()
+    if (ownedSchedule.current !== schedule) return
+    const interval = window.setInterval(reconcile, 250)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', reconcile)
+    window.addEventListener('pageshow', reconcile)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', reconcile)
+      window.removeEventListener('pageshow', reconcile)
+    }
   }, [schedule])
 
   return { timer: visible ? { ...visible.schedule, seconds: visible.seconds } : null, arm, cancel }

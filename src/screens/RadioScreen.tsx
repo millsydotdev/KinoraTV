@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { Icon } from '../components/Icon'
 import { useStore } from '../state/store'
+import { matchesPlaylistRadio, playlistRadioEntries, PLAYLIST_RADIO_ID_PREFIX } from '../state/playlists'
 import { requestAudioNowPlaying } from '../lib/audioNowPlaying'
 import { filterKidSafeResources } from '../lib/kidsMode'
 import { canLinkRadioStation, isRadioStationLinkId } from '../lib/radioStationLinks'
@@ -13,7 +14,9 @@ export function RadioScreen() {
   const { mediaLibrary } = store
   const [searchParams, setSearchParams] = useSearchParams()
   const fromOnboarding = searchParams.get('onboarding') === 'radio'
-  const stationParams = searchParams.getAll('station')
+  const importedParams = searchParams.getAll('playlistStation')
+  const hasImportedLink = importedParams.length > 0
+  const stationParams = hasImportedLink ? [] : searchParams.getAll('station')
   const linkedStationId = stationParams.length === 1 ? stationParams[0] : null
   const linkedStation = store.restored && linkedStationId && isRadioStationLinkId(linkedStationId)
     ? filterKidSafeResources(mediaLibrary.allResources, store.isKidsMode).find((item) =>
@@ -36,7 +39,43 @@ export function RadioScreen() {
     heroHeading.current?.focus({ preventScroll: true })
   }, [hasStationLink])
   const { currentAudio, isAudioPlaying, radioPlaybackConfirmed, recentlyPlayedStations, playAudio } = mediaLibrary
+  const radioEntries = useMemo(() => store.isKidsMode ? [] : (store.importedRadioEntries??playlistRadioEntries(store.playlists)), [store.isKidsMode, store.playlists,store.importedRadioEntries])
+  const radioRegionLabel=radioEntries.some(entry=>entry.kind==='xtream')?'Radio from imported sources':'Radio from imported playlists'
+  const PAGE_SIZE = 24
+  const [radioFilter, setRadioFilter] = useState('')
+  const filteredRadioEntries = useMemo(() => radioEntries.filter(entry => matchesPlaylistRadio(entry, radioFilter)), [radioEntries, radioFilter])
+  const selectedImportedId = importedParams.length === 1 && !searchParams.has('station') ? importedParams[0] : null
+  const exactImportedMatches = selectedImportedId ? radioEntries.filter(entry => entry.id === selectedImportedId) : []
+  const selectedImported = exactImportedMatches.length === 1 ? exactImportedMatches[0] : undefined
+  const [radioPage, setRadioPage] = useState(0)
+  const selectedRow = useRef<HTMLLIElement>(null)
+  const previousSelection = useRef<string | null>(null)
+  const filteredRadios = selectedImported ? radioEntries : filteredRadioEntries
+  const radioPageCount = Math.max(1, Math.ceil(filteredRadios.length / PAGE_SIZE))
+  const selectedIndex = selectedImported ? filteredRadios.indexOf(selectedImported) : -1
+  const currentRadioPage = selectedIndex >= 0 ? Math.floor(selectedIndex / PAGE_SIZE) : Math.min(radioPage, radioPageCount - 1)
+  const clearImportedSelection = () => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('playlistStation')
+    setSearchParams(next, { replace: true })
+  }
+  const changeRadioPage = (page: number) => {
+    setRadioPage(page)
+    if (hasImportedLink) { setRadioFilter(''); clearImportedSelection() }
+  }
+  useEffect(() => setRadioPage(page => Math.min(page, radioPageCount - 1)), [radioPageCount])
+  useLayoutEffect(() => {
+    if (!hasImportedLink) { previousSelection.current = null; return }
+    if (!selectedImportedId || !selectedImported || previousSelection.current === selectedImportedId) return
+    previousSelection.current = selectedImportedId
+    selectedRow.current?.focus()
+  }, [hasImportedLink, selectedImportedId, selectedImported])
+  const visibleRadios = filteredRadios.slice(currentRadioPage * PAGE_SIZE, (currentRadioPage + 1) * PAGE_SIZE)
   const playableRecents = recentlyPlayedStations.flatMap((recent) => {
+    if (recent.id.startsWith(PLAYLIST_RADIO_ID_PREFIX)) {
+      const entry = radioEntries.find(item => item.id === recent.id && item.channel.streamUrl === recent.streamUrl)
+      return entry ? [recent] : []
+    }
     // A one-off custom stream exists only in this profile's current session.
     if (recent.provider === 'Custom Radio Stream' && recent.id.startsWith('custom-radio-')) return [recent]
     const source = filterKidSafeResources(mediaLibrary.allResources, store.isKidsMode)
@@ -169,11 +208,65 @@ export function RadioScreen() {
         </section>
       )}
 
+      {(radioEntries.length > 0 || hasImportedLink) && (
+        <section className="radio-playlist-sources" aria-label={radioRegionLabel}>
+          <h2>{radioRegionLabel}</h2>
+          {hasImportedLink && <div className="radio-playlist-selection">
+            <span role="status">{selectedImported
+              ? `Selected ${selectedImported.channel.name} from ${selectedImported.source.name}. Choose Play to listen.`
+              : !store.restored ? 'Checking imported station availability…' : 'This imported station is unavailable in the current profile or source catalogue.'}</span>
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => { setRadioFilter(''); setRadioPage(currentRadioPage); clearImportedSelection() }}>Clear station selection</button>
+          </div>}
+          {radioEntries.length > 0 && <label className="radio-playlist-filter">
+            <span>Filter imported stations</span>
+            <input type="search" value={selectedImported ? '' : radioFilter} onChange={event => {
+              setRadioFilter(event.currentTarget.value); setRadioPage(0); if (hasImportedLink) clearImportedSelection()
+            }} placeholder="Station or source name" />
+          </label>}
+          {radioEntries.length > 0 && filteredRadios.length === 0 && <p role="status">No imported stations match this filter.</p>}
+          <ul className="radio-playlist-list">
+            {visibleRadios.map(({ id, source, channel,kind,playable,unavailableLabel }) => {
+              const address = channel.streamUrl
+              const selected = id === selectedImported?.id
+              return <li key={id} ref={selected ? selectedRow : undefined} tabIndex={selected ? -1 : undefined} data-selected={selected || undefined}>
+                <div className="radio-playlist-station">
+                  <strong>{channel.name}</strong>
+                  <span className="faint">{source.name}</span>
+                  {!playable && <span role="status">{unavailableLabel}</span>}
+                </div>
+                <button type="button" className="btn btn-secondary btn-small" disabled={!playable}
+                  aria-label={`Play ${channel.name} from ${source.name}`}
+                  onClick={() => {
+                    if (!address || !playable) return
+                    if(kind==='xtream')store.playXtreamRadio(source.id,channel)
+                    else store.playPlaylistRadio(source.id, channel)
+                  }}>
+                  <Icon name="play" size={14} /> Play
+                </button>
+              </li>
+            })}
+          </ul>
+          {radioPageCount > 1 && <nav className="radio-playlist-pagination" aria-label="Imported radio pages">
+            <button type="button" className="btn btn-secondary btn-small" aria-label="Previous imported radio page"
+              disabled={currentRadioPage === 0} onClick={() => changeRadioPage(currentRadioPage - 1)}>Previous</button>
+            <span role="status">Page {currentRadioPage + 1} of {radioPageCount} · {filteredRadios.length} stations</span>
+            <button type="button" className="btn btn-secondary btn-small" aria-label="Next imported radio page"
+              disabled={currentRadioPage + 1 >= radioPageCount} onClick={() => changeRadioPage(currentRadioPage + 1)}>Next</button>
+          </nav>}
+        </section>
+      )}
+
       {playableRecents.length > 0 && (
         <section className="radio-recents" aria-label="Recently played radio stations">
           <span className="radio-recents-label">Recently played</span>
           {playableRecents.map((station) => (
-            <button key={station.id} type="button" className="chip" onClick={() => playAudio(station)} title={`Play ${station.name}`}>
+            <button key={station.id} type="button" className="chip" onClick={() => {
+              if (station.id.startsWith(PLAYLIST_RADIO_ID_PREFIX)) {
+                const entry = radioEntries.find(item => item.id === station.id && item.channel.streamUrl === station.streamUrl)
+                if (entry?.kind==='xtream')store.playXtreamRadio(entry.source.id,entry.channel)
+                else if (entry) store.playPlaylistRadio(entry.source.id, entry.channel)
+              } else playAudio(station)
+            }} title={`Play ${station.name}`}>
               <Icon name="radio" size={13} />
               <span>{station.name}</span>
             </button>

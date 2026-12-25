@@ -223,7 +223,7 @@ export function SourcesPersonalTab({
       {mySources.length === 0 ? (
         <StateBlock
           icon="library"
-          title="Your personal media library is empty"
+          title="No personal resource links saved"
           action={
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <Link to="/sources?tab=discovery" className="btn btn-primary">
@@ -235,7 +235,7 @@ export function SourcesPersonalTab({
             </div>
           }
         >
-          Curate genuine media streams, documented APIs, radio stations, podcast feeds, and digital archives.
+          Curate genuine media stream links, documented APIs, radio stations, podcast links, and digital archives. Indexed podcast feeds are managed separately above.
           Import verified public resources with one click, or browse the master directory.
         </StateBlock>
       ) : filtered.length === 0 ? (

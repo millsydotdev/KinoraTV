@@ -1,16 +1,18 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { Art } from '../components/ui'
 import { inNativeShell } from '../lib/native'
 import {
-  audiobookChapterTrack, continueAudiobookIndex, fetchFeedAudiobook, loadFeedAudiobooks,
-  MAX_FEED_BOOKS, saveFeedAudiobooks, type FeedAudiobook,
+  audiobookChapterTrack, continueAudiobookIndex, fetchFeedAudiobook, checkedFeedRefresh,
+  MAX_FEED_BOOKS, replaceFeedAudiobooks, FEED_AUDIOBOOK_CHANGED, feedAudiobookKey, type FeedAudiobook, type FeedAudiobookReceipt,
 } from '../lib/audiobookFeed'
 import { getEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { audiobookOfflineExtension } from '../lib/audiobookOffline'
-import { statusLabel } from '../lib/downloader'
+import { downloadCleanupPending, statusLabel } from '../lib/downloader'
 import { useAudiobookOfflineDownloads } from './useAudiobookOfflineDownloads'
 import { useStore } from '../state/store'
+import { useProfiles,isProfileStoreMutationAllowed } from '../state/profiles'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import './AudiobookFeedShelf.css'
 
 export function AudiobookFeedShelf({ requestedBookId }: { requestedBookId: string | null }) {
@@ -22,9 +24,14 @@ export function AudiobookFeedShelf({ requestedBookId }: { requestedBookId: strin
 function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: string; requestedBookId: string | null }) {
   const { mediaLibrary } = useStore()
   const id = useId()
-  const [books, setBooks] = useState<FeedAudiobook[] | null>(() => {
-    try { return loadFeedAudiobooks(localStorage, profileId) } catch { return null }
-  })
+  const {getProfileOwnershipSnapshot}=useProfiles()
+  const renderedOwner=getProfileOwnershipSnapshot()
+  const ownerCurrent=()=>{
+    const current=getProfileOwnershipSnapshot()
+    return Boolean(renderedOwner&&renderedOwner.profileId===profileId&&current?.profileId===profileId&&current.epoch===renderedOwner.epoch&&isProfileStoreMutationAllowed())
+  }
+  const {receipt,refresh:reloadReceipt}=useFeedAudiobookReceipt(profileId)
+  const books=receipt.status==='ready'?receipt.books:null
   const [address, setAddress] = useState('')
   const [active, setActive] = useState<string | null>(() => books?.some((book) => book.id === requestedBookId) ? requestedBookId : null)
   const [error, setError] = useState('')
@@ -33,13 +40,21 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
   const [limit, setLimit] = useState(20)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const generation = useRef(0)
+  const busy=useRef(false)
   const chapterHeading = useRef<HTMLHeadingElement | null>(null)
   const rootSelection = useRef<HTMLSelectElement | null>(null)
   const feedAddress = useRef<HTMLInputElement | null>(null)
   const book = books?.find((entry) => entry.id === active)
   const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null)
   const openDownloads = () => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))
-  useEffect(() => () => { generation.current++ }, [])
+  useLayoutEffect(() => {
+    const retire=(event:StorageEvent)=>{
+      if(event.key!==null&&event.key!==feedAudiobookKey(profileId))return
+      generation.current++;busy.current=false;setPending(false);setConfirmRemove(false)
+    }
+    window.addEventListener('storage',retire)
+    return ()=>{generation.current++;window.removeEventListener('storage',retire)}
+  },[profileId])
   const previousRequestedBookId = useRef(requestedBookId)
   useEffect(() => {
     if (previousRequestedBookId.current === requestedBookId) return
@@ -51,28 +66,32 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
   }, [books, requestedBookId])
   useEffect(() => { if (active) chapterHeading.current?.focus() }, [active])
 
-  function commit(items: FeedAudiobook[]) {
-    try {
-      saveFeedAudiobooks(localStorage, profileId, items)
-      setBooks(items)
+  function commit(items: FeedAudiobook[],expected:FeedAudiobookReceipt=receipt) {
+    const result=replaceFeedAudiobooks(localStorage,profileId,expected,items,ownerCurrent)
+    reloadReceipt()
+    if(result==='saved'){
+      window.dispatchEvent(new CustomEvent(FEED_AUDIOBOOK_CHANGED,{detail:profileId}))
       return true
-    } catch {
-      setError('Could not save this bookshelf change. Existing books were not changed.')
-      return false
     }
+    if(ownerCurrent())setError(result==='stale'?'The audiobook sources changed before this action completed. Recheck the shelf and retry.':'Could not confirm this bookshelf change. Recheck saved audiobooks before retrying.')
+    return false
   }
 
   async function importBook(event: React.FormEvent) {
     event.preventDefault()
-    if (!books || pending || books.length >= MAX_FEED_BOOKS) return
+    if (!books || busy.current || !ownerCurrent() || books.length >= MAX_FEED_BOOKS) return
+    busy.current=true
     const request = ++generation.current
     setError('')
     setAnnouncement('')
     setPending(true)
     try {
       const imported = await fetchFeedAudiobook(address)
-      if (request !== generation.current) return
+      if (request !== generation.current || !ownerCurrent()) return
       const alreadySaved = books.some((entry) => entry.id === imported.id)
+      if (alreadySaved && receipt.status==='ready'&&localStorage.getItem(feedAudiobookKey(profileId))!==receipt.raw){
+        reloadReceipt();setError('The audiobook sources changed. Recheck the shelf and retry.');return
+      }
       if (alreadySaved || commit([...books, imported])) {
         setAddress('')
         setActive(imported.id)
@@ -81,9 +100,27 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
         setAnnouncement(alreadySaved ? 'This book is already on your shelf.' : `Saved ${imported.title} to your shelf.`)
       }
     } catch (cause) {
-      if (request === generation.current) setError(cause instanceof Error ? cause.message : 'Could not read this audiobook feed.')
+      if (request === generation.current&&ownerCurrent()) setError(cause instanceof Error ? cause.message : 'Could not read this audiobook feed.')
     } finally {
-      if (request === generation.current) setPending(false)
+      if (request === generation.current){busy.current=false;setPending(false)}
+    }
+  }
+
+  async function refreshBook(selected:FeedAudiobook){
+    if(!books||busy.current||!ownerCurrent())return
+    const request=++generation.current
+    busy.current=true;setPending(true);setError('');setAnnouncement('')
+    try{
+      const fresh=checkedFeedRefresh(selected,await fetchFeedAudiobook(selected.feedUrl))
+      if(request!==generation.current||!ownerCurrent())return
+      if(commit(books.map(book=>book===selected?fresh:book))){
+        setAnnouncement(`Refreshed ${fresh.title}. Recordings have not been playback-tested.`)
+        setLimit(20)
+      }
+    }catch(cause){
+      if(request===generation.current&&ownerCurrent())setError(cause instanceof Error?cause.message:'Could not refresh this audiobook feed.')
+    }finally{
+      if(request===generation.current){busy.current=false;setPending(false)}
     }
   }
 
@@ -138,10 +175,12 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
             (chapter) => getEpisodePlaybackProgress(`audiobook:${chapter.id}`, profileId)))}>
             <Icon name="play" size={16} /> Continue book
           </button>
-          <button type="button" className="btn btn-secondary btn-small" onClick={() => setConfirmRemove(!confirmRemove)}>
+          <button type="button" className="btn btn-secondary btn-small" disabled={pending} onClick={()=>void refreshBook(book)}>{pending?'Reading feed…':'Refresh audiobook feed'}</button>
+          <button type="button" className="btn btn-secondary btn-small" disabled={pending} onClick={() => setConfirmRemove(!confirmRemove)}>
             {confirmRemove ? 'Cancel removal' : 'Remove from shelf'}
           </button>
-          {confirmRemove && <button type="button" className="btn btn-secondary btn-small" onClick={() => {
+          {confirmRemove && <button type="button" className="btn btn-secondary btn-small" disabled={pending} onClick={() => {
+            if(!ownerCurrent()||busy.current)return
             const remaining = books.filter((entry) => entry.id !== book.id)
             if (commit(remaining)) {
               setError('')
@@ -160,7 +199,8 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
             const playing = mediaLibrary.currentAudio?.id === chapter.id && mediaLibrary.isAudioPlaying
             const { item, complete, working, checking, mismatched, unlinked, unavailable } = offline.status(chapter)
             const canSave = offline.bindings && audiobookOfflineExtension(chapter.url)
-            const manage = unlinked || mismatched || (item && item.status !== 'cancelled' && !complete)
+            const cleanup = item ? downloadCleanupPending(item) : null
+            const manage = unlinked || mismatched || Boolean(cleanup) || (item && item.status !== 'cancelled' && !complete)
             return <li key={chapter.id}>
               <strong>{index + 1}. {chapter.title}</strong>
               <div className="audiobook-chapter-actions">
@@ -180,9 +220,11 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
                   }))}>
                   {working ? 'Checking…' : unavailable ? 'Recheck saved copy' : 'Play saved'}
                 </button> : manage ? <>
-                  {item && <span className="faint">{item.status === 'completed' ? 'Saved file unavailable' : statusLabel(item.status)}</span>}
+                  {item && <span className="faint">{cleanup === 'delete' ? 'Removal pending' : cleanup === 'cancel' ? 'Cleanup pending' : item.status === 'completed' ? 'Saved file unavailable' : statusLabel(item.status)}</span>}
                   <button type="button" className="btn btn-secondary btn-small"
                     aria-label={`Manage download for ${chapter.title}`} onClick={openDownloads}>Downloads</button>
+                  {cleanup && <button type="button" className="btn btn-secondary btn-small"
+                    aria-label={`Check download for ${chapter.title}`} onClick={() => void offline.refresh()}>Check again</button>}
                 </> : canSave && !checking ? <button type="button" className="btn btn-secondary btn-small" aria-disabled={working}
                   aria-label={`Save ${chapter.title} offline`} onClick={() => void offline.save(book, chapter)}>
                   {working ? 'Starting…' : 'Save offline'}

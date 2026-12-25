@@ -1,10 +1,67 @@
 import { uiScrollBehavior } from './motion'
-export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number }
+export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number; clipped?: boolean }
 export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' | 'dock' | 'sheet' }
+
+export type TourViewport = { width: number; height: number; left: number; top: number; right: number; bottom: number }
+type ClipBounds = { left: number; top: number; right: number; bottom: number }
+
+export function readTourViewport(): TourViewport {
+  if (typeof window === 'undefined') return { width: 1440, height: 900, left: 0, top: 0, right: 1440, bottom: 900 }
+  const visual = window.visualViewport
+  const left = visual?.offsetLeft ?? 0, top = visual?.offsetTop ?? 0
+  return { width: window.innerWidth, height: window.innerHeight, left, top,
+    right: left + (visual?.width ?? window.innerWidth), bottom: top + (visual?.height ?? window.innerHeight) }
+}
+
+/** The spotlight may only identify the portion actually visible in the
+ * visual viewport and each clipping scroll container. Coordinates remain
+ * layout-viewport coordinates for the fixed SVG and positioning layer. */
+export function clipTourRect(rect: TargetRect, bounds: readonly ClipBounds[]): TargetRect | null {
+  let {left, top, right, bottom} = rect
+  for (const clip of bounds) {
+    left = Math.max(left, clip.left); top = Math.max(top, clip.top)
+    right = Math.min(right, clip.right); bottom = Math.min(bottom, clip.bottom)
+  }
+  if (right <= left || bottom <= top) return null
+  const width = right - left, height = bottom - top
+  return {left,top,right,bottom,width,height,radius:Math.min(rect.radius,width/2,height/2),...(left!==rect.left||top!==rect.top||right!==rect.right||bottom!==rect.bottom?{clipped:true}:{})}
+}
+
+const spotlightElement = (element: HTMLElement) => element.closest<HTMLElement>('[data-tour="source-type"] .type-picker') ?? element
+const clipsOverflow = (value: string) => ['auto','scroll','hidden','clip','overlay'].includes(value)
+const scrollsOverflow = (value: string) => ['auto','scroll','overlay'].includes(value)
+
+function ancestorClips(element: HTMLElement): ClipBounds[] {
+  const clips: ClipBounds[] = []
+  for (let parent = element.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+    const style = window.getComputedStyle(parent)
+    const x = clipsOverflow(style.overflowX || style.overflow), y = clipsOverflow(style.overflowY || style.overflow)
+    const rect = parent.getBoundingClientRect()
+    const left = rect.left + parent.clientLeft, top = rect.top + parent.clientTop
+    clips.push({ left: x ? left : -Infinity, right: x ? left + parent.clientWidth : Infinity,
+      top: y ? top : -Infinity, bottom: y ? top + parent.clientHeight : Infinity })
+  }
+  return clips
+}
+
+/** CSS visibility can change without geometry or ResizeObserver events.
+ * Inspect computed state for both action and the larger spotlight group;
+ * visibility may legitimately be overridden by a visible descendant. */
+function renderedTourElement(element: HTMLElement): boolean {
+  if (!element.isConnected || element.closest('[inert], [aria-hidden="true"], [hidden]') || element.getClientRects().length === 0) return false
+  const style = window.getComputedStyle(element)
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse'
+}
+
+export function visibleTourRect(element: HTMLElement, viewport = readTourViewport()): TargetRect | null {
+  const spotlight = spotlightElement(element)
+  if (!renderedTourElement(element) || !renderedTourElement(spotlight)) return null
+  return clipTourRect(rectOf(element), [viewport, ...ancestorClips(spotlight)])
+}
 
 export const rectOf = (element: HTMLElement): TargetRect => {
   // Keep the whole Source type picker clear while keyboard focus follows its checked radio.
-  const spotlight = element.closest<HTMLElement>('[data-tour="source-type"] .type-picker') ?? element
+  const spotlight = spotlightElement(element)
   const rect = spotlight.getBoundingClientRect()
   const radius = Math.min(rect.width / 2, rect.height / 2, Number.parseFloat(window.getComputedStyle(spotlight).borderTopLeftRadius) || 0)
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, radius }
@@ -14,22 +71,41 @@ export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) =>
   // The virtual Guide elects a target from the user's current scroll window.
   // Do not let a delayed tour remeasurement recenter that scroll owner.
   if (element.matches('[data-tour="live-channel"][data-tour-scroll-owner="guide"]')) return
+  const viewport = readTourViewport()
   const rect = element.getBoundingClientRect()
   const drawerScrollport = element.closest<HTMLElement>('[role="dialog"][aria-modal="true"] .sidebar-scrollable')
   if (drawerScrollport) {
     const bounds = drawerScrollport.getBoundingClientRect()
-    if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+    const top = Math.max(bounds.top,viewport.top), bottom = Math.min(bounds.bottom,viewport.bottom)
+    if (bottom > top && (rect.top < top || rect.bottom > bottom)) {
       // Keep the page behind the modal fixed while locating nested destinations.
-      drawerScrollport.scrollTop += rect.top + rect.height / 2 - (bounds.top + bounds.height / 2)
+      drawerScrollport.scrollTop += rect.top + rect.height / 2 - (top + bottom) / 2
     }
     return
   }
-  if (rect.top < 0 || rect.bottom > window.innerHeight) {
+  // A soft keyboard can shrink only visualViewport, leaving innerHeight
+  // unchanged. Move ordinary nested scroll owners before measuring again.
+  for (let parent = element.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+    const style = window.getComputedStyle(parent)
+    const bounds = parent.getBoundingClientRect(), current = element.getBoundingClientRect()
+    const top = Math.max(bounds.top + parent.clientTop,viewport.top)
+    const bottom = Math.min(bounds.top + parent.clientTop + parent.clientHeight,viewport.bottom)
+    const left = Math.max(bounds.left + parent.clientLeft,viewport.left)
+    const right = Math.min(bounds.left + parent.clientLeft + parent.clientWidth,viewport.right)
+    if (scrollsOverflow(style.overflowY || style.overflow) && parent.scrollHeight > parent.clientHeight && bottom > top && (current.top < top || current.bottom > bottom)) {
+      parent.scrollTop += current.top + current.height / 2 - (top + bottom) / 2
+    }
+    if (scrollsOverflow(style.overflowX || style.overflow) && parent.scrollWidth > parent.clientWidth && right > left && (current.left < left || current.right > right)) {
+      parent.scrollLeft += current.left + current.width / 2 - (left + right) / 2
+    }
+  }
+  const remaining=element.getBoundingClientRect()
+  if (remaining.top < viewport.top || remaining.bottom > viewport.bottom || remaining.left < viewport.left || remaining.right > viewport.right) {
     element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: uiScrollBehavior(!reduceMotion) })
   }
 }
 
-export const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius)
+export const sameRect = (left: TargetRect | null, right: TargetRect) => Boolean(left && left.left === right.left && left.top === right.top && left.right === right.right && left.bottom === right.bottom && left.width === right.width && left.height === right.height && left.radius === right.radius && Boolean(left.clipped)===Boolean(right.clipped))
 
 export function resolveTourTarget(selectors: readonly string[], scope: ParentNode = document): HTMLElement | null {
   return selectors
@@ -37,12 +113,10 @@ export function resolveTourTarget(selectors: readonly string[], scope: ParentNod
       try { return Array.from(scope.querySelectorAll<HTMLElement>(selector)) } catch { return [] }
     })
     .find((candidate) => {
-      if (!candidate || candidate.getClientRects().length === 0) return false
-      if (candidate.closest('[inert], [aria-hidden="true"]')) return false
+      if (!candidate || !renderedTourElement(candidate) || !renderedTourElement(spotlightElement(candidate))) return false
       if (candidate.closest('details:not([open]) > :not(summary)')) return false
       const rect = candidate.getBoundingClientRect()
-      const style = window.getComputedStyle(candidate)
-      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
+      return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < window.innerWidth
     }) ?? null
 }
 
@@ -103,6 +177,7 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
   tv: boolean
 }): TourPosition {
   const visibleHeight = Math.min(height, safeHeight)
+  if (safeHeight < 64 || safeWidth < 48) return { left:viewLeft, top:viewTop, safeWidth:Math.min(width,safeWidth), maxHeight:safeHeight, arrowOffset:0, placement:'dock' }
   const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)))
   if (!targetRect || targetRect.bottom <= viewTop || targetRect.top >= viewBottom || targetRect.right <= viewLeft || targetRect.left >= viewRight) {
     return { left: viewLeft + (safeWidth - width) / 2, top: viewTop + (safeHeight - visibleHeight) / 2,
@@ -123,7 +198,14 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
     return { left: exclusion.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' }
   } else {
     const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
-    const maxHeight = Math.min(safeHeight, Math.max(64, below ? belowSpace : aboveSpace))
+    // Never point an arrow into a nonexistent lane. A detached, scrollable
+    // dock is honest when all available sides are too small for a callout.
+    if (Math.max(belowSpace,aboveSpace) < 64) {
+      const maxHeight = Math.min(112,safeHeight)
+      const visible = Math.min(height,maxHeight)
+      return { left:viewLeft, top:below ? viewBottom-visible : viewTop, safeWidth:width, maxHeight, arrowOffset:0, placement:'dock' }
+    }
+    const maxHeight = Math.min(safeHeight, below ? belowSpace : aboveSpace)
     const top = below ? exclusion.bottom + 14 : exclusion.top - Math.min(height, maxHeight) - 14
     const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
     return { left, top: clamp(top, viewTop, viewBottom - Math.min(height, maxHeight)),

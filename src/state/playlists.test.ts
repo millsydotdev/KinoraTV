@@ -3,7 +3,7 @@ import { channels as demoChannels } from '../data/channels'
 import { resolve } from '../data/refs'
 import { IngestError, type PlaylistChannel, type PlaylistReport } from '../lib/native'
 import {
-  DESKTOP_ONLY, UNCATEGORISED, activeChannels, addressLabel, channelGroups, checkPlaylistUrl, createPlaylistImportOwners, createSource, defaultName, fileLabel,
+  DESKTOP_ONLY, UNCATEGORISED, activeChannels, playlistRadioEntries, playlistEntryCount, xtreamBroadcastRole, xtreamLiveRoleCount, addressLabel, channelGroups, checkPlaylistUrl, createPlaylistImportOwners, createSource, defaultName, fileLabel,
   filterChannels, readForPreview, removeSource, restoreSource, runImport, selectPlaylistLineup, splitCategories, statusText, statusTone, toChannels, toSaved, unavailableReason, userMessage,
   type PlaylistSource,
 } from './playlists'
@@ -135,6 +135,30 @@ describe('refresh and removal', () => {
     const after = removeSource(list, 'pl-a')
     expect(activeChannels(after, demoChannels).map((c) => c.name)).toEqual(['X'])
     expect(activeChannels(removeSource(after, 'pl-b'), demoChannels)).toBe(demoChannels)
+  })
+})
+
+describe('explicit broadcast playlist projection', () => {
+  it('keeps one source, distinct radio owners, unknown declarations, and no persisted stream URLs', () => {
+    const parsed = report([
+      entry({ key: 'tvg:shared', name: 'TV', broadcastRole: 'channel' }),
+      entry({ key: 'radio:tvg:shared', name: 'Radio', broadcastRole: 'radio' }),
+      entry({ key: 'unknown:tvg:shared', name: 'Unclassified VOD', broadcastRole: 'unknown' }),
+      entry({ key: 'name:legacy', name: 'Legacy', group: 'Radio', streamUrl: 'https://example.test/hint.mp3' }),
+    ])
+    const make = (id: string) => createSource(id, { name: id, origin: 'url', url: 'https://example.test/list.m3u', label: 'https://example.test/…' }, parsed, 1000)
+    const a = make('pl-a'), b = make('pl-b')
+    expect(activeChannels([a], demoChannels).map(channel => channel.name)).toEqual(['TV', 'Legacy'])
+    expect(playlistRadioEntries([a, b]).map(entry => entry.source.id)).toEqual(['pl-a', 'pl-b'])
+    expect(new Set(playlistRadioEntries([a, b]).map(entry => entry.id)).size).toBe(2)
+    expect(playlistEntryCount(a.channels)).toBe('2 channels · 1 radio · 1 unclassified')
+    const saved = toSaved(a)
+    expect(JSON.stringify(saved)).not.toContain('SECRET123')
+    const cold = restoreSource(saved)
+    expect(playlistRadioEntries([cold])[0]?.channel.broadcastRole).toBe('radio')
+    expect(playlistRadioEntries([cold])[0]?.channel.streamUrl).toBeNull()
+    expect(activeChannels([cold], demoChannels).map(channel => channel.name)).toEqual(['TV', 'Legacy'])
+    expect(playlistRadioEntries(removeSource([a,b], 'pl-a')).map(entry => entry.source.id)).toEqual(['pl-b'])
   })
 })
 
@@ -438,3 +462,12 @@ describe('saving and restoring', () => {
   })
 })
 
+
+describe('explicit Xtream broadcast role partition', () => {
+  it.each([['live','channel'],['TV','channel'],['channel','channel'],['','channel'],[undefined,'channel'],['radio','radio'],['RADIO','radio'],['movie','unknown'],['series','unknown'],['radio news','unknown'],[' radio ','unknown'],[null,'unknown'],[42,'unknown']])('classifies declaration %s as %s without title guesses', (input, expected) => {
+    expect(xtreamBroadcastRole(input)).toBe(expected)
+  })
+  it('reports the complete known catalogue without counting declared radio or unknown as TV', () => {
+    expect(xtreamLiveRoleCount([{streamType:'live'},{streamType:'radio'},{streamType:'movie'}])).toBe('1 channel · 1 radio · 1 unclassified')
+  })
+})

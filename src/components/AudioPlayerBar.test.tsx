@@ -3,6 +3,7 @@ import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
+import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 import { IngestError } from '../lib/native'
 import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
@@ -636,6 +637,23 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await act(async()=>thirdRow.querySelector<HTMLButtonElement>('[aria-label="Remove Same episode title from queue (queue item 3)"]')!.click())
     expect(remove).toHaveBeenCalledWith(queue,2)
     expect(remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('presents an exact retained catalogue queue credit without rewriting it or changing another endpoint', async () => {
+    const source=DISCOVERED_RESOURCES.find(resource=>resource.id==='res-music-imslp')!
+    const legacy:AudioTrackState={id:source.id,name:source.name,provider:source.provides,streamUrl:source.playbackUrl!,mediaType:'music'}
+    const custom={...legacy,provider:'Owner-supplied credit'}
+    const other={...legacy,streamUrl:'https://fixture.invalid/different.wav'}
+    const queue=[legacy,custom,other]
+    const raw=JSON.stringify(queue)
+    await act(async()=>root.render(<AudioPlayerBar track={sampleTrack} isPlaying={false} queue={queue}
+      volume={0.8} onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')!.click())
+    expect([...host.querySelectorAll('.audio-queue-item-provider')].map(row=>row.textContent)).toEqual([
+      UNKNOWN_CATALOGUE_PUBLISHER, custom.provider, other.provider,
+    ])
+    expect(JSON.stringify(queue)).toBe(raw)
   })
 
   it('retains keyboard removal focus on exact nearest occurrence, then the queue opener when empty', async () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_HOME_SECTIONS, normalizeHomeSections } from '../state/userPreferences'
 import {
   findContentWidgetPlacement, HOME_CONTINUATION_WIDGET, HOME_EPG_WIDGET, listHomeContentWidgets,
-  HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, HOME_SIDE_HUB_EPG_WIDGET, NOW_NEXT_EPG_WIDGET,
+  HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, HOME_SIDE_HUB_EPG_WIDGET, NOW_NEXT_EPG_WIDGET, normalizeHomeHubActivityVisibility,
 } from './contentWidgetRegistry'
 
 describe('first-party content widget placements', () => {
@@ -42,15 +42,22 @@ describe('first-party content widget placements', () => {
     })
   })
 
-  it('restricts Current activity to the fixed Side Hub activity slot, not the gallery', () => {
+  it('restricts Current activity to the Side Hub activity slot, not a Home rail', () => {
     expect(HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET).toEqual({
-      id: 'current-activity', title: 'Current activity', playbackLabel: 'Live TV playback', tasksLabel: 'Background tasks',
+      id: 'current-activity', title: 'Current activity', subtitle: 'Choose which status summaries appear in Live & Library.', playbackLabel: 'Live TV playback', tasksLabel: 'Background tasks',
     })
     expect(findContentWidgetPlacement('current-activity', 'home')).toBeUndefined()
     expect(findContentWidgetPlacement('current-activity', 'now-next')).toBeUndefined()
     expect(findContentWidgetPlacement('current-activity', 'home-side-hub')).toBeUndefined()
     expect(findContentWidgetPlacement('live-tv-right-now', 'home-side-hub-activity')).toBeUndefined()
     expect(listHomeContentWidgets().map(({ home }) => home.id)).toEqual(['continue-watching', 'live-tv-right-now'])
+  })
+
+  it('admits only boolean activity overrides without changing defaults for missing or invalid values', () => {
+    expect(normalizeHomeHubActivityVisibility(undefined)).toEqual({ playback: true, tasks: true })
+    expect(normalizeHomeHubActivityVisibility({ playback: false, tasks: 'false' })).toEqual({ playback: false, tasks: true })
+    expect(normalizeHomeHubActivityVisibility({ playback: 0, tasks: false, injected: true })).toEqual({ playback: true, tasks: false })
+    expect(normalizeHomeHubActivityVisibility([])).toEqual({ playback: true, tasks: true })
   })
 
   it('does not change stored Home overrides, order, or unique-ID normalization', () => {

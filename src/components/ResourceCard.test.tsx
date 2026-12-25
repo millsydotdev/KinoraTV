@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ResourceCard } from './ResourceCard'
 import * as native from '../lib/native'
 import type { MediaResource } from '../data/personalLibrary'
+import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { StoreProvider } from '../state/store'
 import { ToastProvider } from './Toast'
 
@@ -69,6 +70,21 @@ describe('ResourceCard interaction semantics', () => {
     await act(async () => { host.querySelector<HTMLButtonElement>('.res-card-fav-btn')!.click() })
     expect(onToggleFavourite).toHaveBeenCalledOnce()
     expect(onOpenDetails).toHaveBeenCalledOnce()
+  })
+
+  it('renders an old duplicated catalogue provider as unknown and preserves true custom credit', async () => {
+    const source = DISCOVERED_RESOURCES.find(item => item.id === 'res-edu-oxford-podcasts')!
+    const legacy = { ...source, provider: source.provides, artworkUrl: undefined }
+    const render = (item: MediaResource) => act(async () => root.render(<MemoryRouter><StoreProvider initialDemo><ToastProvider>
+      <ResourceCard resource={item} inLibrary={false} isFavourite={false}
+        onToggleLibrary={vi.fn()} onToggleFavourite={vi.fn()} onOpenDetails={() => {}} />
+    </ToastProvider></StoreProvider></MemoryRouter>))
+    await render(legacy)
+    expect(host.querySelector('.res-card-provider')?.textContent).toBe('Publisher not listed')
+    expect(host.querySelector('.res-card-desc')?.textContent).toBe(source.description)
+    await render({...legacy,provider:'Explicit user publisher'})
+    expect(host.querySelector('.res-card-provider')?.textContent).toBe('Explicit user publisher')
+    expect(legacy.provider).toBe(source.provides)
   })
 
   it('routes the resource context menu to source actions, not title lists or invented links', async () => {

@@ -8,6 +8,20 @@ export function isHomeHubScheduleSize(value: unknown): value is HomeHubScheduleS
   return typeof value === 'string' && Object.hasOwn(HOME_HUB_SCHEDULE_SIZES, value)
 }
 
+export type HomeHubActivityPart = 'playback' | 'tasks'
+export type HomeHubActivityVisibility = Readonly<Record<HomeHubActivityPart, boolean>>
+
+export const DEFAULT_HOME_HUB_ACTIVITY_VISIBILITY: HomeHubActivityVisibility = Object.freeze({ playback: true, tasks: true })
+
+export function normalizeHomeHubActivityVisibility(value: unknown): HomeHubActivityVisibility {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_HOME_HUB_ACTIVITY_VISIBILITY
+  const candidate = value as Partial<HomeHubActivityVisibility>
+  return {
+    playback: Object.hasOwn(candidate, 'playback') && typeof candidate.playback === 'boolean' ? candidate.playback : true,
+    tasks: Object.hasOwn(candidate, 'tasks') && typeof candidate.tasks === 'boolean' ? candidate.tasks : true,
+  }
+}
+
 type WidgetHostMetadata = {
   home: {
     pickerTitle: string
@@ -28,6 +42,7 @@ type WidgetHostMetadata = {
   }
   'home-side-hub-activity': {
     title: string
+    subtitle: string
     playbackLabel: string
     tasksLabel: string
   }
@@ -69,6 +84,7 @@ const registered: Readonly<Record<string, WidgetDefinition>> = {
   'current-activity': {
     'home-side-hub-activity': {
       title: 'Current activity',
+      subtitle: 'Choose which status summaries appear in Live & Library.',
       playbackLabel: 'Live TV playback',
       tasksLabel: 'Background tasks',
     },

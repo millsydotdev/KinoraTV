@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import type { Movie, Series, Channel, Programme, XtreamTitle } from '../data/types'
 import type { MediaResource } from '../data/personalLibrary'
 import type { MediaServerItem } from './mediaServer'
@@ -8,7 +9,7 @@ import type { Resolved } from '../data/refs'
 import { mediaServerMovieRef, mediaServerSeriesRef, movieRef, seriesRef, channelRef, stalkerVodRef, localMovieRef, localEpisodeRef } from '../data/refs'
 import { OPEN_MOVIES, OPEN_SERIES } from '../data/openCatalogue'
 import { continueWatching } from './library'
-import { isResourceKidSafe, isExternalItemKidSafe, isMediaServerItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
+import { isResourceKidSafe, isMediaServerItemKidSafe, isRefKidSafe, filterKidSafeChannels, filterKidSafeTitles, filterKidSafeXtreamTitles } from './kidsMode'
 import {
   selectFeaturedSlides,
   hasGenuineProgrammeArt,
@@ -17,7 +18,7 @@ import {
 } from './featuredSelection'
 import { computeRecommendations, type RecommendationResults } from './recommendations'
 import { mediaServerManager } from './mediaServer'
-import { loadStalkerVodItems } from './stalker'
+import { loadStalkerVodItems, currentStalkerVodEntry } from './stalker'
 import type { TechnicalFormat } from '../components/TechnicalBadges'
 import { PARENT_GENRES, type GenreDefinition } from '../data/genreTaxonomy'
 import { classifyMovie, classifySeries, classifyChannel } from './genreClassifier'
@@ -356,6 +357,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     channels: safeChannels,
     programmeAt,
     xtreamCatalogue,
+    stalkerVodItems: inputs.stalkerVodItems?.filter(item=>!hiddenItems.includes(stalkerVodRef(item.id))),
     mediaLibrary:
       mediaLibrary.mySources.length > 0
         ? mediaLibrary.mySources.map((s) => s.resource).filter(resource => mediaLibrary.isSourceEnabled?.(resource.id) !== false)
@@ -616,17 +618,16 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     }
   }
 
-  if (!demoTitles && inputs.stalkerVodItems?.length) {
+  if (!demoTitles && !isKidsMode && inputs.stalkerVodItems?.length) {
     const stalkerFeedItems: MovieFeedItem[] = []
-    for (const sv of inputs.stalkerVodItems) {
-      if (isKidsMode && !isExternalItemKidSafe(sv.name)) continue
+    for (const supplied of inputs.stalkerVodItems) {
+      const sv=currentStalkerVodEntry(supplied)
+      if(!sv)continue
       const ref = stalkerVodRef(sv.id)
-      const dKey = getMediaDedupeKey(sv.name, sv.year, 'movie')
-      if (seenRefs.has(ref) || (dKey && seenDedupeKeys.has(dKey)) || hiddenItems.includes(ref)) {
+      if (seenRefs.has(ref) || hiddenItems.includes(ref)) {
         continue
       }
       seenRefs.add(ref)
-      if (dKey) seenDedupeKeys.add(dKey)
       stalkerFeedItems.push({
         id: sv.id,
         ref,
@@ -830,9 +831,9 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     .slice(0, 16).map((resource) => ({
       id: resource.id, ref: resource.id, title: resource.name,
       to: '/archives?source=' + encodeURIComponent(resource.id),
-      provider: resource.provider || 'Archive source',
+      provider: cataloguePublisherLabel(resource),
       subcategory: resource.subcategory,
-      line: [resource.provider, 'Archive source'].filter(Boolean).join(' · '),
+      line: [cataloguePublisherLabel(resource), 'Archive source'].filter(Boolean).join(' · '),
       category: 'archive',
     }))
 

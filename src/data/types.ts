@@ -181,6 +181,8 @@ export interface Channel {
   cleanName?: string
   /** Structured technical and regional badges extracted from the raw title. */
   badges?: ChannelBadge[]
+  /** Explicit source broadcast declaration. Missing retains legacy television lineup semantics. */
+  broadcastRole?: 'channel' | 'radio' | 'unknown'
   /** Whether this channel entry is a divider/spacer row in an IPTV playlist. */
   isDivider?: boolean
   /** The group as the source wrote it (`Animation;Comedy`), or Uncategorised. */
@@ -213,6 +215,9 @@ export interface Channel {
   catchupSource?: string | null
   /** Raw Xtream stream ID for catch-up playback. */
   xtreamStreamId?: string
+  /** Exact current live catalogue publication, not a persisted credential address. */
+  xtreamPlaybackPublication?: string
+  catchupPublication?: string
   /** Xtream source that owns `xtreamStreamId` after channels are combined across sources. */
   catchupSourceId?: string
 }

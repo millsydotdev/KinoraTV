@@ -4,6 +4,7 @@
 // or starting a request never counts as playing. Nothing waits forever: starting and buffering are
 // both bounded, and a timeout tears the attempt down and says so.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { parseOwnedCatchupTransport } from './xtreamCatchupIdentity'
 import { closeClientServerStream, closeStream, inNativeShell, IngestError, openClientServerStream, openM3uCatchup, openStream, openXtreamCatchup, type StreamOptions } from './native'
 import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
@@ -540,13 +541,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             stopTimestamp,
           )
         } else if (streamUrl.startsWith('catchup://')) {
-          const parsed = new URL(streamUrl)
-          const sourceId = parsed.hostname || parsed.host
-          const parts = parsed.pathname.trim().replace(/^\//, '').split('/')
-          const streamId = parts[0] || ''
-          const startTimestamp = parseInt(parts[1] || '0', 10)
-          const durationMins = parseInt(parts[2] || '60', 10)
-          opened = await openXtreamCatchup(sourceId, streamId, startTimestamp, durationMins)
+          const selection=parseOwnedCatchupTransport(streamUrl)
+          if(!selection)throw new IngestError('storage','Select the current provider guide item again.')
+          opened=await openXtreamCatchup(selection.sourceId,selection.streamId,selection.startTimestamp,selection.durationMins,selection.publication,selection.owner)
         } else if (streamUrl.startsWith('mediaserver://')) {
           const withoutScheme = streamUrl.slice('mediaserver://'.length)
           const slashIdx = withoutScheme.indexOf('/')

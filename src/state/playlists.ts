@@ -20,6 +20,8 @@ export interface PlaylistSource {
   addedAt: number
   /** `saved`: restored from disk and not refreshed this session, so its channels cannot play yet. */
   status: 'saved' | 'importing' | 'parsed' | 'failed'
+  /** Volatile exact native Stalker catalogue admission; never persisted. */
+  stalkerPublication?: number
   /** Latest operation started for this source; results of older operations are dropped. */
   op: number
   lastAttempt: number
@@ -137,6 +139,8 @@ export function filterChannels(channels: Channel[], group: string, favouriteIds:
 const idSafe = (key: string) =>
   [...key].map((ch) => (/[A-Za-z0-9.-]/.test(ch) ? ch : `_${(ch.codePointAt(0) ?? 0).toString(16)}_`)).join('')
 
+export const playlistChannelId = (sourceId:string,key:string):string => sourceId+'~'+idSafe(key)
+
 /** A channel as parsed (with its stream address) or as restored from disk (without one). */
 type ChannelEntry = SavedChannel & Partial<Pick<PlaylistChannel, 'logo' | 'language' | 'country' | 'catchup' | 'catchupDays' | 'catchupSource' | 'streamDisplay'>> & { streamUrl: string | null }
 
@@ -158,7 +162,7 @@ export function toChannels(sourceId: string, entries: ChannelEntry[]): Channel[]
     const tvArchive = hasCatchup ? 1 : undefined
     const tvArchiveDuration = c.catchupDays || undefined
     return {
-      id: `${sourceId}~${idSafe(c.key)}`,
+      id: playlistChannelId(sourceId,c.key),
       number: c.chno ?? i + 1,
       name,
       cleanName: meta.cleanTitle,
@@ -171,6 +175,7 @@ export function toChannels(sourceId: string, entries: ChannelEntry[]): Channel[]
       streamUrl: c.streamUrl,
       hd: isHd,
       sourceId,
+      ...(c.broadcastRole ? { broadcastRole: c.broadcastRole } : {}),
       tvgId: c.tvgId,
       tvArchive,
       tvArchiveDuration,
@@ -218,12 +223,13 @@ export function isCredentialSafeLogoUrl(url: string | null | undefined): boolean
   }
 }
 
-const savedChannel = ({ key, tvgId, name, group, chno, logo }: SavedChannel & { logo?: string | null }): SavedChannel => ({
+const savedChannel = ({ key, tvgId, name, group, chno, logo, broadcastRole }: SavedChannel & { logo?: string | null }): SavedChannel => ({
   key,
   tvgId,
   name,
   group,
   chno,
+  ...(broadcastRole ? { broadcastRole } : {}),
   ...(isCredentialSafeLogoUrl(logo) ? { logo: logo! } : {}),
 })
 
@@ -350,7 +356,45 @@ export function selectPlaylistLineup(
 
 /** Playlist channels when any playlist source exists, otherwise the demonstration catalogue. Never both. */
 export function activeChannels(sources: readonly Pick<PlaylistSource, 'channels'>[], demo: Channel[]): Channel[] {
-  return sources.length > 0 ? sources.flatMap((s) => s.channels) : demo
+  return sources.length > 0 ? sources.flatMap((s) => s.channels.filter((c) => c.broadcastRole !== 'radio' && c.broadcastRole !== 'unknown')) : demo
+}
+
+// Historical reserved prefix applies to source-owned imported radio from
+// both playlist and Xtream owners. Keeping it prevents a second persistence
+// path for provider-derived URLs and preserves existing exact deep links.
+export const PLAYLIST_RADIO_ID_PREFIX = 'playlist-radio:'
+export type ImportedRadioEntry = {id:string;source:{id:string;name:string};channel:Channel;kind:'playlist'|'xtream';playable:boolean;unavailableLabel:string}
+export function xtreamBroadcastRole(value:unknown):'channel'|'radio'|'unknown' {
+  if(typeof value==='undefined'||value==='')return 'channel'
+  if(typeof value!=='string')return 'unknown'
+  const role=value.toLowerCase()
+  return role==='radio'?'radio':role==='live'||role==='tv'||role==='channel'?'channel':'unknown'
+}
+export function xtreamLiveRoleCount(entries:readonly {streamType?:string}[]):string {
+  return playlistEntryCount(entries.map(row=>({broadcastRole:xtreamBroadcastRole(row.streamType)})))
+}
+export function playlistRadioEntries(sources: readonly PlaylistSource[]) {
+  return sources.flatMap(source => source.channels
+    .filter(channel => channel.broadcastRole === 'radio')
+    .map(channel => ({ id: PLAYLIST_RADIO_ID_PREFIX + channel.id, source, channel,kind:'playlist' as const,
+      playable:Boolean(channel.streamUrl&&/^https?:\/\//i.test(channel.streamUrl)),
+      unavailableLabel:channel.streamUrl?'Unsupported stream address':'Refresh the original playlist in Sources to play' })))
+}
+
+/** Route only a source-qualified station identity, never its address. */
+export const playlistRadioRoute = (id: string) => `/radio?${new URLSearchParams({ playlistStation: id })}`
+export function matchesPlaylistRadio(entry: ImportedRadioEntry, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase()
+  return !needle || [entry.channel.name, entry.source.name, ...entry.channel.categories]
+    .some(value => value.toLocaleLowerCase().includes(needle))
+}
+
+/** Keep legacy counts unchanged; explicit radio and unresolved declarations remain visible. */
+export function playlistEntryCount(entries: readonly { broadcastRole?: 'channel' | 'radio' | 'unknown' }[]): string {
+  const radio = entries.filter(entry => entry.broadcastRole === 'radio').length
+  const unknown = entries.filter(entry => entry.broadcastRole === 'unknown').length
+  const channels = entries.length - radio - unknown
+  return [`${channels} channel${channels === 1 ? '' : 's'}`, ...(radio ? [`${radio} radio`] : []), ...(unknown ? [`${unknown} unclassified`] : [])].join(' · ')
 }
 
 /** Individual categories (first spelling seen, case-insensitive) in alphabetical order, Uncategorised last. */
@@ -362,8 +406,7 @@ export function channelGroups(channels: Channel[]): string[] {
 }
 
 export function statusText(s: PlaylistSource): string {
-  const n = s.channels.length
-  const count = `${n} channel${n === 1 ? '' : 's'}`
+  const count = playlistEntryCount(s.channels)
   if (s.status === 'importing') return 'Importing…'
   if (s.status === 'parsed') return `Parsed · ${count}`
   if (s.status === 'saved') return `Saved · ${count}`

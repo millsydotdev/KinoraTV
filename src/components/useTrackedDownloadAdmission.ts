@@ -10,7 +10,7 @@ export function useTrackedDownloadAdmission() {
   return useCallback(async (authority: DownloadAuthority, ...args: Parameters<typeof startDownload>) => {
     const refused = downloadAdmissionNotice(args[0], authority)
     if (refused) throw new Error(refused)
-    const task = startTask('Start download', 'Waiting for the downloads service…', undefined, 'profile')
+    const task = startTask('Start download', 'Waiting for the downloads service…', undefined, 'profile', 'download-start')
     let item: Awaited<ReturnType<typeof startDownload>>
     try {
       const admittedArgs = [...args] as Parameters<typeof startDownload>

@@ -42,6 +42,38 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     savedSources: [{ id: 'src-1', name: 'UK Freeview' }],
   }
 
+  it('refuses absent user preference authority and recovers an attempted false receipt without raw alias writes', async () => {
+    const payload: KinoraBackupPayload = { app:'Kinora',version:3,exportedAt:'2026-12-01T00:00:00Z',prefs:{},library:{},userPreferences:{version:1,ratings:{incoming:'like'}} }
+    const options: RestoreSelectionOptions = {restorePrefs:true,restoreLibrary:false,restoreSources:false,restoreBouquets:false,restoreSmartCollections:false,restorePersonalMedia:false}
+    const alias='kinora.userPreferences.v1'
+    const key='kinora.userPreferences.v1.default'
+    const values=new Map([[alias,'legacy bytes'],[key,'prior bytes']])
+    const storageWrites:string[]=[]
+    const adapters={
+      profileId:'default',progressStorageKey:'progress',aiVoiceStorageKey:'voice',
+      storage:{getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>{storageWrites.push(k);values.set(k,v)},removeItem:(k:string)=>{storageWrites.push(k);values.delete(k)}},
+      getPrefs:()=>({}),importPrefs:()=>true,getLibrary:()=>({}),importLibrary:()=>true,
+      loadSources:async()=>null,saveSources:async()=>{},getLocalLibraries:async()=>[],saveLocalLibrary:async()=>{},deleteLocalLibrary:async()=>{},checkLocalPathsExist:async()=>[],
+      dvrGetConfig:async()=>null,dvrSaveConfig:async()=>{},dvrGetRules:async()=>[],dvrSaveRule:async()=>{},dvrDeleteRule:async()=>{},
+    }
+    await expect(executeTransactionalRestore(payload,options,adapters)).rejects.toThrow('User preference authority unavailable')
+    expect(storageWrites).toEqual([])
+    const recover=vi.fn(()=> {values.set(key,'prior bytes');return true})
+    const verifyAndPublish=vi.fn(()=>true)
+    const result=await executeTransactionalRestore(payload,options,{...adapters,userPreferenceRestore:{
+      apply:()=>{values.set(key,'attempted bytes');return false}, verifyAndPublish,recover
+    }}).catch(e=>e)
+    expect(result).toBeInstanceOf(BackupRestoreError)
+    expect(result.rollbackComplete).toBe(true)
+    expect(recover).toHaveBeenCalledTimes(1)
+    expect(verifyAndPublish).not.toHaveBeenCalled()
+    expect(values.get(key)).toBe('prior bytes')
+    expect(values.get(alias)).toBe('legacy bytes')
+    expect(storageWrites).toEqual([])
+  })
+
+  const sampleRestorePayload = { ...samplePayload, userPreferences: undefined }
+
   it.each(['source-snapshot','folder-admission'] as const)('refuses departed restore owner after deferred %s without mutation or rollback',async(stage)=>{
     let current=true; const writes:string[]=[]; const reads:string[]=[]
     let finish!:()=>void; const pending=new Promise<void>(r=>{finish=r})
@@ -318,7 +350,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
         if (failed === kind) throw new Error('Authored snapshot failure')
       }
       const payload: KinoraBackupPayload = {
-        ...samplePayload, nativeSourcesState: { sources: [{ id: 'fixture-incoming' }] },
+        ...sampleRestorePayload, nativeSourcesState: { sources: [{ id: 'fixture-incoming' }] },
         localLibraries: [{ id: 'fixture-existing', name: 'Incoming', folders: ['/fixture'], mediaType: 'movies' }],
         dvrConfig: { storagePath: '/fixture' }, dvrRules: [{ id: 'fixture-existing-rule' }],
       }
@@ -349,7 +381,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     'refuses selected local folders before mutation for %s',
     async (mode) => {
       const writes: string[] = []
-      const incoming: KinoraBackupPayload = { ...samplePayload, localLibraries: [
+      const incoming: KinoraBackupPayload = { ...sampleRestorePayload, localLibraries: [
         { id: 'existing-a', name: 'First library', folders: ['/authored/one', '/authored/two'], mediaType: 'movies' },
         { id: 'existing-b', name: 'Second library', folders: ['/authored/three'], mediaType: 'tv' },
       ] }
@@ -408,7 +440,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
 
   it('rejects a selected invalid planned library before restoring any preferences or stores', async () => {
     const writes: string[] = []
-    const restore = executeTransactionalRestore({ ...samplePayload, library: { watchlist: [42] } }, {
+    const restore = executeTransactionalRestore({ ...sampleRestorePayload, library: { watchlist: [42] } }, {
       restorePrefs: true, restoreLibrary: true, restoreSources: false, restoreBouquets: false,
       restoreSmartCollections: false, restorePersonalMedia: false,
     }, {
@@ -724,7 +756,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
   it('touches Xtream mirror settings only when Sources are selected, including rollback', async () => {
     const key = 'kinora.xtream_fallback.v1'
     const original = '{ "version": 1, "accounts": {} }'
-    const selectedBackup = { ...samplePayload, xtreamFallback: { version: 1, accounts: { fixture: {} } }, whatsNewSeen: ['fixture'] }
+    const selectedBackup = { ...sampleRestorePayload, xtreamFallback: { version: 1, accounts: { fixture: {} } }, whatsNewSeen: ['fixture'] }
     const values = new Map<string, string>([[key, original]])
     const mirrorOperations: string[] = []
     let failFinalWrite = false
@@ -779,7 +811,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
   it('checks the selected shelf write last and reverts earlier sections if it refuses', async () => {
     const events: string[] = []
     const saved: Record<string, string> = {}
-    const selected = { ...samplePayload, personalMedia: 'generated-shelf', whatsNewSeen: ['fixture'] }
+    const selected = { ...sampleRestorePayload, personalMedia: 'generated-shelf', whatsNewSeen: ['fixture'] }
     let failEarlier = true
     let keepPersonal = false
     const adapters = {
@@ -1187,7 +1219,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     const attempts: string[] = []
 
     const restore = executeTransactionalRestore(
-      { ...samplePayload, prefs: { theme: 'light' }, nativeSourcesState: { sources: [{ id: 'incoming' }] }, whatsNewSeen: ['fixture'] },
+      { ...sampleRestorePayload, prefs: { theme: 'light' }, nativeSourcesState: { sources: [{ id: 'incoming' }] }, whatsNewSeen: ['fixture'] },
       { restorePrefs: true, restoreLibrary: true, restoreSources: true, restoreBouquets: true, restoreSmartCollections: false, restorePersonalMedia: false },
       {
         profileId: 'profile-a', progressStorageKey: 'progress', aiVoiceStorageKey: 'voice',

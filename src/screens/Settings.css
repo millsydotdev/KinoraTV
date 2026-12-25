@@ -69,11 +69,11 @@
 .settings-search .input { width: 100%; }
 .settings-search-results { position: absolute; inset: calc(100% + 4px) 0 auto; max-height: min(45vh, 320px, var(--settings-results-max, 320px)); overflow: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); box-shadow: var(--card-shadow); }
 .settings-search-results[data-results-above] { inset: auto 0 calc(100% + 4px); }
-.settings-search-result { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 9px 10px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.settings-search-result { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 4px; width: 100%; min-height: 44px; padding: 9px 10px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .settings-search-result:hover, .settings-search-result[aria-selected='true'] { background: var(--state-hover); }
 .settings-search-result-body { display: grid; gap: 3px; min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .settings-search-result-summary { color: var(--text-2); font-size: 0.78rem; line-height: 1.35; overflow-wrap: anywhere; }
-.settings-search-result-section { flex: 0 1 38%; min-width: 0; overflow-wrap: anywhere; color: var(--text-3); font-size: 0.78rem; text-align: right; }
+.settings-search-result-section { min-width: 0; overflow-wrap: break-word; word-break: normal; color: var(--text-3); font-size: 0.78rem; line-height: 1.35; text-align: start; }
 .settings-search-results .faint { margin: 6px 8px; }
 .settings-nav-group { display: grid; gap: 3px; }
 .settings-nav-group + .settings-nav-group { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -1604,4 +1604,26 @@
   .settings-page .switch[aria-checked='true']::after { background: HighlightText; }
   .settings-page .switch:not(:disabled):hover::before { border-color: Highlight; }
   .settings-page .switch:not(:disabled):active::before { outline: 2px solid ButtonText; outline-offset: -3px; }
+}
+
+/* The existing connection notice takes real space on Settings. It scrolls with
+ * the document rather than covering the search/header at larger text sizes.
+ * Supports both the original sibling and the Setup shell's single banner. */
+.offline-banner:has(+ .shell .settings-page),
+.shell:has(.settings-page) > .offline-banner {
+  position: relative;
+  grid-column: 1 / -1;
+  padding-block-start: max(8px, var(--safe-top, 0px));
+}
+.shell:has(.settings-page):has(> .offline-banner) { grid-template-rows: auto 1fr; }
+.offline-banner:has(+ .shell .settings-page) .offline-banner-content,
+.shell:has(.settings-page) > .offline-banner .offline-banner-content {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+.offline-banner:has(+ .shell .settings-page) .offline-banner-dismiss,
+.shell:has(.settings-page) > .offline-banner .offline-banner-dismiss {
+  flex: 0 0 auto;
+  min-inline-size: 44px;
+  min-block-size: 44px;
 }

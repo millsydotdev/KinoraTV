@@ -22,7 +22,7 @@ export const MAX_FEED_BOOKS = 24
 const MAX_CHAPTERS = 150
 const KEY = /^ab-[0-9a-f]{64}$/
 
-const keyFor = (profileId: string) => `kinora.feed_audiobooks.v1.${profileId}`
+export const feedAudiobookKey = (profileId: string) => `kinora.feed_audiobooks.v1.${profileId}`
 const supportedUrl = (raw?: string, base?: string): string | null => {
   try {
     if (!raw?.trim() || raw.length > 2048) return null
@@ -103,12 +103,13 @@ export async function fetchFeedAudiobook(address: string): Promise<FeedAudiobook
 }
 
 export function loadFeedAudiobooks(storage: Pick<Storage, 'getItem'>, profileId: string): FeedAudiobook[] {
-  const raw = storage.getItem(keyFor(profileId))
+  const raw = storage.getItem(feedAudiobookKey(profileId))
   if (raw === null) return []
   const stored: unknown = JSON.parse(raw)
   if (!Array.isArray(stored) || stored.length > MAX_FEED_BOOKS) {
     throw new Error('Could not read the saved audiobooks.')
   }
+  const ids=new Set<string>(),urls=new Set<string>()
   return stored.map((book): FeedAudiobook => {
     if (!book || !KEY.test(book.id) || !supportedUrl(book.feedUrl) || typeof book.title !== 'string' ||
       (book.author !== undefined && typeof book.author !== 'string') || (book.narrator !== undefined && typeof book.narrator !== 'string') ||
@@ -116,6 +117,14 @@ export function loadFeedAudiobooks(storage: Pick<Storage, 'getItem'>, profileId:
       book.chapters.some((chapter: AudiobookChapter) => !chapter || !KEY.test(chapter.id) || typeof chapter.title !== 'string' || !supportedUrl(chapter.url))) {
       throw new Error('Could not read the saved audiobooks.')
     }
+    const feedUrl=supportedUrl(book.feedUrl)!
+    const chapterIds=new Set<string>(),chapterUrls=new Set<string>()
+    if(ids.has(book.id)||urls.has(feedUrl)||book.chapters.some((chapter:AudiobookChapter)=>{
+      const url=supportedUrl(chapter.url)!
+      if(chapterIds.has(chapter.id)||chapterUrls.has(url))return true
+      chapterIds.add(chapter.id);chapterUrls.add(url);return false
+    }))throw new Error('Could not read the saved audiobooks.')
+    ids.add(book.id);urls.add(feedUrl)
     // Historical records can contain valid but noncanonical HTTP(S) artwork.
     // Return the exact same guarded, normalized URL both shelf and Search
     // consume; never rewrite stored bytes merely by loading the shelf.
@@ -126,7 +135,38 @@ export function loadFeedAudiobooks(storage: Pick<Storage, 'getItem'>, profileId:
 }
 
 export function saveFeedAudiobooks(storage: Pick<Storage, 'setItem'>, profileId: string, books: FeedAudiobook[]) {
-  storage.setItem(keyFor(profileId), JSON.stringify(books))
+  storage.setItem(feedAudiobookKey(profileId), JSON.stringify(books))
+}
+
+export type FeedAudiobookReceipt={status:'ready';raw:string|null;books:FeedAudiobook[]}|{status:'unavailable'}
+export const FEED_AUDIOBOOK_CHANGED='kinora:feed-audiobook-sources-changed'
+export function readFeedAudiobookReceipt(storage:Pick<Storage,'getItem'>,profileId:string):FeedAudiobookReceipt{
+  try{
+    const raw=storage.getItem(feedAudiobookKey(profileId))
+    const books=loadFeedAudiobooks({getItem:()=>raw},profileId)
+    return {status:'ready',raw,books}
+  }catch{return {status:'unavailable'}}
+}
+/** Checked local profile shelf replacement. Refuse stale snapshot and never write after a retired owner. */
+export function replaceFeedAudiobooks(storage:Pick<Storage,'getItem'|'setItem'>,profileId:string,expected:FeedAudiobookReceipt,books:FeedAudiobook[],owns:()=>boolean):'saved'|'stale'|'unconfirmed'{
+  if(expected.status!=='ready'||!owns())return 'stale'
+  try{
+    const key=feedAudiobookKey(profileId),raw=JSON.stringify(books)
+    loadFeedAudiobooks({getItem:()=>raw},profileId)
+    if(storage.getItem(key)!==expected.raw||!owns())return 'stale'
+    storage.setItem(key,raw)
+    return storage.getItem(key)===raw&&owns()?'saved':'unconfirmed'
+  }catch{return 'unconfirmed'}
+}
+/** Changing an enclosure under an existing GUID would silently reassign old progress to a different recording. */
+export function checkedFeedRefresh(previous:FeedAudiobook,current:FeedAudiobook):FeedAudiobook{
+  if(previous.id!==current.id||supportedUrl(previous.feedUrl)!==current.feedUrl)throw new Error('The returned feed does not match the saved audiobook source.')
+  const previousById=new Map(previous.chapters.map(chapter=>[chapter.id,chapter]))
+  for(const chapter of current.chapters){
+    const old=previousById.get(chapter.id)
+    if(old&&supportedUrl(old.url)!==chapter.url)throw new Error('A saved chapter now points to a different recording. The previous audiobook was kept; review the source before replacing it.')
+  }
+  return current
 }
 
 export function audiobookChapterTrack(book: FeedAudiobook, chapter: AudiobookChapter): AudioTrackState {

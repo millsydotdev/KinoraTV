@@ -6,7 +6,7 @@ import { useStore } from '../state/store'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import { RestoreTourDemonstration } from './RestoreTourDemonstration'
 import './GuidedTourHost.css'
@@ -46,7 +46,7 @@ export function GuidedTourHost() {
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null)
   const [audioDockRect, setAudioDockRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
-  const [viewport, setViewport] = useState(() => ({ width: typeof window === 'undefined' ? 1440 : window.innerWidth, height: typeof window === 'undefined' ? 900 : window.innerHeight }))
+  const [viewport, setViewport] = useState(readTourViewport)
   const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220 })
   const [position, setPosition] = useState<TourPosition>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
@@ -214,16 +214,19 @@ export function GuidedTourHost() {
         revealTourTarget(element, reduceMotion())
         cancelAnimationFrame(focusFrame)
         focusFrame = requestAnimationFrame(() => {
-          if (targetRef.current === element && element.isConnected && !element.closest('[inert], [aria-hidden="true"]')) {
+          if (targetRef.current === element && visibleTourRect(element)) {
             // Spotlighting a text field is not consent to open a touch keyboard.
-            if (!(readerSurface && element instanceof HTMLInputElement && window.matchMedia('(pointer: coarse)').matches)) {
+            const opensKeyboard = element.matches('textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="url"], input[type="tel"], input[type="number"]')
+            if (!(opensKeyboard && window.matchMedia('(pointer: coarse)').matches)) {
               element.focus({ preventScroll: true })
             }
           }
         })
       }
-      const rect = rectOf(element)
-      setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
+      const measured=readTourViewport()
+      setViewport(previous => Object.keys(measured).every(key=>measured[key as keyof typeof measured]===previous[key as keyof typeof measured]) ? previous : measured)
+      const rect = visibleTourRect(element,measured)
+      setTargetRect((previous) => previous === rect || (rect && sameRect(previous, rect)) ? previous : rect)
     }
 
     refreshTargetRef.current = findTarget
@@ -233,23 +236,29 @@ export function GuidedTourHost() {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(findTarget)
     }
-    const observer = new MutationObserver(scheduleFindTarget)
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'aria-modal', 'aria-checked', 'hidden', 'inert', 'open'] })
+    const observer = new MutationObserver((records) => {
+      // CSS/class changes may hide a geometrically unchanged target, including
+      // an inherited visibility change. Ignore our own presentation mutations.
+      if (records.some(({target:node}) => !(node instanceof Element && node.closest('.guided-tour-callout, [data-tour-spotlight]')))) scheduleFindTarget()
+    })
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'aria-modal', 'aria-checked', 'hidden', 'inert', 'open', 'style', 'class'] })
     const measure = (reveal = false) => {
-      setViewport({ width: window.innerWidth, height: window.innerHeight })
+      const measured=readTourViewport()
+      setViewport(measured)
       if (targetRef.current) {
         if (reveal) revealTourTarget(targetRef.current, reduceMotion())
-        const rect = rectOf(targetRef.current)
-        setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
+        const rect = visibleTourRect(targetRef.current,measured)
+        setTargetRect((previous) => previous === rect || (rect && sameRect(previous, rect)) ? previous : rect)
       }
       else findTarget()
     }
     const resize = () => measure(true)
     const scroll = () => measure()
     const drawerSettled = (event: TransitionEvent) => {
-      if (event.propertyName === 'transform' && event.target instanceof HTMLElement && event.target.matches('.sidebar[role="dialog"]')) {
-        // The first check runs as the drawer is sliding on screen. Resolve again
-        // once its transformed coordinates are usable, rather than polling.
+      if (event.propertyName === 'visibility' || event.propertyName === 'display' ||
+          (event.propertyName === 'transform' && event.target instanceof HTMLElement && event.target.matches('.sidebar[role="dialog"]'))) {
+        // Resolve again after an actual drawer transform or deferred CSS
+        // visibility/display transition, rather than polling.
         scheduleFindTarget()
       }
     }
@@ -277,12 +286,12 @@ export function GuidedTourHost() {
   useEffect(() => {
     if ((!target && currentStep?.presentation !== 'overview') || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
+      const measured = readTourViewport()
       if (target) {
-        const rect = rectOf(target)
-        setTargetRect((previous) => sameRect(previous, rect) ? previous : rect)
+        const rect = visibleTourRect(target,measured)
+        setTargetRect((previous) => previous === rect || (rect && sameRect(previous, rect)) ? previous : rect)
       }
-      setViewport((previous) => !targetFlyout && previous.width === window.innerWidth && previous.height === window.innerHeight
-        ? previous : { width: window.innerWidth, height: window.innerHeight })
+      setViewport((previous) => !targetFlyout && Object.keys(measured).every(key=>measured[key as keyof typeof measured]===previous[key as keyof typeof measured]) ? previous : measured)
       if (calloutRef.current) {
         const callout = calloutRef.current.getBoundingClientRect()
         setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height
@@ -298,7 +307,8 @@ export function GuidedTourHost() {
   useEffect(() => {
     if (currentStep?.presentation !== 'overview') return
     const visual = window.visualViewport
-    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight })
+    const update = () => setViewport(readTourViewport())
+    update()
     window.addEventListener('resize', update)
     visual?.addEventListener('resize', update)
     visual?.addEventListener('scroll', update)
@@ -367,26 +377,25 @@ export function GuidedTourHost() {
       previous.placement === next.placement && previous.sideWidth === next.sideWidth &&
       previous.maxHeight === next.maxHeight && previous.safeWidth === next.safeWidth
         ? previous : next)
-    const visual = window.visualViewport
     const currentStyle = window.getComputedStyle(calloutRef.current)
     const inset = (edge: string) => Math.max(0, parseFloat(currentStyle.getPropertyValue('--guided-tour-safe-' + edge)) || 0)
     const tv = store.prefs.viewMode === 'tv' || store.prefs.layoutMode === 'tv'
     const edge = tv ? 28 : 12
-    const viewLeft = (visual?.offsetLeft ?? 0) + edge + inset('left')
-    const viewTop = (visual?.offsetTop ?? 0) + edge + inset('top')
-    const viewRight = (visual?.offsetLeft ?? 0) + (visual?.width ?? window.innerWidth) - edge - inset('right')
-    const viewportBottom = (visual?.offsetTop ?? 0) + (visual?.height ?? window.innerHeight) - edge - inset('bottom')
+    const viewLeft = viewport.left + edge + inset('left')
+    const viewTop = viewport.top + edge + inset('top')
+    const viewRight = Math.max(viewLeft+1,viewport.right-edge-inset('right'))
+    const viewportBottom = Math.max(viewTop+1,viewport.bottom-edge-inset('bottom'))
     const viewBottom = playbackSafeTourBottom({ viewLeft, viewTop, viewRight, viewBottom: viewportBottom }, audioDockRect)
     const safeWidth = Math.max(1, viewRight - viewLeft)
     const safeHeight = Math.max(1, viewBottom - viewTop)
-    const width = window.innerWidth <= 600 ? safeWidth : Math.min(tv ? 520 : 380, safeWidth)
+    const width = viewport.right-viewport.left <= 600 ? safeWidth : Math.min(tv ? 520 : 380, safeWidth)
     const sideWidth = Math.min(tv ? 440 : 320, safeWidth)
     const calloutRect = calloutRef.current.getBoundingClientRect()
     const body = calloutRef.current.firstElementChild
     const height = body ? calloutRect.height - body.clientHeight + body.scrollHeight : calloutRect.height || 220
     const bounds = { viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, height }
-    const compactOverview = !tv && ((visual?.width ?? window.innerWidth) <= 600 ||
-      ((visual?.height ?? window.innerHeight) <= 560 && window.matchMedia('(pointer: coarse)').matches))
+    const compactOverview = !tv && ((viewport.right-viewport.left) <= 600 ||
+      ((viewport.bottom-viewport.top) <= 560 && window.matchMedia('(pointer: coarse)').matches))
     const activePlayback = viewBottom !== viewportBottom
     const presetGroup = activePlayback ? target?.closest<HTMLElement>('[data-tour-protect="appearance-presets"]') : null
     const protectedRect = targetFlyout ? rectOf(targetFlyout) : presetGroup ? rectOf(presetGroup) : undefined
@@ -519,9 +528,10 @@ export function GuidedTourHost() {
     if (isLastStep) finish('skipped')
     else move(tourStep + 1)
   }
+  const targetObscured = Boolean(targetResolved && target && !targetRect && !inlineSlot)
   const readerFind = target?.dataset.tour === 'reader-find'
   const readerGuide = readerSurface
-    ? readerFind
+    ? targetObscured ? 'The reader control is outside the visible area. Scroll or dismiss the keyboard to reveal it, or close the reader when ready to continue.' : readerFind
       ? 'Type in the highlighted field to find text. Close the reader when you are ready to continue the Books tour.'
       : target
         ? 'Use the highlighted control to open navigation for this book. Close the reader when you are ready to continue the Books tour.'
@@ -539,6 +549,7 @@ export function GuidedTourHost() {
       data-placement={inlineSlot ? inlinePresentation : position.placement}
       data-target-context={target?.matches('[data-tour^="nav-group-"]') && !targetFlyout ? 'sidebar-group' : undefined}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
+      data-target-obscured={targetObscured ? 'true' : undefined}
       style={inlineSlot ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
@@ -550,9 +561,9 @@ export function GuidedTourHost() {
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
         <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' || hasCinematicStage ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
-        <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
-        {target && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
-        {!readerSurface && target && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}
+        <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetObscured ? 'This control is outside the visible area. Scroll or dismiss the keyboard to reveal it, skip this step, or end the tour.' : targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
+        {target && !targetObscured && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
+        {!readerSurface && target && !targetObscured && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}
         {!readerSurface && <div className="guided-tour-actions">
           <button type="button" className="btn btn-ghost" onClick={() => move(tourStep - 1)} disabled={tourStep === 0}>Back</button>
           <button type="button" className="btn btn-primary" onClick={() => {

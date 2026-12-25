@@ -7,6 +7,7 @@
  */
 
 import rawChangelog from '../data/changelog.json'
+import { normalizeReleaseVersion } from './strictVersion'
 
 export type ChangelogCategory =
   | 'New Features'
@@ -66,7 +67,7 @@ export function getAllReleases(): ChangelogRelease[] {
 /** Describes bundled metadata only; never infers a published release from SemVer. */
 export function getBundledBuildMaturity(version: string, profile?: string): 'Stable' | 'Prerelease' | 'Development' | 'Unverified' {
   if (profile === 'debug') return 'Development'
-  const clean = version.trim().replace(/^v/i, '')
+  const clean = normalizeReleaseVersion(version)
   const matches = getAllReleases().filter((release) => release.version === clean)
   const [release] = matches
   if (matches.length !== 1 || !release) return 'Unverified'
@@ -77,13 +78,12 @@ export function getBundledBuildMaturity(version: string, profile?: string): 'Sta
   return 'Unverified'
 }
 
-/** Finds a release by exact SemVer version or matching major.minor prefix. */
+/** Lookup is exact; a different patch/build or unknown version has no bundled notes. */
 export function getReleaseByVersion(version: string): ChangelogRelease | undefined {
-  const clean = version.trim().replace(/^v/i, '')
-  const exact = database.releases.find((r) => r.version === clean)
-  if (exact) return exact
-  const majorMinor = clean.split('.').slice(0, 2).join('.')
-  return database.releases.find((r) => r.version.startsWith(`${majorMinor}.`)) ?? database.releases[0]
+  const clean = normalizeReleaseVersion(version)
+  if (clean === null) return undefined
+  const matches = database.releases.filter((release) => release.version === clean)
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 /** Returns user-facing entries (excluding developer-only notes unless requested). */

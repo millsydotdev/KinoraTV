@@ -168,7 +168,7 @@ export function MediaContextMenu({
       run: () => {
         const accepted = store.userPreferences?.setItemHiddenChecked(itemRef, !hidden)
         if (accepted) toast(hidden ? 'Source shown in Home recommendations when eligible.' : 'Source hidden from Home recommendations.')
-        else toast('Could not save the Home source visibility change. Your previous selection is unchanged.')
+        else toast('Home source visibility change could not be confirmed.')
       },
     })
   }
@@ -178,10 +178,10 @@ export function MediaContextMenu({
     icon: 'close',
     destructive: true,
     run: () => {
-      store.userPreferences?.hideItem(itemRef)
+      if (!store.userPreferences?.hideItem(itemRef)) { toast('Visibility change could not be confirmed.'); return }
       toast(`Hidden “${title}” from recommendations`, {
         label: 'Undo',
-        run: () => store.userPreferences?.unhideItem(itemRef),
+        run: () => { if (!store.userPreferences?.unhideItem(itemRef)) toast('Visibility undo could not be confirmed.') },
       })
     },
   })

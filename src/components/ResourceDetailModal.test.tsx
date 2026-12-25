@@ -133,6 +133,15 @@ describe('ResourceDetailModal media and provider boundary', () => {
   const buttonWithLabel = (text: string) => [...document.querySelectorAll('button')]
     .find((button) => button.textContent?.includes(text))
 
+  it('keeps legacy catalogue capability prose out of the displayed provider property', async () => {
+    const source = DISCOVERED_RESOURCES.find(item => item.id === 'res-edu-oxford-podcasts')!
+    await mount(vi.fn(), {...source,provider:source.provides,artworkUrl:undefined},vi.fn())
+    const provider = [...document.querySelectorAll('.res-detail-prop')]
+      .find(item => item.querySelector('.res-detail-prop-label')?.textContent === 'Provider')
+    expect(provider?.querySelector('.res-detail-prop-val')?.textContent).toBe('Not listed')
+    expect(document.querySelector('.res-detail-desc')?.textContent).toBe(source.description)
+  })
+
   it.each([
     ['directory', 'External Web Resource', 'Directory'],
     ['api', 'Metadata Database', 'Metadata API'],

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { Channel } from '../data/types'
@@ -182,6 +182,8 @@ it('reads real task-provider lifecycle and keeps the scoped view truthful after 
   const root = createRoot(host)
   let taskId = ''
   function Fixture() {
+    const [showTasks, setShowTasks] = useState(true)
+    const [showPlayback, setShowPlayback] = useState(true)
     const { startTask, failTask, completeTask, clearCompleted } = useBackgroundTasks()
     const { switchProfile } = useProfiles()
     return <>
@@ -191,7 +193,9 @@ it('reads real task-provider lifecycle and keeps the scoped view truthful after 
       <button type="button" id="clear" onClick={clearCompleted}>Clear</button>
       <button type="button" id="guest" onClick={() => switchProfile('activity_guest')}>Guest</button>
       <button type="button" id="owner" onClick={() => switchProfile('default')}>Owner</button>
-      <HomeHubCurrentActivity {...labels} activityStatus="No active live TV" />
+      <button type="button" id="toggle-tasks" onClick={() => setShowTasks(value => !value)}>Toggle tasks</button>
+      <button type="button" id="toggle-playback" onClick={() => setShowPlayback(value => !value)}>Toggle playback</button>
+      <HomeHubCurrentActivity {...labels} activityStatus="No active live TV" visibility={{ playback: showPlayback, tasks: showTasks }} />
     </>
   }
   const click = (id: string) => act(async () => host.querySelector<HTMLButtonElement>('#' + id)!.click())
@@ -201,6 +205,15 @@ it('reads real task-provider lifecycle and keeps the scoped view truthful after 
     expect(state()).toBe('No tasks running')
     await click('start')
     expect(state()).toBe('1 running')
+    await click('toggle-tasks')
+    expect(state()).toBeUndefined()
+    expect(host.textContent).toContain('No active live TV')
+    await click('toggle-playback')
+    expect(host.querySelector('section.home-library-hud')).toBeNull()
+    await click('toggle-tasks')
+    expect(state()).toBe('1 running')
+    expect(host.textContent).not.toContain('No active live TV')
+    await click('toggle-playback')
     await click('guest')
     expect(state()).toBe('No tasks running')
     await click('owner')

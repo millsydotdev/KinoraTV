@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { Icon } from './Icon'
-import { writeClipboardText } from '../lib/clipboard'
+import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import {
   getRemoteServerStatus,
   inNativeShell,
@@ -53,12 +53,19 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const mutationOwner = useRef(false)
   const [deviceMutationPending, setDeviceMutationPending] = useState(false)
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
-  const [copied, setCopied] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
   const [operationError, setOperationError] = useState('')
   const [loading, setLoading] = useState(false)
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
+  const urlCopy = useCheckedClipboardWrite({
+    text: status?.serverUrl, scope: status, enabled: nativeAvailable && !!status?.running && activeTab === 'pairing' && !checkingStatus && !loading,
+  })
+  const { copy: copyUrl, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = urlCopy
+  const copied = clipboardStatus === 'copied'
+  const copyFailed = clipboardStatus === 'denied'
+  const copyPending = clipboardStatus === 'pending'
+  const closeModal = () => { retireCopy(); onClose() }
+
 
   const readDevices = useCallback(async (generation: number) => {
     const operation = ++deviceReadGeneration.current
@@ -129,6 +136,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
 
   const handleToggleRunning = async () => {
     if (!status) return
+    retireCopy()
     setLoading(true)
     setOperationError('')
     try {
@@ -147,6 +155,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
 
   const handleRegeneratePin = async () => {
     if (!status) return
+    retireCopy()
     setLoading(true)
     setOperationError('')
     try {
@@ -171,8 +180,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
     setCheckingStatus(true)
     setStatus(null)
     setOperationError('')
-    setCopied(false)
-    setCopyFailed(false)
+    retireCopy()
     void readDevices(generation)
     void readAudit(generation)
     const res = await getRemoteServerStatus().catch(() => null)
@@ -182,13 +190,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
     setCheckingStatus(false)
   }
 
-  const handleCopyUrl = async () => {
-    if (!status?.serverUrl) return
-    const success = await writeClipboardText(status.serverUrl)
-    setCopied(success)
-    setCopyFailed(!success)
-    if (success) setTimeout(() => setCopied(false), 2000)
-  }
+  const handleCopyUrl = () => { void copyUrl() }
 
   const handleRevokeDevice = async (deviceId: string) => {
     if (mutationOwner.current || deviceRead.status !== 'ready' || !devices.some((d) => d.id === deviceId && !d.revoked)) return
@@ -239,7 +241,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const statusLabel = checkingStatus ? 'Checking remote server status…' : !status ? 'Server status unavailable' : isRunning ? 'Server Online' : 'Server Stopped'
 
   return (
-    <div className="remote-modal-backdrop" ref={dialogRef} onClick={onClose} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div className="remote-modal-backdrop" ref={dialogRef} onClick={closeModal} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="remote-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="remote-modal-header">
           <div className="remote-modal-title">
@@ -249,7 +251,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="btn btn-ghost btn-icon-only"
-            onClick={onClose}
+            onClick={closeModal}
             aria-label="Close"
           >
             <Icon name="x" size={18} />
@@ -268,7 +270,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             type="button"
             className={`remote-tab-btn ${activeTab === 'pairing' ? 'active' : ''}`}
             aria-pressed={activeTab === 'pairing'}
-            onClick={() => setActiveTab('pairing')}
+            onClick={() => { retireCopy(); setActiveTab('pairing') }}
           >
             Pairing & QR Code
           </button>
@@ -276,7 +278,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             type="button"
             className={`remote-tab-btn ${activeTab === 'devices' ? 'active' : ''}`}
             aria-pressed={activeTab === 'devices'}
-            onClick={() => setActiveTab('devices')}
+            onClick={() => { retireCopy(); setActiveTab('devices') }}
           >
             Trusted Devices{deviceRead.status === 'ready' ? ` (${activeDevices.length})` : ''}
           </button>
@@ -284,7 +286,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             type="button"
             className={`remote-tab-btn ${activeTab === 'audit' ? 'active' : ''}`}
             aria-pressed={activeTab === 'audit'}
-            onClick={() => setActiveTab('audit')}
+            onClick={() => { retireCopy(); setActiveTab('audit') }}
           >
             Audit Log
           </button>
@@ -344,13 +346,16 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                           type="button"
                           className="btn btn-ghost btn-small"
                           onClick={handleCopyUrl}
+                          disabled={!copyAvailable || copyPending || checkingStatus || loading}
+                          aria-busy={copyPending}
                           title="Copy URL"
                         >
                           <Icon name={copied ? 'checkCircle' : 'copy'} size={14} />
-                          {copied ? 'Copied' : 'Copy'}
+                          {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy'}
                         </button>
                       </div>
                       {copyFailed && <span role="status">Clipboard access unavailable</span>}
+                      {!copyAvailable && !checkingStatus && !loading && <span role="status">Copy unavailable until the active profile is confirmed.</span>}
                     </div>
                     <div className="remote-url-block">
                       <span className="remote-pin-label">TLS SHA-256 Fingerprint</span>

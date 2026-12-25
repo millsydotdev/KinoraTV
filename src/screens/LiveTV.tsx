@@ -41,8 +41,9 @@ import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { playChannelSwitchSound, playFavoriteSound, primeProgrammeReminderSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
-import { getStalkerEpg, inNativeShell } from '../lib/native'
-import { mapStalkerEpgToProgrammes } from '../lib/stalker'
+import { getOwnedStalkerEpg, parseOwnedStalkerStreamUrl, inNativeShell } from '../lib/native'
+import { mapStalkerEpgToProgrammes, currentOwnedStalkerPublication } from '../lib/stalker'
+import { assessStalkerLiveTune } from '../lib/stalkerLiveTune'
 import { getLastInputSource, type InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
@@ -258,9 +259,7 @@ export function LiveTV() {
   const playing = isPlayingBlocked ? null : candidatePlaying
 
   const userPreferences = store.userPreferences
-  const [groupingMode, setGroupingMode] = useState<'canonical' | 'provider'>(() =>
-    userPreferences?.preferences.liveTvGroupingMode ?? 'provider'
-  )
+  const groupingMode = userPreferences?.preferences.liveTvGroupingMode ?? 'provider'
   const [countryFilter, setCountryFilter] = useState<string>('All')
   const [sourceFilter, setSourceFilter] = useState<string>('All')
   const [sortMode, setSortMode] = useState<ChannelSortMode>(() => {
@@ -416,6 +415,14 @@ export function LiveTV() {
   const prevChannelRef = useRef<Channel | null>(null)
   const handledTuneRouteRef = useRef<string | null>(null)
   const manualTuneTargetRef = useRef<string | null>(null)
+  const pendingOwnedTuneRef = useRef<{ route: string; identity: string; publication?: number } | null>(null)
+  const previousTuneProfileRef = useRef(profileId)
+  const [stalkerPublicationRevision, setStalkerPublicationRevision] = useState(0)
+  useEffect(() => {
+    const onPublication = () => setStalkerPublicationRevision(value => value + 1)
+    window.addEventListener('kinora:stalker-vod-updated', onPublication)
+    return () => window.removeEventListener('kinora:stalker-vod-updated', onPublication)
+  }, [])
   const restoredChannelRef = useRef<string | null>(null)
   const restoredProgrammeRef = useRef<string | null>(null)
   const dismissedProgrammeRef = useRef<string | null>(null)
@@ -903,7 +910,7 @@ export function LiveTV() {
     scrollToTime(programme.start, false)
   }, [channels, dayStart, findChannel, params, rowH, store, visible])
 
-  const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false) => {
+  const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false, expected?: { identity: string; publication?: number }) => {
     const options = c.streamOptions?.length
       ? c.streamOptions
       : c.sourceId
@@ -921,6 +928,15 @@ export function LiveTV() {
       ?? options.find((opt) => opt.sourceId === c.sourceId)
       ?? options[0]
     const prog = store.programmeAt(c, now)
+    const owned = assessStalkerLiveTune(c, chosen, store.playlists, currentOwnedStalkerPublication)
+    if (owned.state === 'refused' || (expected && (!('identity' in owned) || owned.identity !== expected.identity || (expected.publication !== undefined && owned.publication !== expected.publication)))) {
+      if (notifyUnavailable) toast('This Stalker channel owner is unavailable. Refresh the exact source in Sources.')
+      return { state: 'refused' as const }
+    }
+    if (owned.state === 'waiting') {
+      if (notifyUnavailable) toast('Waiting for this Stalker source to finish checking its channel list…')
+      return owned
+    }
 
     if (chosen?.streamUrl) {
       playStream({
@@ -930,12 +946,12 @@ export function LiveTV() {
         subtitle: prog?.title,
         channel: c,
         isLive: true,
-        sourceId: c.sourceId ?? undefined,
+        sourceId: owned.state === 'ready' ? chosen.sourceId : c.sourceId ?? undefined,
         streamOptions: options,
         selectedServerId: chosen.id,
       })
       setPipMode('docked')
-      return true
+      return { state: 'started' as const }
     }
 
     if (notifyUnavailable) {
@@ -944,25 +960,53 @@ export function LiveTV() {
         : 'Sample channel: connect a playlist in Sources to watch live streams.'
       toast(reason)
     }
-    return false
+    return { state: 'refused' as const }
   }, [store, now, playStream, setPipMode, toast])
 
-  // Auto-tune ?channel=<id> deep links (e.g. clicking a ChannelCard) into PersistentPlayerDock once.
+  // A route is consumed only once it starts or is refused. Cold Stalker
+  // metadata may render before its native publication; keep the exact owner
+  // pending, never tune a different variant or restart when the source refreshes.
   useEffect(() => {
-    if (!playing) {
+    const route = params.get('channel')
+    if (previousTuneProfileRef.current !== profileId) {
+      previousTuneProfileRef.current = profileId
+      pendingOwnedTuneRef.current = null
+      manualTuneTargetRef.current = null
+      handledTuneRouteRef.current = route
+      return
+    }
+    if (pendingOwnedTuneRef.current?.route !== route) pendingOwnedTuneRef.current = null
+    if (!route) {
       handledTuneRouteRef.current = null
       return
     }
-    if (handledTuneRouteRef.current === playing.id) return
-    handledTuneRouteRef.current = playing.id
+    if (handledTuneRouteRef.current === route) return
+    if (!playing) {
+      // An already observed exact owner disappeared (or is now restricted).
+      if (pendingOwnedTuneRef.current?.route === route) {
+        pendingOwnedTuneRef.current = null
+        handledTuneRouteRef.current = route
+      }
+      return
+    }
     if (manualTuneTargetRef.current === playing.id) {
       manualTuneTargetRef.current = null
+      handledTuneRouteRef.current = route
       return
     }
     manualTuneTargetRef.current = null
-    if (activeStream?.ref === channelRef(playing.id) && pipMode !== 'hidden') return
-    startDockedChannel(playing, false)
-  }, [playing, activeStream?.ref, pipMode, startDockedChannel])
+    if (!pendingOwnedTuneRef.current && activeStream?.ref === channelRef(playing.id) && pipMode !== 'hidden') {
+      handledTuneRouteRef.current = route
+      return
+    }
+    const result = startDockedChannel(playing, false, pendingOwnedTuneRef.current ?? undefined)
+    if (result.state === 'waiting') {
+      pendingOwnedTuneRef.current = { route, identity: result.identity, publication: result.publication }
+      return
+    }
+    pendingOwnedTuneRef.current = null
+    handledTuneRouteRef.current = route
+  }, [playing, params, profileId, activeStream?.ref, pipMode, startDockedChannel, stalkerPublicationRevision])
 
   const tune = (c: Channel, announce = true) => {
     if (store.getStreamFailure(c.id)) {
@@ -973,14 +1017,16 @@ export function LiveTV() {
     }
     // The decoder updates immediately; BrowserRouter can still be rendering the outgoing URL.
     // Only the route effect may mark a route as observed.
-    manualTuneTargetRef.current = playing?.id === c.id ? null : c.id
     const next = new URLSearchParams(params)
     next.set('channel', c.id)
     setParams(next, { replace: true })
     setSelection(null)
-    const started = startDockedChannel(c, announce)
+    const result = startDockedChannel(c, announce)
+    pendingOwnedTuneRef.current = result.state === 'waiting' ? { route: c.id, identity: result.identity, publication: result.publication } : null
+    manualTuneTargetRef.current = result.state === 'waiting' || playing?.id === c.id ? null : c.id
+    if (result.state === 'waiting' && handledTuneRouteRef.current === c.id) handledTuneRouteRef.current = null
     store.recordView(channelRef(c.id))
-    if (announce && started) {
+    if (announce && result.state === 'started') {
       toast(`Switched to ${c.number} ${c.name}`, { dedupeKey: 'live-channel-switch' })
       playChannelSwitchSound()
     }
@@ -1202,7 +1248,7 @@ export function LiveTV() {
     return () => window.clearTimeout(timer)
   }, [requestGuideDay, listingsDay, followingListingsDay, guideRequestBatches, guideRequestStart])
   const countSummaryTitle = group === 'All'
-    ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalPlaylistEntries > channels.length ? ` (${store.totalPlaylistEntries} playlist entries across ${store.playlists.length} ${store.playlists.length === 1 ? 'playlist' : 'playlists'})` : ''}`
+    ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalRawTvEntries > channels.length ? ` (${store.totalRawTvEntries} TV entries before filtering/deduplication)` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
 
   const showMore = (
@@ -1212,28 +1258,24 @@ export function LiveTV() {
       </button>
     )
   )
-  const [stalkerEpg, setStalkerEpg] = useState<Record<string, Programme[]>>({})
-  const fetchedStalkerEpgRef = useRef<Set<string>>(new Set())
-
-  useEffect(() => {
-    if (!playing || !playing.streamUrl?.startsWith('stalker://')) return
-    const existing = store.schedule(playing, dayStart)
-    if (existing.length > 0 || fetchedStalkerEpgRef.current.has(playing.id)) return
-    const rawId = playing.tvgId?.startsWith('stalker:')
-      ? playing.tvgId.slice('stalker:'.length)
-      : playing.id.replace(/^.*stalker-/, '').split('-')[0]
-    if (!rawId) return
-    fetchedStalkerEpgRef.current.add(playing.id)
-    let active = true
-    void getStalkerEpg(rawId).then((entries) => {
-      if (!active || entries.length === 0) return
-      const mapped = mapStalkerEpgToProgrammes(entries, playing.id)
-      if (mapped.length > 0) {
-        setStalkerEpg((prev) => ({ ...prev, [playing.id]: mapped }))
-      }
-    })
-    return () => { active = false }
-  }, [playing, store, dayStart])
+  const [stalkerEpg,setStalkerEpg]=useState<Record<string,{key:string;programmes:Programme[]}>>({})
+  const playingOwnedStalker=playing?.streamUrl?parseOwnedStalkerStreamUrl(playing.streamUrl):null
+  const playingOwner=playingOwnedStalker?.role==='live'?playingOwnedStalker.ownerId:null
+  const playingItem=playingOwnedStalker?.role==='live'?playingOwnedStalker.itemId:null
+  const playingPublication=playingOwner&&playingOwnedStalker?.publication===currentOwnedStalkerPublication(playingOwner)?playingOwnedStalker.publication:null
+  const playingId=playing?.id??null
+  const hasMappedGuide=Boolean(playing&&store.schedule(playing,dayStart).length)
+  useEffect(()=>{
+    if(!playingId||!playingOwner||!playingItem||playingPublication===null||hasMappedGuide)return
+    const key=JSON.stringify([playingOwner,playingItem,playingPublication,dayStart])
+    let active=true
+    void getOwnedStalkerEpg(playingOwner,playingItem,playingPublication).then(entries=>{
+      if(!active||currentOwnedStalkerPublication(playingOwner)!==playingPublication)return
+      const programmes=mapStalkerEpgToProgrammes(entries,playingId).filter(row=>row.start<addDays(dayStart,1)&&row.stop>dayStart)
+      setStalkerEpg(previous=>({...previous,[playingId]:{key,programmes}}))
+    },()=>{})
+    return()=>{active=false}
+  },[playingId,playingOwner,playingItem,playingPublication,dayStart,hasMappedGuide])
 
   const renderedRows = useMemo(() => {
     // Card mode requests the same guide batches but renders current/next point
@@ -1241,7 +1283,11 @@ export function LiveTV() {
     if (view !== 'guide') return []
     return renderedChannels.map((c) => {
       const base = schedule(c, dayStart)
-      const list = base.length > 0 ? base : (stalkerEpg[c.id] ?? [])
+      const owned=c.streamUrl?parseOwnedStalkerStreamUrl(c.streamUrl):null
+      const publication=owned?.role==='live'&&owned.publication===currentOwnedStalkerPublication(owned.ownerId)?owned.publication:null
+      const key=owned&&publication!==null?JSON.stringify([owned.ownerId,owned.itemId,publication,dayStart]):null
+      const fallback=stalkerEpg[c.id]
+      const list=base.length>0?base:key!==null&&fallback?.key===key?fallback.programmes:[]
       return {
         channel: c,
         programmes: filterKidSafeProgrammes(list, isKidsMode),
@@ -1913,8 +1959,7 @@ export function LiveTV() {
                       className="btn btn-small btn-secondary live-popover-full-btn"
                       onClick={() => {
                         const next = groupingMode === 'canonical' ? 'provider' : 'canonical'
-                        setGroupingMode(next)
-                        userPreferences?.setLiveTvGroupingMode(next)
+                        if (!userPreferences?.setLiveTvGroupingMode(next)) toast('Category grouping change could not be confirmed.')
                       }}
                       aria-label="Switch category grouping mode"
                     >
@@ -2169,11 +2214,9 @@ export function LiveTV() {
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => {
-                    visibleSelectedChannels.forEach((id) => {
-                      userPreferences?.hideItem(channelRef(id))
-                    })
-                    toast(`Hidden ${visibleSelectedChannels.length} channels`)
-                    setSelectedChannels([])
+                    const done = new Set(visibleSelectedChannels.filter(id => userPreferences?.hideItem(channelRef(id))))
+                    toast(done.size === visibleSelectedChannels.length ? `Hidden ${done.size} channels` : `Hidden ${done.size} of ${visibleSelectedChannels.length} channels. Remaining changes could not be confirmed.`)
+                    setSelectedChannels(current => current.filter(id => !done.has(id)))
                   }}
                 >
                   <Icon name="eyeOff" size={14} />
@@ -3173,7 +3216,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
                   className={`panel-server-btn${preferred ? ' is-preferred' : ''}`}
                   onClick={() => {
                     const saved=store.setPreferredServer(channel.id, opt.id)
-                    toast(saved?`Preferred server set to ${opt.name || opt.sourceName}`:'Preferred server could not be saved. Last confirmed default retained.',{level:saved?'info':'error'})
+                    toast(saved?`Preferred server set to ${opt.name || opt.sourceName}`:store.userPreferences?.isWriteUnconfirmed?.()?'Preferred server change could not be confirmed. Reload this profile before retrying.':'Preferred server could not be saved. Last confirmed default retained.',{level:saved?'info':'error'})
                   }}
                 >
                   <div className="panel-server-info">

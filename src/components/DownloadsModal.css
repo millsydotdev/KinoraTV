@@ -415,12 +415,28 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
     padding-inline: 12px;
   }
 
+  .downloads-capacity {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .downloads-capacity-state {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .downloads-capacity > .btn {
+    align-self: flex-start;
+    min-height: 44px;
+  }
+
   .downloads-filter-tabs {
     gap: 4px;
   }
 
   .downloads-tab {
     flex: 1;
+    min-height: 44px;
     padding-inline: 4px;
   }
 
@@ -432,13 +448,17 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   }
 
   .download-header-line {
-    flex-wrap: wrap;
-    gap: 4px 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
   }
 
   .download-title {
-    flex: 1 1 9ch;
+    flex: 0 1 auto;
     min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .download-confirmation {

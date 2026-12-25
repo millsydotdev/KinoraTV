@@ -1,6 +1,7 @@
+import { cataloguePublisherLabel, catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
 import type { AudioTrackState } from '../state/mediaLibrary'
-import { audioCatalogue } from '../lib/audioCatalogue'
+import { audioCatalogue,ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
@@ -27,7 +28,7 @@ import { TechnicalBadge } from '../components/TechnicalBadges'
 import { deriveMediaBadges } from '../lib/qualityBadges'
 import { Art, ChannelMark, ProgrammeArtworkThumbnail, StateBlock } from '../components/ui'
 import { clock, useNow } from '../lib/time'
-import { categoryLabel, cleanChannelTitle } from '../state/playlists'
+import { categoryLabel, cleanChannelTitle, matchesPlaylistRadio, playlistRadioEntries, playlistRadioRoute } from '../state/playlists'
 import { isLogoArtwork, getRoleLabel } from '../components/ResourceCard'
 import { classifyMediaResource, isExternalPodcastReference } from '../data/provenance'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
@@ -41,7 +42,7 @@ import { useMediaServers } from '../state/mediaServers'
 import { loadStalkerVodItems, type StalkerVodEntry } from '../lib/stalker'
 import { useToast } from '../components/Toast'
 import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
-import { loadFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { loadBookshelf } from '../state/bookshelf'
 import { useFeatureFlag } from '../lib/featureFlags'
 import {
@@ -107,7 +108,7 @@ interface SavedSearch {
   savedAt: number
 }
 
-const VALID_SAVED_SEARCH_TYPES = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'audiobooks', 'books', 'resources']
+const VALID_SAVED_SEARCH_TYPES = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'radio', 'audiobooks', 'books', 'resources']
 
 function loadSavedSearches(key: string): { key: string; searches: SavedSearch[]; error: boolean } {
   try {
@@ -126,8 +127,8 @@ function loadSavedSearches(key: string): { key: string; searches: SavedSearch[];
   }
 }
 
-type Group = 'channels' | 'tv' | 'films' | 'series' | 'episodes' | 'audio' | 'audiobooks' | 'books' | 'resources'
-const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Today', films: 'Movies', series: 'TV Shows', episodes: 'Episodes', audio: 'Music', audiobooks: 'Audiobooks', books: 'Books', resources: 'Media Resources' }
+type Group = 'channels' | 'tv' | 'films' | 'series' | 'episodes' | 'audio' | 'radio' | 'audiobooks' | 'books' | 'resources'
+const groupLabels: Record<Group, string> = { channels: 'Live TV', tv: 'On TV Today', films: 'Movies', series: 'TV Shows', episodes: 'Episodes', audio: 'Music', radio: 'Imported Radio', audiobooks: 'Audiobooks', books: 'Books', resources: 'Media Resources' }
 function normalizeSavedRefinements(saved: SavedSearch) {
   // These fields were absent in earlier records. Default missing or unsupported
   // refinements on use, without modifying the stored entry.
@@ -151,8 +152,9 @@ function savedSearchDetails(saved: SavedSearch) {
   ].filter(Boolean).join(' · ')
 }
 
-const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', audio: 'music', audiobooks: 'book', books: 'book', resources: 'sources' }
+const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', films: 'film', series: 'series', episodes: 'play', audio: 'music', radio: 'radio', audiobooks: 'book', books: 'book', resources: 'sources' }
 const PER_GROUP = 8
+const RADIO_RESULTS_PER_PAGE = 24
 
 type Hit = { key: string; ref?: string; to: string; thumb: ReactNode; title: string; sub: string; badge?: ReactNode; sortYear?: number }
 
@@ -167,7 +169,7 @@ export function Search() {
   const navigate = useNavigate()
   const store = useStore()
   const { activeStream } = useUniversalPlayback()
-  const { catalogue: localCatalogue, catalogueStatus, catalogueHasReceipt, refreshCatalogue } = useLocalMedia()
+  const { catalogue: localCatalogue, libraries:localLibraries, librariesStatus, catalogueStatus, catalogueHasReceipt, refreshCatalogue } = useLocalMedia()
   const { items: mediaServerItems, servers: mediaServers } = useMediaServers()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
 
@@ -186,6 +188,8 @@ export function Search() {
   const q = params.get('q') ?? ''
   const requestedType = params.get('type')
   const filter = requestedType && VALID_SAVED_SEARCH_TYPES.includes(requestedType) ? requestedType as Group : 'all'
+  const [radioResultsPage, setRadioResultsPage] = useState(0)
+  useEffect(() => setRadioResultsPage(0), [q, filter])
   const [hdOnly, setHdOnly] = useState(false)
   const eligibleLiveChannels = useMemo(
     () => filterKidSafeChannels(channels, store.isKidsMode).filter((channel) => !hdOnly || channel.hd === true),
@@ -341,28 +345,14 @@ export function Search() {
 
   const has = (...fields: (string | undefined | null)[]) => fields.some((f) => Boolean(f && f.toLowerCase().includes(needle)))
   const isSafeSearchBlocked = store.isKidsMode && needle ? !isSearchQueryKidSafe(needle) : false
-  const [, setFeedIndexRetry] = useState(0)
-  // The audiobook shelf is profile-local. A rejected/corrupt read is unknown
-  // catalogue coverage, not a verified empty list. Keep other source results
-  // and allow a deliberate retry without modifying the stored shelf.
-  // Preserve the prior bounded per-render shelf read (at most 24 editions)
-  // so a same-profile shelf update is not hidden behind a stale memo.
-  const feedIndex = (() : { books: FeedAudiobook[]; unavailable: boolean } => {
-    if (!needle || isSafeSearchBlocked || store.isKidsMode || scope === 'guide') {
-      return { books: [], unavailable: false }
-    }
-    try {
-      return { books: loadFeedAudiobooks(localStorage, profileId), unavailable: false }
-    } catch {
-      return { books: [], unavailable: true }
-    }
-  })()
+  const {receipt:feedReceipt,refresh:setFeedIndexRetry}=useFeedAudiobookReceipt(profileId,Boolean(needle&&!isSafeSearchBlocked&&!store.isKidsMode&&scope!=='guide'))
+  const feedIndex=feedReceipt.status==='ready'?{books:feedReceipt.books,unavailable:false}:{books:[],unavailable:true}
   const feedIndexAffectsSelection = feedIndex.unavailable && (filter === 'all' || filter === 'audiobooks')
-  const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], audio: [], audiobooks: [], books: [], resources: [] }
+  const groups: Record<Group, Hit[]> = { channels: [], tv: [], films: [], series: [], episodes: [], audio: [], radio: [], audiobooks: [], books: [], resources: [] }
   if (needle && !isSafeSearchBlocked) {
     const matchedSavedAudioIds = new Set<string>()
     const findAudio = (kind: 'music' | 'audiobook') => audioCatalogue(
-      store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode, localCatalogue.music,
+      store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode, catalogueStatus==='ready'&&librariesStatus==='ready'?ownedLocalMusicTracks(localCatalogue.music,localLibraries):[],
     ).filter(({ savedResource, localFile }) => scope !== 'library' || Boolean(savedResource || localFile))
       .filter(({ savedResource, track }) => has(track.name, track.provider, savedResource?.description, ...(savedResource?.tags ?? [])))
       .map(({ savedResource, track, routeId, localFile }) => {
@@ -370,14 +360,25 @@ export function Search() {
         const page = kind === 'music' ? '/music' : '/audiobooks'
         return {
           key: `${kind}:${routeId}`,
-          to: `${page}?play=${encodeURIComponent(routeId)}`,
+          to: localFile?`${page}?folder=${encodeURIComponent(localFile.libraryId)}&play=${encodeURIComponent(routeId)}`:`${page}?play=${encodeURIComponent(routeId)}`,
           thumb: <AudioSearchArtwork track={track} kind={kind} />,
           title: track.name,
-          sub: track.provider,
+          sub: savedResource ? cataloguePublisherLabel(savedResource) : catalogueTrackPublisherLabel(track),
           badge: <span className="res-provenance-pill">{localFile ? (localFile.format === 'flac' ? 'Local FLAC' : 'Local WAV') : savedResource ? 'Saved Audio' : kind === 'music' ? 'Queued Music' : 'Queued Audiobook'}</span>,
         }
       })
     groups.audio = findAudio('music')
+    // Imported radio is an owned source catalogue, not a saved personal
+    // resource and not a TV programme. Exact source IDs navigate to Radio;
+    // cold metadata remains discoverable without pretending it can play.
+    if (!store.isKidsMode && scope === 'all') groups.radio = (store.importedRadioEntries??playlistRadioEntries(store.playlists))
+      .filter(entry => matchesPlaylistRadio(entry, needle))
+      .map(({ id, source, channel, playable }) => ({
+        key: id, to: playlistRadioRoute(id),
+        thumb: <span className="result-radio-icon"><Icon name="radio" size={20} /></span>,
+        title: channel.name, sub: source.name,
+        badge: <span className="res-provenance-pill">{playable ? 'Imported station' : !channel.streamUrl ? 'Refresh required' : 'Unsupported address'}</span>,
+      }))
     groups.audiobooks = [
       ...feedIndex.books.filter((book) => has(book.title, book.author, book.narrator)).map((book) => ({
         key: `audiobook-feed:${book.id}`,
@@ -446,7 +447,7 @@ export function Search() {
             </div>
           ),
           title: r.name,
-          sub: `${getRoleLabel(r)} · ${r.provider}${r.country ? ` · ${r.country}` : ''}`,
+          sub: `${getRoleLabel(r)} · ${cataloguePublisherLabel(r)}${r.country ? ` · ${r.country}` : ''}`,
           badge: (
             <span
               className={`res-provenance-pill ${provenance.badgeClass}`}
@@ -615,7 +616,7 @@ export function Search() {
           </div>
         ),
         title: r.name,
-        sub: `Public Archive · ${r.provider}${r.country ? ` · ${r.country}` : ''}`,
+        sub: `Public Archive · ${cataloguePublisherLabel(r)}${r.country ? ` · ${r.country}` : ''}`,
         badge: (
           <span
             className="res-provenance-pill provenance-public-discovery"
@@ -643,7 +644,7 @@ export function Search() {
           </div>
         ),
         title: r.name,
-        sub: `Broadcast Archive · ${r.provider}${r.country ? ` · ${r.country}` : ''}`,
+        sub: `Broadcast Archive · ${cataloguePublisherLabel(r)}${r.country ? ` · ${r.country}` : ''}`,
         badge: (
           <span
             className="res-provenance-pill provenance-public-discovery"
@@ -723,7 +724,7 @@ export function Search() {
       }))
 
     const stalkerMovieHits: Hit[] = stalkerVodItems
-      .filter((sv) => !store.isKidsMode || isExternalItemKidSafe(sv.name))
+      .filter(() => !store.isKidsMode)
       .filter((sv) => has(sv.name, sv.portalName, String(sv.year ?? '')))
       .map((sv) => {
         const vodRef = stalkerVodRef(sv.id)
@@ -1003,7 +1004,7 @@ export function Search() {
   const localIndexPending = isTauri() && scope !== 'guide'
     && (filter === 'all' || filter === 'films' || filter === 'series' || filter === 'episodes' || filter === 'audio')
     && catalogueStatus !== 'ready'
-  const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'audiobooks', 'books', 'resources']
+  const order: Group[] = ['channels', 'tv', 'films', 'series', 'episodes', 'audio', 'radio', 'audiobooks', 'books', 'resources']
 
   if (sortBy === 'title') {
     for (const g of order) {
@@ -1046,6 +1047,8 @@ export function Search() {
     }
   }
 
+  const radioResultsPageCount = Math.max(1, Math.ceil(groups.radio.length / RADIO_RESULTS_PER_PAGE))
+  const currentRadioResultsPage = Math.min(radioResultsPage, radioResultsPageCount - 1)
   const total = order.reduce((n, g) => n + groups[g].length, 0)
   const shown = order.filter((g) => (filter === 'all' || filter === g) && groups[g].length > 0)
   const shownTotal = shown.reduce((count, group) => count + groups[group].length, 0)
@@ -1090,6 +1093,12 @@ export function Search() {
         if (suggestions.length >= 5) break
       }
     }
+    if (suggestions.length < 5 && (filter === 'all' || filter === 'radio')) {
+      for (const station of groups.radio) {
+        suggestions.push({ title: station.title, type: `Imported radio · ${station.sub}`, to: station.to })
+        if (suggestions.length >= 5) break
+      }
+    }
     if (suggestions.length < 5) {
       if (store.demoTitles) {
         for (const m of filterKidSafeTitles(movies, store.isKidsMode)) {
@@ -1122,7 +1131,7 @@ export function Search() {
         }
         if (suggestions.length < 5) {
           for (const sv of stalkerVodItems) {
-            if (store.isKidsMode && !isExternalItemKidSafe(sv.name)) continue
+            if (store.isKidsMode) continue
             if (sv.name.toLowerCase().includes(needle)) {
               suggestions.push({ title: sv.name, type: 'Stalker VOD', to: `/watch/${encodeURIComponent(stalkerVodRef(sv.id))}` })
               if (suggestions.length >= 5) break
@@ -1514,7 +1523,7 @@ export function Search() {
             <span id="search-audiobook-index-status" role="status">Saved audiobooks could not be checked. Search results may be incomplete. The saved shelf was not changed.</span>
             <button type="button" className="btn btn-small btn-secondary" onClick={() => {
               input.current?.focus({ preventScroll: true })
-              setFeedIndexRetry((attempt) => attempt + 1)
+              setFeedIndexRetry()
             }}>Retry saved audiobooks</button>
           </div>
         )}
@@ -1543,7 +1552,8 @@ export function Search() {
         )}
 
         {shown.map((g) => {
-          const hits = filter === 'all' ? groups[g].slice(0, PER_GROUP) : groups[g]
+          const hits = filter === 'all' ? groups[g].slice(0, PER_GROUP) : g === 'radio'
+            ? groups[g].slice(currentRadioResultsPage * RADIO_RESULTS_PER_PAGE, (currentRadioResultsPage + 1) * RADIO_RESULTS_PER_PAGE) : groups[g]
           return (
             <section key={g} className="result-group" aria-labelledby={`group-${g}`}>
               <div className="section-head">
@@ -1562,8 +1572,10 @@ export function Search() {
                     <Link to={h.to} data-result className="card result" onClick={() => store.addRecentSearch(q.trim())}>
                       <span className="result-thumb">{h.thumb}</span>
                       <span className="result-text">
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <strong title={h.title} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><Highlight text={h.title} q={needle} /></strong>
+                        <span className={g === 'radio' ? 'result-radio-title-line' : undefined}
+                          style={g === 'radio' ? undefined : { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <strong title={h.title}
+                            style={g === 'radio' ? undefined : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><Highlight text={h.title} q={needle} /></strong>
                           {h.badge}
                           {(g === 'films' || g === 'series') && (() => {
                             const hitBadges = deriveMediaBadges({ title: h.title }).slice(0, 2)
@@ -1577,12 +1589,20 @@ export function Search() {
                             )
                           })()}
                         </span>
-                        <span>{h.sub}</span>
+                        <span className={g === 'radio' ? 'result-radio-source' : undefined} title={g === 'radio' ? h.sub : undefined}>{h.sub}</span>
                       </span>
                     </Link>
                   </li>
                 ))}
               </ul>
+              {g === 'radio' && filter === 'radio' && radioResultsPageCount > 1 &&
+                <nav className="search-radio-pages" aria-label="Imported radio search pages">
+                  <button type="button" className="btn btn-secondary btn-small" disabled={currentRadioResultsPage === 0}
+                    onClick={() => setRadioResultsPage(currentRadioResultsPage - 1)}>Previous results</button>
+                  <span role="status">Page {currentRadioResultsPage + 1} of {radioResultsPageCount} · {groups.radio.length} results</span>
+                  <button type="button" className="btn btn-secondary btn-small" disabled={currentRadioResultsPage + 1 >= radioResultsPageCount}
+                    onClick={() => setRadioResultsPage(currentRadioResultsPage + 1)}>Next results</button>
+                </nav>}
             </section>
           )
         })}

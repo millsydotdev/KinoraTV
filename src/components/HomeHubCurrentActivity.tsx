@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { DEFAULT_HOME_HUB_ACTIVITY_VISIBILITY, type HomeHubActivityVisibility } from '../lib/contentWidgetRegistry'
 import type { Channel } from '../data/types'
 import type { PlaybackStatus } from '../lib/playback'
 import type { UniversalPlaybackContextValue } from '../state/playbackContext'
@@ -83,10 +84,11 @@ interface CurrentActivityProps {
   playbackLabel: string
   tasksLabel: string
   activityStatus: string | null
+  visibility?: HomeHubActivityVisibility
 }
 
 /** Read-only composition for an already open host. It starts no work. */
-export function HomeHubCurrentActivity({ title, playbackLabel, tasksLabel, activityStatus }: CurrentActivityProps) {
+export function HomeHubCurrentActivity({ title, playbackLabel, tasksLabel, activityStatus, visibility = DEFAULT_HOME_HUB_ACTIVITY_VISIBILITY }: CurrentActivityProps) {
   const id = useId()
   const { activeProfile: { id: profileId } } = useProfiles()
   const { tasks } = useBackgroundTasks()
@@ -105,22 +107,25 @@ export function HomeHubCurrentActivity({ title, playbackLabel, tasksLabel, activ
       ? 'Finished with warnings' : taskOutcome[latest.status]
     : undefined
 
+  const showPlayback = visibility.playback && activityStatus !== null
+  if (!showPlayback && !visibility.tasks) return null
+
   return (
     <section className="home-library-hud" aria-labelledby={id}>
       <strong id={id}>{title}</strong>
-      {activityStatus !== null && (
+      {showPlayback && (
         <div role="group" aria-label={playbackLabel}>
           <strong>{playbackLabel}</strong>
           <div role="status">{activityStatus}</div>
         </div>
       )}
-      <div role="group" aria-label={tasksLabel}>
+      {visibility.tasks && <div role="group" aria-label={tasksLabel}>
         <strong>{tasksLabel}</strong>
         <div role="status">
           {running > 0 ? `${running} running` : 'No tasks running'}
           {lastOutcome ? ` · Last task: ${lastOutcome}` : ''}
         </div>
-      </div>
+      </div>}
     </section>
   )
 }

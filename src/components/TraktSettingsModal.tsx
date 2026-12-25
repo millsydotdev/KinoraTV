@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { Icon } from './Icon'
-import { writeClipboardText } from '../lib/clipboard'
+import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import {
   loadTraktConfig,
   saveTraktConfig,
@@ -42,8 +42,6 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [syncSummary, setSyncSummary] = useState<TraktSyncSummary | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
   const [disconnecting, setDisconnecting] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [customClientId, setCustomClientId] = useState('')
   const [customClientSecret, setCustomClientSecret] = useState('')
@@ -60,13 +58,22 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const [pairingActive, setPairingActive] = useState(false)
   const [pairingCommitting, setPairingCommitting] = useState(false)
   const [loadedProfile, setLoadedProfile] = useState<string | null>(null)
+  const { copy: copyCode, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = useCheckedClipboardWrite({
+    text: pairingCode?.userCode, scope: pairingCode, ownerHint: profileId,
+    enabled: open && pairingActive && !pairingCommitting && loadedProfile === profileId,
+  })
+  const copied = clipboardStatus === 'copied'
+  const copyFailed = clipboardStatus === 'denied'
+  const copyPending = clipboardStatus === 'pending'
+
   const stopPairing = useCallback(() => {
+    retireCopy()
     pairingAttempt.current = null
     if (pollingRef.current !== null) window.clearTimeout(pollingRef.current)
     if (pairingDeadline.current !== null) window.clearTimeout(pairingDeadline.current)
     pollingRef.current = null
     pairingDeadline.current = null
-  }, [])
+  }, [retireCopy])
   const closeModal = useCallback(() => {
     stopPairing()
     stopSync()
@@ -307,13 +314,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
     }
   }
 
-  const handleCopyCode = async () => {
-    if (!pairingCode?.userCode) return
-    const success = await writeClipboardText(pairingCode.userCode)
-    setCopied(success)
-    setCopyFailed(!success)
-    if (success) setTimeout(() => setCopied(false), 2000)
-  }
+  const handleCopyCode = () => { if (pairingAttempt.current) void copyCode() }
 
   const isConnected = loadedProfile === profileId && credentialStatus !== 'failed' && Boolean(config.enabled && config.accessToken)
   const authorizationExpired = Boolean(config.expiresAt && config.expiresAt <= Date.now())
@@ -443,11 +444,14 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={handleCopyCode}
+                  disabled={!copyAvailable || copyPending || pairingCommitting}
+                  aria-busy={copyPending}
                 >
                   <Icon name={copied ? 'checkCircle' : 'copy'} size={14} />
-                  {copied ? 'Copied' : 'Copy Code'}
+                  {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
                 </button>
               </div>
+              {!copyAvailable && !pairingCommitting && <div role="status">Copy unavailable until the active profile is confirmed.</div>}
               {copyFailed && <div role="status" style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Clipboard access unavailable</div>}
 
               <div className="trakt-poll-indicator">

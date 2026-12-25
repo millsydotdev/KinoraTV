@@ -1,3 +1,4 @@
+import { catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -636,7 +637,7 @@ export function AudioPlayerBar({
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
           title: track.name,
-          artist: track.provider,
+          artist: catalogueTrackPublisherLabel(track),
           album: track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Kinora Audio',
         })
       }
@@ -1332,7 +1333,7 @@ export function AudioPlayerBar({
     : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? 'Podcast'
     : track.mediaType === 'music' ? 'Music' : 'Audio'
   const spokenTitle = track.collectionTitle?.trim()
-  const displayCredit = spokenTitle || track.provider
+  const displayCredit = spokenTitle || catalogueTrackPublisherLabel(track)
   const phonePane = phone ? queueOpen ? 'queue' : timerOpen ? 'timer' : null : null
   const restoreNowPlayingOpener = (preferCompact: boolean) => {
     const compact = phoneOpenerRef.current
@@ -1423,7 +1424,7 @@ export function AudioPlayerBar({
               <div className="audio-queue-item-info">
                 <span className="audio-queue-item-position tnum" aria-hidden="true">{idx + 1}</span>
                 <span className="audio-queue-item-title">{item.name}</span>
-                <span className="audio-queue-item-provider">{item.collectionTitle || item.provider}</span>
+                <span className="audio-queue-item-provider">{item.collectionTitle || catalogueTrackPublisherLabel(item)}</span>
               </div>
               <div className="audio-queue-item-actions">
                 {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (

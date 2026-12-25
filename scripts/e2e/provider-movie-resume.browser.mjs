@@ -79,6 +79,7 @@ function installedBoundary({version,own,sibling,id,handle,asset,title,phase}){
  }
  const make=(id,label)=>({id,name:label,addedAt:1,lastSuccess:1,movies:1,series:0,hasVod:true,enabled:true})
  const sources=[make(own,'Authored decode owner'),make(sibling,'Authored sibling with same raw ID')]
+ const publication=phase==='first'?'1'.repeat(32):'2'.repeat(32), siblingPublication='3'.repeat(32)
  const trace={opens:[],closes:[],seeked:[],fetches:[],unexpected:[],metadata:[],trustedInputs:[]}
  window.kinora264Decode=trace
  window.addEventListener('seeked',e=>{
@@ -100,7 +101,7 @@ function installedBoundary({version,own,sibling,id,handle,asset,title,phase}){
   if(cmd==='is_xtream_connected')return sources.some(source=>source.id===args?.sourceId)
   if(cmd==='load_xtream_catalogue'){
    const source=args?.sourceId
-   return {movies:source===own||source===sibling?[{id,name:title,year:2024,categoryId:'264-owned',categoryName:'Fixture Films',
+   return {playbackPublication:source===own?publication:siblingPublication,movies:source===own||source===sibling?[{id,name:title,year:2024,categoryId:'264-owned',categoryName:'Fixture Films',
     plot:source===own?'Authored owner film synopsis.':'Authored sibling synopsis; must stay separate.',
     artworkKey:source+':movie:'+id,extension:'webm'}]:[],series:[]}
   }
@@ -109,9 +110,9 @@ function installedBoundary({version,own,sibling,id,handle,asset,title,phase}){
    return {id,name:title,plot:'Authored owner film synopsis.',durationSecs:16,containerExtension:'webm'}
   }
   if(cmd==='open_xtream_stream'){
-   const read={sourceId:args?.sourceId,streamType:args?.streamType,itemId:args?.itemId,extension:args?.extension}
+   const read={sourceId:args?.sourceId,streamType:args?.streamType,itemId:args?.itemId,extension:args?.extension,publication:args?.publication}
    trace.opens.push(read)
-   if(!ownActive&&trace.opens.length===1&&read.sourceId===own&&read.streamType==='movie'&&read.itemId===id&&read.extension==='webm'){
+   if(!ownActive&&trace.opens.length===1&&read.sourceId===own&&read.streamType==='movie'&&read.itemId===id&&read.extension==='webm'&&read.publication===publication){
     ownActive=true
     return {url:handle,session:expectedSession,format:'direct'}
    }
@@ -167,7 +168,7 @@ async function withFreshProcess(phase,run){
   page.on('pageerror',e=>errors.push(e.message))
   const observations=await run(page)
   const trace=await page.evaluate(()=>window.kinora264Decode)
-  assert.deepEqual(trace.opens,[{sourceId:own,streamType:'movie',itemId:id,extension:'webm'}])
+  assert.deepEqual(trace.opens,[{sourceId:own,streamType:'movie',itemId:id,extension:'webm',publication:(phase==='first'?'1':'2').repeat(32)}])
   assert.deepEqual(trace.fetches,['owned handle'])
   assert.deepEqual(transfers,[{method:'GET',bytes:clip.length}])
   assert.deepEqual(trace.unexpected,[])

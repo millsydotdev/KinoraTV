@@ -11,6 +11,7 @@ import type { Channel } from '../data/types'
 import { StreamingCard } from './StreamingComponents'
 import * as native from '../lib/native'
 import * as refs from '../data/refs'
+import { publishOwnedStalkerVod, retireOwnedStalkerVod } from '../lib/stalker'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -134,6 +135,40 @@ describe('wide-card interaction semantics', () => {
       loader.mockRestore()
       shell.mockRestore()
     }
+  })
+
+  it('updates mounted exact Stalker cards on cold publication, same-ref refresh and retirement without stale item refs',async()=>{
+    const id='pl-card-owner',other='pl-card-other'
+    const receipt=(owner:string,publication:number):native.OwnedStalkerSourceReceipt=>({
+      source:{id:owner,name:owner,origin:'url',url:'https://portal.example/c',label:'Stalker Portal',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:[]},
+      catalogue:{ownerId:owner,publication,name:owner,genres:[],channels:[],vod:[{id:'7',name:'Same title',hasPoster:true,year:'2024',categoryId:null}]}
+    })
+    const first='data:image/png;base64,AAAB',second='data:image/png;base64,AAAC'
+    const read=vi.spyOn(native,'loadOwnedStalkerArtwork').mockImplementation(async(owner,p)=>owner===id?(p===11?first:second):null)
+    const unrelated=vi.spyOn(native,'loadCachedArtwork').mockResolvedValue(null)
+    const ref='movie:stalker:stalker-vod-'+id+'.37',wrong='movie:stalker:stalker-vod-'+other+'.37'
+    const to='/watch/'+encodeURIComponent(ref)
+    try{
+      await act(async()=>root.render(<MemoryRouter initialEntries={['/']}><StoreProvider initialDemo={false}><PlaybackProvider><ToastProvider>
+        <PosterCard to={to} itemRef={wrong} title="Same title" art="https://example.invalid/wrong.png"/>
+        <StreamingCard to={to} itemRef={wrong} title="Same title" layout="poster" art="https://example.invalid/wrong.png"/>
+        <WideCard to={to} itemRef={wrong} title="Same title" art="https://example.invalid/wrong.png" eager/>
+      </ToastProvider></PlaybackProvider></StoreProvider></MemoryRouter>))
+      const images=()=>[...host.querySelectorAll('img:not(.art-ambient-blur)')].map(i=>i.getAttribute('src'))
+      expect(images()).toEqual([])
+      await act(async()=>{publishOwnedStalkerVod(receipt(other,10));publishOwnedStalkerVod(receipt(id,11))})
+      // The two non-eager cards use ArtImage's actual 600ms safety fallback
+      // when the observer has not delivered an intersection in this renderer.
+      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,650))})
+      expect(images()).toEqual([first,first,first])
+      await act(async()=>{publishOwnedStalkerVod(receipt(id,12))})
+      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,650))})
+      expect(images()).toEqual([second,second,second])
+      expect(read.mock.calls.every(([owner])=>owner===id)).toBe(true)
+      expect(unrelated).not.toHaveBeenCalled()
+      await act(async()=>retireOwnedStalkerVod(id))
+      expect(images()).toEqual([])
+    }finally{await act(async()=>{retireOwnedStalkerVod(id);retireOwnedStalkerVod(other)});read.mockRestore();unrelated.mockRestore()}
   })
 
   it('keeps local role and owner across poster, wide and streaming layouts without unrelated provider keys', async () => {

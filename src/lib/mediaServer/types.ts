@@ -21,6 +21,8 @@ export interface MediaServerConfig {
   name: string
   url: string
   authToken: string
+  /** Opaque local catalogue ownership generation; never a token or token digest. */
+  catalogueGeneration?: string
   /** A restored address must not use any inherited credential or cached media. */
   requiresReauthentication?: boolean
   /** The previous connection stored credentials only in its running session. */

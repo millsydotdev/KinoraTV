@@ -22,6 +22,7 @@ export interface LocalMediaState {
   libraries: LocalLibrary[]
   catalogue: LocalMediaCatalogue
   catalogueStatus: CatalogueStatus
+  catalogueLimitExceeded?: boolean
   catalogueHasReceipt: boolean
   /** Generation of the exact checked index, including same-path rescans. */
   catalogueRevision: number
@@ -29,6 +30,7 @@ export interface LocalMediaState {
   storageSummary: StorageVolumesSummary | null
   scanning: Record<string, boolean>
   lastScanResult: LocalScanResult | null
+  scanReceipts?: Record<string,LocalScanResult|null>
   loading: boolean
   addLibrary: (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string) => Promise<LocalLibrary | null>
   removeLibrary: (id: string) => Promise<boolean>
@@ -52,12 +54,19 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [libraries, setLibraries] = useState<LocalLibrary[]>([])
   const [catalogue, setCatalogue] = useState<LocalMediaCatalogue>(emptyCatalogue)
   const [catalogueStatus, setCatalogueStatus] = useState<CatalogueStatus>('checking')
+  const [catalogueLimitExceeded, setCatalogueLimitExceeded] = useState(false)
   const [catalogueHasReceipt, setCatalogueHasReceipt] = useState(false)
   const [catalogueRevision, setCatalogueRevision] = useState(0)
   const [librariesStatus, setLibrariesStatus] = useState<CatalogueStatus>('checking')
   const [storageSummary, setStorageSummary] = useState<StorageVolumesSummary | null>(null)
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
+  const [scanReceipts,setScanReceipts]=useState<Record<string,LocalScanResult|null>>({})
+  const recordScan=(id:string,result:LocalScanResult|null):LocalScanResult|null=>{
+    const checked=result&&result.libraryId===id&&Number.isSafeInteger(result.itemsIndexed)&&result.itemsIndexed>=0&&Number.isSafeInteger(result.itemsRemoved)&&result.itemsRemoved>=0&&Array.isArray(result.errors)&&result.errors.every(error=>typeof error==='string')?result:null
+    if(mounted.current){setScanReceipts(prev=>({...prev,[id]:checked}));setLastScanResult(checked)}
+    return checked
+  }
   const [loading, setLoading] = useState(true)
   const mounted = useRef(false)
   const reloadGeneration = useRef(0)
@@ -71,7 +80,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     const generation = ++libraryGeneration.current
     setLibrariesStatus('checking')
     try {
-      const checked = await getLocalLibraries({ requireReceipt: true })
+      const checked = await getLocalLibraries({ requireNativeDurableReceipt: true })
       if (mounted.current && generation === libraryGeneration.current) {
         setLibraries(checked)
         setLibrariesStatus('ready')
@@ -104,11 +113,15 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
         setCatalogue(cat)
         setCatalogueRevision(generation)
         setCatalogueHasReceipt(true)
+        setCatalogueLimitExceeded(false)
         setCatalogueStatus('ready')
       }
-    } catch {
+    } catch (error) {
       // Retain the last checked title list; a failed read does not establish that it is empty.
-      if (mounted.current && catalogueMutations.current === 0 && generation === catalogueGeneration.current) setCatalogueStatus('unavailable')
+      if (mounted.current && catalogueMutations.current === 0 && generation === catalogueGeneration.current) {
+        setCatalogueLimitExceeded(Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'too-large'))
+        setCatalogueStatus('unavailable')
+      }
     }
   }, [])
 
@@ -207,19 +220,21 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       } catch {
         return null
       }
-      if (saved) {
+      if(saved?.id===newLib.id&&saved.mediaType===mediaType&&saved.name===name&&Array.isArray(saved.folders)&&saved.folders.length===1&&typeof saved.folders[0]==='string'&&saved.folders[0].trim()) {
         setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
         libraryGeneration.current++
-        // Trigger initial scan in background
+        // Initial scan is the same owned operation as manual Scan Now.
+        setScanning(prev=>({...prev,[newLib.id]:true}))
         beginCatalogueMutation()
-        scanLocalLibrary(newLib.id).then((res) => {
-          if (res) setLastScanResult(res)
-        }).catch(() => {}).finally(endCatalogueMutation)
+        void scanLocalLibrary(newLib.id).then(res=>recordScan(newLib.id,res)).catch(()=>recordScan(newLib.id,null)).finally(async()=>{
+          await endCatalogueMutation();if(mounted.current)setScanning(prev=>({...prev,[newLib.id]:false}))
+        })
         return saved
       }
+      await reloadAll()
       return null
     },
-    [beginCatalogueMutation, endCatalogueMutation],
+    [beginCatalogueMutation, endCatalogueMutation,reloadAll],
   )
 
   const removeLibrary = useCallback(async (id: string): Promise<boolean> => {
@@ -228,6 +243,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       const ok = await deleteLocalLibrary(id)
       if (!ok) return false
       setLibraries((prev) => prev.filter((l) => l.id !== id))
+      setScanReceipts(prev=>{const next={...prev};delete next[id];return next})
       setCatalogueStatus('checking')
       setCatalogue((prev) => ({
         ...prev,
@@ -246,9 +262,9 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       beginCatalogueMutation()
       try {
         const res = await scanLocalLibrary(id)
-        if (res) setLastScanResult(res)
-        return res
-      } finally {
+        return recordScan(id,res)
+      } catch {recordScan(id,null);return null}
+      finally {
         await endCatalogueMutation()
         setScanning((prev) => ({ ...prev, [id]: false }))
       }
@@ -277,12 +293,14 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     libraries,
     catalogue,
     catalogueStatus,
+    catalogueLimitExceeded,
     catalogueHasReceipt,
     catalogueRevision,
     librariesStatus,
     storageSummary,
     scanning,
     lastScanResult,
+    scanReceipts,
     loading,
     addLibrary,
     removeLibrary,

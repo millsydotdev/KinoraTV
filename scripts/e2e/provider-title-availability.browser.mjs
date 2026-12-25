@@ -38,7 +38,7 @@ const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red
 const sourceHashes={
  'src/screens/MovieDetail.tsx':red?'f3a68ac2ca0acb9fab23d3f0b90650a0627106a0fcfdc07ccaefdbdcf5fd4809':process.env.KINORA_264_MOVIE_SHA,
  'src/screens/SeriesDetail.tsx':red?'6a6fb911a86bfabba69e30a1b1dae820f82162dd872cc5d677bdbf10aee7fc3e':process.env.KINORA_264_SERIES_SHA,
- 'src/lib/vodAggregation.ts':'5108724a1f5dc02adc02144d5ca3c43b07c4e6d7e82e19b382595ed27a336982',
+ 'src/lib/vodAggregation.ts':process.env.KINORA_264_VOD_AGGREGATION_SHA??'5108724a1f5dc02adc02144d5ca3c43b07c4e6d7e82e19b382595ed27a336982',
 }
 for(const [file,digest] of Object.entries(sourceHashes)){
  assert.match(digest??'',/^[0-9a-f]{64}$/)
@@ -70,7 +70,7 @@ const movieSamples={
  mirrorTitle:'Exact Mirror Detail Receipt',
  mirrorPlot:'Authored mirror detail plot independently accepted.',
 }
-function boot({version,titles,pairs,secondary,movieSamples,creds}){
+function boot({version,titles,pairs,secondary,movieSamples,creds,red}){
  if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return
  if(!localStorage.getItem('kinora.version.v1')){
   const set=(k,x)=>localStorage.setItem(k,JSON.stringify(x))
@@ -105,8 +105,9 @@ function boot({version,titles,pairs,secondary,movieSamples,creds}){
   }
   return records
  }
- const calls=[], held={}
- window.kinora264={calls, admissions:[], mismatches:[], release:phase=>{held[phase]?.(); delete held[phase]}}
+ const publicationBySource=new Map(sources.map((source,i)=>[source.id,(i+1).toString(16).repeat(32)]))
+ const calls=[], seriesCalls=[], held={}
+ window.kinora264={calls, seriesCalls, admissions:[], mismatches:[], release:phase=>{held[phase]?.(); delete held[phase]}}
  const hold=phase=>new Promise(resolve=>{held[phase]=resolve})
  const fail=message=>{throw {code:'network',message}}
  const detail=(id,name,plot,director,cast)=>({id,name,plot,director,cast,durationSecs:600,containerExtension:'webm',genre:'Fixture Drama',releaseDate:'2024-09-20'})
@@ -122,7 +123,7 @@ function boot({version,titles,pairs,secondary,movieSamples,creds}){
    if(args?.sourceId===creds.unknown[0])return null
    return sources.some(x=>x.id===args?.sourceId&&x.enabled)
   }
-  if(cmd==='load_xtream_catalogue')return {movies:catalogue('movie',args?.sourceId),series:catalogue('series',args?.sourceId)}
+  if(cmd==='load_xtream_catalogue')return publicationBySource.has(args?.sourceId)?{playbackPublication:publicationBySource.get(args.sourceId),movies:catalogue('movie',args.sourceId),series:catalogue('series',args.sourceId)}:null
   if(cmd==='xtream_vod_details'){
    const pair=[args?.sourceId,args?.vodId]
    const is=(value)=>pair.every((v,i)=>value[i]===v)
@@ -140,8 +141,11 @@ function boot({version,titles,pairs,secondary,movieSamples,creds}){
    fail('Unexpected fixture movie target')
   }
   if(cmd==='xtream_series_details'){
-   if(args?.sourceId===pairs.series.primary[0]&&args?.seriesId===pairs.series.primary[1])
-    return {plot:'Authored series title-only record.',genre:'Fixture Drama',cast:null,seasons:[]}
+   if(args?.sourceId===pairs.series.primary[0]&&args?.seriesId===pairs.series.primary[1]){
+    seriesCalls.push([args.sourceId,args.seriesId])
+    const wrong=!red&&seriesCalls.length===1
+    return {sourceId:wrong?pairs.series.mirror[0]:args.sourceId,seriesId:args.seriesId,playbackPublication:publicationBySource.get(args.sourceId),detailPublication:'c'.repeat(32),plot:'Authored series title-only record.',genre:'Fixture Drama',cast:null,seasons:[]}
+   }
    window.kinora264.mismatches.push([cmd,args?.sourceId,args?.seriesId])
    fail('Unexpected fixture series target')
   }
@@ -171,14 +175,14 @@ try{
    blocked.push(type)
    return r.abort()
   })
-  await context.addInitScript(boot,{version,titles,pairs,secondary,movieSamples,creds})
+  await context.addInitScript(boot,{version,titles,pairs,secondary,movieSamples,creds,red})
   const hit=target=>touch?target.tap():target.press('Enter')
   const detail=page.locator('article.detail')
   const list=detail.locator('.detail-variants')
   const primary=detail.getByRole('link',{name:'Play Movie',exact:true})
   const at=ref=>page.waitForURL(u=>u.pathname===ref)
   const assets=()=>page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}))
-  const runtime=()=>page.evaluate(()=>({calls:window.kinora264.calls,admissions:window.kinora264.admissions,mismatches:window.kinora264.mismatches}))
+  const runtime=()=>page.evaluate(()=>({calls:window.kinora264.calls,seriesCalls:window.kinora264.seriesCalls,admissions:window.kinora264.admissions,mismatches:window.kinora264.mismatches}))
   const arm=async(kind,current,alternates)=>{
    await list.getByText(copy,{exact:true}).waitFor()
    assert.equal(await list.getByText('(Active)',{exact:true}).count(),1)
@@ -261,7 +265,15 @@ try{
   await page.goto(new URL(urls('series',pairs.series.primary),origin).href)
   await detail.getByRole('heading',{name:titles.series+' [4K]',exact:true}).waitFor()
   await arm('series',pairs.series.primary,[pairs.series.duplicate,pairs.series.mirror])
+  if(!red){
+   await detail.getByRole('heading',{name:'Could not load episodes',exact:true}).waitFor()
+   assert.equal(await detail.locator('a[href^="/watch/"]').count(),0)
+   assert.deepEqual((await runtime()).seriesCalls,[pairs.series.primary])
+   await snapshot('wrong-series-owner-refused')
+   await hit(detail.getByRole('button',{name:'Try again',exact:true}))
+  }
   await detail.getByRole('heading',{name:'No episodes listed',exact:true}).waitFor()
+  assert.deepEqual((await runtime()).seriesCalls,red?[pairs.series.primary]:[pairs.series.primary,pairs.series.primary])
   assert.equal(await detail.locator('a[href^="/watch/"]').count(),0)
   assert.deepEqual((await runtime()).admissions,[])
   assert.deepEqual((await runtime()).mismatches,[])

@@ -75,7 +75,7 @@ export function SkeletonRail({
   )
 }
 
-export type SaveStatusState = 'idle' | 'saving' | 'saved' | 'error'
+export type SaveStatusState = 'idle' | 'saving' | 'saved' | 'error' | 'unconfirmed'
 
 export function SaveIndicator({
   status,
@@ -99,6 +99,12 @@ export function SaveIndicator({
         <>
           <Icon name="check" size={14} />
           <span>Saved</span>
+        </>
+      )}
+      {status === 'unconfirmed' && (
+        <>
+          <Icon name="warning" size={14} />
+          <span>Save not confirmed. Reopen this profile to check.</span>
         </>
       )}
       {status === 'error' && (

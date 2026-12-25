@@ -1,8 +1,9 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { hasDirectResourcePlayback } from '../data/provenance'
 import type { MediaResource, PersonalResourceItem } from '../data/personalLibrary'
 import type { AudioTrackState } from '../state/mediaLibrary'
 import { isExternalItemKidSafe, isResourceKidSafe } from './kidsMode'
-import type { LocalMusicTrack } from './native'
+import type { LocalLibrary, LocalMusicTrack } from './native'
 
 type AudioKind = 'music' | 'audiobook'
 type SavedSource = Pick<PersonalResourceItem, 'enabled'> & { resource: MediaResource }
@@ -14,6 +15,15 @@ export interface AudioCatalogueItem {
   localFile?: LocalMusicTrack
 }
 
+/** An indexed local row belongs to one exact configured Music library and
+ * one exact track identity. Callers choose whether a stale checked snapshot
+ * may be displayed; a queued local URL cannot establish current ownership. */
+export function ownedLocalMusicTracks(tracks:readonly LocalMusicTrack[]|undefined,libraries:readonly LocalLibrary[]|undefined):LocalMusicTrack[]{
+  const owners=new Map<string,LocalLibrary|null>(),ids=new Map<string,number>()
+  for(const lib of libraries??[])owners.set(lib.id,owners.has(lib.id)?null:lib)
+  for(const row of tracks??[])ids.set(row.id,(ids.get(row.id)??0)+1)
+  return (tracks??[]).filter(row=>ids.get(row.id)===1&&owners.get(row.libraryId)?.mediaType==='music'&&Boolean(owners.get(row.libraryId)?.folders.some(folder=>typeof folder==='string'&&folder.trim())))
+}
 export function localMusicTrack(track: LocalMusicTrack): AudioTrackState {
   const provider = [track.artist, track.album].filter(Boolean).join(' · ') || 'Local Music'
   return { id: track.id, name: track.title, provider, streamUrl: track.streamUrl, mediaType: 'music' }
@@ -25,7 +35,7 @@ export function audioCatalogue(queue: readonly AudioTrackState[], sources: reado
   const entries = new Map<string, AudioCatalogueItem>()
   const disabled = new Set(sources.filter((item) => item.enabled === false).map((item) => item.resource.id))
   for (const track of queue) {
-    if (track.mediaType !== kind || disabled.has(track.id) || (kidsMode && !isExternalItemKidSafe(track.name, null, track.provider))) continue
+    if (track.mediaType !== kind || (kind==='music'&&track.id.startsWith('la_')) || disabled.has(track.id) || (kidsMode && !isExternalItemKidSafe(track.name, null, track.provider))) continue
     entries.set(track.id, { routeId: track.id, track })
   }
   for (const { resource, enabled } of sources) {
@@ -41,7 +51,7 @@ export function audioCatalogue(queue: readonly AudioTrackState[], sources: reado
     entries.set(resource.id, {
       routeId: resource.id,
       savedResource: resource,
-      track: { id: resource.id, name: resource.name, provider: resource.provider, streamUrl,
+      track: { id: resource.id, name: resource.name, provider: cataloguePublisherLabel(resource), streamUrl,
         artworkUrl: resource.artworkUrl, accentHue: resource.accentHue, mediaType: kind },
     })
   }

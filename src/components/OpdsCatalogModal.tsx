@@ -8,7 +8,7 @@ import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
  * Strictly adheres to the zero em-dash typography standard.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
@@ -23,7 +23,7 @@ import {
   type OpdsEntry,
   type OpdsFeedResult,
 } from '../lib/opds'
-import { getOpdsCatalogs, markOpdsCatalogValidated } from '../state/opdsCatalogs'
+import { getOpdsCatalogs, markOpdsCatalogValidated, OPDS_CATALOGS_STORAGE_KEY, OPDS_CATALOG_CHANGED } from '../state/opdsCatalogs'
 import { inNativeShell, type DownloadItem } from '../lib/native'
 import type { ParsedBook } from '../lib/bookParser'
 import { readOpdsTextEdition, type OpdsEditionSource } from '../lib/opds/textEdition'
@@ -34,24 +34,32 @@ export interface OpdsCatalogModalProps {
   onClose: () => void
   onCatalogConnected?: () => void
   initialCatalogUrl?: string
+  initialCatalogId?:string
   onOpenBook?: (book: ParsedBook, sourceFile?: File, catalogueName?: string) => void
   onDownloadStarted?: (entry: OpdsEntry, download: DownloadItem) => void
   manageSourcesLink?: React.ReactNode
 }
 
-export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogConnected, onOpenBook, onDownloadStarted, manageSourcesLink }: OpdsCatalogModalProps) {
+export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCatalogId, onCatalogConnected, onOpenBook, onDownloadStarted, manageSourcesLink }: OpdsCatalogModalProps) {
   const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
-  const [catalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
+  const [catalogs,setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
+  const openRef=useRef(open)
+  openRef.current=open
+  type OwnedEditionSource=OpdsEditionSource&{catalogueId?:string}
+  const scopeFor=(url:string,catalogId?:string):OwnedEditionSource=>{
+    const matches=getOpdsCatalogs().filter(item=>item?.url===url&&(!catalogId||item.id===catalogId))
+    return {url,label:matches.length===1?matches[0]!.name:'OPDS Catalogue',catalogueId:matches.length===1?matches[0]!.id:undefined}
+  }
+  const scopeCurrent=(scope:OwnedEditionSource)=>{
+    const matches=getOpdsCatalogs().filter(item=>item?.id===scope.catalogueId||item?.url===scope.url)
+    return Boolean(scope.catalogueId&&matches.length===1&&matches[0]?.id===scope.catalogueId&&matches[0]?.url===scope.url)
+  }
   const [currentUrl, setCurrentUrl] = useState<string>(
     initialCatalogUrl || catalogs[0]?.url || 'https://standardebooks.org/opds/all',
   )
-  const scopeFor = (url: string): OpdsEditionSource => ({
-    url,
-    label: getOpdsCatalogs().find((item) => item.url === url)?.name || 'OPDS Catalogue',
-  })
-  const [editionSource, setEditionSource] = useState(() => scopeFor(currentUrl))
-  const [history, setHistory] = useState<Array<{ url: string; editionSource: OpdsEditionSource }>>([])
+  const [editionSource, setEditionSource] = useState(() => scopeFor(currentUrl,initialCatalogId))
+  const [history, setHistory] = useState<Array<{ url: string; editionSource: OwnedEditionSource }>>([])
   const [feedResult, setFeedResult] = useState<OpdsFeedResult | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [feedLoadError, setFeedLoadError] = useState<string | null>(null)
@@ -63,22 +71,31 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   const feedRequestGenerationRef = useRef(0)
   const failedHistoryActionRef = useRef<'push' | 'pop' | 'keep'>('keep')
   const failedCatalogIdRef = useRef<string | undefined>(undefined)
-  const failedEditionSourceRef = useRef<OpdsEditionSource | undefined>(undefined)
+  const failedEditionSourceRef = useRef<OwnedEditionSource | undefined>(undefined)
 
-  const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string, scopeOverride?: OpdsEditionSource): Promise<boolean> => {
+  const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string, scopeOverride?: OwnedEditionSource): Promise<boolean> => {
     const generation = ++feedRequestGenerationRef.current
-    const scope = scopeOverride ?? (catalogId ? scopeFor(url) : editionSource)
+    const scope = scopeOverride ?? (catalogId ? scopeFor(url,catalogId) : editionSource)
+    const current=()=>openRef.current&&generation===feedRequestGenerationRef.current&&scopeCurrent(scope)
+    if(!current()){
+      setFeedResult(null);setFeedLoadError('This catalogue is no longer configured. Open its current entry in Sources.');setFailedUrl(null);setIsLoading(false)
+      return false
+    }
     setIsLoading(true)
     setFeedLoadError(null)
     setAcquisitionError(null)
     setFailedUrl(null)
     try {
       const res = await fetchOpdsCatalogue(url)
-      if (generation !== feedRequestGenerationRef.current) return false
+      if (!current()) {
+        if(openRef.current&&generation===feedRequestGenerationRef.current){setFeedResult(null);setFeedLoadError('This catalogue is no longer configured. Open its current entry in Sources.');setFailedUrl(null)}
+        return false
+      }
       if (catalogId) {
-        const catalog = getOpdsCatalogs().find((item) => item.id === catalogId)
+        const catalog = getOpdsCatalogs().find((item) => item.id === catalogId&&item.url===scope.url)
         if (catalog && !catalog.isDefault) {
-          if (!markOpdsCatalogValidated(catalogId)) throw new Error('Catalogue loaded, but Kinora could not save its verified status.')
+          if (!markOpdsCatalogValidated(catalogId,Date.now(),scope.url)) throw new Error('Catalogue loaded, but Kinora could not save its verified status.')
+          if(!current())return false
           onCatalogConnected?.()
         }
       }
@@ -94,7 +111,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       setFeedResult(res)
       return true
     } catch (error) {
-      if (generation !== feedRequestGenerationRef.current) return false
+      if (!current()) return false
       const message = error instanceof Error ? error.message : ''
       setFeedLoadError(
         message.includes('Authenticated OPDS catalogues are not supported')
@@ -119,12 +136,41 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
     }
   }
 
+  const currentEdition=useRef(editionSource)
+  currentEdition.current=editionSource
+  useLayoutEffect(()=>{
+    if(!open)return
+    const retire=(event:Event)=>{
+      const storageEvent=event.type==='storage'?event as StorageEvent:null
+      if(storageEvent&&storageEvent.key!==null&&storageEvent.key!==OPDS_CATALOGS_STORAGE_KEY)return
+      setCatalogs(getOpdsCatalogs())
+      const scope=currentEdition.current
+      const includesExact=(raw:string|null)=>{
+        if(raw===null)return catalogs.some(item=>item.isDefault&&item.id===scope.catalogueId&&item.url===scope.url)
+        try{
+          const parsed:unknown=JSON.parse(raw)
+          if(!Array.isArray(parsed))return false
+          const matches=parsed.filter(item=>item?.id===scope.catalogueId||item?.url===scope.url)
+          return matches.length===1&&matches[0]?.id===scope.catalogueId&&matches[0]?.url===scope.url
+        }catch{return false}
+      }
+      if(!scopeCurrent(scope)||(storageEvent&&(!includesExact(storageEvent.oldValue)||!includesExact(storageEvent.newValue)))){
+        feedRequestGenerationRef.current++;setFeedResult(null);setHistory([]);setFailedUrl(null);setAcquisitionError(null);setIsLoading(false)
+        setFeedLoadError('This catalogue is no longer configured. Open its current entry in Sources.')
+      }
+    }
+    window.addEventListener('storage',retire)
+    window.addEventListener(OPDS_CATALOG_CHANGED,retire)
+    return ()=>{feedRequestGenerationRef.current++;window.removeEventListener('storage',retire);window.removeEventListener(OPDS_CATALOG_CHANGED,retire)}
+  },[open])
   useEffect(() => {
     if (open) {
       const startUrl = initialCatalogUrl || currentUrl
-      void loadFeed(startUrl, 'keep', undefined, initialCatalogUrl ? scopeFor(startUrl) : editionSource)
+      const scope=initialCatalogId||initialCatalogUrl?scopeFor(startUrl,initialCatalogId):editionSource
+      setCatalogs(getOpdsCatalogs())
+      void loadFeed(startUrl, 'keep',scope.catalogueId,scope)
     }
-  }, [open, initialCatalogUrl])
+  }, [open, initialCatalogUrl,initialCatalogId])
 
   if (!open) return null
 
@@ -142,7 +188,10 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
-    if (acquisitionInFlightRef.current) return
+    if (acquisitionInFlightRef.current||!openRef.current||isLoading||!scopeCurrent(editionSource)) return
+    const acquiredScope=editionSource
+    const acquiredGeneration=feedRequestGenerationRef.current
+    const currentAcquisition=()=>openRef.current&&acquiredGeneration===feedRequestGenerationRef.current&&scopeCurrent(acquiredScope)
     const matchingLinks = entry.acquisitionLinks.filter(link => link.href === href && link.type === type)
     const refusal = matchingLinks.length !== 1 ? 'The catalogue did not identify a unique direct acquisition.' : opdsAcquisitionNotice(matchingLinks[0]!)
     if (refusal) { toast(refusal); return }
@@ -165,7 +214,8 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       if ((isHtml || isPlain) && onOpenBook) {
         try {
           const { book, file } = await readOpdsTextEdition(editionSource, entry, href, isHtml ? 'html' : isMarkdown ? 'md' : 'txt')
-          onOpenBook(book, file, editionSource.label)
+          if(!currentAcquisition())return
+          onOpenBook(book, file, acquiredScope.label)
           onClose()
           return
         } catch (error) {
@@ -192,6 +242,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
         try {
           const downloaded = await startDownload('provider-file', href, entry.title, 'book', ext, entry.coverUrl ?? null)
           if (downloaded) {
+            if(!currentAcquisition())return
             onDownloadStarted?.(entry, downloaded)
             toast(`Download started: ${entry.title}`, {
               label: 'View Downloads',
@@ -202,7 +253,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
           toast(`Could not start download for ${entry.title}.`, retryDownload)
           return
         } catch (err) {
-          toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
+          if(currentAcquisition())toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
           return
         }
       }
@@ -267,6 +318,10 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             </div>
           </div>
 
+          <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading||acquiringHref!==null||!scopeCurrent(editionSource)}
+            onClick={()=>void loadFeed(currentUrl,'keep',currentUrl===editionSource.url?editionSource.catalogueId:undefined,editionSource)}>
+            Refresh catalogue page
+          </button>
           {feedResult?.searchUrl && (
             <form className="opds-search-form" onSubmit={handleSearch}>
               <Icon name="search" size={14} />
@@ -287,6 +342,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
             <span>Loading publications...</span>
           </div>
         )}
+        {feedLoadError && !failedUrl && <p className="opds-feed-error" role="alert">{feedLoadError}</p>}
         {feedLoadError && failedUrl && (
           <div className="opds-feed-error" role="alert">
             <span>{feedLoadError} Retry or keep browsing the last loaded page.</span>

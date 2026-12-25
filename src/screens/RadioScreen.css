@@ -54,3 +54,15 @@
   .radio-custom-stream { grid-template-columns: minmax(0, 1fr); }
   .radio-recents .chip { min-block-size: 44px; }
 }
+
+.radio-playlist-sources { min-width: 0; display: grid; gap: 8px; }
+.radio-playlist-sources h2 { margin: 0; font-size: 1.125rem; }
+.radio-playlist-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.radio-playlist-list li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
+.radio-playlist-station { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.radio-playlist-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+.radio-playlist-filter { display:grid; gap:4px; min-width:0; }
+.radio-playlist-filter input { min-width:0; width:100%; min-height:44px; }
+.radio-playlist-selection { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
+.radio-playlist-list li[data-selected] { outline:2px solid var(--accent); outline-offset:-2px; }

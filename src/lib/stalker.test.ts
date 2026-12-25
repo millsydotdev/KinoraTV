@@ -12,14 +12,81 @@ import {
   mapStalkerEpgToProgrammes,
   buildStalkerCatchupRequest,
   buildStalkerCatchupUrl,
+  loadStalkerVodItems, findStalkerVodItem, isCurrentStalkerArtwork, isExactStalkerPoster, isExactStalkerLogo, isCurrentStalkerVodEntry, currentStalkerVodEntry, currentStalkerChannelAuthority, isStalkerChannel, publishOwnedStalkerVod, retireOwnedStalkerVod, retainOwnedStalkerSources, ownedStalkerReport,
   type SavedStalkerPortal,
   type StalkerEpgProgramme,
 } from './stalker'
-import type { StalkerCatalogue } from './native'
+import { selectFeaturedSlides } from './featuredSelection'
+import type { Channel } from '../data/types'
+import type { OwnedStalkerSourceReceipt, StalkerCatalogue } from './native'
 
 describe('stalker library', () => {
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  it('isolates exact same-raw-ID owner publications, rejects stale handovers and quarantines historical raw rows',()=>{
+    localStorage.setItem('kinora.stalker.vod.v1',JSON.stringify([{id:'stalker-vod-7',name:'Legacy',cmd:'old-command',streamUrl:'stalker-vod://old-command'}]))
+    const receipt=(id:string,publication:number):OwnedStalkerSourceReceipt=>({
+      source:{id,name:id,origin:'url',url:'https://portal.example/c',label:'Stalker Portal',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,
+        channels:[{key:'stalker-live:7',tvgId:`stalker:${id}/7`,name:'Live',group:'Fixture',chno:1,broadcastRole:'channel'}]},
+      catalogue:{ownerId:id,publication,name:id,genres:[{id:'g',title:'Fixture',alias:'Fixture'}],channels:[{id:'7',number:1,name:'Live',genreId:'g',hasLogo:true}],
+        vod:[{id:'7',name:`VOD ${id}`,hasPoster:true,year:null,categoryId:null}]}
+    })
+    const a=receipt('pl-fixture-a',1),b=receipt('pl-fixture-b',2)
+    try {
+      expect(findStalkerVodItem('stalker-vod-7')).toBeUndefined()
+      expect(publishOwnedStalkerVod(a)).toBe(true)
+      expect(publishOwnedStalkerVod(b)).toBe(true)
+      expect(loadStalkerVodItems().map(v=>v.id)).toEqual(['stalker-vod-pl-fixture-a.37','stalker-vod-pl-fixture-b.37'])
+      expect(ownedStalkerReport(a).channels[0]).toMatchObject({streamUrl:'stalker-owned://pl-fixture-a/live/7?publication=1',broadcastRole:'channel'})
+      expect(findStalkerVodItem('stalker-vod-pl-fixture-b.37')?.streamUrl).toBe('stalker-owned://pl-fixture-b/vod/7?publication=2')
+      expect(publishOwnedStalkerVod(a)).toBe(false)
+      const artA=findStalkerVodItem('stalker-vod-pl-fixture-a.37')?.poster
+      const artB=findStalkerVodItem('stalker-vod-pl-fixture-b.37')?.poster
+      expect(artA).toBe('stalker-art://pl-fixture-a/1/poster/7')
+      expect(artB).toBe('stalker-art://pl-fixture-b/2/poster/7')
+      expect(isCurrentStalkerArtwork(artA!)).toBe(true)
+      const rowA=findStalkerVodItem('stalker-vod-pl-fixture-a.37')!
+      const rowB=findStalkerVodItem('stalker-vod-pl-fixture-b.37')!
+      const refA='movie:stalker:'+rowA.id
+      expect(isExactStalkerPoster(refA,artA!)).toBe(true)
+      expect(isExactStalkerPoster(refA,artB!)).toBe(false)
+      expect(isExactStalkerPoster(undefined,artA!)).toBe(false)
+      const logoA=ownedStalkerReport(a).channels[0]!
+      const logoB=ownedStalkerReport(b).channels[0]!
+      const channel:Channel={id:'pl-fixture-a~stalker-live_3a_7',sourceId:a.source.id,tvgId:logoA.tvgId,name:'Live A',number:1,group:'Fixture',categories:[],streamUrl:logoA.streamUrl,logoUrl:logoA.logo!,hd:false,mark:{text:'A',tone:'#123'}}
+      expect(isExactStalkerLogo(channel)).toBe(true)
+      expect(isExactStalkerLogo({...channel,logoUrl:logoB.logo!})).toBe(false)
+      expect(isExactStalkerLogo({...channel,streamUrl:logoB.streamUrl})).toBe(false)
+      expect(isExactStalkerLogo({...channel,logoUrl:artA!})).toBe(false)
+      expect(isExactStalkerPoster(refA,logoA.logo!)).toBe(false)
+      const slides=selectFeaturedSlides({now:0,demoTitles:false,stalkerVodItems:[rowA,rowB]})
+      expect(slides[0]).toMatchObject({ref:refA,posterUrl:artA,title:rowA.name,primaryAction:{kind:'movie',to:'/watch/'+encodeURIComponent(refA)}})
+      expect(slides[0]?.backdropUrl).toBeUndefined()
+      expect(selectFeaturedSlides({now:0,demoTitles:false,isKidsMode:true,stalkerVodItems:[rowA]}).some(s=>s.ref===refA)).toBe(false)
+      expect(currentStalkerVodEntry({...rowA,poster:artB!,year:2001})).toBe(rowA)
+      expect(isCurrentStalkerVodEntry({...rowA,streamUrl:rowB.streamUrl})).toBe(false)
+      expect(isExactStalkerLogo({...channel,id:'pl-fixture-a~stalker-live_3a_8'})).toBe(false)
+      expect(isExactStalkerLogo({...channel,logoUrl:'https://example.invalid/wrong.png'})).toBe(false)
+      expect(isExactStalkerLogo({...channel,logoUrl:'data:image/png;base64,AAAA'})).toBe(false)
+      expect(isStalkerChannel({...channel,streamUrl:'https://example.invalid/wrong.m3u8'})).toBe(true)
+      expect(currentStalkerChannelAuthority({...channel,tvgId:'secondary-alias'})?.tvgId).toBe(logoA.tvgId)
+
+      retireOwnedStalkerVod(a.source.id)
+      expect(isCurrentStalkerArtwork(artA!)).toBe(false)
+      expect(isExactStalkerLogo(channel)).toBe(false)
+      expect(isExactStalkerPoster(refA,artA!)).toBe(false)
+      expect(selectFeaturedSlides({now:0,demoTitles:false,stalkerVodItems:[rowA,rowB]})[0]?.posterUrl).toBe(artB)
+
+      expect(isCurrentStalkerArtwork(artB!)).toBe(true)
+      expect(publishOwnedStalkerVod(a)).toBe(false)
+      expect(loadStalkerVodItems().map(v=>v.id)).toEqual(['stalker-vod-pl-fixture-b.37'])
+      expect(publishOwnedStalkerVod(receipt(a.source.id,3))).toBe(true)
+      retainOwnedStalkerSources([b.source.id])
+      expect(findStalkerVodItem('stalker-vod-pl-fixture-a.37')).toBeUndefined()
+      expect(localStorage.getItem('kinora.stalker.vod.v1')).toContain('old-command')
+    } finally {retainOwnedStalkerSources([])}
   })
 
   describe('formatMacInput', () => {

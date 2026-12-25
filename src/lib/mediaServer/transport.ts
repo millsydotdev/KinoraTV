@@ -95,6 +95,76 @@ export async function readVideoLibraryPages(
   throw invalid()
 }
 
+/** Read Plex's raw item offsets; only a complete owned section is returned. */
+export async function readPlexVideoLibraryPages(
+  url: string,
+  headers: Record<string, string>,
+  isCurrent: () => boolean,
+): Promise<ReturnType<typeof readVideoCatalogueRecords>> {
+  const invalid = () => new Error('Plex returned an invalid library catalogue.')
+  const stillOwned = () => {
+    if (!isCurrent()) throw new Error('Media server source changed before its catalogue finished.')
+  }
+  const pageUrl = new URL(url)
+  pageUrl.searchParams.set('X-Plex-Container-Size', String(VIDEO_PAGE_SIZE))
+  const items: ReturnType<typeof readVideoCatalogueRecords> = []
+  const seenIds = new Set<string>()
+  let offset = 0
+  let expectedTotal: number | undefined
+
+  for (let page = 0; page < MAX_VIDEO_CATALOGUE_PAGES; page++) {
+    stillOwned()
+    pageUrl.searchParams.set('X-Plex-Container-Start', String(offset))
+    const res = await mediaServerFetch(pageUrl.toString(), { headers })
+    stillOwned()
+    requireMediaServerCatalogueAccess(res, 'Plex library catalogue request failed.')
+    const data = await res.json<{ MediaContainer?: {
+      Metadata?: unknown
+      offset?: unknown
+      size?: unknown
+      totalSize?: unknown
+    } } | null>()
+    stillOwned()
+
+    const container = data?.MediaContainer
+    if (!container || typeof container !== 'object' || Array.isArray(container)) throw invalid()
+    const { Metadata, offset: reportedOffset, size, totalSize } = container
+    // A genuine empty Plex response can omit the Metadata array entirely.
+    const rows = Metadata === undefined && size === 0 ? [] : Metadata
+    if (!Array.isArray(rows) || rows.length > VIDEO_PAGE_SIZE || offset + rows.length > MAX_VIDEO_CATALOGUE_ROWS ||
+        (size !== undefined && size !== rows.length) ||
+        (reportedOffset !== undefined && reportedOffset !== offset)) throw invalid()
+    const nextOffset = offset + rows.length
+
+    if (totalSize === undefined) {
+      // Keep unpaged legacy short responses, not a full-size or explicitly paged guess.
+      if (offset !== 0 || reportedOffset !== undefined || rows.length >= VIDEO_PAGE_SIZE) throw invalid()
+    } else {
+      if (typeof totalSize !== 'number' || !Number.isSafeInteger(totalSize) ||
+          totalSize < nextOffset || totalSize > MAX_VIDEO_CATALOGUE_ROWS ||
+          (expectedTotal !== undefined && totalSize !== expectedTotal) ||
+          ((offset !== 0 || nextOffset < totalSize) && reportedOffset === undefined)) throw invalid()
+      expectedTotal = totalSize
+    }
+
+    const classified = readVideoCatalogueRecords(rows, 'Plex')
+    for (const row of rows) {
+      const rawId = (row as { ratingKey?: unknown }).ratingKey
+      if ((typeof rawId === 'string' && rawId.trim()) ||
+          (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0)) {
+        const id = String(rawId)
+        if (seenIds.has(id)) throw invalid()
+        seenIds.add(id)
+      }
+    }
+    items.push(...classified)
+    if (expectedTotal === undefined || nextOffset === expectedTotal) return items
+    if (nextOffset === offset) throw invalid()
+    offset = nextOffset
+  }
+  throw invalid()
+}
+
 export interface MediaServerHttpResponse {
   ok: boolean
   status: number

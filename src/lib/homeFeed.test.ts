@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as genreClassifier from './genreClassifier'
+import { parseOwnedStalkerSourceReceipt } from './native'
+import { loadStalkerVodItems, publishOwnedStalkerVod, retireOwnedStalkerVod } from './stalker'
 import {
   buildHomeFeed,
   countHomePersonalServerVideo,
@@ -708,17 +710,65 @@ describe('homeFeed data preparation and deduplication pipeline', () => {
       ],
     }
 
-    const adultFeed = buildHomeFeed({ ...baseInputs, isKidsMode: false })
-    expect(adultFeed.movies.map((m) => m.ref)).toEqual(
-      expect.arrayContaining(['movie:ms:srv1:jf-m1', 'movie:ms:srv1:jf-m2', 'movie:stalker:sv-1']),
-    )
-    expect(adultFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
-    expect(adultFeed.movies.find((m) => m.ref === 'movie:ms:srv1:jf-m1')?.art).toBe('')
-    expect(adultFeed.series.find((s) => s.ref === 'series:ms:srv2:px-s1')?.art).toBe('')
+    const ownerA='pl-home-feed-owner-a',ownerB='pl-home-feed-owner-b'
+    const receipt=(owner:string,publication:number)=>parseOwnedStalkerSourceReceipt({
+      source:{id:owner,name:owner,origin:'url',url:'https://'+owner+'.example.test/portal',label:'Stalker Portal',
+        addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:[]},
+      catalogue:{ownerId:owner,publication,name:owner,genres:[],channels:[],vod:['7','8'].map(id=>({
+        id,name:'Classic Noir',year:'1955',categoryId:null,hasPoster:true,
+      }))},
+    },owner)
+    const row=(owner:string,rawHex='37')=>loadStalkerVodItems().find(item=>item.id==='stalker-vod-'+owner+'.'+rawHex)!
+    const ref=(id:string)=>'movie:stalker:'+id
+    const legacy=baseInputs.stalkerVodItems[0]!
+    const stalkerItems=(feed:ReturnType<typeof buildHomeFeed>)=>[
+      ...feed.featuredSlides.map(slide=>({ref:slide.ref,art:slide.posterUrl??slide.backdropUrl??slide.art})),
+      ...feed.movies.map(movie=>({ref:movie.ref,art:movie.art})),
+    ].filter(item=>item.ref.startsWith('movie:stalker:'))
+    const stalkerRefs=(feed:ReturnType<typeof buildHomeFeed>)=>stalkerItems(feed).map(item=>item.ref)
+    try {
+      expect(publishOwnedStalkerVod(receipt(ownerA,1))).toBe(true)
+      expect(publishOwnedStalkerVod(receipt(ownerB,1))).toBe(true)
+      const a=row(ownerA),b=row(ownerB),wrongItem=row(ownerA,'38')
+      const ownedInputs={...baseInputs,stalkerVodItems:[legacy,a,b]}
+      const adultFeed = buildHomeFeed({ ...ownedInputs, isKidsMode: false })
+      expect(adultFeed.movies.map((m) => m.ref)).toEqual(
+        expect.arrayContaining(['movie:ms:srv1:jf-m1', 'movie:ms:srv1:jf-m2', ref(b.id)]),
+      )
+      expect(stalkerRefs(adultFeed)).toEqual([ref(a.id),ref(b.id)])
+      expect(adultFeed.featuredSlides[0]).toMatchObject({ref:ref(a.id),posterUrl:a.poster})
+      expect(adultFeed.movies.some(m=>m.ref===ref(a.id))).toBe(false)
+      expect(stalkerItems(adultFeed).find(m=>m.ref===ref(a.id))?.art).toBe(a.poster)
+      expect(stalkerItems(adultFeed).find(m=>m.ref===ref(b.id))?.art).toBe(b.poster)
+      expect(a.poster).not.toBe(b.poster)
+      expect(adultFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+      expect(adultFeed.movies.find((m) => m.ref === 'movie:ms:srv1:jf-m1')?.art).toBe('')
+      expect(adultFeed.series.find((s) => s.ref === 'series:ms:srv2:px-s1')?.art).toBe('')
 
-    const kidsFeed = buildHomeFeed({ ...baseInputs, isKidsMode: true })
-    expect(kidsFeed.movies.map((m) => m.ref)).toContain('movie:ms:srv1:jf-m1')
-    expect(kidsFeed.movies.map((m) => m.ref)).not.toContain('movie:ms:srv1:jf-m2')
-    expect(kidsFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+      const kidsFeed = buildHomeFeed({ ...ownedInputs, isKidsMode: true })
+      expect(kidsFeed.movies.map((m) => m.ref)).toContain('movie:ms:srv1:jf-m1')
+      expect(kidsFeed.movies.map((m) => m.ref)).not.toContain('movie:ms:srv1:jf-m2')
+      expect(kidsFeed.series.map((s) => s.ref)).toContain('series:ms:srv2:px-s1')
+      expect(stalkerRefs(kidsFeed)).toEqual([])
+
+      // Neither historical raw records nor supplied stream URLs for the
+      // wrong item/owner can masquerade as a current typed publication.
+      const invalid=buildHomeFeed({...baseInputs,isKidsMode:false,stalkerVodItems:[
+        legacy,{...a,streamUrl:wrongItem.streamUrl},{...a,streamUrl:b.streamUrl},
+      ]})
+      expect(stalkerRefs(invalid)).toEqual([])
+      expect(publishOwnedStalkerVod(receipt(ownerA,2))).toBe(true)
+      const current=row(ownerA)
+      const staleFeed=buildHomeFeed({...ownedInputs,isKidsMode:false})
+      expect(stalkerRefs(staleFeed)).toEqual([ref(b.id)])
+      retireOwnedStalkerVod(ownerB)
+      const currentFeed=buildHomeFeed({...baseInputs,isKidsMode:false,stalkerVodItems:[a,b,current]})
+      expect(stalkerRefs(currentFeed)).toEqual([ref(current.id)])
+      expect(currentFeed.featuredSlides[0]).toMatchObject({ref:ref(current.id),posterUrl:current.poster})
+      expect(stalkerItems(currentFeed).find(m=>m.ref===ref(current.id))?.art).toBe(current.poster)
+    } finally {
+      retireOwnedStalkerVod(ownerA)
+      retireOwnedStalkerVod(ownerB)
+    }
   })
 })

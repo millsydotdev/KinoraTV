@@ -4,6 +4,7 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { Link } from 'react-router-dom'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource, ResourceEndpointCheck } from '../data/personalLibrary'
+import { cataloguePublisherName } from '../data/cataloguePublisher'
 import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, VERIFICATION_STATUS_META } from '../data/personalLibrary'
 import { publisherFeedHostname, publisherFeedUrl } from '../lib/publisherFeeds'
 import { classifyMediaResource, hasDirectResourcePlayback, isExternalPodcastReference, canProbeResourceEndpoint } from '../data/provenance'
@@ -172,7 +173,7 @@ export function ResourceDetailModal({
 
   const beginConfig = () => {
     setEditName(resource.name)
-    setEditProvider(resource.provider)
+    setEditProvider(cataloguePublisherName(resource) ?? '')
     setEditUrl(sportsFeed ? '' : resource.url)
     setEditPlaybackUrl(sportsFeed ? '' : resource.playbackUrl ?? '')
     setEditError('')
@@ -186,7 +187,7 @@ export function ResourceDetailModal({
   const handleConfigSave = () => {
     if (!onSaveConfig || editingConfigFor !== resource.id) return
     const name = editName.trim() || resource.name
-    const provider = editProvider.trim() || resource.provider
+    const provider = editProvider.trim() || cataloguePublisherName(resource) || ''
     if (sportsFeed) {
       const requested = editUrl.trim()
       const replacement = requested ? publisherFeedUrl(requested) : undefined
@@ -266,7 +267,7 @@ export function ResourceDetailModal({
         <div className="res-detail-props-grid">
           <div className="res-detail-prop">
             <span className="res-detail-prop-label">Provider</span>
-            <span className="res-detail-prop-val">{resource.category === 'podcasts' ? resource.provider.trim() || 'Not listed' : resource.provider}</span>
+            <span className="res-detail-prop-val">{cataloguePublisherName(resource) ?? 'Not listed'}</span>
           </div>
 
           <div className="res-detail-prop">

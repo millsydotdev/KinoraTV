@@ -125,3 +125,36 @@
   margin-top: 4px;
   height: 3px;
 }
+
+.ds-task-history-notice {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--text-2);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.ds-task-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-task-receipt-actions button {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ds-task-receipt-confirm {
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-2);
+  font-size: .75rem;
+}
+
+.ds-task-receipt-confirm p { margin: 0 0 6px; overflow-wrap: anywhere; }

@@ -17,6 +17,16 @@ vi.mock('../state/store', () => ({
   }),
 }))
 
+// The isolated Store fixture represents these same admitted profiles.
+vi.mock('../state/profiles', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../state/profiles')>(),
+  useProfiles: () => ({
+    activeProfile: { id: storeFixture.profileId, createdAt: storeFixture.profileId === 'default' ? 1 : 2 },
+    isProfileOwnershipCurrent: () => true,
+    getProfileOwnershipSnapshot: () => ({ profileId: storeFixture.profileId, epoch: storeFixture.profileId === 'default' ? 1 : 2 }),
+  }),
+}))
+
 vi.mock('../lib/trakt', async (importOriginal) => {
   const actual = await importOriginal<typeof traktModule>()
   return {
@@ -140,6 +150,50 @@ describe('TraktSettingsModal', () => {
 
     expect(host.textContent).toContain('Trakt.tv Scrobbler & Sync')
     expect(host.textContent).toContain('Connect with Trakt')
+  })
+
+  it('retires a held code write on pairing cancellation and profile change, then reports denied and confirmed fresh copies', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const code = (userCode: string) => ({ deviceCode: 'fixture-'+userCode, userCode, verificationUrl: 'https://trakt.tv/activate', expiresIn: 60, interval: 5 })
+    vi.mocked(traktModule.requestDeviceCode).mockResolvedValueOnce(code('FIRST')).mockResolvedValueOnce(code('SECOND')).mockResolvedValueOnce(code('THIRD'))
+    let first: (() => void) | undefined
+    let third: (() => void) | undefined
+    const write = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>(resolve => { first = resolve }))
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise<void>(resolve => { third = resolve }))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === label)!
+    const render = () => act(async () => root.render(<TraktSettingsModal open onClose={() => {}} />))
+    try {
+      await render()
+      await act(async () => button('Connect with Trakt').click())
+      await act(async () => button('Copy Code').click())
+      expect(button('Copying…').disabled).toBe(true)
+      await act(async () => button('Cancel').click())
+      await act(async () => button('Connect with Trakt').click())
+      await act(async () => first?.())
+      expect(host.textContent).not.toContain('Copied')
+      expect(host.textContent).toContain('SECOND')
+      await act(async () => button('Copy Code').click())
+      expect(host.textContent).toContain('Clipboard access unavailable')
+      await act(async () => button('Copy Code').click())
+      expect(host.textContent).toContain('Copied')
+      expect(host.textContent).not.toContain('Clipboard access unavailable')
+      expect(write.mock.calls.slice(0, 3)).toEqual([['FIRST'], ['SECOND'], ['SECOND']])
+      await act(async () => button('Copied').click())
+      storeFixture.profileId = 'guest'
+      await render()
+      await act(async () => third?.())
+      await act(async () => button('Connect with Trakt').click())
+      expect(host.textContent).toContain('THIRD')
+      expect(host.textContent).not.toContain('Copied')
+      expect(host.textContent).not.toContain('Clipboard access unavailable')
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
   })
 
   it('starts device pairing and displays user code', async () => {

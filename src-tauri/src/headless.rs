@@ -751,6 +751,7 @@ mod tests {
                 name: "BBC One HD".to_string(),
                 group: Some("National".to_string()),
                 chno: Some(101),
+                broadcast_role: None,
                 logo: None,
             }],
         }];

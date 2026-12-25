@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as native from '../lib/native'
-import { Art } from './ui'
-import { XtreamArt } from './Tiles'
+import { Art, ChannelMark } from './ui'
+import type { Channel } from '../data/types'
+import { loadStalkerVodItems, ownedStalkerReport, publishOwnedStalkerVod, retireOwnedStalkerVod } from '../lib/stalker'
+import { playlistChannelId } from '../state/playlists'
+import { XtreamArt, useStalkerCardPoster } from './Tiles'
 
 describe('Art candidate recovery', () => {
   let host: HTMLDivElement
@@ -20,6 +23,69 @@ describe('Art candidate recovery', () => {
     await act(async () => root.unmount())
     host.remove()
     vi.restoreAllMocks()
+  })
+
+  it('subscribes only typed Stalker art consumers, not ordinary channels or poster cards', async () => {
+    const added=vi.spyOn(window,'addEventListener')
+    const removed=vi.spyOn(window,'removeEventListener')
+    const ordinary:Channel={id:'pl-case~tvg:ordinary',sourceId:'pl-case',tvgId:'ordinary',name:'Ordinary',number:1,group:'Fixture',categories:[],streamUrl:'https://fixture.invalid/live',logoUrl:null,hd:false,mark:{text:'O',tone:'#123'}}
+    const ownerRef='movie:stalker:stalker-vod-unpublished.37'
+    function PosterProbe({owner}:{owner?:string}) {
+      useStalkerCardPoster(owner)
+      return null
+    }
+    const render=(stalker:boolean)=>act(async()=>root.render(<>
+      <ChannelMark channel={stalker?{...ordinary,id:'pl-case~stalker-live:7',streamUrl:'stalker-owned://unpublished/live/7'}:ordinary}/>
+      <Art src="" contentId={stalker?ownerRef:'movie:ordinary'} />
+      <PosterProbe owner={stalker?ownerRef:'movie:ordinary'}/>
+    </>))
+    const event='kinora:stalker-vod-updated'
+    await render(false)
+    expect(added.mock.calls.filter(([type])=>type===event)).toHaveLength(0)
+    await render(true)
+    expect(added.mock.calls.filter(([type])=>type===event)).toHaveLength(3)
+    await render(false)
+    expect(removed.mock.calls.filter(([type])=>type===event)).toHaveLength(3)
+    expect(added.mock.calls.filter(([type])=>type===event)).toHaveLength(3)
+  })
+
+  it('refuses cross-owner, same-owner wrong-item, ordinary raw artwork, and removes retired decoded art', async () => {
+    const ids=['pl-render-art-a','pl-render-art-b']
+    const receipt=(id:string,publication:number):native.OwnedStalkerSourceReceipt=>({
+      source:{id,name:id,origin:'url',url:'https://portal.example/c',label:'Stalker Portal',addedAt:1,lastSuccess:2,skipped:0,duplicates:0,channels:['7','8'].map(raw=>({key:'stalker-live:'+raw,tvgId:'stalker:'+id+'/'+raw,name:'Live '+raw,group:'Fixture',chno:Number(raw),broadcastRole:'channel'}))},
+      catalogue:{ownerId:id,publication,name:id,genres:[{id:'g',title:'Fixture',alias:'Fixture'}],channels:['7','8'].map(raw=>({id:raw,number:Number(raw),name:'Live '+raw,genreId:'g',hasLogo:true})),vod:['7','8'].map(raw=>({id:raw,name:'Same title',hasPoster:true,year:'2024',categoryId:null}))}
+    })
+    const a=receipt(ids[0]!,11),b=receipt(ids[1]!,12)
+    const bytes='data:image/png;base64,AAAB'
+    const fetch=vi.spyOn(native,'loadOwnedStalkerArtwork').mockResolvedValue(bytes)
+    const render=async(node:ReactNode)=>act(async()=>root.render(node))
+    try{
+      await act(async()=>{publishOwnedStalkerVod(a);publishOwnedStalkerVod(b)})
+      const rows=loadStalkerVodItems()
+      const owner=rows.find(row=>row.id==='stalker-vod-'+ids[0]+'.37')!
+      const otherItem=rows.find(row=>row.id==='stalker-vod-'+ids[0]+'.38')!
+      const otherOwner=rows.find(row=>row.id==='stalker-vod-'+ids[1]+'.37')!
+      const ref='movie:stalker:'+owner.id
+      await render(<Art eager contentId={ref} src="https://example.invalid/wrong.png" candidateSrcs={[otherItem.poster!,otherOwner.poster!]}/>)
+      expect(host.querySelector('img')).toBeNull()
+      expect(fetch).not.toHaveBeenCalled()
+      await render(<Art eager contentId={ref} src={owner.poster!}/>)
+      expect(host.querySelector('img')?.getAttribute('src')).toBe(bytes)
+      expect(fetch).toHaveBeenCalledWith(ids[0],11,'poster','7')
+      const logos=ownedStalkerReport(a).channels
+      const row=logos[0]!
+      const channel:Channel={id:playlistChannelId(ids[0]!,row.key),sourceId:ids[0]!,tvgId:row.tvgId,name:'Live',number:7,group:'Fixture',categories:[],streamUrl:row.streamUrl,logoUrl:row.logo!,hd:false,mark:{text:'A',tone:'#123'}}
+      await render(<ChannelMark channel={{...channel,logoUrl:logos[1]!.logo!}}/>)
+      expect(host.querySelector('img')).toBeNull()
+      await render(<ChannelMark channel={{...channel,logoUrl:bytes}}/>)
+      expect(host.querySelector('img')).toBeNull()
+      await render(<Art eager contentId={ref} src={owner.poster!}/>)
+      expect(host.querySelector('img')?.getAttribute('src')).toBe(bytes)
+      await act(async()=>retireOwnedStalkerVod(ids[0]!))
+      expect(host.querySelector('img')).toBeNull()
+      await render(<ChannelMark channel={channel}/>)
+      expect(host.querySelector('img')).toBeNull()
+    } finally {await act(async()=>{for(const id of ids)retireOwnedStalkerVod(id)})}
   })
 
   it('advances to the next valid candidate when the selected image fails to decode', async () => {

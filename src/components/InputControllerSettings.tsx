@@ -315,7 +315,7 @@ export function InputControllerSettings() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <div id="setting-input-scan" tabIndex={-1} role="group" aria-label="Scan for controllers" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
             <button type="button" className="btn btn-ghost btn-small" onClick={handleScanControllers}>
               <Icon name="refresh" size={14} />
               Scan for Controllers
@@ -335,7 +335,7 @@ export function InputControllerSettings() {
           <span className="set-group-title">Live Input Tester</span>
         </div>
         <div className="set-group-body">
-          <div className="input-tester-box" data-testid="input-live-tester">
+          <div className="input-tester-box" id="setting-input-tester" tabIndex={-1} role="group" aria-label="Live input tester" data-testid="input-live-tester">
             {lastActivity ? (
               <div className="input-tester-readout">
                 <span className="input-tester-pill">
@@ -372,6 +372,7 @@ export function InputControllerSettings() {
               type="button"
               className="btn btn-ghost btn-small"
               onClick={handleResetAll}
+              id="setting-input-reset-all"
               data-testid="input-reset-all"
             >
               Reset All Defaults
@@ -408,6 +409,10 @@ export function InputControllerSettings() {
                 <div
                   key={spec.action}
                   className={`input-remap-row${isListening ? ' is-listening' : ''}`}
+                  id={`setting-input-remap-${spec.action}`}
+                  tabIndex={-1}
+                  role="group"
+                  aria-label={`Remap ${spec.label}`}
                   data-testid={`remap-row-${spec.action}`}
                 >
                   <div className="input-remap-info">

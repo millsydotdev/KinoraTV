@@ -1,3 +1,4 @@
+import { catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
 import { Art } from './ui'
@@ -234,14 +235,15 @@ export function AudioNowPlayingModal({
   const radio = track.mediaType === 'radio'
   const spoken = track.mediaType === 'podcast' || track.mediaType === 'audiobook'
   const collectionTitle = track.collectionTitle?.trim()
-  const subtitle = spoken ? collectionTitle || track.provider : track.provider
+  const publisherLabel = catalogueTrackPublisherLabel(track)
+  const subtitle = spoken ? collectionTitle || publisherLabel : publisherLabel
   const mediaLabel = radio ? 'Radio station' : track.mediaType === 'music' ? 'Music' : track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Audio'
   const mediaIcon = radio ? 'radio' : track.mediaType === 'podcast' ? 'podcast' : track.mediaType === 'audiobook' ? 'book' : 'music'
   const audioBadges = deriveAudioBadges(track, { mixerSampleRate }).filter((tag) => tag !== 'Live Radio' && tag !== mediaLabel)
   const audioEvidence = [...audioBadges, 'Source format not reported', 'Hardware output not verified']
   const provider = subtitle.trim().toLowerCase() !== track.name.trim().toLowerCase() ? subtitle : ''
-  const creditedPublisher = spoken && collectionTitle && track.provider && !['rss feed', collectionTitle.toLowerCase()].includes(track.provider.trim().toLowerCase())
-    ? track.provider : ''
+  const creditedPublisher = spoken && collectionTitle && publisherLabel && !['rss feed', collectionTitle.toLowerCase()].includes(publisherLabel.trim().toLowerCase())
+    ? publisherLabel : ''
   const bookmarks = audiobookBookmarks && track.mediaType === 'audiobook' ? (
     <AudiobookBookmarkPanel key={`${audiobookBookmarks.profileId}:${track.id}`} trackId={track.id} {...audiobookBookmarks} />
   ) : null
@@ -313,7 +315,7 @@ export function AudioNowPlayingModal({
                         onLyricsLoaded={onUpdateLyrics ? (lyrics) => {
                           if (lyricsOwner && activeLyricsOwnerRef.current === lyricsOwner) onUpdateLyrics(lyrics)
                         } : undefined}
-                        trackTitle={track.name} trackArtist={track.provider} />
+                        trackTitle={track.name} trackArtist={publisherLabel} />
                     </div>
                   ) : radio && reducedMotion ? (
                     <p className="anp-visualizer-unavailable" role="status">Spectrum hidden by reduced motion.</p>
@@ -398,7 +400,8 @@ export function AudioNowPlayingModal({
                     : <Icon name={mediaIcon} size={42} />}
                 </div>
                 <h3>{track.name}</h3>
-                {provider && <p>{provider}</p>}
+                {provider && <p className="audio-phone-provider">{provider}</p>}
+                {creditedPublisher && <p className="audio-phone-publisher">{creditedPublisher}</p>}
                 <p className="audio-phone-play-state" role="status" data-playing={playbackStatus === 'Playing' || undefined}>{statusLabel}</p>
               </section>
               {phoneSeekable && Number.isFinite(duration) && duration > 0 && onSeek && (

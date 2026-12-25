@@ -13,11 +13,10 @@
  */
 
 import { APP_VERSION } from '../native'
-import { mediaServerFetch, requireMediaServerCatalogueAccess } from './transport'
+import { mediaServerFetch, readPlexVideoLibraryPages, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
   readSourceClassification,
-  readVideoCatalogueRecords,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
   type MediaServerItem,
@@ -142,14 +141,10 @@ export class PlexAdapter {
   /**
    * Retrieves media items for a specific section.
    */
-  async getItems(libraryId: string, serverId: string): Promise<MediaServerItem[]> {
-    const url = `${this.baseUrl}/library/sections/${libraryId}/all?includeMarkers=1&includeChapters=1`
-    const res = await mediaServerFetch(url, { headers: this.headers() })
-    requireMediaServerCatalogueAccess(res, `Failed to load items for Plex section ${libraryId}: HTTP ${res.status}`)
-
-    const data = await res.json()
-    const metadata = data?.MediaContainer?.Metadata
-    return readVideoCatalogueRecords(metadata, 'Plex').map(({ record: it, id, isSeries }) => {
+  async getItems(libraryId: string, serverId: string, isCurrent = () => true): Promise<MediaServerItem[]> {
+    const url = `${this.baseUrl}/library/sections/${encodeURIComponent(libraryId)}/all?includeMarkers=1&includeChapters=1`
+    const items = await readPlexVideoLibraryPages(url, this.headers(), isCurrent)
+    return items.map(({ record: it, id, isSeries }) => {
       const year = typeof it.year === 'number' ? it.year : null
 
       // Plex image URLs require token authentication

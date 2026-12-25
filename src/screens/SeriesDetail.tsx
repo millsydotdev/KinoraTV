@@ -1,3 +1,5 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
+import { xtreamEpisodeSelection } from '../lib/xtreamPlaybackRef'
 import { displayClassificationForTitle, displayClassificationForMediaServer } from '../lib/titleClassification'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -8,6 +10,7 @@ import { useLocalMedia } from '../state/localMedia'
 import type { LocalSeries } from '../lib/native'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
+import { MediaServerTitleBackdrop } from '../components/MediaServerTitleBackdrop'
 import { EpisodeCard, PosterCard, Section, XtreamArt } from '../components/Tiles'
 import { EpisodeDetailModal } from '../components/EpisodeDetailModal'
 import { TitleActions } from '../components/TitleActions'
@@ -819,6 +822,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId, routeId, modalFocusMemory 
               {targetEpisode && (
                 <Link
                   to={`/watch/${encodeURIComponent(`episode:xt:${show.sourceId}:${show.id}/${targetEpisode.id}`)}`}
+                  state={xtreamEpisodeSelection(show.sourceId,String(show.id),targetEpisode)}
                   className="btn btn-primary"
                 >
                   <Icon name="play" size={18} />
@@ -986,6 +990,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId, routeId, modalFocusMemory 
                 <li key={episode.id} className="episode-item">
                   <EpisodeCard
                     to={`/watch/${encodeURIComponent(epRef)}`}
+                    playbackSelection={xtreamEpisodeSelection(show.sourceId,String(show.id),episode)}
                     seriesId={`xt:${show.sourceId}:${show.id}`}
                     seriesTitle={show.name}
                     episodeId={String(episode.id)}
@@ -1044,6 +1049,7 @@ function XtreamSeriesDetail({ show, initialEpisodeId, routeId, modalFocusMemory 
         availableSeasonNumbers={seasons.map((season) => season.number)}
         episodesInSeason={episodes.map((e) => ({
           id: String(e.id),
+          playbackSelection:xtreamEpisodeSelection(show.sourceId,String(show.id),e),
           number: e.number,
           title: e.title,
           synopsis: e.plot || undefined,
@@ -1142,7 +1148,7 @@ function PublicDiscoverySeriesDetail({ resource }: { resource: MediaResource }) 
             Public Discovery Television · {resource.subcategory.replace(/-/g, ' ').toUpperCase()}
           </p>
           <h1 className="title-xl">{resource.name}</h1>
-          <p className="detail-tagline">{resource.provider}</p>
+          <p className="detail-tagline">{cataloguePublisherLabel(resource)}</p>
 
           <div className="meta detail-hero-meta">
             <span className={`res-provenance-pill ${inLibrary ? 'res-prov-personal' : 'res-prov-public'}`}>
@@ -1228,7 +1234,7 @@ function PublicDiscoverySeriesDetail({ resource }: { resource: MediaResource }) 
           <div className="detail-body-specs" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Broadcaster / Archive</span>
-              <strong>{resource.provider}</strong>
+              <strong>{cataloguePublisherLabel(resource)}</strong>
             </div>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Licence & Distribution</span>
@@ -1257,7 +1263,7 @@ function PublicDiscoverySeriesDetail({ resource }: { resource: MediaResource }) 
                 to={`/series/${encodeURIComponent(sim.id)}`}
                 title={sim.name}
                 art={sim.artworkUrl}
-                line={[sim.provider, sim.country].filter(Boolean).join(' · ')}
+                line={[cataloguePublisherLabel(sim), sim.country].filter(Boolean).join(' · ')}
               />
             ))}
           </Section>
@@ -1322,6 +1328,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   const episodes = activePage && 'episodes' in activePage ? activePage.episodes : []
   const episodesError = activePage && 'error' in activePage ? activePage.error : null
   const [collecting, setCollecting] = useState(false)
+  const [heroArtworkRole,setHeroArtworkRole]=useState<string>()
 
   const ref = mediaServerSeriesRef(item.serverId, item.id)
   const isFav = store.library.favourites.includes(ref)
@@ -1374,17 +1381,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
   return (
     <article className="detail">
       <header className="detail-hero">
-        <Art
-          src={item.backdropUrl || ''}
-          candidateSrcs={item.posterUrl ? [item.posterUrl] : []}
-          alt={item.title}
-          contentId={ref}
-          fitMode="backdrop"
-          eager
-          className="detail-backdrop"
-          fallbackIcon="series"
-          fallbackYear={item.year ?? undefined}
-        />
+        <MediaServerTitleBackdrop item={item} contentId={ref} onArtworkRole={setHeroArtworkRole} />
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
@@ -1405,6 +1402,7 @@ function MediaServerSeriesDetail({ item, serverName }: { item: MediaServerItem; 
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'TV Shows', to: '/series' }, { label: item.title }]} />
               <p className="kicker"><Icon name="server" size={16} />{item.serverType.toUpperCase()} · {serverName}</p>
               <h1 className="title-xl">{item.title}</h1>
+              <TitleArtworkStatus role={heroArtworkRole} />
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {item.year && <span className="pill">{item.year}</span>}
                 {seasons.length > 0 && <span className="pill">{seasons.length} season{seasons.length === 1 ? '' : 's'}</span>}

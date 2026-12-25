@@ -6,6 +6,7 @@ import {
   openSavedAudiobookChapter, saveAudiobookDownloadBinding, type AudiobookDownloadBindings,
 } from '../lib/audiobookOffline'
 import { getDownloads, type DownloadItem } from '../lib/native'
+import { downloadCleanupPending } from '../lib/downloader'
 
 export function useAudiobookOfflineDownloads(profileId: string, bookId: string | null) {
   const startDownload = useTrackedDownloadAdmission()
@@ -91,7 +92,12 @@ export function useAudiobookOfflineDownloads(profileId: string, bookId: string |
     if (id) {
       const current = await refresh()
       const item = exactAudiobookDownload(chapter, id, current ?? [])
-      if (view !== lifetime.current || !current || (item && item.status !== 'cancelled')) return
+      if (view !== lifetime.current || !current) return
+      if (item && downloadCleanupPending(item)) {
+        setNotice({ bookId: book.id, message: 'Finish the previous download cleanup in Downloads before saving this chapter again.', error: true })
+        return
+      }
+      if (item && item.status !== 'cancelled') return
       // An unknown row with the bound ID is not permission to overwrite the binding.
       if (!item && current.some((row) => row.id === id)) return
     }

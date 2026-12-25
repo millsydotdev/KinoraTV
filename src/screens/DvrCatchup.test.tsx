@@ -79,7 +79,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     expect(cuResolved).toBeDefined()
     expect(cuResolved?.kind).toBe('catchup')
     if (cuResolved?.kind === 'catchup') {
-      expect(cuResolved.streamUrl).toBe('catchup://xt-src-1/1001/1731636000/60')
+      expect(cuResolved.streamUrl).toBe('') // stored archive never contains transport admission
       expect(cuResolved.item.durationMins).toBe(60)
       expect(cuResolved.item.startTimestamp).toBe(1731636000)
     }

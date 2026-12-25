@@ -4,16 +4,18 @@ import { downloadAdmissionNotice } from '../lib/downloadAdmission'
 import { isAudioEnclosure } from '../lib/podcast/parser'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
+import { cataloguePublisherName } from '../data/cataloguePublisher'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
 import { inNativeShell } from '../lib/native'
 import { useStore } from '../state/store'
-import { writeClipboardText } from '../lib/clipboard'
+import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult } from '../lib/podcast'
 import {
   canSavePodcastQueue,
+  capturePodcastSourceOwner,
   getEpisodePlaybackProgress,
   getPodcastEpisodes,
   saveEpisodePlaybackProgress,
@@ -75,8 +77,12 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const [subscribed, setSubscribed] = useState(false)
   const feedUrl = podcast.url
   const resourceId = podcast.id
+  const { copy: copyAddress, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = useCheckedClipboardWrite({
+    text: feedUrl, scope: resourceId, ownerHint: profileId, enabled: isOpen,
+  })
+  const closeModal = () => { retireCopy(); onClose() }
   const feedAuthor = feed?.podcast.author?.trim()
-  const publishedSource = podcast.provider.trim()
+  const publishedSource = cataloguePublisherName(podcast)
   const playbackCredit = feedAuthor || publishedSource || 'RSS Feed'
   const feedCredit = feedAuthor ? `By ${feedAuthor}` : publishedSource ? `Source: ${publishedSource}` : 'Publisher not listed'
   const feedArt = feed?.podcast.artworkUrl || podcast.artworkUrl
@@ -85,6 +91,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     if (!isOpen) return
     let active = true
     const saved = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
+    const sourceCurrent=capturePodcastSourceOwner(profileId,feedUrl)
     setSubscribed(Boolean(saved))
     setFeed(null)
     setEpisodes(saved ? getPodcastEpisodes(saved.id, profileId) : [])
@@ -106,11 +113,11 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
         setFeed(result)
         // Re-read after fetching so a removed subscription is never silently added back.
         const latest = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
-        if (!latest) {
+        if (!latest || !sourceCurrent()) {
           setEpisodes(result.episodes)
           return
         }
-        const savedSuccessfully = await savePodcastSubscription(result.podcast, result.episodes, profileId)
+        const savedSuccessfully = await savePodcastSubscription(result.podcast, result.episodes, profileId,()=>active&&sourceCurrent())
         if (!active) return
         if (!savedSuccessfully) {
           setFeedError('Podcast cache could not be saved. Existing saved data was preserved.')
@@ -243,19 +250,18 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     }
   }
 
-  const copyFeedUrl = async () => {
-    const copied = await writeClipboardText(podcast.url)
-    toast(copied ? 'Copied RSS Feed URL' : 'Could not access clipboard')
+  const copyFeedUrl = () => {
+    void copyAddress(success => toast(success ? 'Copied RSS Feed URL' : 'Could not access clipboard'))
   }
 
   if (!isOpen) return null
-  if(inNativeShell()&&!canSavePodcastQueue(profileId))return <Dialog open={isOpen} onClose={onClose} title="Podcast storage unavailable">
+  if(inNativeShell()&&!canSavePodcastQueue(profileId))return <Dialog open={isOpen} onClose={closeModal} title="Podcast storage unavailable">
     <p className="muted">Saved podcast data cannot be verified. Retry access before using saved episodes.</p>
     <AudioQueuePersistenceNotice status={store.mediaLibrary.audioQueueStatus==='unconfirmed'?'unconfirmed':'unavailable'} onRetry={store.mediaLibrary.retryAudioQueue} />
   </Dialog>
 
   return (
-    <Dialog open={isOpen} onClose={onClose} title={podcast.name} wide>
+    <Dialog open={isOpen} onClose={closeModal} title={podcast.name} wide>
       <div className="podcast-feed-modal">
         {/* Header Bar */}
         <div className="podcast-feed-header">
@@ -302,10 +308,12 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={copyFeedUrl}
+              disabled={!copyAvailable || clipboardStatus === 'pending'}
+              aria-busy={clipboardStatus === 'pending'}
               title="Copy podcast feed URL"
             >
               <Icon name="link" size={14} />
-              <span>Copy Feed Address</span>
+              <span>{clipboardStatus === 'pending' ? 'Copying…' : clipboardStatus === 'copied' ? 'Copied' : !copyAvailable ? 'Copy unavailable' : 'Copy Feed Address'}</span>
             </button>
           </div>
         </div>

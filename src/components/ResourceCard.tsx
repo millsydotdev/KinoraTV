@@ -5,6 +5,7 @@ import { isNewsPublisherFeedRecord, isSportsPublisherFeedRecord, type MediaResou
 import { classifyMediaResource, hasDirectResourcePlayback } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { resourceCardArtworkUrl } from '../lib/resourceArtwork'
 import { isHomeArchiveSource } from '../lib/homeArchiveSource'
 import { canLinkRadioStation } from '../lib/radioStationLinks'
@@ -439,7 +440,7 @@ export function ResourceCard({
       {/* Card Content */}
       <div className="res-card-body">
         <div className="res-card-meta-top">
-          <span className="res-card-provider">{resource.provider}</span>
+          <span className="res-card-provider">{cataloguePublisherLabel(resource)}</span>
           {resource.country && <span className="res-card-country">{resource.country}</span>}
         </div>
 

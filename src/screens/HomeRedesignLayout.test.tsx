@@ -79,6 +79,7 @@ describe('Home Redesign Layout and Visual Composition', () => {
     localStorage.setItem(userPrefsKey, JSON.stringify({
       ...initialUserPreferences,
       homeSectionsCommitted: true,
+      homeHubActivityVisibility: { playback: true, tasks: false },
       homeSectionsConfig: DEFAULT_HOME_SECTIONS.map((section) => ({
         ...section,
         visible: false,
@@ -105,6 +106,8 @@ describe('Home Redesign Layout and Visual Composition', () => {
       expect(host.querySelector('.home-layout-container')!.className).toBe('home-layout-container')
       await act(async () => { toggle.focus(); toggle.click() })
       expect(hub().classList.contains('is-collapsed')).toBe(false)
+      expect(hub().querySelector('[aria-label="Background tasks"]')).toBeNull()
+      expect(hub().querySelector('[aria-label="Live TV playback"] [role="status"]')?.textContent).toBe('No active live TV')
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       expect(host.querySelector('.home-side-hub-backdrop')).not.toBeNull()
       expect(host.querySelector('.home-side-hub-edge-tab')).toBeNull()

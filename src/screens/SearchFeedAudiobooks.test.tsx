@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
@@ -8,6 +9,7 @@ import { ProfileProvider, useProfiles } from '../state/profiles'
 import { StoreProvider } from '../state/store'
 import { saveFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
 import { Search } from './Search'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 
 vi.mock('../state/localMedia', () => ({ useLocalMedia: () => ({ catalogue: { movies: [], series: [], music: [], totalMediaBytes: 0 } }) }))
 
@@ -39,8 +41,32 @@ const click = async (host: HTMLElement, label: string) => {
 describe('Search saved audiobook edition art and unavailable index', () => {
   afterEach(() => { localStorage.clear(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+  it('server renders an unavailable enabled shelf when storage acquisition is denied, without reading disabled shelves',()=>{
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+    let reads=0
+    function Probe({enabled}:{enabled:boolean}){
+      const {receipt}=useFeedAudiobookReceipt('default',enabled)
+      return <output>{receipt.status}</output>
+    }
+    try{
+      Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){reads++;throw new Error('Storage access denied')}})
+      expect(renderToStaticMarkup(<Probe enabled={false}/>)).toContain('ready')
+      expect(reads).toBe(0)
+      expect(renderToStaticMarkup(<Probe enabled/>)).toContain('unavailable')
+      expect(reads).toBe(1)
+      // A non-browser render also must not fabricate an empty received shelf.
+      Object.defineProperty(globalThis,'localStorage',{configurable:true,value:undefined})
+      expect(renderToStaticMarkup(<Probe enabled/>)).toContain('unavailable')
+    }finally{
+      if(descriptor)Object.defineProperty(globalThis,'localStorage',descriptor)
+      else Reflect.deleteProperty(globalThis,'localStorage')
+    }
+  })
+
   it('renders only the saved current edition cover and uses its exact shelf route; missing art remains branded', async () => {
-    const absent: FeedAudiobook = { ...book, id: 'ab-' + 'c'.repeat(64), title: 'Harbour Unillustrated Edition', artworkUrl: undefined }
+    const absent: FeedAudiobook = { ...book, id: 'ab-' + 'c'.repeat(64), title: 'Harbour Unillustrated Edition',
+      feedUrl:'https://audiobook-fixture.invalid/unillustrated.rss',artworkUrl:undefined,
+      chapters:[{id:'ab-'+'d'.repeat(64),title:'Unillustrated Chapter',url:'https://audiobook-fixture.invalid/unillustrated.mp3'}] }
     const historicalBook = { ...book, artworkUrl: '  HTTPS://AUDIOBOOK-FIXTURE.INVALID/edition-cover.png#old  ' }
     saveFeedAudiobooks(localStorage, 'default', [historicalBook, absent])
     const originalBytes = localStorage.getItem(shelfKey())

@@ -38,7 +38,7 @@ export function writePortableBackupSections(
       try {
         const current = storage.getItem(key)
         if (current === previous) continue
-        if (current !== value) {
+        if (current !== value || (guards?.ownerCurrent && !guards.ownerCurrent())) {
           // Do not overwrite a newer or otherwise unverified owner.
           complete = false
           continue

@@ -102,7 +102,7 @@ export function getCatchupWatchRef(
 
   const xtreamSourceId = channel.catchupSourceId ?? channel.sourceId
   if (channel.xtreamStreamId && xtreamSourceId) {
-    return catchupRef(xtreamSourceId, channel.xtreamStreamId, startSec, durationMins)
+    return catchupRef(xtreamSourceId, channel.xtreamStreamId, startSec, durationMins,channel.catchupPublication??channel.xtreamPlaybackPublication)
   }
 
   if (channel.streamUrl && (channel.catchupType || channel.catchupSource)) {

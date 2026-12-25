@@ -25,6 +25,8 @@ vi.mock(import('../lib/opds'), async (importOriginal) => ({
   fetchOpdsCatalogue,
 }))
 vi.mock('../state/opdsCatalogs', () => ({
+  OPDS_CATALOGS_STORAGE_KEY:'kinora.opds.catalogs.v1',
+  OPDS_CATALOG_CHANGED:'kinora:opds-catalogues-changed',
   getOpdsCatalogs: () => catalogs,
   markOpdsCatalogValidated,
   saveOpdsCatalog: () => true,
@@ -63,6 +65,10 @@ describe('OPDS catalogue browse and acquisition flow', () => {
   let root: Root
 
   beforeEach(() => {
+    catalogs.splice(2)
+    for(const name of ['protected','root','pending','unsupported','covers','text-retry','download','retry','auth']){
+      catalogs.push({id:'fixture-'+name,name:'Fixture '+name,url:'https://books.example.test/'+name,isDefault:true})
+    }
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -268,7 +274,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.trim() === 'Retry')?.click()
     })
     await vi.waitFor(() => expect(markOpdsCatalogValidated).toHaveBeenCalledTimes(2))
-    expect(markOpdsCatalogValidated).toHaveBeenLastCalledWith('custom-catalogue')
+    expect(markOpdsCatalogValidated).toHaveBeenLastCalledWith('custom-catalogue',expect.any(Number),'https://books.example.test/custom')
     expect(onCatalogConnected).toHaveBeenCalledOnce()
     expect(host.textContent).toContain('Book custom-entry')
     expect(host.querySelector('[role="alert"]')).toBeNull()
@@ -484,5 +490,37 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kinora could not read this catalogue response.'))
     expect(host.textContent).not.toContain('fixture-secret')
     expect(host.textContent).not.toContain('/private/feed')
+  })
+})
+
+describe('OPDS current configured source quarantine',()=>{
+  it('does not start a request for a missing exact configured ID',async()=>{
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    fetchOpdsCatalogue.mockClear()
+    try{
+      await act(async()=>root.render(<OpdsCatalogModal open onClose={()=>{}} initialCatalogUrl="https://books.example.test/page-1" initialCatalogId="missing-owner"/>))
+      expect(fetchOpdsCatalogue).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('no longer configured')
+    }finally{await act(async()=>root.unmount());host.remove()}
+  })
+  it('retires a held next page and does not restore it after exact catalogue removal',async()=>{
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    const source={id:'held-owner',name:'Held owner',url:'https://books.example.test/held-root',isDefault:true}
+    catalogs.push(source)
+    let release!:(value:OpdsFeedResult)=>void
+    fetchOpdsCatalogue.mockImplementation((url:string)=>url===source.url
+      ?Promise.resolve(feed('owner',[entry('owner-entry')],'https://books.example.test/held-page'))
+      :new Promise(resolve=>{release=resolve}))
+    try{
+      await act(async()=>root.render(<OpdsCatalogModal open onClose={()=>{}} initialCatalogId={source.id} initialCatalogUrl={source.url}/>))
+      await vi.waitFor(()=>expect(host.textContent).toContain('Book owner-entry'))
+      await act(async()=>[...host.querySelectorAll('button')].find(x=>x.textContent?.includes('Next Page'))?.click())
+      const before=JSON.stringify(catalogs)
+      catalogs.splice(catalogs.indexOf(source),1)
+      await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:'kinora.opds.catalogs.v1',oldValue:before,newValue:JSON.stringify(catalogs)})))
+      await act(async()=>release(feed('retired',[entry('retired-entry')])))
+      expect(host.textContent).not.toContain('Book retired-entry')
+      expect(host.textContent).toContain('no longer configured')
+    }finally{const index=catalogs.indexOf(source);if(index>=0)catalogs.splice(index,1);await act(async()=>root.unmount());host.remove()}
   })
 })

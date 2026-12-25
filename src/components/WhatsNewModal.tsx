@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { Icon } from './Icon'
 import { APP_VERSION, inNativeShell } from '../lib/native'
+import { normalizeReleaseVersion } from '../lib/strictVersion'
 import {
   categoryBadgeTone,
   getAllReleases,
@@ -235,6 +236,9 @@ export function deferWhatsNew(version: string = CURRENT_RELEASE_VERSION, profile
 }
 
 export function prepareWhatsNewForStartup(lastVersion: string | null, version = CURRENT_RELEASE_VERSION, profileId = 'default'): { open: boolean; canRecordInstalledVersion: boolean } {
+  const exactVersion = getReleaseByVersion(version)?.version
+  if (!exactVersion) return { open: false, canRecordInstalledVersion: normalizeReleaseVersion(version) !== null }
+  version = exactVersion
   // Startup must not replace an unreadable record with an empty display fallback.
   let seen: WhatsNewSeenState
   try {
@@ -244,13 +248,14 @@ export function prepareWhatsNewForStartup(lastVersion: string | null, version = 
     return { open: true, canRecordInstalledVersion: false }
   }
   const pendingVersions = seen.pendingVersions.filter((pending) => !announcementResolved(seen, pending))
-  const upgrade = Boolean(lastVersion && lastVersion !== version)
-  const newProfile = lastVersion === version && profileId !== 'default'
+  const previous = lastVersion === null ? null : normalizeReleaseVersion(lastVersion)
+  const upgrade = Boolean(previous && previous !== version)
+  const newProfile = previous === version && profileId !== 'default'
   const needsPending = !announcementResolved(seen, version) && (upgrade || newProfile)
   if (needsPending && !pendingVersions.includes(version)) {
     pendingVersions.push(version)
   }
-  const knownUpgrade = needsPending ? getKnownUpgrade(lastVersion, version) : undefined
+  const knownUpgrade = needsPending ? getKnownUpgrade(previous, version) : undefined
   if (knownUpgrade || pendingVersions.length !== seen.pendingVersions.length || pendingVersions.some((pending, index) => pending !== seen.pendingVersions[index])) {
     try {
       localStorage.setItem(storageKey(profileId), JSON.stringify({ ...seen, pendingVersions, ...(knownUpgrade ? { upgrade: knownUpgrade } : {}) }))
@@ -288,7 +293,7 @@ export function markWhatsNewSeen(version: string = CURRENT_RELEASE_VERSION, prof
 interface WhatsNewModalProps {
   open: boolean
   onClose: () => void
-  version?: string
+  version?: string | null
   profileId?: string
   returningPresentation?: boolean
   canStartFeatureTours?: boolean
@@ -306,7 +311,10 @@ export function WhatsNewModal({
   canStartFeatureTours = false,
 }: WhatsNewModalProps) {
   const releases = useMemo(() => getAllReleases(), [])
-  const initialRelease = useMemo(() => getReleaseByVersion(version) ?? releases[0]!, [version, releases])
+  const normalizedVersion = version === null ? null : normalizeReleaseVersion(version)
+  const exactRelease = useMemo(() => normalizedVersion === null ? undefined : getReleaseByVersion(normalizedVersion), [normalizedVersion])
+  // History remains browsable, but this fallback is never the installed release.
+  const initialRelease = exactRelease ?? releases[0]!
 
   const [selectedVersion, setSelectedVersion] = useState<string>(initialRelease.version)
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
@@ -332,7 +340,7 @@ export function WhatsNewModal({
   const currentView = useRef(activeRelease.version)
   currentView.current = activeRelease.version
   const upgrade = readSeenState(profileId).upgrade
-  const skippedReleases = upgrade?.to === version && upgrade ? interveningReleases(upgrade) : []
+  const skippedReleases = upgrade?.to === exactRelease?.version && upgrade ? interveningReleases(upgrade) : []
   const genreMigration = skippedReleases.find((entry) => entry.version === '0.6.0')?.entries
     .find((entry) => entry.id === 'v060-artwork-genre-fixes' && entry.screen === '/series')
   const showUpgradeContext = Boolean(upgrade && skippedReleases.length)
@@ -349,9 +357,9 @@ export function WhatsNewModal({
     setChoiceError(false)
     onClose()
   }
-  const acknowledgeInstalledRelease = () => confirmChoice(() => markWhatsNewSeen(version, profileId))
-  const remindLater = () => confirmChoice(() => deferWhatsNew(version, profileId))
-  const dismiss = () => confirmChoice(() => dismissWhatsNew(version, profileId))
+  const acknowledgeInstalledRelease = () => exactRelease ? confirmChoice(() => markWhatsNewSeen(exactRelease.version, profileId)) : onClose()
+  const remindLater = () => { if (exactRelease) confirmChoice(() => deferWhatsNew(exactRelease.version, profileId)) }
+  const dismiss = () => { if (exactRelease) confirmChoice(() => dismissWhatsNew(exactRelease.version, profileId)) }
 
   useEffect(() => {
     if (open) {
@@ -368,7 +376,7 @@ export function WhatsNewModal({
   }, [open, version, initialRelease.version, profileId])
 
   const acknowledgeFeature = (featureId: string, featureVersion: string, retry = false): boolean => {
-    if (currentOwner.current !== owner) return false
+    if (!exactRelease || currentOwner.current !== owner) return false
     const key = featureKey(featureId, featureVersion)
     if (seenFeatures.has(key)) return true
     if (featureErrors.has(key) && !retry) return false
@@ -442,7 +450,7 @@ export function WhatsNewModal({
   , [relevantEntries, selectedCategory])
 
   useEffect(() => {
-    if (!open || typeof IntersectionObserver === 'undefined' || !listRef.current) return
+    if (!open || !exactRelease || typeof IntersectionObserver === 'undefined' || !listRef.current) return
     const pending = new Map<Element, number>()
     const clear = (target: Element) => {
       const timer = pending.get(target)
@@ -482,7 +490,7 @@ export function WhatsNewModal({
       observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [open, entries, activeRelease.version, profileId, seenFeatures, featureErrors])
+  }, [open, entries, activeRelease.version, profileId, seenFeatures, featureErrors, exactRelease])
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -518,7 +526,7 @@ export function WhatsNewModal({
 
         <div className="whats-new-version-bar" role="tablist" aria-label="Kinora version history">
           {releases.map((rel) => {
-            const isCurrentInstalled = rel.version === CURRENT_RELEASE_VERSION
+            const isCurrentInstalled = nativeRuntime && rel.version === normalizedVersion
             const isSelected = rel.version === activeRelease.version
             return (
               <button
@@ -546,6 +554,9 @@ export function WhatsNewModal({
         </div>
 
         <div className="whats-new-content" ref={contentRef}>
+          {!exactRelease && <p className="whats-new-online-banner" role="status">
+            {normalizedVersion === null ? 'The installed version could not be verified.' : `No bundled release notes match v${normalizedVersion}.`} Browsing bundled history only.
+          </p>}
           <div className="whats-new-title-block">
             <div className="whats-new-title-row">
               <h2 id="whats-new-title" className="whats-new-title">
@@ -559,7 +570,7 @@ export function WhatsNewModal({
             <p className="whats-new-summary">{activeRelease.summary}</p>
           </div>
 
-          {onlineReleaseNotice && onlineReleaseNotice.version !== CURRENT_RELEASE_VERSION && (
+          {onlineReleaseNotice && onlineReleaseNotice.version !== normalizedVersion && (
             <div className="whats-new-online-banner">
               <strong>Newer release available online: v{onlineReleaseNotice.version}</strong>
               {onlineReleaseNotice.notes && <span> ({onlineReleaseNotice.notes.slice(0, 140)})</span>}
@@ -632,14 +643,14 @@ export function WhatsNewModal({
               const tone = categoryBadgeTone(item.category)
               const isExpanded = Boolean(expandedIds[item.id])
               const isRead = seenFeatures.has(featureKey(item.id, activeRelease.version))
-              const liveTvTour = canStartFeatureTours && (nativeRuntime || item.availability !== 'native-app') && (
+              const liveTvTour = Boolean(exactRelease) && canStartFeatureTours && (nativeRuntime || item.availability !== 'native-app') && (
                 (activeRelease.version === '0.6.0' && item.id === 'v060-virtualized-epg') ||
                 (activeRelease.version === '0.6.1' && item.id === 'v061-live-tv-overhaul')
               )
               return (
                 <li key={item.id} className="whats-new-item" data-feature-id={item.id} onFocusCapture={(event) => {
                   if (event.target instanceof HTMLElement && (event.target.dataset.featureTour === 'true' || event.target.dataset.featureRetry === 'true')) return
-                  acknowledgeFeature(item.id, activeRelease.version)
+                  if (exactRelease) acknowledgeFeature(item.id, activeRelease.version)
                 }}>
                   <span className={`whats-new-tag tag-${tone}`}>
                     {item.category}
@@ -695,7 +706,7 @@ export function WhatsNewModal({
             Could not confirm saving your release notes choice. Check device storage and try again. Closing release notes without confirmation may show them again.
           </p>}
           <div className="whats-new-creator-credit">
-            Installed: <strong>v{CURRENT_RELEASE_VERSION}</strong> (offline history bundled) | Created by{' '}
+            {nativeRuntime ? 'Installed: ' : 'Browser preview: '}<strong>{normalizedVersion === null ? 'Unavailable' : `v${normalizedVersion}`}</strong> (offline history bundled) | Created by{' '}
             <a
               href="https://github.com/millsydotdev"
               target="_blank"
@@ -706,16 +717,16 @@ export function WhatsNewModal({
             </a>
           </div>
           <div className="whats-new-actions">
-            {returningPresentation && (
+            {returningPresentation && exactRelease && (
               <button type="button" className="btn btn-secondary" onClick={dismiss} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
                 Dismiss
               </button>
             )}
-            <button type="button" className="btn btn-secondary" onClick={remindLater} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
+            {exactRelease && <button type="button" className="btn btn-secondary" onClick={remindLater} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
               Remind me later
-            </button>
+            </button>}
             <button type="button" className="btn btn-primary" onClick={acknowledgeInstalledRelease} aria-describedby={choiceError ? 'whats-new-choice-error' : undefined}>
-              {returningPresentation ? 'Continue' : 'Got It'}
+              {!exactRelease ? 'Close history' : returningPresentation ? 'Continue' : 'Got It'}
             </button>
           </div>
         </footer>

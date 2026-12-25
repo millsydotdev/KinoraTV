@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { audiobookChapterTrack, continueAudiobookIndex, loadFeedAudiobooks, parseAudiobookFeed } from './audiobookFeed'
+import { audiobookChapterTrack, continueAudiobookIndex, loadFeedAudiobooks, parseAudiobookFeed, readFeedAudiobookReceipt, replaceFeedAudiobooks, checkedFeedRefresh } from './audiobookFeed'
 
 const url = 'https://library.example.test/story/rss'
 const xml = `<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>The Harbour</title>
@@ -79,5 +79,34 @@ describe('public single-audiobook feeds', () => {
   it('requires media in the feed instead of presenting the catalogue website as a recording', async () => {
     await expect(parseAudiobookFeed('<rss><channel><title>Directory</title><item><title>Browse</title><link>/catalog</link></item></channel></rss>', url))
       .rejects.toThrow('No titled, playable audio')
+  })
+})
+
+describe('audiobook configured source ownership and refresh',()=>{
+  it('keeps exact stable source and chapter identity on refresh and refuses changed recording under same GUID',async()=>{
+    const old=await parseAudiobookFeed(xml,url)
+    const fresh=await parseAudiobookFeed(xml.replace('The Harbour','The Harbour Updated'),url)
+    expect(checkedFeedRefresh(old,fresh).chapters).toEqual(old.chapters)
+    const changed=await parseAudiobookFeed(xml.replace('/one.flac','/different.flac'),url)
+    expect(()=>checkedFeedRefresh(old,changed)).toThrow('different recording')
+    expect(()=>checkedFeedRefresh(old,{...fresh,id:'ab-'+'0'.repeat(64)})).toThrow('does not match')
+  })
+  it('refuses stale owner snapshots and duplicate identities without replacing existing source bytes',async()=>{
+    const old=await parseAudiobookFeed(xml,url)
+    const key='kinora.feed_audiobooks.v1.fixture'
+    localStorage.setItem(key,JSON.stringify([old]))
+    try{
+      const receipt=readFeedAudiobookReceipt(localStorage,'fixture')
+      expect(receipt.status).toBe('ready')
+      expect(replaceFeedAudiobooks(localStorage,'fixture',receipt,[],()=>false)).toBe('stale')
+      const original=localStorage.getItem(key)
+      expect(replaceFeedAudiobooks(localStorage,'fixture',receipt,[old,old],()=>true)).toBe('unconfirmed')
+      expect(localStorage.getItem(key)).toBe(original)
+      localStorage.setItem(key,JSON.stringify([{...old,title:'New owner snapshot'}]))
+      expect(replaceFeedAudiobooks(localStorage,'fixture',receipt,[],()=>true)).toBe('stale')
+      const current=readFeedAudiobookReceipt(localStorage,'fixture')
+      expect(replaceFeedAudiobooks(localStorage,'fixture',current,[],()=>true)).toBe('saved')
+      expect(loadFeedAudiobooks(localStorage,'fixture')).toEqual([])
+    }finally{localStorage.removeItem(key)}
   })
 })

@@ -35,7 +35,7 @@ export function CastingSettings() {
       )}
       {session && (
         <Group title="Active Cast Session">
-          <div className="set-row">
+          <div className="set-row" id="setting-cast-disconnect" tabIndex={-1} role="group" aria-label="Disconnect active receiver">
             <div className="set-text">
               <span className="set-title">{session.device.name}</span>
               <span className="faint">
@@ -52,7 +52,7 @@ export function CastingSettings() {
               </button>
             </div>
           </div>
-          <div className="set-row">
+          <div className="set-row" id="setting-cast-volume" tabIndex={-1} role="group" aria-label="Receiver volume">
             <div className="set-text">
               <span className="set-title">Receiver Volume</span>
               <span className="faint">{session.volume}%</span>
@@ -60,6 +60,7 @@ export function CastingSettings() {
             <div className="set-control">
               <input
                 type="range"
+                aria-label="Receiver volume"
                 min="0"
                 max="100"
                 value={session.volume}
@@ -72,7 +73,7 @@ export function CastingSettings() {
       )}
 
       <Group title="Discovered Receivers">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div id="setting-cast-scan" tabIndex={-1} role="group" aria-label="Scan network for casting receivers" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <span className="faint">
             {canDiscoverCastTargets
               ? 'Find supported receivers on your local network.'
@@ -89,7 +90,7 @@ export function CastingSettings() {
         </div>
 
         {devices.map((device) => (
-          <div key={device.id} className="set-row">
+          <div key={device.id} className="set-row" data-setting-record-kind="discovered-receiver">
             <div className="set-text">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span className="set-title">{device.name}</span>

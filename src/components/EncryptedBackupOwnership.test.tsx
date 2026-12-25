@@ -18,6 +18,7 @@ vi.mock('../lib/native', async original => {
     getAppInfo:vi.fn().mockResolvedValue(null),
     loadSources:vi.fn().mockResolvedValue({sources:[],guides:[],mappings:[],notice:null}),
     saveSources:vi.fn().mockResolvedValue(undefined),
+    restartApp:vi.fn().mockResolvedValue(undefined),
     getPlatformMode:vi.fn().mockResolvedValue({mode:'standalone'}),
     getLocalLibraries:vi.fn().mockResolvedValue([]),
     getLocalMediaCatalogue:vi.fn().mockResolvedValue({movies:[],series:[],totalMediaBytes:0})}
@@ -40,7 +41,7 @@ describe('encrypted backup profile ownership', () => {
   const review=()=>h.textContent?.includes('Step 2 of 2: Pre-Flight Review & Migration')
   const bytes=()=>[localStorage.getItem('kinora.library.v2'),localStorage.getItem('kinora.library.v2.sibling-fixture'),localStorage.getItem(enc.BACKUP_HISTORY_STORAGE_KEY)]
   beforeEach(()=>{localStorage.clear();vi.restoreAllMocks();localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Fixture A',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},{id:'sibling-fixture',name:'Fixture B',avatarColor:'#123456',avatarIcon:'star',isKids:false,createdAt:2}]));localStorage.setItem('kinora.active_profile.v1','default');localStorage.setItem('kinora.library.v2',JSON.stringify(lib('movie:old-a')));localStorage.setItem('kinora.library.v2.sibling-fixture',JSON.stringify(lib('movie:old-b')));h=document.createElement('div');document.body.append(h);r=createRoot(h);complete=vi.fn<() => void>();close=vi.fn<() => void>()})
-  afterEach(async()=>{await act(async()=>r.unmount());h.remove();vi.restoreAllMocks();localStorage.clear()})
+  afterEach(async()=>{vi.mocked(native.inNativeShell).mockReturnValue(false);await act(async()=>r.unmount());h.remove();vi.restoreAllMocks();localStorage.clear()})
   it.each([false,true])('drops a late encrypted inspection after a profile change (round-trip=%s)',async(roundTrip)=>{
     const encrypted=await enc.encryptBackupPayload(payload,pass)
     vi.spyOn(enc,'decryptBackupPayload').mockResolvedValue(payload)
@@ -143,8 +144,41 @@ describe('encrypted backup profile ownership', () => {
       await vi.waitFor(()=>expect(h.textContent).toContain('Source settings were restored and verified in durable storage.'))
       expect(()=>staleStore.addPlaylist(nextInput,report)).toThrow(/reload sources before editing/i)
       expect(storedNative.sources.map(item=>item.id)).toEqual(['pl-restore-lease-source'])
-      await click('Reload sources')
+      expect(h.querySelector('.source-recovery-startup')?.textContent).toContain('Restart Kinora')
+      const restarts=vi.mocked(native.restartApp).mock.calls.length
+      const reads=vi.mocked(native.loadSources).mock.calls.length
+      const saves=vi.mocked(native.saveSources).mock.calls.length
+      // The browser has no native restart command. Prove its manual-reopen
+      // refusal before explicitly admitting the native-shaped boundary.
+      expect(native.inNativeShell()).toBe(false)
+      await click('Restart Kinora')
+      expect(h.querySelector('.source-recovery-startup [role="alert"]')?.textContent).toContain('Close and reopen Kinora manually')
+      expect(vi.mocked(native.restartApp)).toHaveBeenCalledTimes(restarts)
+      expect(vi.mocked(native.loadSources)).toHaveBeenCalledTimes(reads)
+      expect(()=>staleStore.addPlaylist(nextInput,report)).toThrow(/reload sources before editing/i)
+      expect(vi.mocked(native.saveSources)).toHaveBeenCalledTimes(saves)
+      expect(storedNative.sources.map(item=>item.id)).toEqual(['pl-restore-lease-source'])
+      vi.mocked(native.inNativeShell).mockReturnValue(true)
+      try { await click('Restart Kinora') }
+      finally { vi.mocked(native.inNativeShell).mockReturnValue(false) }
+      expect(vi.mocked(native.restartApp)).toHaveBeenCalledTimes(restarts+1)
+      expect(h.querySelector('.source-recovery-startup')?.textContent).toContain('Restarting')
+      expect(vi.mocked(native.loadSources)).toHaveBeenCalledTimes(reads)
+      expect(()=>staleStore.addPlaylist(nextInput,report)).toThrow(/reload sources before editing/i)
+      expect(storedNative.sources.map(item=>item.id)).toEqual(['pl-restore-lease-source'])
+      // Acknowledged restart is not an in-place reload. Mount a new
+      // renderer generation using the same exact durable native-shaped
+      // source receipt and local profile/history bytes.
+      function RestartedHost(){capturedStore=useStore();return <Switches/>}
+      await act(async()=>r.unmount());r=createRoot(h)
+      await act(async()=>r.render(<MemoryRouter><ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><RestartedHost/></StoreProvider></ToastProvider></ProfileProvider></MemoryRouter>))
       await vi.waitFor(()=>expect(capturedStore?.playlists.map(item=>item.id)).toEqual(['pl-restore-lease-source']))
+      expect(vi.mocked(native.loadSources).mock.calls.length).toBeGreaterThan(reads)
+      expect(h.querySelector('[data-fixture-active]')?.textContent).toBe('sibling-fixture')
+      expect(h.querySelector('.source-recovery-startup')).toBeNull()
+      expect(enc.loadBackupHistory('sibling-fixture')).toHaveLength(1)
+      expect(enc.loadBackupHistory('default')).toEqual([])
+      expect(()=>staleStore.addPlaylist(nextInput,report)).toThrow(/reload sources before editing/i)
       await act(async()=>{getCapturedStore().addPlaylist(nextInput,report)})
       await vi.waitFor(()=>expect(storedNative.sources.map(item=>item.name)).toEqual(['Authored local fixture','After reload']))
       await click('Fixture A')
@@ -287,7 +321,36 @@ describe('encrypted backup profile ownership', () => {
       expect(disk.sources.map(x=>x.name)).toEqual(['Restored B'])
       expect(refusal).toBeInstanceOf(Error);expect((refusal as Error).message).toMatch(/reload sources before editing/i)
       expect(writes.some(names=>names.includes('Added C')&&!names.includes('Restored B'))).toBe(false)
-      await click('Reload sources');await vi.waitFor(()=>expect(current?.playlists.map(x=>x.id)).toEqual([replacement.id]))
+      expect(h.querySelector('.source-recovery-startup')?.textContent).toContain('Restart Kinora')
+      const restarts=vi.mocked(native.restartApp).mock.calls.length
+      const reads=vi.mocked(native.loadSources).mock.calls.length
+      const saves=vi.mocked(native.saveSources).mock.calls.length
+      // The browser has no native restart command. Prove its manual-reopen
+      // refusal before explicitly admitting the native-shaped boundary.
+      expect(native.inNativeShell()).toBe(false)
+      await click('Restart Kinora')
+      expect(h.querySelector('.source-recovery-startup [role="alert"]')?.textContent).toContain('Close and reopen Kinora manually')
+      expect(vi.mocked(native.restartApp)).toHaveBeenCalledTimes(restarts)
+      expect(vi.mocked(native.loadSources)).toHaveBeenCalledTimes(reads)
+      expect(()=>stale.addPlaylist(addition,report)).toThrow(/reload sources before editing/i)
+      expect(vi.mocked(native.saveSources)).toHaveBeenCalledTimes(saves)
+      expect(disk.sources.map(x=>x.name)).toEqual(['Restored B'])
+      vi.mocked(native.inNativeShell).mockReturnValue(true)
+      try { await click('Restart Kinora') }
+      finally { vi.mocked(native.inNativeShell).mockReturnValue(false) }
+      expect(vi.mocked(native.restartApp)).toHaveBeenCalledTimes(restarts+1)
+      expect(h.querySelector('.source-recovery-startup')?.textContent).toContain('Restarting')
+      expect(vi.mocked(native.loadSources)).toHaveBeenCalledTimes(reads)
+      expect(()=>stale.addPlaylist(addition,report)).toThrow(/reload sources before editing/i)
+      expect(disk.sources.map(x=>x.name)).toEqual(['Restored B'])
+      // Restart the authored renderer fixture; only disk state survives.
+      await act(async()=>r.unmount());r=createRoot(h)
+      await act(async()=>r.render(<MemoryRouter><ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><Capture/></StoreProvider></ToastProvider></ProfileProvider></MemoryRouter>))
+      await vi.waitFor(()=>expect(current?.playlists.map(x=>x.id)).toEqual([replacement.id]))
+      expect(vi.mocked(native.loadSources).mock.calls.length).toBeGreaterThan(reads)
+      expect(h.querySelector('.source-recovery-startup')).toBeNull()
+      expect(enc.loadBackupHistory('default')).toHaveLength(1)
+      expect(()=>stale.addPlaylist(addition,report)).toThrow(/reload sources before editing/i)
       await act(async()=>{getCurrent().addPlaylist(addition,report)})
       await vi.waitFor(()=>expect(disk.sources.map(x=>x.name)).toEqual(['Restored B','Added C']))
       expect(getCurrent().playlists.map(x=>x.name)).toEqual(['Restored B','Added C'])

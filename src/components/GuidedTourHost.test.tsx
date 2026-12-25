@@ -106,6 +106,91 @@ describe('guided tour', () => {
     expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"dismissed"')
   })
 
+  it('removes a misleading spotlight when the visual viewport hides the target and restores it on reflow without changing progress',async()=>{
+    const original=Object.getOwnPropertyDescriptor(window,'visualViewport')
+    const visual=Object.assign(new EventTarget(),{offsetLeft:0,offsetTop:0,width:window.innerWidth,height:window.innerHeight})
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:visual})
+    try{
+      localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed'}))
+      await mountAt('/')
+      await act(async()=>window.dispatchEvent(new CustomEvent('kinora:start-tour',{detail:{tourId:'getting-started'}})))
+      await settle()
+      const target=document.querySelector<HTMLElement>('[data-tour="nav-sources"]')!
+      expect(target).not.toBeNull()
+      const measured=new DOMRect(60,400,140,44)
+      Object.defineProperty(target,'getClientRects',{configurable:true,value:()=>[measured]})
+      Object.defineProperty(target,'getBoundingClientRect',{configurable:true,value:()=>measured})
+      await act(async()=>visual.dispatchEvent(new Event('resize')))
+      await settle()
+      expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+      const before=localStorage.getItem('kinora.guided_tour.v2.default.getting-started')
+      await act(async()=>{visual.height=220;visual.dispatchEvent(new Event('resize'))})
+      await settle()
+      const callout=document.querySelector<HTMLElement>('.guided-tour-callout')!
+      expect(callout.getAttribute('data-target-obscured')).toBe('true')
+      expect(callout.textContent).toContain('outside the visible area')
+      expect(callout.querySelector('.guided-tour-cue')).toBeNull()
+      expect(document.querySelector('[data-tour-spotlight]')).toBeNull()
+      expect(callout.getAttribute('data-placement')).toBe('center')
+      expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+      await act(async()=>{visual.offsetTop=360;visual.height=220;visual.dispatchEvent(new Event('scroll'))})
+      await settle()
+      expect(callout.hasAttribute('data-target-obscured')).toBe(false)
+      expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+      expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+    }finally{
+      if(original)Object.defineProperty(window,'visualViewport',original)
+      else Reflect.deleteProperty(window,'visualViewport')
+    }
+  })
+
+  it('removes a CSS-hidden target despite unchanged geometry and re-resolves it after style or class restoration',async()=>{
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed'}))
+    await mountAt('/')
+    await act(async()=>window.dispatchEvent(new CustomEvent('kinora:start-tour',{detail:{tourId:'getting-started'}})))
+    await settle()
+    const target=document.querySelector<HTMLElement>('[data-tour="nav-sources"]')!
+    const fallback=document.querySelector<HTMLElement>('[data-tour="nav-toggle"]')!
+    const before=localStorage.getItem('kinora.guided_tour.v2.default.getting-started')
+    const rect=target.getBoundingClientRect()
+    const anchoredTo=async(element:HTMLElement)=>vi.waitFor(()=>{
+      const ring=document.querySelector('[data-tour-spotlight] .guided-tour-ring')
+      expect(ring).not.toBeNull()
+      expect(Math.abs(Number(ring!.getAttribute('x'))-element.getBoundingClientRect().left)).toBeLessThanOrEqual(10)
+    })
+    const detached=async()=>vi.waitFor(()=>{
+      expect(document.querySelector('[data-tour-spotlight]')).toBeNull()
+      expect(document.querySelector('.guided-tour-cue')).toBeNull()
+    })
+    await anchoredTo(target)
+    await act(async()=>{target.style.visibility='hidden'})
+    expect(target.getBoundingClientRect()).toEqual(rect)
+    // Getting started explicitly permits the navigation-menu fallback.
+    // The hidden primary must no longer own the spotlight, but the genuinely
+    // visible alternative is still an honest route to Sources.
+    await anchoredTo(fallback)
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+    await act(async()=>{fallback.style.visibility='hidden'})
+    await detached()
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+    await act(async()=>{target.style.removeProperty('visibility');fallback.style.removeProperty('visibility')})
+    await anchoredTo(target)
+    const style=document.createElement('style')
+    style.textContent='.tour-hidden-test [data-tour="nav-sources"] { visibility:hidden; } .tour-hidden-test [data-tour="nav-toggle"] { visibility:hidden; }'
+    document.head.append(style)
+    try{
+      await act(async()=>{document.documentElement.classList.add('tour-hidden-test')})
+      await detached()
+      expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+      // Happy DOM caches descendant styles across ancestor class removal; remove
+      // the diagnostic stylesheet as well. The hosted Chromium test exercises
+      // actual class restoration before removing its fixture.
+      await act(async()=>{document.documentElement.classList.remove('tour-hidden-test');style.remove()})
+      await anchoredTo(target)
+      expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toBe(before)
+    }finally{document.documentElement.classList.remove('tour-hidden-test');style.remove()}
+  })
+
   it('presents the quick overview as guidance without a control, and keeps detailed tours anchored', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
     await mountAt('/')

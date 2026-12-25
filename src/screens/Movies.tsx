@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { displayClassificationForTitle, classificationDisplayLabel } from '../lib/titleClassification'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useNavigate, useSearchParams, Link } from 'react-router-dom'
@@ -207,6 +208,8 @@ function MoviesLanding() {
   const isSampleProvider = typeof window !== 'undefined' && window.sessionStorage?.getItem('kinora.sample_provider_view') === '1'
   const { catalogue: localCatalogue } = useLocalMedia()
   const [stalkerVodItems, setStalkerVodItems] = useState<StalkerVodEntry[]>(() => loadStalkerVodItems())
+  const [stalkerLimit,setStalkerLimit]=useState(24)
+  const visibleStalkerVod=isKidsMode?[]:stalkerVodItems
   useEffect(() => {
     const refresh = () => setStalkerVodItems(loadStalkerVodItems())
     window.addEventListener('kinora:stalker-vod-updated', refresh)
@@ -1092,7 +1095,7 @@ function MoviesLanding() {
                       key={r.id}
                       to={`/movies/${encodeURIComponent(r.id)}`}
                       title={r.name}
-                      sub={[r.provider, r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
+                      sub={[cataloguePublisherLabel(r), r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
                       art={r.artworkUrl}
                       badges={['OPEN ACCESS']}
                       itemRef={`res:${r.id}`}
@@ -1125,13 +1128,12 @@ function MoviesLanding() {
               </StreamingRail>
             )}
 
-            {stalkerVodItems.length > 0 && (
+            {visibleStalkerVod.length > 0 && (<>
               <StreamingRail
-                title={`Stalker Portal On-Demand (${stalkerVodItems.length})`}
+                title={`Stalker Portal On-Demand (${visibleStalkerVod.length})`}
                 iconName="film"
-                onSeeAll={() => navigate('/sources')}
               >
-                {stalkerVodItems.slice(0, 24).map((v) => {
+                {visibleStalkerVod.slice(0, stalkerLimit).map((v) => {
                   const refId = stalkerVodRef(v.id)
                   return (
                     <StreamingCard
@@ -1147,7 +1149,8 @@ function MoviesLanding() {
                   )
                 })}
               </StreamingRail>
-            )}
+              {visibleStalkerVod.length>stalkerLimit&&<button type="button" className="btn btn-secondary btn-small" onClick={()=>setStalkerLimit(limit=>limit+24)}>Show more Stalker titles ({visibleStalkerVod.length-stalkerLimit} remaining)</button>}
+            </>)}
 
             {/* My List Rail if items saved */}
             {(myListXtream.length > 0 || myListDemo.length > 0 || myListPublicDiscovery.length > 0) && (
@@ -1189,7 +1192,7 @@ function MoviesLanding() {
                         key={`ml-${r.id}`}
                         to={`/movies/${encodeURIComponent(r.id)}`}
                         title={r.name}
-                        sub={`${r.provider} · Saved`}
+                        sub={`${cataloguePublisherLabel(r)} · Saved`}
                         art={r.artworkUrl}
                         badges={['SAVED']}
                         itemRef={`res:${r.id}`}
@@ -1469,7 +1472,7 @@ function MoviesLanding() {
                       to={`/movies/${encodeURIComponent(r.id)}`}
                       title={r.name}
                       art={r.artworkUrl}
-                      line={[r.provider, r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
+                      line={[cataloguePublisherLabel(r), r.country ?? 'Open Archive'].filter(Boolean).join(' · ')}
                     />
                   ))}
                 </div>

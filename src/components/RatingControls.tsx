@@ -28,14 +28,16 @@ export function RatingControls({
   const currentRating = store.userPreferences?.preferences.ratings[itemRef] ?? null
   const previousReason = store.userPreferences?.preferences.dislikeFeedback[itemRef]?.reason
   const restoreRating = () => {
-    if (currentRating === 'dislike' && previousReason) store.userPreferences?.setDislikeFeedback(itemRef, previousReason)
-    else store.userPreferences?.setRating(itemRef, currentRating)
+    const restored = currentRating === 'dislike' && previousReason
+      ? store.userPreferences?.setDislikeFeedback(itemRef, previousReason)
+      : store.userPreferences?.setRating(itemRef, currentRating)
+    if (!restored) toast('Rating undo could not be confirmed.')
   }
   const isHidden = store.userPreferences?.isItemHidden(itemRef) ?? false
 
   const handleRate = (value: RatingValue) => {
     if (currentRating === value) {
-      store.userPreferences?.setRating(itemRef, null)
+      if (!store.userPreferences?.setRating(itemRef, null)) { toast('Rating change could not be confirmed.'); return }
       toast(`Removed rating for ${title}`)
       return
     }
@@ -45,7 +47,7 @@ export function RatingControls({
       return
     }
 
-    store.userPreferences?.setRating(itemRef, value)
+    if (!store.userPreferences?.setRating(itemRef, value)) { toast('Rating change could not be confirmed.'); return }
     const message = typeof value === 'number' ? `Rated ${title} ${value} out of 5` : `${value === 'strong-like' ? 'Loved' : 'Liked'} "${title}"`
     toast(message, {
       label: 'Undo',
@@ -54,7 +56,7 @@ export function RatingControls({
   }
 
   const handleDislikeReason = (reason: DislikeReason) => {
-    store.userPreferences?.setDislikeFeedback(itemRef, reason)
+    if (!store.userPreferences?.setDislikeFeedback(itemRef, reason)) { toast('Rating change could not be confirmed.'); return }
     toast(`Marked "${title}" as not for you`, {
       label: 'Undo',
       run: restoreRating,
@@ -63,13 +65,13 @@ export function RatingControls({
 
   const handleToggleHide = () => {
     if (isHidden) {
-      store.userPreferences?.unhideItem(itemRef)
+      if (!store.userPreferences?.unhideItem(itemRef)) { toast('Visibility change could not be confirmed.'); return }
       toast(`Unhid "${title}"`)
     } else {
-      store.userPreferences?.hideItem(itemRef)
+      if (!store.userPreferences?.hideItem(itemRef)) { toast('Visibility change could not be confirmed.'); return }
       toast(`Hidden "${title}" from discovery`, {
         label: 'Undo',
-        run: () => store.userPreferences?.unhideItem(itemRef),
+        run: () => { if (!store.userPreferences?.unhideItem(itemRef)) toast('Visibility undo could not be confirmed.') },
       })
     }
   }

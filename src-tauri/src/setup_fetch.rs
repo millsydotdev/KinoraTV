@@ -201,7 +201,7 @@ fn valid_id(id: &str) -> bool {
     let Some((group, suffix)) = id.split_once('-') else {
         return false;
     };
-    matches!(group, "playlist" | "index" | "guide")
+    matches!(group, "playlist" | "index" | "guide" | "stalker")
         && (1..=64).contains(&suffix.len())
         && suffix
             .bytes()

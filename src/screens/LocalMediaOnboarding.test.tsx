@@ -118,13 +118,16 @@ describe('local media onboarding', () => {
       startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
     }))
     await mount()
+    const before=localStorage.getItem('kinora.onboarding.v2')
     await click('Connect Folder')
     await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'films' })
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps ?? []).not.toContain('films')
-    expect(text()).toContain('Failed to save library. Ensure folder is accessible.')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(before)
+    expect(text()).toContain('Failed to save library. Ensure the folder is accessible and does not overlap another library for the same media family.')
+    expect(text()).not.toContain('Added library "Movies". Scanning started.')
   })
 
   it('keeps the entered path unchanged when the native folder picker is cancelled', async () => {

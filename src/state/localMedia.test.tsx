@@ -185,6 +185,32 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     }
   })
 
+  it('distinguishes aggregate limit refusal from an ordinary failure and clears it only on checked retry', async () => {
+    const blank = { movies: [], series: [], music: [], totalMediaBytes: 0 }
+    mocks.getLocalMediaCatalogue.mockRejectedValueOnce(Object.assign(new Error('limit'), { code: 'too-large' }))
+      .mockResolvedValueOnce(blank).mockRejectedValueOnce(new Error('ordinary failure'))
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return null }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>) })
+      expect(captured!.catalogueStatus).toBe('unavailable')
+      expect(captured!.catalogueHasReceipt).toBe(false)
+      expect(captured!.catalogueLimitExceeded).toBe(true)
+      await act(async () => { await captured!.refreshCatalogue() })
+      expect(captured!.catalogueStatus).toBe('ready')
+      expect(captured!.catalogueLimitExceeded).toBe(false)
+      await act(async () => { await captured!.refreshCatalogue() })
+      expect(captured!.catalogueStatus).toBe('unavailable')
+      expect(captured!.catalogueLimitExceeded).toBe(false)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('exposes already checked folders and storage while the separate index is pending or refused', async () => {
     const folder = { id: 'owned', mediaType: 'movies', folders: ['/proof/media'], name: 'Owned films',
       lastScannedAt: 1, autoScan: false, scanIntervalHours: 24 }
@@ -213,7 +239,7 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
       await act(async () => { await captured!.refreshCatalogue() })
       expect(captured!.catalogueStatus).toBe('ready')
       expect(captured!.catalogueHasReceipt).toBe(true)
-      expect(mocks.getLocalLibraries).toHaveBeenCalledExactlyOnceWith({ requireReceipt: true })
+      expect(mocks.getLocalLibraries).toHaveBeenCalledExactlyOnceWith({ requireNativeDurableReceipt: true })
     } finally {
       await act(async () => { root.unmount() })
       host.remove()
@@ -229,6 +255,8 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     const root = createRoot(host)
     await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>); await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(host.querySelector('[data-testid="loading"]')?.textContent).toBe('false')
+    expect(captured!.librariesStatus).toBe('unavailable')
+    expect(mocks.getLocalLibraries).toHaveBeenCalledWith({requireNativeDurableReceipt:true})
     await act(async () => { root.unmount() })
     host.remove()
   })

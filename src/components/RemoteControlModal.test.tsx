@@ -276,6 +276,47 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).not.toContain('Copied')
   })
 
+  it('retires a held clipboard write on status refresh and copies only the fresh server address', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let settleOld: (() => void) | undefined
+    let settleClosed: (() => void) | undefined
+    const write = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>(resolve => { settleOld = resolve }))
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise<void>(resolve => { settleClosed = resolve }))
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    const next = { ...mockStatus, localIp: '192.168.1.121', serverUrl: 'https://192.168.1.121:5198' }
+    const copy = () => host.querySelector<HTMLButtonElement>('button[title="Copy URL"]')!
+    const refresh = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Refresh')!
+    try {
+      await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+      await act(async () => { copy().click(); copy().click() })
+      expect(copy().disabled).toBe(true)
+      expect(copy().textContent).toContain('Copying')
+      expect(write).toHaveBeenCalledTimes(1)
+      vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValueOnce(next)
+      await act(async () => refresh().click())
+      await act(async () => settleOld?.())
+      expect(copy().textContent).not.toContain('Copied')
+      expect(host.querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value).toBe(next.serverUrl)
+      await act(async () => copy().click())
+      expect(host.textContent).toContain('Clipboard access unavailable')
+      await act(async () => copy().click())
+      expect(copy().textContent).toContain('Copied')
+      expect(host.textContent).not.toContain('Clipboard access unavailable')
+      expect(write.mock.calls.slice(0, 3)).toEqual([[mockStatus.serverUrl], [next.serverUrl], [next.serverUrl]])
+      await act(async () => copy().click())
+      await act(async () => root.render(<RemoteControlModal open={false} onClose={() => {}} />))
+      await act(async () => settleClosed?.())
+      await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+      expect(copy().textContent).not.toContain('Copied')
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
   it('allows stopping the server', async () => {
     await act(async () => {
       root.render(<RemoteControlModal open={true} onClose={() => {}} />)

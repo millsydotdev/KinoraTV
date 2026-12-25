@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 import { registerResourceLookup, resolve } from '../data/refs'
 import type { MediaResource, PersonalResourceItem } from '../data/personalLibrary'
 import { EDUCATION_LESSON_TAG, educationLessonRef, educationLessonUrl, playableEducationLessons, resolveEducationLesson } from './educationLessons'
@@ -30,6 +31,17 @@ describe('Education lessons', () => {
     expect(resolveEducationLesson(ref, [{ ...myLesson(), customResource: undefined }], false)).toBeUndefined()
     expect(resolveEducationLesson(ref, [myLesson({ ...lesson, url: 'https://lectures.example.invalid/replaced.m3u8' })], false)).toBeUndefined()
     expect(resolveEducationLesson(ref, [myLesson()], true)).toBeUndefined()
+  })
+
+  it('uses an explicit unavailable credit in lesson metadata without changing the saved source', () => {
+    const source = {...lesson,provider:''}
+    const before = JSON.stringify(source)
+    expect(resolveEducationLesson(ref,[myLesson(source)],false)).toMatchObject({
+      title:lesson.name,meta:`Lesson video · ${UNKNOWN_CATALOGUE_PUBLISHER} · Geometry`,streamUrl:url,
+      item:{tagline:UNKNOWN_CATALOGUE_PUBLISHER},
+    })
+    expect(JSON.stringify(source)).toBe(before)
+    expect(resolveEducationLesson(ref,[myLesson()],false)?.item).toMatchObject({tagline:lesson.provider})
   })
 
   it('does not play a source-only bookmark even if its URL looks like a playlist', () => {

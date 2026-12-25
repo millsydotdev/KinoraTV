@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import type { Recording } from '../lib/native'
+import type { TaskReceiptKind } from '../lib/taskReceipts'
 import { useBackgroundTasks } from './BackgroundTaskCenter'
 
 type RecordingExpectation = {
@@ -11,6 +12,7 @@ type RecordingExpectation = {
 }
 const statuses = { start: 'recording', schedule: 'scheduled', stop: 'completed', cancel: 'cancelled' } as const
 const names = { start: 'Start recording', schedule: 'Schedule recording', stop: 'Stop recording', cancel: 'Cancel scheduled recording' } as const
+const receiptKinds = { start: 'recording-start', schedule: 'recording-schedule', stop: 'recording-stop', cancel: 'recording-cancel' } as const satisfies Record<RecordingExpectation['action'], TaskReceiptKind>
 const results = { start: 'Recorder reports capture in progress.', schedule: 'Recording scheduled.', stop: 'Capture stopped.', cancel: 'Scheduled recording cancelled.' } as const
 
 /** Connect one user action to one authoritative DVR response, never to another programme or profile. */
@@ -22,7 +24,7 @@ export function useTrackedRecordingChange(profileId: string) {
   return useCallback(async (target: RecordingExpectation, action: () => Promise<Recording | void>) => {
     const view = lifetime.current
     const isCurrent = () => lifetime.current === view
-    const task = startTask(names[target.action], 'Waiting for the recorder…', undefined, 'profile')
+    const task = startTask(names[target.action], 'Waiting for the recorder…', undefined, 'profile', receiptKinds[target.action])
     let report: Recording | void
     try {
       report = await action()

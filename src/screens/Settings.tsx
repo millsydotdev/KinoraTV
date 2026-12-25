@@ -169,7 +169,7 @@ const MEDIA_TOGGLE_SEARCH_IDS: Partial<Record<BoolPref, string>> = {
   soundFeedback: 'set-interface-sounds',
   subtitles: 'set-show-subtitles-by-default',
 }
-const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
+export const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Play next episode automatically', section: 'playback', rowId: 'set-auto-next-episode', keywords: 'auto-next autoplay next episode binge countdown', defaultValue: defaultPrefs.autoplayNext ? 'On' : 'Off', dependency: 'Requires an available next episode and Smart Binge to be enabled.' },
   { label: 'User-Agent profile', section: 'playback', rowId: 'set-user-agent-profile', keywords: 'user agent user-agent stream header playback compatibility', defaultValue: 'Default (Kinora Native)', dependency: 'Only affects compatible stream requests. A source-specific User-Agent takes precedence.' },
   { label: 'Interface sounds', section: 'audio', rowId: 'set-interface-sounds', keywords: 'interface sounds chimes user interface focus channel navigation cues feedback', defaultValue: defaultPrefs.soundFeedback ? 'On' : 'Off', dependency: 'Sound cues require browser audio. This does not control programme or music volume.' },
@@ -180,20 +180,20 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Desktop Alerts', section: 'notifications', rowId: 'set-desktop-alerts', keywords: 'desktop notifications permission system enable reminder recording', description: 'Find the desktop notification permission control.', dependency: 'Requires notification support and permission in this environment.' },
   { label: 'Enable Kids bedtime curfew', section: 'profiles', rowId: 'set-enable-kids-bedtime-curfew', keywords: 'kids child household bedtime curfew screen time', defaultValue: 'Off' },
   { label: 'Sample mode', section: 'data', rowId: 'set-sample-mode', keywords: 'sample mode demo fictional films playlists television onboarding', defaultValue: defaultPrefs.demoMode ? 'On' : 'Off', dependency: 'Available only when no playlists are configured.' },
-  { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look' },
+  { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look', description: 'Choose a coordinated theme and accent in the Appearance Studio.', defaultValue: defaultPrefs.themeMode, dependency: 'Preview the look before applying it to the active profile.' },
   { label: 'Glass material controls', section: 'appearance', rowId: 'material-preset', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth', description: 'Choose a material preset, then fine-tune the surface controls below.' },
   { label: 'Material performance tier', section: 'appearance', rowId: 'material-performance-tier', keywords: 'performance rendering quality tier full optical balanced lightweight solid fallback backdrop sampling', description: 'Choose which backdrop effects this appearance requests.' },
   { label: 'Live material preview', section: 'appearance', rowId: 'appearance-studio-stage-title', keywords: 'live spatial studio stage preview backdrop scene cinema dark warm room high detail', description: 'Compare visual material roles over artwork without opening media.' },
-  { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert' },
-  { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'appearance foundations geometry corner radius typography font text scale line height density motion reduced' },
+  { label: 'Saved appearance looks', section: 'appearance', rowId: 'set-save-this-preview', keywords: 'my looks preset export import duplicate preview apply revert', description: 'Save a reusable profile-specific appearance look without library or source data.', dependency: 'Requires an appearance preview and a name for the saved look.' },
+  { label: 'Text size and motion', section: 'appearance', rowId: 'set-text-scale', keywords: 'appearance foundations geometry corner radius typography font text scale line height density motion reduced', description: 'Configure geometry, typography and motion together in Appearance foundations.', defaultValue: String(defaultPrefs.typography.textScale) + '% text scale', dependency: 'System accessibility preferences can reduce motion.' },
   { label: 'Geometry preset', section: 'appearance', rowId: 'appearance-geometry-preset', keywords: 'corners radius refined soft rounded compact rounded rectangle', description: 'Choose a coordinated set of surface corners.', defaultValue: 'Refined' },
   { label: 'Individual corner roles', section: 'appearance', rowId: 'appearance-individual-corner-roles', keywords: 'geometry corner radius structural surfaces floating controls artwork navigation player custom override', description: 'Open role-specific corner controls rather than changing all surfaces at once.', defaultValue: 'Use the current geometry preset for each role' },
   { label: 'Typography details', section: 'appearance', rowId: 'appearance-typography-details', keywords: 'type heading supporting text scale font weight line height density', description: 'Open heading, supporting text and spacing controls.', defaultValue: '100% heading and supporting scale, 1.45 line height, standard weight and density' },
   { label: 'Motion intensity', section: 'appearance', rowId: 'appearance-motion-intensity', keywords: 'animations movement system reduce motion full refined minimal reduced', description: 'Choose how much motion Kinora uses.', defaultValue: 'Refined', dependency: 'The system reduced-motion preference takes priority.' },
-  { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary' },
-  { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar' },
-  { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations' },
-  { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency' },
+  { label: 'Accent colour', section: 'appearance', rowId: 'set-accent-colour', keywords: 'accent color colour environment red blue green teal custom secondary', description: 'Choose the primary interface accent.', defaultValue: defaultPrefs.accent, dependency: 'Appearance changes are previewed until applied.' },
+  { label: 'Layout mode', section: 'appearance', rowId: 'set-layout-mode', keywords: 'layout compact wide tv mode 10ft sidebar', description: 'Select the desktop layout or TV-oriented layout.', defaultValue: defaultPrefs.layoutMode, dependency: 'Available space and active view mode affect the layout.' },
+  { label: 'Navigation', section: 'appearance', rowId: 'set-navigation-customization', keywords: 'sidebar navigation order reorder favourite favorite hide show density compact comfortable destinations', description: 'Arrange supported navigation destinations and density.', dependency: 'Only destinations enabled for this profile can be shown.' },
+  { label: 'Display options', section: 'appearance', rowId: 'set-display-options', keywords: 'glow border artwork animations badges ratings transparency', description: 'Control artwork backgrounds, transitions, ratings and accessibility display options.', dependency: 'Individual options depend on artwork, available ratings and system accessibility.' },
   { label: 'Streaming quality', section: 'playback', rowId: 'set-streaming-quality', keywords: 'quality video resolution 4k 1080p stream buffer', defaultValue: defaultPrefs.quality === 'auto' ? 'Auto' : defaultPrefs.quality, dependency: 'Only limits streams that offer multiple qualities.' },
   { label: 'When reopening a title', section: 'playback', rowId: 'set-when-reopening-a-title', keywords: 'resume behaviour behavior continue restart ask start over watched progress', defaultValue: defaultPrefs.resume === 'resume' ? 'Resume' : defaultPrefs.resume === 'ask' ? 'Ask' : 'Start over' },
   { label: 'Binge countdown timer', section: 'playback', rowId: 'set-binge-countdown-timer', keywords: 'binge countdown next episode autoplay duration seconds wait delay', defaultValue: `${DEFAULT_BINGE_SETTINGS.countdownSeconds} seconds`, dependency: 'Used when an eligible next episode is available and Smart Binge is enabled.' },
@@ -210,12 +210,12 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
     dependency: INTERFACE_LEVEL_DEPENDENCY,
   })),
   { label: 'Subtitle size', section: 'subtitles', rowId: 'set-size', keywords: 'subtitle caption font size language', defaultValue: defaultPrefs.subtitleSize },
-  { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green' },
+  { label: 'Subtitle colour', section: 'subtitles', rowId: 'set-font-color', keywords: 'subtitle caption font text color colour white yellow cyan green', description: 'Choose the colour of subtitle caption text.', defaultValue: 'White', dependency: 'Requires an available subtitle track and a writable subtitle appearance.' },
   { label: 'Preferred subtitle language', section: 'subtitles', rowId: 'set-subtitle-language', keywords: 'subtitle caption language tracks sdh', defaultValue: defaultPrefs.subtitleLanguage, dependency: SUBTITLE_LANGUAGE_DEPENDENCY },
   { label: 'Subtitle style', section: 'subtitles', rowId: 'set-subtitle-style', keywords: 'caption treatment shadow outline boxed subtitle', defaultValue: SUBTITLE_STYLE_CHOICES.find((choice) => choice.value === defaultPrefs.subtitleStyle)?.label },
   { label: 'Subtitle background opacity', section: 'subtitles', rowId: 'set-background-box-opacity', keywords: 'caption box boxed backdrop opacity transparency subtitle', defaultValue: SUBTITLE_OPACITY_CHOICES.find((choice) => choice.value === SUBTITLE_OPACITY_DEFAULT)?.label, dependency: SUBTITLE_OPACITY_DEPENDENCY },
-  { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display' },
-  { label: 'Broadcast Hub layout', section: 'epg', rowId: 'set-broadcast-hub-layout', keywords: 'player mini guide now next overlay panel size width position alignment details compact density banner timeout dismiss' },
+  { label: 'DLNA discovery', section: 'casting', rowId: 'set-dlna-upnp-av', keywords: 'cast chromecast dlna upnp airplay tv receiver display', description: 'Review DLNA/UPnP receiver discovery capability.', dependency: 'Requires enabled casting, a compatible environment and a reachable receiver.' },
+  { label: 'Broadcast Hub layout', section: 'epg', rowId: 'set-broadcast-hub-layout', keywords: 'player mini guide now next overlay panel size width position alignment details compact density banner timeout dismiss', description: 'Choose the maximum width of the expanded Broadcast Hub.', defaultValue: defaultPrefs.broadcastHubSize, dependency: 'The overlay adapts to smaller screens.' },
   { label: 'Show full-day navigator', section: 'epg', rowId: 'set-show-full-day-navigator', keywords: 'epg guide overview map navigator draggable viewing window', description: 'Show the day overview and viewing-window control above the Guide.', defaultValue: defaultPrefs.guideShowOverview ? 'On' : 'Off' },
   { label: 'Show channel metadata', section: 'epg', rowId: 'set-show-channel-metadata', keywords: 'channel quality country catch-up stream options guide list', description: 'Show available source metadata in the Guide channel list.', defaultValue: defaultPrefs.guideShowMetadata ? 'On' : 'Off', dependency: 'The source must provide the relevant channel metadata.' },
   { label: 'Show programme artwork', section: 'epg', rowId: 'set-show-programme-artwork', keywords: 'epg guide programme art poster image details sheet', description: 'Display artwork in the Live TV details sheet.', defaultValue: defaultPrefs.guideArt ? 'On' : 'Off', dependency: 'Programme artwork appears only when it is available.' },
@@ -231,26 +231,26 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Broadcast Hub position', section: 'epg', rowId: 'set-broadcast-hub-position', keywords: 'broadcast hub player overlay align left right centre center position', defaultValue: defaultPrefs.broadcastHubPosition === 'center' ? 'Centre' : defaultPrefs.broadcastHubPosition, dependency: 'Narrow screens keep the overlay centred.' },
   { label: 'Broadcast Hub spacing', section: 'epg', rowId: 'set-broadcast-hub-spacing', keywords: 'broadcast hub player overlay density spacing compact roomy listings', defaultValue: defaultPrefs.broadcastHubDensity === 'comfortable' ? 'Roomy' : defaultPrefs.broadcastHubDensity },
   { label: 'Channel banner timeout', section: 'epg', rowId: 'set-channel-banner-timeout', keywords: 'channel banner compact overlay dismiss delay timeout seconds pinned', defaultValue: defaultPrefs.broadcastHubDismissMs === 0 ? 'Never' : `${defaultPrefs.broadcastHubDismissMs / 1000} sec`, dependency: 'Only applies to the compact channel banner, not the expanded Hub or a pinned banner.' },
-  { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory' },
-  { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.' },
-  { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.' },
+  { label: 'Recording storage and retention', section: 'dvr', rowId: 'set-storage-directory', keywords: 'dvr record schedule recording storage retention disk directory', description: 'Review the local directory used for recorded HLS media.', nativeOnly: true, dependency: 'The installed desktop app reports the configured recording directory.' },
+  { label: 'Default start padding', section: 'dvr', rowId: 'set-default-start-padding', keywords: 'dvr recording early beginning pre-roll minutes', description: 'Start a scheduled recording before the programme starts.', defaultValue: '2 minutes', dependency: 'DVR configuration requires the Kinora desktop app.' },
+  { label: 'Default end padding', section: 'dvr', rowId: 'set-default-end-padding', keywords: 'dvr recording after late overtime overrun minutes', description: 'Keep recording after the programme is scheduled to end.', defaultValue: '5 minutes', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Maximum storage allocation', section: 'dvr', rowId: 'set-maximum-storage-allocation', keywords: 'dvr disk quota recording cap maximum space', description: 'DVR disk quota before cleanup runs.', defaultValue: '100 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Minimum free disk space threshold', section: 'dvr', rowId: 'set-minimum-free-disk-space-threshold', keywords: 'dvr low disk reserve minimum storage cleanup', description: 'Free-space threshold for DVR warnings and cleanup.', defaultValue: '5 GB', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Recording retention', section: 'dvr', rowId: 'set-recording-retention', keywords: 'dvr retention recording expiry days cleanup keep forever storage', defaultValue: '30 days', dependency: 'DVR configuration requires the Kinora desktop app.' },
   { label: 'Auto-cleanup unprotected recordings', section: 'dvr', rowId: 'set-auto-cleanup-unprotected-recordings', keywords: 'dvr auto delete oldest unprotected storage cleanup', description: 'Automatically remove older unprotected recordings at storage limits.', defaultValue: 'On', dependency: 'DVR configuration requires the Kinora desktop app.' },
-  { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.' },
-  { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds refresh schedule automatic' },
+  { label: 'Timeshift buffer window', section: 'dvr', rowId: 'set-timeshift-buffer-window', keywords: 'dvr live tv time shift rewind catch-up hls back buffer', description: 'Set the rewind limit for compatible live sources.', defaultValue: '60 minutes', dependency: 'DVR configuration requires the Kinora desktop app and a compatible live source.' },
+  { label: 'Automatic refresh schedule', section: 'sources', rowId: 'set-refresh-sources', keywords: 'source playlist m3u xtream stalker jellyfin emby plex opds refresh schedule automatic', description: 'Choose the background update interval for remote playlists and XMLTV guides.', defaultValue: defaultPrefs.refreshSchedule === '12h' ? 'Every 12 hours' : defaultPrefs.refreshSchedule, dependency: 'Requires configured sources that can be refreshed.' },
   { label: 'Source discovery', section: 'sources', rowId: 'set-source-discovery', keywords: 'sources directory discovery browse public catalogues discover playlist indexes', description: 'Open the Sources directory when enabled. Importing a source index requires the desktop app.' },
-  { label: 'Film layout', section: 'library', rowId: 'set-film-layout', keywords: 'film layout poster wide thumbnails' },
+  { label: 'Film layout', section: 'library', rowId: 'set-film-layout', keywords: 'film layout poster wide thumbnails', description: 'Choose the card layout in Films.', defaultValue: defaultPrefs.movieLayout },
   { label: 'Keep viewing history', section: 'library', rowId: 'set-keep-viewing-history', keywords: 'watch viewing history recently watched recording consent', defaultValue: defaultPrefs.keepHistory ? 'On' : 'Off', description: 'Controls whether new viewing activity is recorded; turning this off keeps existing history.' },
   { label: 'Personal artwork library', section: 'storage', rowId: 'set-personal-artwork-library', keywords: 'custom artwork poster backdrop logo thumbnail still upload replace manage', description: 'Find the link to artwork you assigned to your library. Looking up this setting does not upload or change an image.' },
-  { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan' },
-  { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment movie database subtitles credentials api key providers' },
-  { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance' },
+  { label: 'Local media folders', section: 'storage', rowId: 'set-local-folders', keywords: 'local media folder disk volume storage index scan', description: 'Find the configured folders used for local movie and series indexing.', dependency: 'Scanning and folder management require compatible desktop filesystem access.' },
+  { label: 'Metadata provider', section: 'metadata', rowId: 'set-enable-tmdb-metadata', keywords: 'tmdb tvmaze metadata artwork posters cache enrichment movie database subtitles credentials api key providers', description: 'Open the Sources manager for metadata, subtitle providers and artwork enrichment.', defaultValue: 'External metadata providers off', dependency: 'Provider availability and credentials differ; metadata does not provide playable media.' },
+  { label: 'Genre taxonomy', section: 'genres', rowId: 'set-genre-taxonomy', keywords: 'genre taxonomy category mapping discovery art provenance', description: 'Inspect canonical genres, artwork and source-category mappings.', dependency: 'Custom mappings and artwork require the relevant source or artwork configuration.' },
   { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'upcoming programme alerts notification reminder recording episode toast', defaultValue: defaultPrefs.reminderAlerts ? 'On' : 'Off', description: 'Show on-screen alerts before scheduled programmes begin.' },
-  { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.' },
+  { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.', defaultValue: defaultPrefs.taskFeedbackDetail },
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
-  { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch' },
+  { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch', description: 'Manage household members, Kids profiles and parental protection.', dependency: 'Protected profile changes may require the parental PIN.' },
   { label: 'Enable Gamepad & Controller Input', section: 'shortcuts', rowId: 'input-gamepad-toggle', keywords: 'enable gamepad controller input xbox playstation switch bluetooth usb navigation', defaultValue: 'On', description: 'Allow a connected controller to navigate Kinora and control playback.' },
   { label: 'Swap Confirm & Back Buttons', section: 'shortcuts', rowId: 'input-swap-toggle', keywords: 'swap confirm back buttons east south nintendo a b playstation cross circle controller', defaultValue: 'Off', dependency: 'Applies to gamepad buttons when controller input is enabled.' },
   { label: 'Backspace Acts as Remote Back', section: 'shortcuts', rowId: 'input-backspace-toggle', keywords: 'backspace remote back firestick airmouse mce keyboard', defaultValue: 'On', dependency: 'Ignored while typing into a text box.' },
@@ -265,8 +265,8 @@ const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Encrypted Vault Backup', section: 'data', rowId: 'set-encrypted-vault-backup', keywords: 'backup export encrypted vault password kinorabackup', description: 'Create a password-protected copy of your existing configuration.' },
   { label: 'Restore Encrypted Vault', section: 'data', rowId: 'set-restore-encrypted-vault', keywords: 'backup restore import encrypted vault password kinorabackup', description: 'Inspect a password-protected backup before restoring selected data.' },
   { label: 'Diagnostic report', section: 'data', rowId: 'set-diagnostic-report', keywords: 'diagnostics export support troubleshoot logs version source counts', description: 'Review technical information before downloading a local diagnostic report.' },
-  { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout' },
-  { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour' },
+  { label: 'Feature flags', section: 'labs', rowId: 'set-feature-flags', keywords: 'labs feature flag beta experimental mosaic rollout', description: 'Review available experimental features and their individual defaults.', dependency: 'A flag does not bypass the feature’s actual runtime requirements.' },
+  { label: 'Updates', section: 'about', rowId: 'set-updates', keywords: 'about version update channel updater staging release notes licence license docs help tour', description: 'Review the installed version and update status.', dependency: 'Installing an update requires the installed app and user confirmation.' },
   { label: 'Export Settings (.json)', section: 'data', rowId: 'set-export-settings-json', keywords: 'export portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings export without downloading a file.' },
   { label: 'Import Settings', section: 'data', rowId: 'set-import-settings', keywords: 'import portable configuration preferences theme calibrations channel numbers json', description: 'Find the portable settings importer without opening the file picker.' },
   { label: 'Reset all settings', section: 'data', rowId: 'set-reset-all-settings', keywords: 'reset profile preferences to defaults appearance playback subtitles guide', description: 'Find the current profile’s preference reset. This does not clear the library or sources.' },
@@ -584,7 +584,7 @@ export function Settings() {
                 <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Choose a Settings category or search for an option.'}</p>
               </div>
             </div>
-            {requestedSetting && <p className="faint" role="status">{requestedSetting.label} is not currently available. {requestedSetting.dependency} The prerequisite is shown here; no setting was changed.</p>}
+            {requestedSetting && <p className="faint" role="status" data-settings-requested={requestedSetting.rowId}>{requestedSetting.label} is not currently available. {requestedSetting.dependency} The prerequisite is shown here; no setting was changed.</p>}
             {activeSectionMeta && highlight && unavailableShortcut === location.key && (
               <p className="faint" role="status">This setting shortcut is no longer available here.</p>
             )}
@@ -1261,7 +1261,7 @@ function AppearanceSection({
         </Row>
         {looksError && <p className="field-error" role="alert">{looksError} Import a valid My Looks file to recover this list.</p>}
         {looks.map((look) => (
-          <Row key={look.id} title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
+          <Row key={look.id} recordKind="saved-look" title={look.name} hint={`Saved ${new Date(look.updatedAt).toLocaleDateString()}`}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button type="button" className="btn btn-secondary btn-small" aria-label={`Preview ${look.name}`} disabled={Boolean(editingSettings)}
                 ref={(button) => { if (button) lookPreviewButtons.current.set(look.id, button); else lookPreviewButtons.current.delete(look.id) }}
@@ -2691,6 +2691,7 @@ function ProfilesSection() {
           return (
             <Row
               key={p.id}
+              recordKind="household-profile"
               title={p.name}
               hint={p.isKids ? 'Kids profile (family-friendly content only)' : isActive ? 'Active profile' : 'Household profile'}
             >
@@ -3362,10 +3363,9 @@ function DataSection() {
         return
       }
 
-      const previous = {
-        userPreferences: store.userPreferences.preferences,
-        prefs: store.prefs,
-      }
+      const previous = { prefs: store.prefs }
+      const preferenceReceipt = hasUserPreferences ? store.userPreferences.preparePreferenceRestore(backup.userPreferences,lease.preferenceWriteLease) : null
+      if (hasUserPreferences && !preferenceReceipt) { toast('Current user preferences could not be admitted. No backup changes were made.'); return }
       let priorLibraryRaw:string|null=null
       let writtenLibraryRaw:string|null=null
       if(libraryResult.library){
@@ -3378,8 +3378,9 @@ function DataSection() {
       let failure = ''
       try {
         if (hasUserPreferences) {
-          if (!store.userPreferences.restorePreferences(backup.userPreferences)) throw new Error('Could not restore user preferences to this profile. Check storage and try again.')
+          // Track intent before attempting the write: false may mean durable but unconfirmed.
           restored.push('userPreferences')
+          if (!preferenceReceipt || !store.userPreferences.applyPreparedPreferenceRestore(preferenceReceipt)) throw new Error('User preference restoration could not be confirmed.')
         }
         if (hasPrefs) {
           if (!store.importPrefs(prefs,lease)) throw new Error('Could not restore settings to this profile. Check storage and try again.')
@@ -3394,6 +3395,7 @@ function DataSection() {
           if (!store.importLibrary(libraryResult.library,lease)) throw new Error('Could not restore the library to this profile. Check storage and try again.')
           if(store.readBackupLibraryReceipt(lease)!==writtenLibraryRaw)throw Error('Could not verify restored library')
         }
+        if (preferenceReceipt && !store.userPreferences.publishPreparedPreferenceRestore(preferenceReceipt)) throw Error('User preference restoration could not be verified.')
         if (backup.personalMedia) {
           const result = store.mediaLibrary.importPersonalLibrary(backup.personalMedia as string)
           if (!result.success) {
@@ -3412,7 +3414,7 @@ function DataSection() {
       for (const section of restored.reverse()) {
         try {
           const succeeded = section === 'userPreferences'
-            ? store.userPreferences.restorePreferences(previous.userPreferences)
+            ? Boolean(preferenceReceipt && store.userPreferences.recoverPreparedPreferenceRestore(preferenceReceipt))
             : section === 'prefs'
               ? store.importPrefs(previous.prefs,lease)
               : priorLibraryRaw!==null&&writtenLibraryRaw!==null&&store.restoreBackupLibraryReceipt(priorLibraryRaw,writtenLibraryRaw,lease)
@@ -4027,6 +4029,7 @@ function DataSection() {
 
       <Group title="Setup and samples">
         <Row
+          id="set-run-setup"
           title={needsSetupRecovery ? 'Setup recovery' : canResumeSetup ? 'Continue setup' : 'Run setup'}
           hint={needsSetupRecovery
             ? 'Review the saved setup record without replacing it.'

@@ -327,12 +327,21 @@ const DOWNLOAD_STREAM_ERROR: &str =
     "Stream read error: the download was interrupted. Check the connection and retry.";
 const DOWNLOAD_HTTP_ERROR: &str =
     "HTTP server did not send a usable download. Check the source and retry.";
+const DOWNLOAD_CANCEL_CLEANUP_PENDING: &str =
+    "Cancellation cleanup is pending. Saved progress may remain; retry cleanup.";
+const DOWNLOAD_DELETE_CLEANUP_PENDING: &str =
+    "Download removal is pending. Saved data may remain; retry Delete.";
+const DOWNLOAD_SPACE_INSUFFICIENT: &str =
+    "Not enough confirmed free space for this download. Free some space, then retry.";
+const DOWNLOAD_CANCELLED_RESUME: &str =
+    "This download was cancelled. Finish cleanup or add a new download instead.";
 
 fn safe_download_error(message: &str) -> &str {
     match message {
         GENERIC_DOWNLOAD_ADDRESS_ERROR | LEGACY_DOWNLOAD_URL_REMOVED | HISTORICAL_DOWNLOAD_ERROR
         | DOWNLOAD_CLIENT_ERROR | DOWNLOAD_NETWORK_ERROR | DOWNLOAD_STREAM_ERROR | DOWNLOAD_HTTP_ERROR
         | DOWNLOAD_MANIFEST_ERROR | DOWNLOAD_WEB_PAGE_ERROR
+        | DOWNLOAD_CANCEL_CLEANUP_PENDING | DOWNLOAD_DELETE_CLEANUP_PENDING | DOWNLOAD_SPACE_INSUFFICIENT
         | "Saved download identifier is ambiguous; no file was accessed."
         | "Saved download path is not owned or storage could not be verified."
         | "The saved download is missing or incomplete. Retry the download to restore it."
@@ -661,6 +670,7 @@ pub struct DownloadEngine {
     policy: Policy,
     persist_lock: Mutex<()>,
     capacity_probe: Arc<Semaphore>,
+    capacity_query: fn(&Path) -> (u64, u64),
 }
 
 impl DownloadEngine {
@@ -694,7 +704,14 @@ impl DownloadEngine {
                 }
                 item.speed_bps = 0;
                 item.eta_seconds = None;
-                item.error_message = Some(LEGACY_DOWNLOAD_URL_REMOVED.into());
+                if item.status != DownloadStatus::Cancelled
+                    || !matches!(
+                        item.error_message.as_deref(),
+                        Some(DOWNLOAD_CANCEL_CLEANUP_PENDING | DOWNLOAD_DELETE_CLEANUP_PENDING)
+                    )
+                {
+                    item.error_message = Some(LEGACY_DOWNLOAD_URL_REMOVED.into());
+                }
             }
             if let Some(message) = item.error_message.as_deref() {
                 if safe_download_error(message) != message {
@@ -705,7 +722,13 @@ impl DownloadEngine {
             if unsafe_art {
                 needs_migration = true;
                 item.artwork_url = None;
-                if !unsafe_transfer && item.error_message.is_some() {
+                if !unsafe_transfer
+                    && item.error_message.is_some()
+                    && !matches!(
+                        item.error_message.as_deref(),
+                        Some(DOWNLOAD_CANCEL_CLEANUP_PENDING | DOWNLOAD_DELETE_CLEANUP_PENDING)
+                    )
+                {
                     item.error_message = Some("Previous transfer error details were hidden when a stored artwork address was removed.".into());
                 }
             }
@@ -719,6 +742,7 @@ impl DownloadEngine {
             policy,
             persist_lock: Mutex::new(()),
             capacity_probe: Arc::new(Semaphore::new(1)),
+            capacity_query: crate::local_media::query_disk_metrics,
         };
         if needs_migration && engine.persist_snapshot(&loaded_items).is_err() {
             // Preserve original metadata and all file bytes on a refused
@@ -796,7 +820,9 @@ impl DownloadEngine {
         let Some(path) = self.data_dir.as_deref() else {
             return DownloadStorageCapacity::Unavailable;
         };
-        if !fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        if !fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
+        {
             // Don't create a folder or guess space from its parent. An absent,
             // inaccessible, or disconnected folder has no trustworthy reading.
             return DownloadStorageCapacity::Unavailable;
@@ -862,6 +888,22 @@ impl DownloadEngine {
     }
 
     fn restore_item(item: &mut DownloadItem, downloads_dir: &Path) {
+        // Cancelled is a durable writer fence. A crash or failed deletion
+        // cannot promote it back to a resumable transfer. Old cancelled
+        // records with residual receipt data also need explicit cleanup.
+        if item.status == DownloadStatus::Cancelled {
+            if item.error_message.as_deref() != Some(DOWNLOAD_DELETE_CLEANUP_PENDING)
+                && (item.error_message.as_deref() == Some(DOWNLOAD_CANCEL_CLEANUP_PENDING)
+                    || item.file_path.is_some()
+                    || item.downloaded_bytes > 0
+                    || item.total_bytes > 0)
+            {
+                item.error_message = Some(DOWNLOAD_CANCEL_CLEANUP_PENDING.into());
+            }
+            item.speed_bps = 0;
+            item.eta_seconds = None;
+            return;
+        }
         if matches!(
             item.status,
             DownloadStatus::Downloading | DownloadStatus::Queued
@@ -888,6 +930,14 @@ impl DownloadEngine {
             }
         };
         if item.file_path.as_deref().map(Path::new) != Some(target_path.as_path()) {
+            if item.status == DownloadStatus::Completed {
+                item.status = DownloadStatus::Failed;
+                item.error_message = Some(
+                    "Saved download path is not owned or storage could not be verified.".into(),
+                );
+                item.speed_bps = 0;
+                item.eta_seconds = None;
+            }
             return;
         }
 
@@ -1028,7 +1078,25 @@ impl DownloadEngine {
         self.persist_snapshot(&items)
     }
 
-    pub fn list(&self) -> Vec<DownloadItem> {
+    /// A refused inventory is not an empty queue. All renderer callers
+    /// receive the same checked result; internal tests can inspect retained
+    /// redacted records separately without publishing them as verified.
+    pub fn list_checked(&self) -> Result<Vec<DownloadItem>, IngestError> {
+        if !self.inventory_known {
+            return Err(download_state_error("Saved download inventory was not verified. Restart Kinora after resolving storage."));
+        }
+        let items = self
+            .items
+            .lock()
+            .map_err(|_| download_state_error("Saved download inventory could not be read."))?;
+        if !download_ids_unique(&items) {
+            return Err(ambiguous_download_ids());
+        }
+        Ok(items.clone())
+    }
+
+    #[cfg(test)]
+    fn list(&self) -> Vec<DownloadItem> {
         self.items.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
@@ -1190,6 +1258,9 @@ impl DownloadEngine {
     pub async fn resume_download(self: &Arc<Self>, id: &str) -> Result<DownloadItem, IngestError> {
         let _transition = self.lifecycle.lock().await;
         if let Some(item) = self.get(id) {
+            if item.status == DownloadStatus::Cancelled {
+                return Err(download_state_error(DOWNLOAD_CANCELLED_RESUME));
+            }
             if !generic_download_address_allowed(&item.url) {
                 return Err(generic_download_address_error());
             }
@@ -1217,6 +1288,9 @@ impl DownloadEngine {
                 .iter_mut()
                 .find(|item| item.id == id)
                 .ok_or_else(|| download_state_error("Download item not found."))?;
+            if item.status == DownloadStatus::Cancelled {
+                return Err(download_state_error(DOWNLOAD_CANCELLED_RESUME));
+            }
             if !generic_download_address_allowed(&item.url) {
                 return Err(generic_download_address_error());
             }
@@ -1264,8 +1338,21 @@ impl DownloadEngine {
                     "This download already finished. Use Delete to remove the saved file.",
                 ));
             }
+            if !allow_completed
+                && item.error_message.as_deref() == Some(DOWNLOAD_DELETE_CLEANUP_PENDING)
+            {
+                return Err(download_state_error(DOWNLOAD_DELETE_CLEANUP_PENDING));
+            }
             self.checked_item_path(item, true)?;
             item.status = DownloadStatus::Cancelled;
+            item.error_message = Some(
+                if allow_completed {
+                    DOWNLOAD_DELETE_CLEANUP_PENDING
+                } else {
+                    DOWNLOAD_CANCEL_CLEANUP_PENDING
+                }
+                .into(),
+            );
             item.speed_bps = 0;
             item.eta_seconds = None;
             Ok(((), true))
@@ -1290,7 +1377,9 @@ impl DownloadEngine {
             item.downloaded_bytes = 0;
             item.total_bytes = 0;
             item.completed_at = None;
-            item.error_message = None;
+            // A delete is not terminal until its owned folder and durable
+            // queue row are also removed. A crash/refusal retains this marker.
+            item.error_message = allow_completed.then(|| DOWNLOAD_DELETE_CLEANUP_PENDING.into());
             item.file_path = None;
             Ok(((), true))
         })
@@ -1355,7 +1444,7 @@ impl DownloadEngine {
         });
     }
 
-    async fn run_worker(&self, id: String, mut rx: broadcast::Receiver<()>) {
+    async fn run_worker(self: &Arc<Self>, id: String, mut rx: broadcast::Receiver<()>) {
         let engine = self;
         let item_opt = engine.get(&id);
         let item = match item_opt {
@@ -1519,6 +1608,30 @@ impl DownloadEngine {
         }
         let total_bytes = partial_total.or(content_len).unwrap_or(0);
         let is_partial = partial_total.is_some();
+        // Do not truncate an existing partial before checking a known
+        // insufficient space condition. A full replacement conservatively
+        // needs the entire advertised length free; a validated range only
+        // needs its remaining bytes. An unavailable probe is not a full disk.
+        if total_bytes > 0 {
+            let required = if is_partial {
+                total_bytes.saturating_sub(existing_bytes)
+            } else {
+                total_bytes
+            };
+            let reading = tokio::select! {
+                biased;
+                _ = rx.recv() => return,
+                reading = engine.read_storage_capacity(
+                    cfg!(any(unix, windows)).then_some(engine.capacity_query),
+                    Duration::from_secs(2),
+                ) => reading,
+            };
+            if matches!(reading, DownloadStorageCapacity::Available { available_bytes, .. } if available_bytes < required)
+            {
+                engine.mark_failed(&id, DOWNLOAD_SPACE_INSUFFICIENT);
+                return;
+            }
+        }
         // A full 200 response can replace existing bytes only after a small
         // offset-zero probe excludes known manifests/web pages. Preserve all
         // original chunks and replay them exactly if admitted. Never wait for
@@ -2866,6 +2979,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_cleanup_is_fenced_across_restart_and_explicit_retry() {
+        let temp = TempDir::new("cancel-cleanup-restart");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        let file = PathBuf::from(item.file_path.as_ref().unwrap());
+        let validator = file.parent().unwrap().join(RESUME_VALIDATOR_FILE);
+        fs::remove_file(&validator).unwrap();
+        // Authored deterministic cleanup refusal, not a real disk failure.
+        fs::create_dir(&validator).unwrap();
+        let sentinel = validator.join("keep");
+        fs::write(&sentinel, b"unrelated fixture").unwrap();
+        assert!(engine.cancel_download(&item.id).await.is_err());
+        let pending = engine.get(&item.id).unwrap();
+        assert_eq!(pending.status, DownloadStatus::Cancelled);
+        assert_eq!(
+            pending.error_message.as_deref(),
+            Some(DOWNLOAD_CANCEL_CLEANUP_PENDING)
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"abc");
+        drop(engine);
+        let restored = loopback_engine(&temp);
+        assert_eq!(restored.list_checked().unwrap()[0], pending);
+        assert!(restored.resume_download(&item.id).await.is_err());
+        assert!(restored.queue_resume(&item.id).is_err());
+        assert!(restored.workers.lock().unwrap().is_empty());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"unrelated fixture");
+        fs::remove_file(&sentinel).unwrap();
+        fs::remove_dir(&validator).unwrap();
+        restored.cancel_download(&item.id).await.unwrap();
+        let cancelled = restored.get(&item.id).unwrap();
+        assert_eq!(cancelled.status, DownloadStatus::Cancelled);
+        assert_eq!(cancelled.downloaded_bytes, 0);
+        assert_eq!(cancelled.total_bytes, 0);
+        assert!(cancelled.file_path.is_none());
+        assert!(cancelled.error_message.is_none());
+        assert!(!file.exists());
+        assert!(!validator.exists());
+        drop(restored);
+        assert_eq!(loopback_engine(&temp).list_checked().unwrap()[0], cancelled);
+    }
+
+    #[tokio::test]
+    async fn known_low_space_refuses_range_without_discarding_partial_then_recovers() {
+        use tokio::io::AsyncWriteExt;
+        let temp = TempDir::new("known-low-space");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        let file = PathBuf::from(item.file_path.as_ref().unwrap());
+        let validator = file.parent().unwrap().join(RESUME_VALIDATOR_FILE);
+        let tag = fs::read(&validator).unwrap();
+        drop(engine);
+        let mut restored = loopback_engine(&temp);
+        // Inject only the bounded capacity reading into the real native worker.
+        // Native HTTP, owner path, persisted state and actual bytes are real.
+        Arc::get_mut(&mut restored).unwrap().capacity_query = |_| (100, 2);
+        restored.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        assert!(request.contains("if-range: \"stable\"\r\n"));
+        response.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+        let refused = wait_for_failed_download(&restored, &item.id).await;
+        assert_eq!(
+            refused.error_message.as_deref(),
+            Some(DOWNLOAD_SPACE_INSUFFICIENT)
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"abc");
+        assert_eq!(fs::read(&validator).unwrap(), tag);
+        drop(restored);
+        let recovered = loopback_engine(&temp);
+        recovered.resume_download(&item.id).await.unwrap();
+        let (mut response, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = read_request(&mut response).await.to_ascii_lowercase();
+        assert!(request.contains("range: bytes=3-\r\n"));
+        assert!(request.contains("if-range: \"stable\"\r\n"));
+        response.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"stable\"\r\nConnection: close\r\n\r\ndef").await.unwrap();
+        let completed = wait_for_item(&recovered, &item.id, |i| {
+            i.status == DownloadStatus::Completed
+        })
+        .await;
+        assert_eq!(completed.downloaded_bytes, 6);
+        assert_eq!(fs::read(&file).unwrap(), b"abcdef");
+    }
+
+    #[tokio::test]
     async fn changed_range_response_restarts_without_mixing_versions() {
         use tokio::io::AsyncWriteExt;
 
@@ -4022,10 +4228,21 @@ mod tests {
         fs::write(&unrelated, b"keep").unwrap();
         assert!(engine.delete_download(&item.id).await.is_err());
         assert_eq!(fs::read(&unrelated).unwrap(), b"keep");
+        let pending = engine.get(&item.id).unwrap();
+        assert_eq!(pending.status, DownloadStatus::Cancelled);
         assert_eq!(
-            engine.get(&item.id).unwrap().status,
-            DownloadStatus::Cancelled
+            pending.error_message.as_deref(),
+            Some(DOWNLOAD_DELETE_CLEANUP_PENDING)
         );
+        drop(engine);
+        let engine = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        assert_eq!(
+            engine.get(&item.id).unwrap().error_message.as_deref(),
+            Some(DOWNLOAD_DELETE_CLEANUP_PENDING)
+        );
+        assert!(engine.cancel_download(&item.id).await.is_err());
+        assert!(engine.resume_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&unrelated).unwrap(), b"keep");
         fs::remove_file(unrelated).unwrap();
         engine.delete_download(&item.id).await.unwrap();
         assert!(engine.get(&item.id).is_none());
@@ -4050,7 +4267,13 @@ mod tests {
             )
             .is_err());
         assert!(engine.list().is_empty());
+        assert!(engine.list_checked().is_err());
         assert_eq!(fs::read(&record).unwrap(), b"authored corrupt JSON");
+        fs::write(&record, b"[]").unwrap();
+        // The old unverified engine is still fenced; only restart can admit it.
+        assert!(engine.list_checked().is_err());
+        let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
+        assert!(restarted.list_checked().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -4082,6 +4305,7 @@ mod tests {
 
         let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
         let records = restarted.list();
+        assert!(restarted.list_checked().is_err());
         assert_eq!(records.len(), 2);
         assert!(records
             .iter()
@@ -4238,6 +4462,7 @@ mod tests {
         assert!(!valid_download_id(variant_id));
         let restarted = DownloadEngine::new(Some(temp.path().to_path_buf()));
         let records = restarted.list();
+        assert!(restarted.list_checked().is_err());
         assert_eq!(records.len(), 2);
         assert!(records
             .iter()

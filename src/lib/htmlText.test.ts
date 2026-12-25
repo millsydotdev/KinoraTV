@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { htmlToText } from './htmlText'
 
 describe('htmlToText', () => {
@@ -22,5 +22,17 @@ describe('htmlToText', () => {
     expect(text).not.toContain('Hidden vector')
     expect(text).not.toContain('Object fallback')
     expect(text).not.toContain('Canvas fallback')
+  })
+})
+
+describe('inert markup boundary', () => {
+  it('does not invoke a document parser or append any untrusted node to the live document', () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString')
+    const previous = document.body.innerHTML
+    try {
+      expect(htmlToText('<html><head><title>Metadata title</title><base href="https://no.invalid/"><link href="https://no.invalid/style.css" rel="stylesheet"></head><body><img src="https://no.invalid/track" onerror="window.test=1"><iframe src="https://no.invalid/frame">hidden</iframe><form><p>Form text</p></form><math><mtext>Invisible math</mtext></math><video><p>Media fallback</p></video><p>Readable</p></body></html>')).toBe('Readable')
+      expect(parse).not.toHaveBeenCalled()
+      expect(document.body.innerHTML).toBe(previous)
+    } finally { parse.mockRestore() }
   })
 })

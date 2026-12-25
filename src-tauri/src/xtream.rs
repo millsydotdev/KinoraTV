@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,9 @@ use tokio::sync::Semaphore;
 use crate::fetch::{self, Policy};
 use crate::ingest::{ErrorCode, IngestError};
 use crate::sources;
+#[cfg(test)]
+use crate::xtream_ref::parse_owned_stream_ref;
+use crate::xtream_ref::{valid_item_id, valid_source_id, OwnedStreamRef};
 
 const MAX_ITEMS: usize = 25_000;
 const MAX_TEXT: usize = 2_048;
@@ -205,6 +208,9 @@ pub struct Catalogue {
     // Process-local receipt; never written to the catalogue cache or IPC.
     #[serde(skip)]
     poster_owner: Option<[u8; 16]>,
+    // Wire-only exact catalogue publication; native cache never restores it.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    playback_publication: Option<String>,
     pub movies: Vec<Entry>,
     pub series: Vec<Entry>,
     #[serde(default)]
@@ -233,6 +239,10 @@ pub struct Artwork {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesDetails {
+    pub playback_publication: Option<String>,
+    pub source_id: String,
+    pub series_id: String,
+    pub detail_publication: String,
     pub plot: Option<String>,
     pub genre: Option<String>,
     pub cast: Option<String>,
@@ -493,15 +503,6 @@ struct BoundCatalogue {
     catalogue: Catalogue,
 }
 
-fn valid_source_id(source_id: &str) -> bool {
-    source_id.starts_with("xt-")
-        && source_id.len() > 3
-        && source_id.len() <= 48
-        && source_id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
 fn bound_cache_name(source_id: &str, binding: &[u8; 16]) -> Option<String> {
     valid_source_id(source_id).then(|| format!("xtream-{source_id}-{}.json", hex_encode(binding)))
 }
@@ -517,6 +518,227 @@ fn new_catalogue_binding() -> Result<[u8; 16], IngestError> {
     Ok(binding)
 }
 
+/// Durable logical authorization for one scheduled live channel. This
+/// record contains only safe identifiers and SHA-256 digests of the exact
+/// account binding and channel identity, never an address or credentials.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScheduledXtreamOwner {
+    source_id: String,
+    item_id: String,
+    role: String,
+    account_sha256: String,
+    channel_sha256: String,
+}
+impl ScheduledXtreamOwner {
+    pub(crate) fn matches_channel(&self, channel_id: &str) -> bool {
+        self.role == "live"
+            && xtream_channel_identity(channel_id)
+                == Some((self.source_id.as_str(), self.item_id.as_str()))
+    }
+}
+pub(crate) fn xtream_channel_identity(channel_id: &str) -> Option<(&str, &str)> {
+    let (source, item) = channel_id.split_once('~')?;
+    (valid_source_id(source) && id(&Value::String(item.into())).is_some()).then_some((source, item))
+}
+fn account_fingerprint(source: &str, binding: &[u8; 16]) -> String {
+    let mut digest = openssl::sha::Sha256::new();
+    digest.update(b"kinora-xtream-scheduled-owner-v1");
+    digest.update(source.as_bytes());
+    digest.update(&[0]);
+    digest.update(binding);
+    hex_encode(&digest.finish())
+}
+fn live_channel_fingerprint(row: &LiveStream) -> String {
+    // Do not infer channel identity from a playable URL or a reused raw ID.
+    // If a provider changes its channel name/declared role/guide identity,
+    // force explicit rescheduling rather than record a different programme.
+    let mut digest = openssl::sha::Sha256::new();
+    digest.update(b"kinora-xtream-live-channel-v1");
+    for value in [
+        row.id.as_str(),
+        row.name.as_str(),
+        row.stream_type.as_str(),
+        row.epg_channel_id.as_deref().unwrap_or(""),
+    ] {
+        digest.update(&(value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    hex_encode(&digest.finish())
+}
+fn scheduled_provider_error(message: &'static str) -> IngestError {
+    IngestError::new(ErrorCode::Storage, message)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CatchupOwnerProof {
+    account_sha256: String,
+    channel_sha256: String,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatchupOwnerReceipt {
+    source_id: String,
+    stream_id: String,
+    start_timestamp: i64,
+    duration_mins: u32,
+    publication: String,
+    owner: CatchupOwnerProof,
+}
+pub(crate) struct ExactStreamRequest<'a> {
+    pub source_id: &'a str,
+    pub stream_type: &'a str,
+    pub item_id: &'a str,
+    pub requested_ext: Option<&'a str>,
+    pub publication: Option<&'a str>,
+    pub parent_series: Option<&'a str>,
+    pub detail_publication: Option<&'a str>,
+}
+
+pub(crate) struct CatchupOpenRequest<'a> {
+    pub source_id: &'a str,
+    pub stream_id: &'a str,
+    pub start_timestamp: i64,
+    pub duration_mins: u32,
+    pub publication: Option<&'a str>,
+    pub expected_owner: Option<&'a CatchupOwnerProof>,
+}
+
+fn catchup_now() -> Result<i64, IngestError> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|v| i64::try_from(v.as_secs()).ok())
+        .ok_or_else(source_changed)
+}
+fn exact_catchup_owner(
+    source: &str,
+    item: &str,
+    creds: &Credentials,
+    members: &PlaybackMembers,
+    start: i64,
+    duration: u32,
+    now: i64,
+) -> Result<CatchupOwnerProof, IngestError> {
+    let days = members
+        .catchup
+        .get(item)
+        .copied()
+        .filter(|d| *d > 0)
+        .ok_or_else(source_changed)?;
+    if !valid_source_id(source)
+        || id(&Value::String(item.into())).is_none()
+        || !(1..=1440).contains(&duration)
+        || start <= 0
+        || start > now
+        || start.checked_add(i64::from(duration) * 60).is_none()
+        || now
+            .checked_sub(start)
+            .is_none_or(|age| age > i64::from(days) * 86_400)
+    {
+        return Err(source_changed());
+    }
+    let binding = creds.catalogue_binding.ok_or_else(source_changed)?;
+    Ok(CatchupOwnerProof {
+        account_sha256: account_fingerprint(source, &binding),
+        channel_sha256: members
+            .live_fingerprints
+            .get(item)
+            .cloned()
+            .ok_or_else(source_changed)?,
+    })
+}
+
+#[derive(Default)]
+struct PlaybackMembers {
+    publication: String,
+    live: HashSet<String>,
+    live_fingerprints: HashMap<String, String>,
+    catchup: HashMap<String, u32>,
+    movies: HashMap<String, String>,
+    series: HashSet<String>,
+    episodes: HashMap<String, (String, String, String)>,
+    episode_requests: HashMap<String, String>,
+    ambiguous_episodes: HashSet<String>,
+}
+impl PlaybackMembers {
+    fn catalogue(catalogue: &Catalogue) -> Result<Self, IngestError> {
+        // A repeated raw ID is ambiguous within its exact provider/role.
+        fn unique<T>(items: impl Iterator<Item = (String, T)>) -> HashMap<String, T> {
+            let mut rows = HashMap::new();
+            let mut duplicates = HashSet::new();
+            for (id, value) in items {
+                if duplicates.contains(&id) {
+                    continue;
+                }
+                if rows.insert(id.clone(), value).is_some() {
+                    rows.remove(&id);
+                    duplicates.insert(id);
+                }
+            }
+            rows
+        }
+        let live = unique(catalogue.live_streams.iter().map(|row| {
+            (
+                row.id.clone(),
+                (
+                    if row.tv_archive > 0 {
+                        row.tv_archive_duration
+                    } else {
+                        0
+                    },
+                    live_channel_fingerprint(row),
+                ),
+            )
+        }));
+        Ok(Self {
+            publication: hex_encode(&new_catalogue_binding()?),
+            catchup: live
+                .iter()
+                .filter(|(_, (archive, _))| *archive > 0)
+                .map(|(id, (days, _))| (id.clone(), *days))
+                .collect(),
+            live_fingerprints: live
+                .iter()
+                .map(|(id, (_, digest))| (id.clone(), digest.clone()))
+                .collect(),
+            live: live.into_keys().collect(),
+            movies: unique(
+                catalogue
+                    .movies
+                    .iter()
+                    .map(|row| (row.id.clone(), row.extension.clone())),
+            ),
+            series: unique(catalogue.series.iter().map(|row| (row.id.clone(), ())))
+                .into_keys()
+                .collect(),
+            ..Self::default()
+        })
+    }
+    fn install_episodes(&mut self, series: &str, detail: &str, seasons: &[Season]) {
+        self.episodes.retain(|_, (owner, _, _)| owner != series);
+        for episode in seasons.iter().flat_map(|season| &season.episodes) {
+            // Never choose between equal IDs returned by different series or
+            // duplicate rows. A fresh catalogue is needed to retire ambiguity.
+            if self.ambiguous_episodes.contains(&episode.id) {
+                continue;
+            }
+            if self.episodes.contains_key(&episode.id) {
+                self.episodes.remove(&episode.id);
+                self.ambiguous_episodes.insert(episode.id.clone());
+                continue;
+            }
+            if self.episodes.len() + self.ambiguous_episodes.len() >= MAX_ITEMS {
+                continue;
+            }
+            self.episodes.insert(
+                episode.id.clone(),
+                (series.into(), episode.extension.clone(), detail.into()),
+            );
+        }
+    }
+}
 // All source ownership transitions and artwork publication occur while this
 // lock is held. An opaque generation changes even when credentials don't.
 #[derive(Default)]
@@ -525,6 +747,7 @@ struct SourceOwners {
     vault_known: bool,
     generations: HashMap<String, Arc<()>>,
     poster_scopes: HashMap<String, [u8; 16]>,
+    playback: HashMap<String, PlaybackMembers>,
 }
 
 impl SourceOwners {
@@ -591,13 +814,180 @@ impl SourceOwners {
         self.credentials.remove(source_id);
         self.generations.remove(source_id);
         self.poster_scopes.remove(source_id);
+        self.playback.remove(source_id);
     }
+}
+
+const PREPARED_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+const PROVIDER_INTENT: &str = "xtream-source-transaction-v1.json";
+static PREPARE_REQUESTS: Semaphore = Semaphore::const_new(2);
+
+struct PreparedProvider {
+    source_id: String,
+    expected: Option<sources::SavedXtreamSource>,
+    generation: Arc<()>,
+    credentials: Credentials,
+    catalogue: Catalogue,
+    expires: std::time::Instant,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedProviderReceipt {
+    token: String,
+    source_id: String,
+    movies: usize,
+    series: usize,
+    live_channels: usize,
+    live_categories: usize,
+    vod_categories: usize,
+    series_categories: usize,
+    has_epg: bool,
+    has_catchup: bool,
+    status: Option<String>,
+    exp_date: Option<String>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommittedProviderReceipt {
+    source: sources::SavedXtreamSource,
+    catalogue: Catalogue,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderIntent {
+    version: u8,
+    source_id: String,
+    old: Option<sources::SavedXtreamSource>,
+    new: sources::SavedXtreamSource,
+    old_connected: bool,
+    old_binding: Option<[u8; 16]>,
+    new_binding: [u8; 16],
+    new_cache_sha256: String,
+}
+fn setup_refused() -> IngestError {
+    IngestError::new(ErrorCode::Cancelled,"Provider setup was not committed. The previous source is unchanged; validate the provider again.")
+}
+fn transaction_error() -> IngestError {
+    IngestError::new(
+        ErrorCode::Storage,
+        "Provider setup could not be durably verified. Reload Sources before retrying.",
+    )
+}
+fn sync_provider_dir(dir: &std::path::Path) -> Result<(), IngestError> {
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| transaction_error())?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+fn write_provider_intent(
+    dir: &std::path::Path,
+    intent: &ProviderIntent,
+) -> Result<(), IngestError> {
+    use std::io::Write;
+    let path = dir.join(PROVIDER_INTENT);
+    if !matches!(fs::symlink_metadata(&path),Err(error) if error.kind()==std::io::ErrorKind::NotFound)
+    {
+        return Err(transaction_error());
+    }
+    let temporary = dir.join(format!(
+        ".xtream-source-transaction-{}.tmp",
+        hex_encode(&new_catalogue_binding()?)
+    ));
+    let prepared = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary).map_err(|_| transaction_error())?;
+        sources::private(&temporary, 0o600).map_err(|_| transaction_error())?;
+        let bytes = serde_json::to_vec(intent).map_err(|_| transaction_error())?;
+        file.write_all(&bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| transaction_error())?;
+        drop(file);
+        // Atomic create-new publication; never replace a journal owned by
+        // another process. An unsupported filesystem refuses setup safely.
+        fs::hard_link(&temporary, &path).map_err(|_| transaction_error())?;
+        sync_provider_dir(dir)?;
+        fs::remove_file(&temporary).map_err(|_| transaction_error())?;
+        sync_provider_dir(dir)
+    })();
+    if prepared.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    prepared
+}
+fn read_provider_intent(dir: &std::path::Path) -> Result<Option<ProviderIntent>, IngestError> {
+    let Some(file) = sources::open_regular_receipt_file(&dir.join(PROVIDER_INTENT), 64 * 1024)?
+    else {
+        return Ok(None);
+    };
+    let journal: ProviderIntent = serde_json::from_reader(file).map_err(|_| transaction_error())?;
+    if journal.version != 1
+        || !valid_source_id(&journal.source_id)
+        || journal.new.id != journal.source_id
+        || journal
+            .old
+            .as_ref()
+            .is_some_and(|row| row.id != journal.source_id)
+        || journal.old_binding == Some(journal.new_binding)
+        || (!journal.old_connected && journal.old_binding.is_some())
+        || journal.new_cache_sha256.len() != 64
+        || !journal
+            .new_cache_sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(transaction_error());
+    }
+    Ok(Some(journal))
+}
+fn clear_provider_intent(dir: &std::path::Path) -> Result<(), IngestError> {
+    fs::remove_file(dir.join(PROVIDER_INTENT)).map_err(|_| transaction_error())?;
+    sync_provider_dir(dir)
+}
+fn provider_status(catalogue: &Catalogue) -> Option<String> {
+    let status = catalogue.user_info.as_ref()?.status.to_ascii_lowercase();
+    match status.as_str() {
+        "active" => Some("Active".into()),
+        "disabled" => Some("Disabled".into()),
+        "expired" => Some("Expired".into()),
+        "banned" => Some("Banned".into()),
+        _ => None,
+    }
+}
+fn provider_expiry(catalogue: &Catalogue) -> Option<String> {
+    catalogue
+        .user_info
+        .as_ref()?
+        .exp_date
+        .as_ref()
+        .filter(|value| {
+            ((1..=20).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit()))
+                || (value.len() == 10
+                    && value.bytes().enumerate().all(|(i, b)| {
+                        if i == 4 || i == 7 {
+                            b == b'-'
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    }))
+        })
+        .cloned()
 }
 
 #[derive(Clone)]
 pub struct Providers {
     dir: Option<PathBuf>,
     connected: Arc<Mutex<SourceOwners>>,
+    source_authority: Option<sources::XtreamAuthority>,
+    prepared: Arc<Mutex<HashMap<String, PreparedProvider>>>,
     artwork: Arc<Mutex<HashMap<String, Url>>>,
     backdrops: Arc<Mutex<HashMap<String, Url>>>,
 }
@@ -607,6 +997,7 @@ pub(crate) struct OwnedArtworkReceipt {
     key: String,
     address: String,
     generation: Arc<()>,
+    source_epoch: Option<Arc<()>>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -669,12 +1060,75 @@ impl Providers {
                 vault_known,
                 ..Default::default()
             })),
+            source_authority: None,
+            prepared: Arc::default(),
             artwork: Arc::default(),
             backdrops: Arc::default(),
         }
     }
 
+    pub(crate) fn with_source_authority(mut self, authority: sources::XtreamAuthority) -> Self {
+        self.source_authority = Some(authority);
+        self
+    }
+    /// Reconcile the exact provider transaction before publishing either store.
+    /// Failure preserves the journal and fences subsequent source operations.
+    pub(crate) fn open_source_runtime(dir: Option<PathBuf>) -> (sources::Store, Self) {
+        let store = sources::Store::new(dir.clone());
+        let providers = Self::new(dir).with_source_authority(store.xtream_authority());
+        if providers.recover_source_transaction(&store).is_ok() {
+            // Background scheduled capture must not wait for UI hydration.
+            let _ = store.initialize_xtream_authority();
+        }
+        (store, providers)
+    }
+
+    fn require_configured(&self, id: &str) -> Result<(), IngestError> {
+        if self
+            .source_authority
+            .as_ref()
+            .map_or(cfg!(test), |authority| authority.configured(id))
+        {
+            Ok(())
+        } else {
+            Err(IngestError::new(
+                ErrorCode::Storage,
+                "The provider is not an exact configured source.",
+            ))
+        }
+    }
+    fn require_enabled(&self, id: &str) -> Result<Option<Arc<()>>, IngestError> {
+        match &self.source_authority {
+            Some(authority) => authority.enabled_epoch(id).map(Some).ok_or_else(|| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "The provider is disabled or no longer configured.",
+                )
+            }),
+            None if cfg!(test) => Ok(None),
+            None => Err(IngestError::new(
+                ErrorCode::Storage,
+                "The provider source authority is unavailable.",
+            )),
+        }
+    }
+    fn with_enabled<T>(
+        &self,
+        id: &str,
+        epoch: &Option<Arc<()>>,
+        run: impl FnOnce() -> T,
+    ) -> Option<T> {
+        match (&self.source_authority, epoch) {
+            (Some(authority), Some(epoch)) => authority.with_enabled(id, epoch, run),
+            (None, None) if cfg!(test) => Some(run()),
+            _ => None,
+        }
+    }
+    fn enabled_current(&self, id: &str, epoch: &Option<Arc<()>>) -> bool {
+        self.with_enabled(id, epoch, || ()).is_some()
+    }
     pub fn connection_status(&self, source_id: &str) -> Option<bool> {
+        self.require_configured(source_id).ok()?;
         let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         owners.vault_known.then(|| owners.contains_key(source_id))
     }
@@ -811,14 +1265,19 @@ impl Providers {
         }
     }
 
-    fn publish_catalogue(
+    fn publish_catalogue_owned(
         &self,
         source_id: &str,
         generation: &Arc<()>,
         credentials: Option<Credentials>,
         catalogue: &Catalogue,
-    ) -> Result<Option<[u8; 16]>, IngestError> {
+    ) -> Result<(Option<[u8; 16]>, String), IngestError> {
+        let members = PlaybackMembers::catalogue(catalogue)?;
+        let publication = members.publication.clone();
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        if credentials.is_none() {
+            self.require_configured(source_id)?;
+        }
         if !owners.is_current(source_id, generation)
             || (credentials.is_none() && !owners.contains_key(source_id))
         {
@@ -881,25 +1340,23 @@ impl Providers {
         } else {
             owners.advance(source_id);
         }
+        owners.playback.insert(source_id.into(), members);
         self.install_posters(source_id, catalogue);
         let scope = owners.poster_scope(source_id);
         self.replace_backdrops(source_id, catalogue, scope.as_ref());
-        Ok(scope)
+        Ok((scope, publication))
     }
 
-    fn checked_credentials(
+    #[cfg(test)]
+    fn publish_catalogue(
         &self,
         source_id: &str,
-        message: &'static str,
-    ) -> Result<Credentials, IngestError> {
-        let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
-        if !owners.vault_known {
-            return Err(vault_unavailable());
-        }
-        owners
-            .get(source_id)
-            .cloned()
-            .ok_or_else(|| IngestError::new(ErrorCode::Network, message))
+        generation: &Arc<()>,
+        credentials: Option<Credentials>,
+        catalogue: &Catalogue,
+    ) -> Result<Option<[u8; 16]>, IngestError> {
+        self.publish_catalogue_owned(source_id, generation, credentials, catalogue)
+            .map(|(scope, _)| scope)
     }
 
     fn admitted_owner(
@@ -957,8 +1414,18 @@ impl Providers {
         let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         let connected = owners.contains_key(source_id);
         let captured_scope = catalogue.poster_owner.take();
-        let scope = captured_scope
-            .filter(|scope| connected && owners.poster_scopes.get(source_id) == Some(scope));
+        if self.source_authority.is_some()
+            && !owners.playback.get(source_id).is_some_and(|members| {
+                catalogue.playback_publication.as_deref() == Some(members.publication.as_str())
+            })
+        {
+            catalogue.playback_publication = None;
+        }
+        let scope = captured_scope.filter(|scope| {
+            connected
+                && owners.poster_scopes.get(source_id) == Some(scope)
+                && (self.source_authority.is_none() || catalogue.playback_publication.is_some())
+        });
         let posters = self.artwork.lock().unwrap_or_else(|p| p.into_inner());
         let backdrops = self.backdrops.lock().unwrap_or_else(|p| p.into_inner());
         let project = |base: &str, address: Option<&str>| -> Option<String> {
@@ -1000,6 +1467,22 @@ impl Providers {
                     String::new()
                 };
             }
+        }
+        if let Some(user) = catalogue.user_info.as_mut() {
+            user.username.clear();
+        }
+        if let Some(server) = catalogue.server_info.as_mut() {
+            server.url = None;
+        }
+        for stream in &mut catalogue.live_streams {
+            stream.stream_icon = None;
+        }
+        for row in catalogue
+            .movies
+            .iter_mut()
+            .chain(catalogue.series.iter_mut())
+        {
+            row.icon_url = None;
         }
         catalogue
     }
@@ -1054,6 +1537,7 @@ impl Providers {
             return None;
         }
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        self.require_enabled(source_id).ok()?;
         let scope = owners.poster_scope(source_id)?;
         let posters = self.artwork.lock().unwrap_or_else(|p| p.into_inner());
         let address = posters
@@ -1109,6 +1593,7 @@ impl Providers {
     fn backdrop_admission(&self, key: &str) -> Option<(String, Arc<()>)> {
         let (source_id, _) = key.split_once(':')?;
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        self.require_enabled(source_id).ok()?;
         if !owners.contains_key(source_id) {
             return None;
         }
@@ -1138,6 +1623,8 @@ impl Providers {
         {
             return None;
         }
+        let source = key.split(':').next()?;
+        let source_epoch = self.require_enabled(source).ok()?;
         let (address, generation) = if key.contains(":backdrop:") {
             self.backdrop_admission(key)?
         } else if key.contains(":poster:") {
@@ -1149,10 +1636,14 @@ impl Providers {
         } else {
             return None;
         };
+        if !self.enabled_current(source, &source_epoch) {
+            return None;
+        }
         Some(OwnedArtworkReceipt {
             key: key.to_owned(),
             address,
             generation,
+            source_epoch,
         })
     }
 
@@ -1175,14 +1666,14 @@ impl Providers {
             if address != receipt.address || backdrop_handle(base, scope, address) != receipt.key {
                 return None;
             }
-            Some(run())
+            self.with_enabled(source, &receipt.source_epoch, run)
         } else if let Some((base, _)) = receipt.key.split_once(":poster:") {
             let map = self.artwork.lock().unwrap_or_else(|p| p.into_inner());
             let address = map.get(&receipt.key).or_else(|| map.get(base))?.as_str();
             if address != receipt.address || poster_handle(base, scope, address) != receipt.key {
                 return None;
             }
-            Some(run())
+            self.with_enabled(source, &receipt.source_epoch, run)
         } else {
             None
         }
@@ -1193,6 +1684,11 @@ impl Providers {
             .is_some_and(|current| {
                 current.address == receipt.address
                     && Arc::ptr_eq(&current.generation, &receipt.generation)
+                    && match (&current.source_epoch, &receipt.source_epoch) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    }
             })
     }
 
@@ -1202,6 +1698,7 @@ impl Providers {
     }
 
     pub fn load_cache(&self, source_id: &str) -> Option<Catalogue> {
+        self.require_configured(source_id).ok()?;
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         if !owners.vault_known {
             return None;
@@ -1218,7 +1715,10 @@ impl Providers {
             return None;
         }
         let mut cat = envelope.catalogue;
+        let members = PlaybackMembers::catalogue(&cat).ok()?;
+        cat.playback_publication = Some(members.publication.clone());
         owners.advance(source_id);
+        owners.playback.insert(source_id.into(), members);
         self.install_posters(source_id, &cat);
         cat.poster_owner = owners.poster_scope(source_id);
         self.replace_backdrops(source_id, &cat, cat.poster_owner.as_ref());
@@ -1268,12 +1768,7 @@ fn id(value: &Value) -> Option<String> {
         Value::Number(n) => n.to_string(),
         _ => return None,
     };
-    (!id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
-    .then_some(id)
+    valid_item_id(&id).then_some(id)
 }
 
 fn text(value: Option<&Value>, max: usize) -> Option<String> {
@@ -1584,47 +2079,408 @@ fn parse_live_stream(
 }
 
 impl Providers {
-    pub async fn connect(
+    /// Read-only provider preview. The exact existing source and its owner
+    /// generation are captured; no credentials, cache or catalogue are saved.
+    pub async fn prepare_source(
         &self,
+        store: &sources::Store,
         source_id: &str,
+        reconnect: bool,
         server: &str,
         username: &str,
         password: &str,
-    ) -> Result<Catalogue, IngestError> {
+    ) -> Result<PreparedProviderReceipt, IngestError> {
         if !valid_source_id(source_id) || !valid_login(username, password) {
             return Err(invalid(
                 "Enter a valid provider address, username and password.",
             ));
         }
+        if self.dir.is_none() {
+            return Err(transaction_error());
+        }
+        let expected = store.xtream_row(source_id)?;
+        if expected.is_some() != reconnect {
+            return Err(source_changed());
+        }
         let credentials = Credentials {
-            catalogue_binding: None,
             server: checked_server(server)?,
-            username: username.to_owned(),
-            password: password.to_owned(),
+            username: username.into(),
+            password: password.into(),
+            catalogue_binding: None,
         };
         let generation = {
             let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
-            if !owners.vault_known {
-                return Err(vault_unavailable());
+            if !owners.vault_known || (!reconnect && owners.contains_key(source_id)) {
+                return Err(source_changed());
             }
             owners.generation(source_id)
         };
-        let auth = self.request(&credentials, None).await?;
-        let authenticated = auth
-            .get("user_info")
-            .and_then(|v| v.get("auth"))
-            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
-            == Some(1);
-        if !authenticated {
-            return Err(IngestError::new(
-                ErrorCode::Network,
-                "The provider did not accept this login.",
-            ));
-        }
+        let _permit = PREPARE_REQUESTS.try_acquire().map_err(|_| {
+            IngestError::new(
+                ErrorCode::Busy,
+                "Provider validation is busy. Try again shortly.",
+            )
+        })?;
         let mut catalogue = self.catalogue_for(source_id, &credentials).await?;
-        catalogue.poster_owner =
-            self.publish_catalogue(source_id, &generation, Some(credentials), &catalogue)?;
-        Ok(catalogue)
+        let account_status = provider_status(&catalogue);
+        let account_expiry = provider_expiry(&catalogue);
+        if let Some(ref mut account) = catalogue.user_info {
+            account.username.clear();
+            account.status = account_status.unwrap_or_else(|| "Unknown".into());
+            account.exp_date = account_expiry;
+        }
+        if let Some(ref mut server) = catalogue.server_info {
+            server.url = None;
+        }
+        let token = hex_encode(&new_catalogue_binding()?);
+        {
+            let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+            if !owners.is_current(source_id, &generation)
+                || store.xtream_row(source_id)? != expected
+            {
+                return Err(source_changed());
+            }
+        }
+        let receipt = PreparedProviderReceipt {
+            token: token.clone(),
+            source_id: source_id.into(),
+            movies: catalogue.movies.len(),
+            series: catalogue.series.len(),
+            live_channels: catalogue.live_streams.len(),
+            live_categories: catalogue.live_categories.len(),
+            vod_categories: catalogue.vod_categories.len(),
+            series_categories: catalogue.series_categories.len(),
+            has_epg: catalogue.capabilities.as_ref().is_some_and(|c| c.has_epg),
+            has_catchup: catalogue
+                .capabilities
+                .as_ref()
+                .is_some_and(|c| c.has_catchup),
+            status: provider_status(&catalogue),
+            exp_date: provider_expiry(&catalogue),
+        };
+        let expires = std::time::Instant::now() + PREPARED_TTL;
+        {
+            let mut prepared = self.prepared.lock().unwrap_or_else(|p| p.into_inner());
+            prepared.retain(|_, draft| draft.expires > std::time::Instant::now());
+            if prepared.len() >= 2 || prepared.contains_key(&token) {
+                return Err(transaction_error());
+            }
+            prepared.insert(
+                token.clone(),
+                PreparedProvider {
+                    source_id: source_id.into(),
+                    expected,
+                    generation,
+                    credentials,
+                    catalogue,
+                    expires,
+                },
+            );
+        }
+        let prepared = self.prepared.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(PREPARED_TTL).await;
+            prepared
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&token);
+        });
+        Ok(receipt)
+    }
+
+    pub fn cancel_prepared_source(&self, token: &str) -> bool {
+        self.prepared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(token)
+            .is_some()
+    }
+
+    // The existing bound cache format is immutable for a fresh binding. A
+    // checked read is required before a source transaction may reference it.
+    fn verify_transaction_cache(
+        &self,
+        dir: &std::path::Path,
+        source_id: &str,
+        binding: &[u8; 16],
+        expected: Option<&Catalogue>,
+    ) -> Result<String, IngestError> {
+        use std::io::{BufReader, Read};
+        struct HashRead<R> {
+            input: R,
+            digest: openssl::sha::Sha256,
+            count: u64,
+        }
+        impl<R: Read> Read for HashRead<R> {
+            fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+                let read = self.input.read(bytes)?;
+                self.count += read as u64;
+                if self.count > 256 * 1024 * 1024 {
+                    return Err(std::io::Error::other(
+                        "Provider cache receipt limit exceeded",
+                    ));
+                }
+                self.digest.update(&bytes[..read]);
+                Ok(read)
+            }
+        }
+        let name = bound_cache_name(source_id, binding).ok_or_else(transaction_error)?;
+        let file = sources::open_regular_receipt_file(&dir.join(name), 256 * 1024 * 1024)?
+            .ok_or_else(transaction_error)?;
+        let mut reader = HashRead {
+            input: file,
+            digest: openssl::sha::Sha256::new(),
+            count: 0,
+        };
+        let raw: BoundCatalogue = serde_json::from_reader(BufReader::new(&mut reader))
+            .map_err(|_| transaction_error())?;
+        if raw.version != CATALOGUE_CACHE_VERSION
+            || raw.source_id != source_id
+            || raw.binding != *binding
+            || expected.is_some_and(|catalogue| raw.catalogue != *catalogue)
+        {
+            return Err(transaction_error());
+        }
+        Ok(hex_encode(&reader.digest.finish()))
+    }
+
+    /// Recover before the application exposes sources. Only exact journaled
+    /// metadata and exact old/new vault binding may be reconciled. Unknown
+    /// state refuses both stores rather than guessing or overwriting an owner.
+    pub(crate) fn recover_source_transaction(
+        &self,
+        store: &sources::Store,
+    ) -> Result<(), IngestError> {
+        let Some(dir) = self.dir.as_ref() else {
+            return Ok(());
+        };
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        let run = (|| {
+            let Some(intent) = read_provider_intent(dir)? else {
+                return Ok(());
+            };
+            self.verify_vault_matches(dir, &mut owners)?;
+            let binding = owners
+                .get(&intent.source_id)
+                .and_then(|creds| creds.catalogue_binding);
+            let connected = owners.contains_key(&intent.source_id);
+            let current = store.xtream_row(&intent.source_id)?;
+            let new = connected && binding == Some(intent.new_binding);
+            let old = connected == intent.old_connected && binding == intent.old_binding;
+            if !new && !old || current != intent.old && current.as_ref() != Some(&intent.new) {
+                return Err(transaction_error());
+            }
+            let replacement = if new {
+                if self.verify_transaction_cache(
+                    dir,
+                    &intent.source_id,
+                    &intent.new_binding,
+                    None,
+                )? != intent.new_cache_sha256
+                {
+                    return Err(transaction_error());
+                }
+                Some(&intent.new)
+            } else {
+                intent.old.as_ref()
+            };
+            if current.as_ref() != replacement {
+                store.xtream_row_transaction(
+                    &intent.source_id,
+                    current.as_ref(),
+                    replacement,
+                    || Ok(()),
+                )?;
+            }
+            clear_provider_intent(dir)?;
+            let retired = if new {
+                intent.old_binding
+            } else {
+                Some(intent.new_binding)
+            };
+            if let Some(name) =
+                retired.and_then(|binding| bound_cache_name(&intent.source_id, &binding))
+            {
+                let _ = fs::remove_file(dir.join(name));
+            }
+            Ok(())
+        })();
+        if run.is_err() {
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+        }
+        run
+    }
+
+    pub fn commit_prepared_source(
+        &self,
+        store: &sources::Store,
+        source_id: &str,
+        token: &str,
+        name: &str,
+        now: f64,
+    ) -> Result<CommittedProviderReceipt, IngestError> {
+        let dir = self.dir.as_ref().ok_or_else(transaction_error)?;
+        if !valid_source_id(source_id)
+            || name.trim().is_empty()
+            || name.chars().count() > 48
+            || !now.is_finite()
+            || now < 0.0
+        {
+            return Err(setup_refused());
+        }
+        let draft = {
+            let mut prepared = self.prepared.lock().unwrap_or_else(|p| p.into_inner());
+            if !prepared.get(token).is_some_and(|draft| {
+                draft.source_id == source_id && draft.expires > std::time::Instant::now()
+            }) {
+                return Err(setup_refused());
+            }
+            prepared.remove(token).ok_or_else(setup_refused)?
+        };
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        if !owners.is_current(source_id, &draft.generation)
+            || store.xtream_row(source_id)? != draft.expected
+        {
+            return Err(setup_refused());
+        }
+        self.verify_vault_matches(dir, &mut owners)?;
+        // Never overwrite unresolved recovery material.
+        if read_provider_intent(dir)?.is_some() {
+            return Err(transaction_error());
+        }
+        let previous = owners.credentials.clone();
+        let old_connected = owners.contains_key(source_id);
+        let old_binding = owners
+            .get(source_id)
+            .and_then(|creds| creds.catalogue_binding);
+        let new_binding = new_catalogue_binding()?;
+        if old_binding == Some(new_binding) {
+            return Err(setup_refused());
+        }
+        let mut credentials = draft.credentials;
+        credentials.catalogue_binding = Some(new_binding);
+        let mut candidate = previous.clone();
+        candidate.insert(source_id.to_owned(), credentials.clone());
+        let mut catalogue = draft.catalogue;
+        let members = PlaybackMembers::catalogue(&catalogue)?;
+        let publication = members.publication.clone();
+        let caps = catalogue.capabilities.as_ref();
+        let row = sources::SavedXtreamSource {
+            id: source_id.into(),
+            name: name.trim().into(),
+            added_at: draft.expected.as_ref().map_or(now, |row| row.added_at),
+            last_success: Some(now),
+            movies: catalogue.movies.len() as u32,
+            series: catalogue.series.len() as u32,
+            live_channels: catalogue.live_streams.len() as u32,
+            has_live: caps.map_or(!catalogue.live_streams.is_empty(), |c| c.has_live),
+            has_vod: caps.map_or(!catalogue.movies.is_empty(), |c| c.has_vod),
+            has_series: caps.map_or(!catalogue.series.is_empty(), |c| c.has_series),
+            has_epg: caps.is_some_and(|c| c.has_epg),
+            has_catchup: caps.is_some_and(|c| c.has_catchup),
+            status: provider_status(&catalogue),
+            exp_date: provider_expiry(&catalogue),
+            enabled: draft.expected.as_ref().is_none_or(|row| row.enabled),
+        };
+        let cache_name = bound_cache_name(source_id, &new_binding).ok_or_else(transaction_error)?;
+        if !matches!(fs::symlink_metadata(dir.join(&cache_name)),Err(error) if error.kind()==std::io::ErrorKind::NotFound)
+        {
+            return Err(setup_refused());
+        }
+        self.write_cache(source_id, &new_binding, &catalogue)
+            .map_err(|_| setup_refused())?;
+        let new_cache_sha256 = match sync_provider_dir(dir).and_then(|_| {
+            self.verify_transaction_cache(dir, source_id, &new_binding, Some(&catalogue))
+        }) {
+            Ok(digest) => digest,
+            Err(_) => {
+                let _ = fs::remove_file(dir.join(&cache_name));
+                return Err(setup_refused());
+            }
+        };
+        let intent = ProviderIntent {
+            version: 1,
+            source_id: source_id.into(),
+            old: draft.expected.clone(),
+            new: row.clone(),
+            old_connected,
+            old_binding,
+            new_binding,
+            new_cache_sha256,
+        };
+        if write_provider_intent(dir, &intent).is_err() {
+            // Intent creation may have reached disk. Do not continue with a
+            // partially written or uncertain journal.
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        let result =
+            store.xtream_row_transaction(source_id, draft.expected.as_ref(), Some(&row), || {
+                let written =
+                    save_credentials_vault(dir, &candidate).and_then(|_| sync_provider_dir(dir));
+                let verified = load_credentials_vault(dir);
+                if written.is_ok() && verified.as_ref().is_ok_and(|vault| *vault == candidate) {
+                    return Ok(());
+                }
+                // If the vault is precisely old, source metadata can safely be
+                // reverted; otherwise retain the journal for cold recovery.
+                Err((
+                    transaction_error(),
+                    !verified.as_ref().is_ok_and(|vault| *vault == previous),
+                ))
+            });
+        if result.is_err() {
+            let rolled_back = store
+                .xtream_row(source_id)
+                .is_ok_and(|row| row == draft.expected)
+                && load_credentials_vault(dir).is_ok_and(|vault| vault == previous);
+            if rolled_back && clear_provider_intent(dir).is_ok() {
+                let _ = fs::remove_file(dir.join(&cache_name));
+                return Err(setup_refused());
+            }
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        if clear_provider_intent(dir).is_err() {
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        self.retire_artwork(source_id);
+        owners.insert(source_id.into(), credentials);
+        owners.playback.insert(source_id.into(), members);
+        catalogue.playback_publication = Some(publication);
+        self.install_posters(source_id, &catalogue);
+        catalogue.poster_owner = owners.poster_scope(source_id);
+        self.replace_backdrops(source_id, &catalogue, catalogue.poster_owner.as_ref());
+        if let Some(name) = old_binding.and_then(|binding| bound_cache_name(source_id, &binding)) {
+            let _ = fs::remove_file(dir.join(name));
+        }
+        drop(owners);
+        let mut catalogue = self.frontend_catalogue(source_id, catalogue);
+        if let Some(ref mut user) = catalogue.user_info {
+            user.username.clear();
+        }
+        if let Some(ref mut server) = catalogue.server_info {
+            server.url = None;
+        }
+        for stream in &mut catalogue.live_streams {
+            stream.stream_icon = None;
+        }
+        for entry in catalogue
+            .movies
+            .iter_mut()
+            .chain(catalogue.series.iter_mut())
+        {
+            entry.icon_url = None;
+        }
+        Ok(CommittedProviderReceipt {
+            source: row,
+            catalogue,
+        })
     }
 
     pub async fn test_connection(
@@ -1663,8 +2519,14 @@ impl Providers {
             }
         };
 
-        let user_info = parse_user_info(auth_val.get("user_info"));
-        let server_info = parse_server_info(auth_val.get("server_info"));
+        let mut user_info = parse_user_info(auth_val.get("user_info"));
+        let mut server_info = parse_server_info(auth_val.get("server_info"));
+        if let Some(user) = user_info.as_mut() {
+            user.username.clear();
+        }
+        if let Some(info) = server_info.as_mut() {
+            info.url = None;
+        }
 
         if user_info.as_ref().map(|u| u.auth).unwrap_or(0) != 1 {
             return Ok(XtreamConnectionReport {
@@ -1694,13 +2556,16 @@ impl Providers {
     }
 
     pub async fn catalogue(&self, source_id: &str) -> Result<Catalogue, IngestError> {
+        self.require_configured(source_id)?;
         let (credentials, generation) = self.admitted_owner(
             source_id,
             "Reconnect to this provider before refreshing its channels and catalogue.",
         )?;
         let mut catalogue = self.catalogue_for(source_id, &credentials).await?;
-        catalogue.poster_owner =
-            self.publish_catalogue(source_id, &generation, None, &catalogue)?;
+        let (scope, publication) =
+            self.publish_catalogue_owned(source_id, &generation, None, &catalogue)?;
+        catalogue.poster_owner = scope;
+        catalogue.playback_publication = Some(publication);
         Ok(catalogue)
     }
 
@@ -1862,6 +2727,7 @@ impl Providers {
 
         let catalogue = Catalogue {
             poster_owner: None,
+            playback_publication: None,
             movies: movie_rows,
             series: series_rows,
             live_streams,
@@ -1875,6 +2741,255 @@ impl Providers {
         Ok(catalogue)
     }
 
+    /// Resolve the exact enabled, currently published item under the same
+    /// owner lock that prevents reconnect from replacing its credentials.
+    /// Direct native stream opening keeps that lock and the durable source
+    /// epoch held through admission, not merely through URL construction.
+    /// At schedule creation, bind the exact native live channel and the
+    /// credential-vault binding, not the process-local playback URL.
+    /// Explicit IPC callers pass their selected publication. Only the native
+    /// automatic rule engine may capture the current owner's publication.
+    pub(crate) fn capture_scheduled_owner(
+        &self,
+        channel_id: &str,
+        publication: Option<&str>,
+    ) -> Result<ScheduledXtreamOwner, IngestError> {
+        let (source, item) = xtream_channel_identity(channel_id).ok_or_else(source_changed)?;
+        let epoch = self.require_enabled(source)?;
+        if publication.is_none()
+            && !self
+                .connected
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .playback
+                .contains_key(source)
+        {
+            // A background rule may run before a renderer hydrates the cache.
+            let _ = self.load_cache(source);
+        }
+        let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        let credentials = owners.get(source).ok_or_else(source_changed)?;
+        let binding = credentials.catalogue_binding.ok_or_else(source_changed)?;
+        let members = owners.playback.get(source).ok_or_else(source_changed)?;
+        if publication.is_some_and(|requested| requested != members.publication) {
+            return Err(source_changed());
+        }
+        let channel_sha256 = members
+            .live_fingerprints
+            .get(item)
+            .cloned()
+            .ok_or_else(source_changed)?;
+        self.with_enabled(source, &epoch, || ScheduledXtreamOwner {
+            source_id: source.into(),
+            item_id: item.into(),
+            role: "live".into(),
+            account_sha256: account_fingerprint(source, &binding),
+            channel_sha256,
+        })
+        .ok_or_else(source_changed)
+    }
+
+    /// Resolve only at the scheduled capture's due time. The durable account
+    /// and channel identity must match the current enabled native source,
+    /// with a currently admitted catalogue (cold exact cache if necessary).
+    /// Hold both provider and source authority across actual capture admission.
+    pub(crate) fn with_due_scheduled_owner<T>(
+        &self,
+        owner: &ScheduledXtreamOwner,
+        channel_id: &str,
+        open: impl FnOnce(&Url) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        if !owner.matches_channel(channel_id) {
+            return Err(scheduled_provider_error("Recording source identity is invalid. Recreate this schedule from the current provider channel."));
+        }
+        let source = owner.source_id.as_str();
+        let item = owner.item_id.as_str();
+        // A fresh read is affordable at scheduled admission (unlike per
+        // artwork request). Detect a changed durable document even if an
+        // external process has not updated our in-memory source snapshot.
+        let dir = self.dir.as_ref().ok_or_else(|| {
+            scheduled_provider_error("Recording provider storage is unavailable.")
+        })?;
+        let receipt_store = sources::Store::new(Some(dir.clone()));
+        let persisted = receipt_store.xtream_row(source).map_err(|_| {
+            scheduled_provider_error("Recording source configuration could not be verified.")
+        })?;
+        if !persisted.is_some_and(|row| row.enabled) {
+            return Err(scheduled_provider_error(
+                "Recording source is disabled or no longer configured.",
+            ));
+        }
+        let epoch = self.require_enabled(source).map_err(|_| {
+            scheduled_provider_error("Recording source is disabled or no longer configured.")
+        })?;
+        if !self
+            .connected
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .playback
+            .contains_key(source)
+        {
+            let _ = self.load_cache(source);
+        }
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        self.verify_vault_matches(dir, &mut owners).map_err(|_| {
+            scheduled_provider_error(
+                "Recording provider credential vault changed or could not be verified.",
+            )
+        })?;
+        let credentials=owners.get(source).ok_or_else(||scheduled_provider_error("Recording provider credentials are unavailable. Reconnect and recreate this schedule."))?;
+        let binding = credentials.catalogue_binding.ok_or_else(|| {
+            scheduled_provider_error(
+                "Recording provider account identity is unavailable. Recreate this schedule.",
+            )
+        })?;
+        if account_fingerprint(source, &binding) != owner.account_sha256 {
+            return Err(scheduled_provider_error(
+                "Recording provider account changed after scheduling. Recreate this schedule.",
+            ));
+        }
+        let members=owners.playback.get(source).ok_or_else(||scheduled_provider_error("Recording provider catalogue is unavailable. Refresh the provider and recreate this schedule."))?;
+        if members.live_fingerprints.get(item) != Some(&owner.channel_sha256) {
+            return Err(scheduled_provider_error("Recording provider channel changed or is no longer available. Recreate this schedule."));
+        }
+        // The current publication and its exact live membership are held by
+        // this owner lock until the DVR has admitted the local capture.
+        let path = format!(
+            "live/{}/{}/{}.m3u8",
+            credentials.username, credentials.password, item
+        );
+        let mut url = credentials.server.clone();
+        url.set_path(&format!("{}{}", url.path(), path));
+        self.with_enabled(source, &epoch, || open(&url))
+            .ok_or_else(|| {
+                scheduled_provider_error(
+                    "Recording provider was disabled or changed before capture began.",
+                )
+            })?
+    }
+
+    pub(crate) fn with_stream_url<T>(
+        &self,
+        source_id: &str,
+        stream_type: &str,
+        item_id: &str,
+        requested_ext: Option<&str>,
+        publication: Option<&str>,
+        open: impl FnOnce(&Url) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        self.with_exact_stream_url(
+            ExactStreamRequest {
+                source_id,
+                stream_type,
+                item_id,
+                requested_ext,
+                publication,
+                parent_series: None,
+                detail_publication: None,
+            },
+            open,
+        )
+    }
+
+    pub(crate) fn with_exact_stream_url<T>(
+        &self,
+        request: ExactStreamRequest<'_>,
+        open: impl FnOnce(&Url) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        let ExactStreamRequest {
+            source_id,
+            stream_type,
+            item_id,
+            requested_ext,
+            publication,
+            parent_series,
+            detail_publication,
+        } = request;
+        if !["live", "movie", "series"].contains(&stream_type)
+            || id(&Value::String(item_id.into())).is_none()
+        {
+            return Err(invalid("Invalid provider stream identifier or role."));
+        }
+        let source_epoch = self.require_enabled(source_id)?;
+        let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        let creds = owners.get(source_id).ok_or_else(source_changed)?;
+        let legal_ext = |e: &str| {
+            !e.is_empty() && e.len() <= 12 && e.chars().all(|c| c.is_ascii_alphanumeric())
+        };
+        let fallback = if stream_type == "live" { "m3u8" } else { "mp4" };
+        let mut ext = requested_ext.filter(|e| legal_ext(e)).unwrap_or(fallback);
+        if self.source_authority.is_some() {
+            let members = owners.playback.get(source_id).ok_or_else(source_changed)?;
+            if publication != Some(members.publication.as_str()) {
+                return Err(source_changed());
+            }
+            if stream_type != "series" && (parent_series.is_some() || detail_publication.is_some())
+            {
+                return Err(source_changed());
+            }
+            match stream_type {
+                "live" => {
+                    if !members.live.contains(item_id) || !matches!(ext, "m3u8" | "ts") {
+                        return Err(source_changed());
+                    }
+                }
+                "movie" | "series" => {
+                    let actual = if stream_type == "movie" {
+                        members.movies.get(item_id)
+                    } else {
+                        members
+                            .episodes
+                            .get(item_id)
+                            .and_then(|(parent, ext, detail)| {
+                                (parent_series == Some(parent.as_str())
+                                    && detail_publication == Some(detail.as_str())
+                                    && requested_ext == Some(ext.as_str()))
+                                .then_some(ext)
+                            })
+                    }
+                    .ok_or_else(source_changed)?;
+                    if !legal_ext(actual)
+                        || requested_ext.is_some_and(|requested| requested != actual)
+                    {
+                        return Err(source_changed());
+                    }
+                    ext = actual;
+                }
+                _ => return Err(source_changed()),
+            }
+        }
+        let path = format!(
+            "{}/{}/{}/{}.{}",
+            stream_type, creds.username, creds.password, item_id, ext
+        );
+        let mut url = creds.server.clone();
+        url.set_path(&format!("{}{}", url.path(), path));
+        self.with_enabled(source_id, &source_epoch, || open(&url))
+            .ok_or_else(source_changed)?
+    }
+
+    /// Paired playback must never use the compatibility path available to an
+    /// unconfigured test/standalone provider. Keep the current durable source
+    /// epoch and exact catalogue publication held through proxy admission.
+    pub(crate) fn with_paired_stream_url<T>(
+        &self,
+        reference: OwnedStreamRef<'_>,
+        open: impl FnOnce(&Url) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        if self.source_authority.is_none() {
+            return Err(source_changed());
+        }
+        self.with_stream_url(
+            reference.source_id,
+            reference.role,
+            reference.item_id,
+            reference.extension,
+            Some(reference.publication),
+            open,
+        )
+    }
+
+    #[cfg(test)]
     pub fn get_stream_url(
         &self,
         source_id: &str,
@@ -1882,78 +2997,121 @@ impl Providers {
         item_id: &str,
         extension: Option<&str>,
     ) -> Result<Url, IngestError> {
-        let creds = self.checked_credentials(
+        let publication = self
+            .connected
+            .lock()
+            .unwrap()
+            .playback
+            .get(source_id)
+            .map(|member| member.publication.clone());
+        self.with_stream_url(
             source_id,
-            "Provider is not connected. Reconnect before playing.",
-        )?;
-
-        if !["live", "movie", "series"].contains(&stream_type) {
-            return Err(invalid("Unsupported stream type."));
-        }
-        if item_id.is_empty()
-            || item_id.len() > 128
-            || !item_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(invalid("Invalid stream identifier."));
-        }
-
-        let ext = match extension {
-            Some(e)
-                if !e.is_empty()
-                    && e.len() <= 12
-                    && e.chars().all(|c| c.is_ascii_alphanumeric()) =>
-            {
-                e
-            }
-            _ => {
-                if stream_type == "live" {
-                    "m3u8"
-                } else {
-                    "mp4"
-                }
-            }
-        };
-
-        let path = format!(
-            "{}/{}/{}/{}.{}",
-            stream_type, creds.username, creds.password, item_id, ext
-        );
-        let mut url = creds.server.clone();
-        url.set_path(&format!("{}{}", url.path(), path));
-        Ok(url)
+            stream_type,
+            item_id,
+            extension,
+            publication.as_deref(),
+            |url| Ok(url.clone()),
+        )
     }
 
-    pub fn get_catchup_url(
+    /// Resolve a current catch-up capability only from a selected publication
+    /// or exact durable source/account/channel proof, never both or neither.
+    pub(crate) fn resolve_catchup_owner(
         &self,
         source_id: &str,
         stream_id: &str,
         start_timestamp: i64,
         duration_mins: u32,
-    ) -> Result<Url, IngestError> {
-        let creds = self.checked_credentials(
-            source_id,
-            "Provider is not connected. Reconnect before playing.",
-        )?;
-
-        if stream_id.is_empty()
-            || stream_id.len() > 128
-            || !stream_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        selected_publication: Option<&str>,
+        expected_owner: Option<&CatchupOwnerProof>,
+    ) -> Result<CatchupOwnerReceipt, IngestError> {
+        if self.source_authority.is_none()
+            || selected_publication.is_some() == expected_owner.is_some()
         {
+            return Err(source_changed());
+        }
+        let epoch = self.require_enabled(source_id)?;
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = self.dir.as_ref().ok_or_else(source_changed)?;
+        self.verify_vault_matches(dir, &mut owners)?;
+        let creds = owners.get(source_id).ok_or_else(source_changed)?;
+        let members = owners.playback.get(source_id).ok_or_else(source_changed)?;
+        let proof = exact_catchup_owner(
+            source_id,
+            stream_id,
+            creds,
+            members,
+            start_timestamp,
+            duration_mins,
+            catchup_now()?,
+        )?;
+        if selected_publication.is_some_and(|p| p != members.publication)
+            || expected_owner.is_some_and(|p| p != &proof)
+        {
+            return Err(source_changed());
+        }
+        self.with_enabled(source_id, &epoch, || CatchupOwnerReceipt {
+            source_id: source_id.into(),
+            stream_id: stream_id.into(),
+            start_timestamp,
+            duration_mins,
+            publication: members.publication.clone(),
+            owner: proof,
+        })
+        .ok_or_else(source_changed)
+    }
+
+    pub(crate) fn with_catchup_url<T>(
+        &self,
+        request: CatchupOpenRequest<'_>,
+        open: impl FnOnce(&Url) -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        let CatchupOpenRequest {
+            source_id,
+            stream_id,
+            start_timestamp,
+            duration_mins,
+            publication,
+            expected_owner,
+        } = request;
+        if id(&Value::String(stream_id.into())).is_none() {
             return Err(invalid("Invalid stream identifier."));
         }
-
         if !(1..=1440).contains(&duration_mins) {
             return Err(invalid("Duration must be between 1 minute and 24 hours."));
         }
-
-        let time_str = format_xtream_catchup_time(start_timestamp);
+        let epoch = self.require_enabled(source_id)?;
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        if self.source_authority.is_some() {
+            let dir = self.dir.as_ref().ok_or_else(source_changed)?;
+            self.verify_vault_matches(dir, &mut owners)?;
+        }
+        let creds = owners.get(source_id).ok_or_else(source_changed)?;
+        if self.source_authority.is_some() {
+            let members = owners.playback.get(source_id).ok_or_else(source_changed)?;
+            if publication != Some(members.publication.as_str()) {
+                return Err(source_changed());
+            }
+            let proof = exact_catchup_owner(
+                source_id,
+                stream_id,
+                creds,
+                members,
+                start_timestamp,
+                duration_mins,
+                catchup_now()?,
+            )?;
+            if expected_owner != Some(&proof) {
+                return Err(source_changed());
+            }
+        }
         let path = format!(
             "timeshift/{}/{}/{}/{}/{}.m3u8",
-            creds.username, creds.password, duration_mins, time_str, stream_id
+            creds.username,
+            creds.password,
+            duration_mins,
+            format_xtream_catchup_time(start_timestamp),
+            stream_id
         );
         let mut url = creds.server.clone();
         let base_path = url.path().trim_end_matches('/');
@@ -1963,7 +3121,35 @@ impl Providers {
             format!("{}/{}", base_path, path)
         };
         url.set_path(&full_path);
-        Ok(url)
+        self.with_enabled(source_id, &epoch, || open(&url))
+            .ok_or_else(source_changed)?
+    }
+    #[cfg(test)]
+    pub fn get_catchup_url(
+        &self,
+        source_id: &str,
+        stream_id: &str,
+        start_timestamp: i64,
+        duration_mins: u32,
+    ) -> Result<Url, IngestError> {
+        let publication = self
+            .connected
+            .lock()
+            .unwrap()
+            .playback
+            .get(source_id)
+            .map(|member| member.publication.clone());
+        self.with_catchup_url(
+            CatchupOpenRequest {
+                source_id,
+                stream_id,
+                start_timestamp,
+                duration_mins,
+                publication: publication.as_deref(),
+                expected_owner: None,
+            },
+            |url| Ok(url.clone()),
+        )
     }
 
     pub async fn vod_details(
@@ -1973,6 +3159,17 @@ impl Providers {
     ) -> Result<MovieDetails, IngestError> {
         if id(&Value::String(vod_id.to_string())).is_none() {
             return Err(invalid("That movie identifier is not valid."));
+        }
+        let source_epoch = self.require_enabled(source_id)?;
+        if self.source_authority.is_some() {
+            let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+            if !owners
+                .playback
+                .get(source_id)
+                .is_some_and(|member| member.movies.contains_key(vod_id))
+            {
+                return Err(source_changed());
+            }
         }
         let (creds, generation) = self.admitted_owner(
             source_id,
@@ -1994,7 +3191,10 @@ impl Providers {
         let base = format!("{source_id}:movie:{vod_id}");
         let stream_icon = info.and_then(|i| text(i.get("movie_image"), 2048));
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
-        if !owners.is_current(source_id, &generation) || !owners.contains_key(source_id) {
+        if !owners.is_current(source_id, &generation)
+            || !self.enabled_current(source_id, &source_epoch)
+            || !owners.contains_key(source_id)
+        {
             return Err(source_changed());
         }
         let artwork_key = self.admit_detail_poster(
@@ -2036,7 +3236,7 @@ impl Providers {
             rating,
             backdrop: None,
             backdrop_artwork_key,
-            stream_icon,
+            stream_icon: None,
             container_extension: ext,
             artwork_key,
         })
@@ -2049,6 +3249,17 @@ impl Providers {
     ) -> Result<Vec<EpgListing>, IngestError> {
         if id(&Value::String(stream_id.to_string())).is_none() {
             return Err(invalid("That stream identifier is not valid."));
+        }
+        let source_epoch = self.require_enabled(source_id)?;
+        if self.source_authority.is_some() {
+            let owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+            if !owners
+                .playback
+                .get(source_id)
+                .is_some_and(|member| member.live.contains(stream_id))
+            {
+                return Err(source_changed());
+            }
         }
         let (creds, generation) = self.admitted_owner(
             source_id,
@@ -2066,7 +3277,9 @@ impl Providers {
         if !owners.vault_known {
             return Err(vault_unavailable());
         }
-        if !owners.is_current(source_id, &generation) {
+        if !owners.is_current(source_id, &generation)
+            || !self.enabled_current(source_id, &source_epoch)
+        {
             return Err(source_changed());
         }
         let Some(listings_val) = val.get("epg_listings").and_then(|v| v.as_array()) else {
@@ -2117,6 +3330,24 @@ impl Providers {
         if id(&Value::String(series_id.to_owned())).is_none() {
             return Err(invalid("That series identifier is not valid."));
         }
+        let source_epoch = self.require_enabled(source_id)?;
+        let detail_publication = hex_encode(&new_catalogue_binding()?);
+        let expected_catalogue = if self.source_authority.is_some() {
+            let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+            let member = owners
+                .playback
+                .get_mut(source_id)
+                .ok_or_else(source_changed)?;
+            if !member.series.contains(series_id) {
+                return Err(source_changed());
+            }
+            member
+                .episode_requests
+                .insert(series_id.into(), detail_publication.clone());
+            Some(member.publication.clone())
+        } else {
+            None
+        };
         let (credentials, generation) = self.admitted_owner(
             source_id,
             "Reconnect to this provider to load series episodes.",
@@ -2128,8 +3359,19 @@ impl Providers {
             )
             .await?;
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
-        if !owners.is_current(source_id, &generation) || !owners.contains_key(source_id) {
+        if !owners.is_current(source_id, &generation)
+            || !self.enabled_current(source_id, &source_epoch)
+            || !owners.contains_key(source_id)
+        {
             return Err(source_changed());
+        }
+        if let Some(expected) = expected_catalogue.as_deref() {
+            let member = owners.playback.get(source_id).ok_or_else(source_changed)?;
+            if member.publication != expected
+                || member.episode_requests.get(series_id) != Some(&detail_publication)
+            {
+                return Err(source_changed());
+            }
         }
         let mut seasons = Vec::new();
         let episodes = data
@@ -2207,7 +3449,17 @@ impl Providers {
             series_id,
             backdrop_url.as_deref(),
         );
+        if let Some(members) = owners.playback.get_mut(source_id) {
+            members.install_episodes(series_id, &detail_publication, &seasons);
+        }
         Ok(SeriesDetails {
+            source_id: source_id.into(),
+            series_id: series_id.into(),
+            detail_publication,
+            playback_publication: owners
+                .playback
+                .get(source_id)
+                .map(|member| member.publication.clone()),
             plot: info.and_then(|value| text(value.get("plot"), 8_192)),
             genre,
             cast,
@@ -2238,17 +3490,21 @@ impl Providers {
         {
             return Ok(None);
         }
-        // Legacy logical poster callers resolve once to an exact current
-        // typed handle; retries below never allow a legacy alias.
-        let receipt = if key.contains(":backdrop:") {
+        // Every typed role (movie/series poster, live logo, episode still,
+        // movie/series backdrop) must retain the configured source epoch.
+        // Only old isolated unit fixtures may resolve an untyped logical alias.
+        let receipt = if crate::artwork::is_typed_xtream_artwork_handle(key) {
             self.owned_artwork_receipt(key)
-        } else {
+        } else if cfg!(test) && self.source_authority.is_none() && key.split(':').count() == 3 {
             self.poster_admission(key)
                 .map(|(key, address, generation)| OwnedArtworkReceipt {
                     key,
                     address,
                     generation,
+                    source_epoch: None,
                 })
+        } else {
+            None
         };
         let Some(receipt) = receipt else {
             return Ok(None);
@@ -2295,7 +3551,7 @@ impl Providers {
     }
 
     /// Strict typed artwork read for decoder-aware UI. Legacy logical
-    /// aliases continue to use artwork(); never issue a retry receipt for them.
+    /// aliases are only supported by isolated unit fixtures without authority.
     pub(crate) async fn owned_artwork_wire(
         &self,
         key: &str,
@@ -2450,6 +3706,7 @@ impl Providers {
     }
 
     pub fn disconnect(&self, source_id: &str) -> Result<(), IngestError> {
+        self.require_configured(source_id)?;
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         if self.dir.is_some() && !owners.vault_known {
             return Err(vault_unavailable());
@@ -3163,6 +4420,10 @@ pub(crate) mod tests {
         assert!(wire.contains(film.as_str()));
         assert!(!wire.contains("images.example.com"));
         let series = SeriesDetails {
+            playback_publication: None,
+            source_id: "xt-owner-a".into(),
+            series_id: "1".into(),
+            detail_publication: "0".repeat(32),
             plot: None,
             genre: None,
             cast: None,
@@ -3379,6 +4640,7 @@ pub(crate) mod tests {
 
         let catalogue = Catalogue {
             poster_owner: None,
+            playback_publication: None,
             movies: vec![Entry {
                 id: "201".to_string(),
                 name: "Test Film".to_string(),
@@ -3504,6 +4766,1119 @@ pub(crate) mod tests {
             Some(fixture_login(password)),
             &bound_fixture(source, title),
         )
+    }
+
+    /// Native test fixture: use the actual source document, credential vault
+    /// and bound cache, with an authored public-host address never fetched.
+    pub(crate) fn bind_live_schedule_fixture(
+        provider: &Providers,
+        store: &sources::Store,
+        source: &str,
+        password: &str,
+        name: &str,
+    ) -> ScheduledXtreamOwner {
+        let token = hex_encode(&new_catalogue_binding().unwrap());
+        let generation = provider.connected.lock().unwrap().generation(source);
+        let catalogue:Catalogue=serde_json::from_value(serde_json::json!({
+            "movies":[],"series":[],
+            "liveStreams":[{"id":"101","name":name,"streamType":"live","epgChannelId":"fixture.channel","artworkKey":format!("{source}:live:101")}]
+        })).unwrap();
+        let credentials = Credentials {
+            catalogue_binding: None,
+            server: Url::parse("https://example.com/").unwrap(),
+            username: "fixture-dvr-user".into(),
+            password: password.into(),
+        };
+        provider.prepared.lock().unwrap().insert(
+            token.clone(),
+            PreparedProvider {
+                source_id: source.into(),
+                expected: store.xtream_row(source).unwrap(),
+                generation,
+                credentials,
+                catalogue,
+                expires: std::time::Instant::now() + PREPARED_TTL,
+            },
+        );
+        let receipt = provider
+            .commit_prepared_source(store, source, &token, "Scheduled fixture provider", 1000.)
+            .unwrap();
+        provider
+            .capture_scheduled_owner(
+                &format!("{source}~101"),
+                receipt.catalogue.playback_publication.as_deref(),
+            )
+            .unwrap()
+    }
+
+    pub(crate) fn refresh_live_schedule_fixture(provider: &Providers, source: &str, name: &str) {
+        let generation = provider.connected.lock().unwrap().generation(source);
+        let catalogue:Catalogue=serde_json::from_value(serde_json::json!({
+            "movies":[],"series":[],
+            "liveStreams":[{"id":"101","name":name,"streamType":"live","epgChannelId":"fixture.channel","artworkKey":format!("{source}:live:101")}]
+        })).unwrap();
+        provider
+            .publish_catalogue_owned(source, &generation, None, &catalogue)
+            .unwrap();
+    }
+
+    fn stage_provider_fixture(
+        provider: &Providers,
+        store: &sources::Store,
+        source: &str,
+        password: &str,
+        title: &str,
+    ) -> String {
+        let token = hex_encode(&new_catalogue_binding().unwrap());
+        let generation = provider.connected.lock().unwrap().generation(source);
+        provider.prepared.lock().unwrap().insert(
+            token.clone(),
+            PreparedProvider {
+                source_id: source.into(),
+                expected: store.xtream_row(source).unwrap(),
+                generation,
+                credentials: fixture_login(password),
+                catalogue: bound_fixture(source, title),
+                expires: std::time::Instant::now() + PREPARED_TTL,
+            },
+        );
+        token
+    }
+
+    pub(crate) fn paired_playback_fixture(
+        provider: &Providers,
+        store: &sources::Store,
+        source: &str,
+        password: &str,
+    ) -> (sources::SavedXtreamSource, String) {
+        let token =
+            stage_provider_fixture(provider, store, source, password, "Authored paired fixture");
+        provider
+            .prepared
+            .lock()
+            .unwrap()
+            .get_mut(&token)
+            .unwrap()
+            .catalogue
+            .live_streams
+            .push(
+                serde_json::from_value(
+                    serde_json::json!({"id":"25","name":"Authored Live","streamType":"live"}),
+                )
+                .unwrap(),
+            );
+        let receipt = provider
+            .commit_prepared_source(store, source, &token, "Authored", 1000.)
+            .unwrap();
+        (
+            receipt.source,
+            receipt.catalogue.playback_publication.unwrap(),
+        )
+    }
+
+    #[test]
+    fn catchup_receipt_is_stable_over_refresh_but_refuses_rebound_account_and_expired_archive() {
+        let folder = TempDir::new("exact-catchup-owner");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider =
+            Providers::new(Some(folder.0.clone())).with_source_authority(store.xtream_authority());
+        let source = "xt-catchup-current";
+        let catalogue = |name: &str, days: u32| -> Catalogue {
+            serde_json::from_value(serde_json::json!({"movies":[],"series":[],"liveStreams":[
+                {"id":"101","name":name,"streamType":"live","epgChannelId":"fixture.archive","tvArchive":1,"tvArchiveDuration":days}
+            ]})).unwrap()
+        };
+        let bind = |password: &str| {
+            let token = stage_provider_fixture(
+                &provider,
+                &store,
+                source,
+                password,
+                "Authored catch-up fixture",
+            );
+            provider
+                .prepared
+                .lock()
+                .unwrap()
+                .get_mut(&token)
+                .unwrap()
+                .catalogue = catalogue("Authored channel", 7);
+            provider
+                .commit_prepared_source(&store, source, &token, "Fixture", 1000.)
+                .unwrap()
+        };
+        let first = bind("authored-first-secret");
+        let initial_pub = first.catalogue.playback_publication.unwrap();
+        let now = catchup_now().unwrap();
+        let start = now - 3600;
+        let receipt = provider
+            .resolve_catchup_owner(source, "101", start, 60, Some(&initial_pub), None)
+            .unwrap();
+        assert!(!serde_json::to_string(&receipt)
+            .unwrap()
+            .contains("authored-first-secret"));
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 60, None, None)
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(
+                source,
+                "101",
+                start,
+                60,
+                Some(&initial_pub),
+                Some(&receipt.owner)
+            )
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(source, "101", now + 60, 60, None, Some(&receipt.owner))
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(
+                source,
+                "101",
+                now - 8 * 86400,
+                60,
+                None,
+                Some(&receipt.owner)
+            )
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(source, "101", 0, 60, None, Some(&receipt.owner))
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 1441, None, Some(&receipt.owner))
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 0, None, Some(&receipt.owner))
+            .is_err());
+        assert!(provider
+            .resolve_catchup_owner(source, "102", start, 60, None, Some(&receipt.owner))
+            .is_err());
+        let admitted = std::cell::Cell::new(0);
+        let open = |publication: &str, proof: Option<&CatchupOwnerProof>| {
+            provider.with_catchup_url(
+                CatchupOpenRequest {
+                    source_id: source,
+                    stream_id: "101",
+                    start_timestamp: start,
+                    duration_mins: 60,
+                    publication: Some(publication),
+                    expected_owner: proof,
+                },
+                |url| {
+                    assert!(url.path().ends_with("/101.m3u8"));
+                    admitted.set(admitted.get() + 1);
+                    Ok(())
+                },
+            )
+        };
+        assert!(open(&initial_pub, None).is_err());
+        assert!(open(&initial_pub, Some(&receipt.owner)).is_ok());
+        let generation = provider.connected.lock().unwrap().generation(source);
+        let (_, refreshed) = provider
+            .publish_catalogue_owned(source, &generation, None, &catalogue("Authored channel", 7))
+            .unwrap();
+        assert_ne!(refreshed, initial_pub);
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 60, Some(&initial_pub), None)
+            .is_err());
+        let next = provider
+            .resolve_catchup_owner(source, "101", start, 60, None, Some(&receipt.owner))
+            .unwrap();
+        assert_eq!(next.owner, receipt.owner);
+        assert_eq!(next.publication, refreshed);
+        assert!(open(&initial_pub, Some(&receipt.owner)).is_err());
+        assert!(open(&refreshed, Some(&receipt.owner)).is_ok());
+        let generation = provider.connected.lock().unwrap().generation(source);
+        provider
+            .publish_catalogue_owned(
+                source,
+                &generation,
+                None,
+                &catalogue("Renamed/reused channel", 7),
+            )
+            .unwrap();
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 60, None, Some(&receipt.owner))
+            .is_err());
+        let rebound = bind("authored-rebound-secret");
+        let current_pub = rebound.catalogue.playback_publication.unwrap();
+        let current = provider
+            .resolve_catchup_owner(source, "101", start, 60, Some(&current_pub), None)
+            .unwrap();
+        assert_ne!(current.owner, receipt.owner);
+        assert!(provider
+            .resolve_catchup_owner(source, "101", start, 60, None, Some(&receipt.owner))
+            .is_err());
+        let mut disabled = rebound.source.clone();
+        disabled.enabled = false;
+        store
+            .xtream_row_transaction(source, Some(&rebound.source), Some(&disabled), || Ok(()))
+            .unwrap();
+        assert!(open(&current_pub, Some(&current.owner)).is_err());
+        assert_eq!(admitted.get(), 2);
+    }
+
+    #[test]
+    fn exact_episode_detail_binding_refuses_reused_item_and_cross_series_collision() {
+        let folder = TempDir::new("episode-detail-publication");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider =
+            Providers::new(Some(folder.0.clone())).with_source_authority(store.xtream_authority());
+        let source = "xt-episode-reference";
+        let token =
+            stage_provider_fixture(&provider, &store, source, "fixture-first", "Fixture title");
+        let receipt = provider
+            .commit_prepared_source(&store, source, &token, "Provider", 1000.)
+            .unwrap();
+        let publication = receipt.catalogue.playback_publication.unwrap();
+        let make_seasons = |title: &str| {
+            vec![Season {
+                number: 1,
+                episodes: vec![Episode {
+                    id: "same".into(),
+                    number: 1,
+                    title: title.into(),
+                    plot: None,
+                    runtime_seconds: None,
+                    release_date: None,
+                    extension: "mp4".into(),
+                    artwork_key: String::new(),
+                }],
+            }]
+        };
+        let old = hex_encode(&new_catalogue_binding().unwrap());
+        let current = hex_encode(&new_catalogue_binding().unwrap());
+        let peer = hex_encode(&new_catalogue_binding().unwrap());
+        let install = |series: &str, detail: &str, title: &str| {
+            let mut owners = provider.connected.lock().unwrap();
+            let members = owners.playback.get_mut(source).unwrap();
+            members.install_episodes(series, detail, &make_seasons(title));
+        };
+        let open_count = std::cell::Cell::new(0);
+        let admit = |parent: Option<&str>, detail: Option<&str>, ext: Option<&str>| {
+            provider.with_exact_stream_url(
+                ExactStreamRequest {
+                    source_id: source,
+                    stream_type: "series",
+                    item_id: "same",
+                    requested_ext: ext,
+                    publication: Some(&publication),
+                    parent_series: parent,
+                    detail_publication: detail,
+                },
+                |_| {
+                    open_count.set(open_count.get() + 1);
+                    Ok(())
+                },
+            )
+        };
+        install("series-a", &old, "Initial episode");
+        assert!(admit(Some("series-a"), Some(&old), Some("mp4")).is_ok());
+        install("series-a", &current, "Reused raw ID for new episode");
+        assert!(admit(Some("series-a"), Some(&old), Some("mp4")).is_err());
+        assert!(admit(Some("series-b"), Some(&current), Some("mp4")).is_err());
+        assert!(admit(Some("series-a"), None, Some("mp4")).is_err());
+        assert!(admit(Some("series-a"), Some(&current), None).is_err());
+        assert!(admit(Some("series-a"), Some(&current), Some("mkv")).is_err());
+        assert!(admit(Some("series-a"), Some(&current), Some("mp4")).is_ok());
+        install("series-b", &peer, "Ambiguous episode");
+        assert!(admit(Some("series-a"), Some(&current), Some("mp4")).is_err());
+        assert!(admit(Some("series-b"), Some(&peer), Some("mp4")).is_err());
+        assert_eq!(open_count.get(), 2);
+        assert!(provider
+            .with_stream_url(
+                source,
+                "movie",
+                "25",
+                Some("mp4"),
+                Some(&publication),
+                |_| Ok(())
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn exact_playback_publication_rejects_same_id_after_reconnect_and_missing_publication() {
+        let folder = TempDir::new("exact-playback-publication");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider =
+            Providers::new(Some(folder.0.clone())).with_source_authority(store.xtream_authority());
+        let source = "xt-current-reference";
+        let token =
+            stage_provider_fixture(&provider, &store, source, "fixture-first", "First title");
+        let first = provider
+            .commit_prepared_source(&store, source, &token, "Provider", 1000.)
+            .unwrap();
+        let old = first.catalogue.playback_publication.unwrap();
+        let opened = std::cell::Cell::new(0);
+        let admit = |publication: Option<&str>| {
+            provider.with_stream_url(source, "movie", "25", Some("mp4"), publication, |_| {
+                opened.set(opened.get() + 1);
+                Ok(())
+            })
+        };
+        assert!(admit(Some(&old)).is_ok());
+        assert!(admit(None).is_err());
+        let token =
+            stage_provider_fixture(&provider, &store, source, "fixture-second", "Second title");
+        let second = provider
+            .commit_prepared_source(&store, source, &token, "Provider", 2000.)
+            .unwrap();
+        let current = second.catalogue.playback_publication.unwrap();
+        assert_ne!(current, old);
+        assert!(admit(Some(&old)).is_err());
+        assert!(admit(Some(&current)).is_ok());
+        assert_eq!(opened.get(), 2);
+        let raw = format!("xtream://{source}/movie/25?ext=mp4&publication={current}");
+        let parsed = parse_owned_stream_ref(&raw).unwrap();
+        assert_eq!(
+            (
+                parsed.source_id,
+                parsed.role,
+                parsed.item_id,
+                parsed.publication
+            ),
+            (source, "movie", "25", current.as_str())
+        );
+        assert!(parse_owned_stream_ref(&format!("{raw}&publication={current}")).is_none());
+        assert!(parse_owned_stream_ref(&format!("xtream://{source}/movie/25")).is_none());
+    }
+
+    #[test]
+    fn configured_source_authority_rejects_disabled_removed_wrong_role_and_old_art_admissions() {
+        let folder = TempDir::new("configured-native-authority");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider =
+            Providers::new(Some(folder.0.clone())).with_source_authority(store.xtream_authority());
+        let source = "xt-native-owned";
+        let token =
+            stage_provider_fixture(&provider, &store, source, "fixture-secret", "Native owner");
+        let receipt = provider
+            .commit_prepared_source(&store, source, &token, "Native owner", 1000.)
+            .unwrap();
+        assert!(provider
+            .get_stream_url(source, "movie", "25", Some("mp4"))
+            .is_ok());
+        assert!(provider
+            .get_stream_url(source, "movie", "26", None)
+            .is_err());
+        assert!(provider.get_stream_url(source, "live", "25", None).is_err());
+        assert!(provider
+            .get_stream_url(source, "series", "25", None)
+            .is_err());
+        assert!(provider
+            .get_stream_url(source, "movie", "25", Some("ts"))
+            .is_err());
+        let key = receipt.catalogue.movies[0].artwork_key.clone();
+        let art = provider.owned_artwork_receipt(&key).unwrap();
+        assert!(provider.owned_artwork_receipt_current(&art));
+        assert!(receipt.catalogue.movies[0].icon_url.is_none());
+        let mut disabled = receipt.source.clone();
+        disabled.enabled = false;
+        store
+            .xtream_row_transaction(source, Some(&receipt.source), Some(&disabled), || Ok(()))
+            .unwrap();
+        // Same encrypted account and on-disk catalogue remain configured;
+        // existing owner may be refreshed, but no enabled playback/artwork is admitted.
+        assert_eq!(provider.connection_status(source), Some(true));
+        assert!(provider
+            .get_stream_url(source, "movie", "25", None)
+            .is_err());
+        assert!(provider.owned_artwork_receipt(&key).is_none());
+        assert!(!provider.owned_artwork_receipt_current(&art));
+        assert!(provider.load_cache(source).is_some());
+        store
+            .xtream_row_transaction(source, Some(&disabled), Some(&receipt.source), || Ok(()))
+            .unwrap();
+        assert!(!provider.owned_artwork_receipt_current(&art));
+        assert!(provider.get_stream_url(source, "movie", "25", None).is_ok());
+        store
+            .xtream_row_transaction(source, Some(&receipt.source), None, || Ok(()))
+            .unwrap();
+        assert_eq!(provider.connection_status(source), None);
+        assert!(provider.load_cache(source).is_none());
+        assert!(provider
+            .get_stream_url(source, "movie", "25", None)
+            .is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn configured_authority_fetches_each_exact_artwork_role_and_refuses_retired_bytes() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use std::sync::atomic::Ordering;
+        let image = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAkAAAAHCAIAAABV+fA3AAAAFElEQVR4nGOcKaHBgAMw4ZIYZHIAqwMA57TYDGwAAAAASUVORK5CYII=").unwrap();
+        let body = image.clone();
+        let (port, hits) = crate::fetch::test_support::server(move |_, _, _| {
+            crate::fetch::test_support::http_bytes("200 OK", "Content-Type: image/png\r\n", &body)
+        });
+        // The lexical URL admission and actual HTTP/cache code remain
+        // production code. Only the test resolver maps the authored host.
+        let policy = Policy {
+            allow_loopback: true,
+            fake_dns: Some(vec!["127.0.0.1".parse().unwrap()]),
+            ..Policy::artwork()
+        };
+        let address = |role: &str| format!("http://owned-art.example.test:{port}/{role}.png");
+        let folder = TempDir::new("configured-artwork-bytes");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider =
+            Providers::new(Some(folder.0.clone())).with_source_authority(store.xtream_authority());
+        let cache = crate::artwork::ArtworkStore::new(Some(folder.0.clone()));
+        let source = "xt-native-artwork";
+        let stage = |name: &str| {
+            let token = stage_provider_fixture(&provider, &store, source, name, name);
+            let mut prepared = provider.prepared.lock().unwrap();
+            prepared.get_mut(&token).unwrap().catalogue =
+                serde_json::from_value(serde_json::json!({
+                    "movies": [{"id":"25","name":name,"extension":"mp4",
+                        "artworkKey":format!("{source}:movie:25"),
+                        "iconUrl":address("movie"),"backdropUrl":address("wide")}],
+                    "series": [{"id":"25","name":"Series","extension":"mp4",
+                        "artworkKey":format!("{source}:series:25"),"iconUrl":address("series")}],
+                    "liveStreams": [{"id":"25","name":"Channel",
+                        "artworkKey":format!("{source}:live:25"),"streamIcon":address("live")}]
+                }))
+                .unwrap();
+            token
+        };
+        let first = provider
+            .commit_prepared_source(&store, source, &stage("first"), "First", 1000.)
+            .unwrap();
+        let poster = first.catalogue.movies[0].artwork_key.clone();
+        let wide = first.catalogue.movies[0]
+            .backdrop_artwork_key
+            .clone()
+            .unwrap();
+        let series = first.catalogue.series[0].artwork_key.clone();
+        let logo = first.catalogue.live_streams[0].artwork_key.clone();
+        let episode = {
+            let mut owners = provider.connected.lock().unwrap();
+            let generation = owners.generation(source);
+            provider.admit_detail_poster(
+                &mut owners,
+                source,
+                &generation,
+                &format!("{source}:episode:25"),
+                Some(&address("episode")),
+            )
+        };
+        let keys = [&poster, &wide, &series, &logo, &episode];
+        for key in keys {
+            assert!(crate::artwork::is_typed_xtream_artwork_handle(key));
+            let owner = provider.owned_artwork_receipt(key).unwrap();
+            assert!(provider.owned_artwork_receipt_current(&owner));
+            // No preloaded cache: fetch real bytes from the guarded local
+            // HTTP server and read them through the actual artwork command.
+            assert_eq!(
+                provider
+                    .artwork_with_policy(key, &cache, &policy)
+                    .await
+                    .unwrap(),
+                Some(("image/png".to_owned(), image.clone()))
+            );
+            let wire = provider
+                .owned_artwork_wire_with_policy(key, &cache, &policy)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(wire).unwrap(),
+                serde_json::json!({
+                    "artworkKey":key, "mimeType":"image/png", "bytes":image,
+                    "sha256":hex_encode(&openssl::sha::sha256(&image)),
+                })
+            );
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), keys.len());
+        // Equal raw ID across roles is NOT authority to change the role or
+        // use the old bare cache alias (even after the exact bytes exist).
+        for bad in [
+            format!("{source}:movie:25"),
+            poster.replacen(":movie:", ":live:", 1),
+            poster.replacen(":poster:", ":backdrop:", 1),
+            poster.replacen(":movie:", ":episode:", 1),
+        ] {
+            assert!(provider
+                .artwork_with_policy(&bad, &cache, &policy)
+                .await
+                .unwrap()
+                .is_none());
+            assert!(provider
+                .owned_artwork_wire_with_policy(&bad, &cache, &policy)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), keys.len());
+
+        let original = provider.owned_artwork_receipt(&poster).unwrap();
+        let mut disabled = first.source.clone();
+        disabled.enabled = false;
+        store
+            .xtream_row_transaction(source, Some(&first.source), Some(&disabled), || Ok(()))
+            .unwrap();
+        for key in keys {
+            assert!(provider
+                .artwork_with_policy(key, &cache, &policy)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        assert!(!provider.owned_artwork_receipt_current(&original));
+        store
+            .xtream_row_transaction(source, Some(&disabled), Some(&first.source), || Ok(()))
+            .unwrap();
+        assert!(!provider.owned_artwork_receipt_current(&original));
+        assert_eq!(
+            provider
+                .artwork_with_policy(&poster, &cache, &policy)
+                .await
+                .unwrap(),
+            Some(("image/png".to_owned(), image.clone()))
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), keys.len());
+
+        let second = provider
+            .commit_prepared_source(&store, source, &stage("second"), "Second", 2000.)
+            .unwrap();
+        let next = second.catalogue.movies[0].artwork_key.clone();
+        assert_ne!(next, poster);
+        for key in keys {
+            assert!(provider
+                .artwork_with_policy(key, &cache, &policy)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(
+            provider
+                .artwork_with_policy(&next, &cache, &policy)
+                .await
+                .unwrap(),
+            Some(("image/png".to_owned(), image.clone()))
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), keys.len() + 1);
+
+        store
+            .xtream_row_transaction(source, Some(&second.source), None, || Ok(()))
+            .unwrap();
+        assert!(provider
+            .artwork_with_policy(&next, &cache, &policy)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(provider
+            .owned_artwork_wire_with_policy(&next, &cache, &policy)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), keys.len() + 1);
+    }
+
+    #[test]
+    fn prepared_provider_cancel_never_disconnects_and_commit_matches_saved_row_and_bound_cache() {
+        let folder = TempDir::new("prepared-provider");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-prepared";
+        let first =
+            stage_provider_fixture(&provider, &store, source, "first-secret", "First account");
+        assert!(store.xtream_row(source).unwrap().is_none());
+        assert!(!provider.connected.lock().unwrap().contains_key(source));
+        assert!(provider.cancel_prepared_source(&first));
+        assert!(provider
+            .commit_prepared_source(&store, source, &first, "First", 1000.)
+            .is_err());
+        let first =
+            stage_provider_fixture(&provider, &store, source, "first-secret", "First account");
+        let receipt = provider
+            .commit_prepared_source(&store, source, &first, "First", 1000.)
+            .unwrap();
+        assert_eq!(receipt.catalogue.movies[0].name, "First account");
+        assert_eq!(
+            store.xtream_row(source).unwrap(),
+            Some(receipt.source.clone())
+        );
+        let old_binding = provider
+            .connected
+            .lock()
+            .unwrap()
+            .get(source)
+            .unwrap()
+            .catalogue_binding
+            .unwrap();
+        let old_vault = fs::read(folder.0.join(VAULT_FILE)).unwrap();
+        let old_cache = fs::read(
+            folder
+                .0
+                .join(bound_cache_name(source, &old_binding).unwrap()),
+        )
+        .unwrap();
+        let second =
+            stage_provider_fixture(&provider, &store, source, "second-secret", "Second account");
+        assert!(provider.cancel_prepared_source(&second));
+        assert_eq!(fs::read(folder.0.join(VAULT_FILE)).unwrap(), old_vault);
+        assert_eq!(
+            fs::read(
+                folder
+                    .0
+                    .join(bound_cache_name(source, &old_binding).unwrap())
+            )
+            .unwrap(),
+            old_cache
+        );
+        assert_eq!(
+            store.xtream_row(source).unwrap(),
+            Some(receipt.source.clone())
+        );
+        let second =
+            stage_provider_fixture(&provider, &store, source, "second-secret", "Second account");
+        let receipt2 = provider
+            .commit_prepared_source(&store, source, &second, "Renamed", 2000.)
+            .unwrap();
+        assert_eq!(receipt2.source.added_at, 1000.);
+        assert_eq!(receipt2.catalogue.movies[0].name, "Second account");
+        let cold = Providers::new(Some(folder.0.clone()));
+        let cold_store = sources::Store::new(Some(folder.0.clone()));
+        cold.recover_source_transaction(&cold_store).unwrap();
+        assert_eq!(
+            cold_store.xtream_row(source).unwrap(),
+            Some(receipt2.source)
+        );
+        assert_eq!(
+            cold.load_cache(source).unwrap().movies[0].name,
+            "Second account"
+        );
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+    }
+
+    #[test]
+    fn provider_journal_rolls_back_metadata_when_process_stops_before_vault_commit() {
+        let folder = TempDir::new("prepared-provider-recovery");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-recover";
+        let token =
+            stage_provider_fixture(&provider, &store, source, "existing-secret", "Old account");
+        let old = provider
+            .commit_prepared_source(&store, source, &token, "Old", 1000.)
+            .unwrap()
+            .source;
+        let binding = provider
+            .connected
+            .lock()
+            .unwrap()
+            .get(source)
+            .unwrap()
+            .catalogue_binding;
+        let new_binding = new_catalogue_binding().unwrap();
+        let mut next = old.clone();
+        next.name = "Interrupted replacement".into();
+        provider
+            .write_cache(source, &new_binding, &bound_fixture(source, "Replacement"))
+            .unwrap();
+        let intent = ProviderIntent {
+            version: 1,
+            source_id: source.into(),
+            old: Some(old.clone()),
+            new: next.clone(),
+            old_connected: true,
+            old_binding: binding,
+            new_binding,
+            new_cache_sha256: provider
+                .verify_transaction_cache(folder.path(), source, &new_binding, None)
+                .unwrap(),
+        };
+        write_provider_intent(folder.path(), &intent).unwrap();
+        // Crash cut: metadata is new, encrypted vault still refers to old.
+        store
+            .xtream_row_transaction(source, Some(&old), Some(&next), || Ok(()))
+            .unwrap();
+        drop(provider);
+        drop(store);
+        let cold = Providers::new(Some(folder.0.clone()));
+        let cold_store = sources::Store::new(Some(folder.0.clone()));
+        cold.recover_source_transaction(&cold_store).unwrap();
+        assert_eq!(cold_store.xtream_row(source).unwrap(), Some(old));
+        assert_eq!(
+            cold.load_cache(source).unwrap().movies[0].name,
+            "Old account"
+        );
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+    }
+
+    fn add_recovery_sentinels(
+        store: &sources::Store,
+        folder: &TempDir,
+    ) -> (sources::Saved, Vec<u8>) {
+        let mut peers = store.read_receipt().unwrap().saved;
+        peers.sources.push(sources::SavedSource {
+            id: "pl-sentinel".into(),
+            name: "Unrelated playlist".into(),
+            origin: sources::Origin::File,
+            url: None,
+            label: "sentinel.m3u".into(),
+            added_at: 900.,
+            last_success: Some(900.),
+            skipped: 0,
+            duplicates: 0,
+            channels: vec![sources::SavedChannel {
+                key: "sentinel".into(),
+                tvg_id: Some("sentinel.uk".into()),
+                name: "Sentinel channel".into(),
+                group: None,
+                chno: Some(1),
+                broadcast_role: None,
+                logo: None,
+            }],
+        });
+        peers.guides.push(sources::SavedGuide {
+            id: "gd-sentinel".into(),
+            name: "Unrelated guide".into(),
+            origin: sources::Origin::File,
+            url: None,
+            label: "sentinel.xml".into(),
+            added_at: 900.,
+            last_success: Some(900.),
+            playlists: vec!["pl-sentinel".into()],
+        });
+        peers.mappings.push(sources::SavedMapping {
+            channel: "pl-sentinel~sentinel".into(),
+            guide: "gd-sentinel".into(),
+            xmltv_id: "sentinel.uk".into(),
+        });
+        store.save_owned_with_receipt(peers.clone(), true).unwrap();
+        let guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
+        let xml = br#"<tv><channel id="sentinel.uk"/><programme start="20260329120000" stop="20260329130000" channel="sentinel.uk"><title>Owned</title></programme></tv>"#;
+        guides
+            .import("gd-sentinel", xml.to_vec(), 1774785600000)
+            .unwrap();
+        // The orphan would be eligible for normal pruning. While the source
+        // provider recovery fence is active, even this cache must be preserved.
+        guides
+            .import("gd-orphan", xml.to_vec(), 1774785600000)
+            .unwrap();
+        let bytes = fs::read(folder.0.join("guide-gd-sentinel.json")).unwrap();
+        (peers, bytes)
+    }
+
+    fn recovery_snapshot(
+        dir: &std::path::Path,
+    ) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                assert!(entry.file_type().unwrap().is_file());
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn prepared_provider_journal_cut_fences_live_session_and_boot_recovers_exact_owner() {
+        for vault_committed in [false, true] {
+            let folder = TempDir::new("provider-native-recovery-cut");
+            let dir = folder.path();
+            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let source = "xt-recover";
+            let old_token =
+                stage_provider_fixture(&provider, &store, source, "old-secret", "Old title");
+            let old = provider
+                .commit_prepared_source(&store, source, &old_token, "Old", 1000.)
+                .unwrap()
+                .source;
+            let peer = "xt-peer";
+            let peer_token =
+                stage_provider_fixture(&provider, &store, peer, "peer-secret", "Peer title");
+            let peer_row = provider
+                .commit_prepared_source(&store, peer, &peer_token, "Peer", 1100.)
+                .unwrap()
+                .source;
+            let (peers, guide_bytes) = add_recovery_sentinels(&store, &folder);
+            let guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
+            let stale_token =
+                stage_provider_fixture(&provider, &store, source, "stale-secret", "Stale title");
+            let before_vault = load_credentials_vault(dir).unwrap();
+            let old_binding = before_vault.get(source).unwrap().catalogue_binding.unwrap();
+            let peer_binding = before_vault.get(peer).unwrap().catalogue_binding.unwrap();
+            let peer_cache_path = dir.join(bound_cache_name(peer, &peer_binding).unwrap());
+            let peer_cache = fs::read(&peer_cache_path).unwrap();
+            let new_binding = new_catalogue_binding().unwrap();
+            let mut next = old.clone();
+            next.name = "Replacement".into();
+            next.last_success = Some(2000.);
+            let catalogue = bound_fixture(source, "Replacement title");
+            provider
+                .write_cache(source, &new_binding, &catalogue)
+                .unwrap();
+            sync_provider_dir(dir).unwrap();
+            let intent = ProviderIntent {
+                version: 1,
+                source_id: source.into(),
+                old: Some(old.clone()),
+                new: next.clone(),
+                old_connected: true,
+                old_binding: Some(old_binding),
+                new_binding,
+                new_cache_sha256: provider
+                    .verify_transaction_cache(dir, source, &new_binding, Some(&catalogue))
+                    .unwrap(),
+            };
+            write_provider_intent(dir, &intent).unwrap();
+            let mut new_vault = before_vault.clone();
+            let mut next_creds = fixture_login("new-secret");
+            next_creds.catalogue_binding = Some(new_binding);
+            new_vault.insert(source.into(), next_creds);
+            let err = store.xtream_row_transaction(source, Some(&old), Some(&next), || {
+                if vault_committed {
+                    save_credentials_vault(dir, &new_vault).unwrap();
+                    sync_provider_dir(dir).unwrap();
+                }
+                // Real metadata and optional real vault write completed.
+                // Simulate receipt loss at the exact journal cut.
+                Err((transaction_error(), true))
+            });
+            assert!(err.is_err());
+            assert!(dir.join(PROVIDER_INTENT).is_file());
+            fs::write(
+                dir.join(sources::temp_name("sources.json")),
+                b"retain fenced temp",
+            )
+            .unwrap();
+            let bytes = recovery_snapshot(dir);
+            assert_eq!(
+                store.load_with_guide_prune(&guides).unwrap().notice,
+                Some(sources::Notice::Unreadable)
+            );
+            assert!(store
+                .load_with_guide_prune(&guides)
+                .unwrap()
+                .saved
+                .xtream_sources
+                .is_empty());
+            assert!(store.read_receipt().is_err());
+            assert!(store
+                .save_owned_with_receipt(sources::Saved::default(), true)
+                .is_err());
+            assert!(!store.xtream_authority().configured(source));
+            assert!(store.xtream_authority().enabled_epoch(peer).is_none());
+            assert_eq!(provider.connection_status(source), None);
+            assert!(provider.load_cache(peer).is_none());
+            assert!(provider
+                .commit_prepared_source(&store, source, &stale_token, "Stale", 3000.)
+                .is_err());
+            assert!(provider.recover_source_transaction(&store).is_err());
+            assert_eq!(recovery_snapshot(dir), bytes);
+            drop(provider);
+            drop(store);
+            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let cold_guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
+            let loaded = cold_store.load_with_guide_prune(&cold_guides).unwrap();
+            assert!(loaded.notice.is_none());
+            assert_eq!(loaded.saved.sources, peers.sources);
+            assert_eq!(loaded.saved.guides, peers.guides);
+            assert_eq!(loaded.saved.mappings, peers.mappings);
+            assert_eq!(
+                fs::read(dir.join("guide-gd-sentinel.json")).unwrap(),
+                guide_bytes
+            );
+            assert!(!dir.join("guide-gd-orphan.json").exists());
+            let expected = if vault_committed { &next } else { &old };
+            assert_eq!(
+                cold_store.xtream_row(source).unwrap().as_ref(),
+                Some(expected)
+            );
+            assert_eq!(cold_store.xtream_row(peer).unwrap(), Some(peer_row.clone()));
+            assert_eq!(cold.connection_status(source), Some(true));
+            assert_eq!(cold.connection_status(peer), Some(true));
+            assert!(cold_store
+                .xtream_authority()
+                .enabled_epoch(source)
+                .is_some());
+            assert_eq!(
+                cold.load_cache(source).unwrap().movies[0].name,
+                if vault_committed {
+                    "Replacement title"
+                } else {
+                    "Old title"
+                }
+            );
+            assert_eq!(cold.load_cache(peer).unwrap().movies[0].name, "Peer title");
+            assert!(
+                load_credentials_vault(dir).unwrap()
+                    == if vault_committed {
+                        new_vault.clone()
+                    } else {
+                        before_vault.clone()
+                    }
+            );
+            assert_eq!(fs::read(&peer_cache_path).unwrap(), peer_cache);
+            assert!(!dir.join(PROVIDER_INTENT).exists());
+            assert!(!dir
+                .join(
+                    bound_cache_name(
+                        source,
+                        &(if vault_committed {
+                            old_binding
+                        } else {
+                            new_binding
+                        })
+                    )
+                    .unwrap()
+                )
+                .exists());
+            let cold_bytes = recovery_snapshot(dir);
+            // Old session token is not reusable after boot.
+            let failure = cold
+                .commit_prepared_source(&cold_store, source, &stale_token, "Stale", 3000.)
+                .err()
+                .unwrap();
+            assert_eq!(failure.code, ErrorCode::Cancelled);
+            assert_eq!(recovery_snapshot(dir), cold_bytes);
+            // New explicit validation and real checked native write post-recovery.
+            let revalidated =
+                stage_provider_fixture(&cold, &cold_store, source, "fresh-secret", "Fresh title");
+            let final_receipt = cold
+                .commit_prepared_source(&cold_store, source, &revalidated, "Fresh", 4000.)
+                .unwrap();
+            assert_eq!(
+                cold_store.xtream_row(source).unwrap(),
+                Some(final_receipt.source.clone())
+            );
+            assert_eq!(final_receipt.catalogue.movies[0].name, "Fresh title");
+            assert_eq!(cold_store.xtream_row(peer).unwrap(), Some(peer_row.clone()));
+            assert_eq!(fs::read(&peer_cache_path).unwrap(), peer_cache);
+            let verified = cold_store.read_receipt().unwrap().saved;
+            assert_eq!(verified.xtream_sources.len(), 2);
+            let mut changed = verified.clone();
+            changed
+                .xtream_sources
+                .iter_mut()
+                .find(|row| row.id == peer)
+                .unwrap()
+                .name = "Peer renamed".into();
+            let peer_vault = load_credentials_vault(dir).unwrap();
+            cold_store
+                .save_owned_with_receipt(changed.clone(), true)
+                .unwrap();
+            assert_eq!(cold_store.read_receipt().unwrap().saved, changed);
+            assert_eq!(changed.sources, peers.sources);
+            assert_eq!(changed.guides, peers.guides);
+            assert_eq!(changed.mappings, peers.mappings);
+            assert_eq!(
+                fs::read(dir.join("guide-gd-sentinel.json")).unwrap(),
+                guide_bytes
+            );
+            assert!(load_credentials_vault(dir).unwrap() == peer_vault);
+            assert_eq!(fs::read(&peer_cache_path).unwrap(), peer_cache);
+        }
+    }
+
+    #[test]
+    fn unknown_provider_journal_state_fences_cold_reads_and_preserves_peers_and_bytes() {
+        for corrupt_cache in [false, true] {
+            let folder = TempDir::new("provider-native-recovery-unknown");
+            let dir = folder.path();
+            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let source = "xt-recover";
+            let old_token =
+                stage_provider_fixture(&provider, &store, source, "old-secret", "Old title");
+            let old = provider
+                .commit_prepared_source(&store, source, &old_token, "Old", 1000.)
+                .unwrap()
+                .source;
+            let peer = "xt-peer";
+            let peer_token =
+                stage_provider_fixture(&provider, &store, peer, "peer-secret", "Peer title");
+            provider
+                .commit_prepared_source(&store, peer, &peer_token, "Peer", 1100.)
+                .unwrap();
+            let (_peers, _) = add_recovery_sentinels(&store, &folder);
+            let mut vault = load_credentials_vault(dir).unwrap();
+            let old_binding = vault.get(source).unwrap().catalogue_binding;
+            let new_binding = new_catalogue_binding().unwrap();
+            let mut next = old.clone();
+            next.name = "Replacement".into();
+            next.last_success = Some(2000.);
+            let catalogue = bound_fixture(source, "Replacement title");
+            provider
+                .write_cache(source, &new_binding, &catalogue)
+                .unwrap();
+            sync_provider_dir(dir).unwrap();
+            let intent = ProviderIntent {
+                version: 1,
+                source_id: source.into(),
+                old: Some(old.clone()),
+                new: next.clone(),
+                old_connected: true,
+                old_binding,
+                new_binding,
+                new_cache_sha256: provider
+                    .verify_transaction_cache(dir, source, &new_binding, Some(&catalogue))
+                    .unwrap(),
+            };
+            write_provider_intent(dir, &intent).unwrap();
+            let mut next_creds = fixture_login("replacement-secret");
+            next_creds.catalogue_binding = Some(new_binding);
+            vault.insert(source.into(), next_creds);
+            store
+                .xtream_row_transaction(source, Some(&old), Some(&next), || {
+                    save_credentials_vault(dir, &vault).unwrap();
+                    sync_provider_dir(dir).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            // Model two different failed cold-recovery states; never accept a
+            // new catalogue whose bytes or exact owner metadata are unknown.
+            if corrupt_cache {
+                fs::write(
+                    dir.join(bound_cache_name(source, &new_binding).unwrap()),
+                    b"corrupt authored cache",
+                )
+                .unwrap();
+            } else {
+                let mut unjournalled = next.clone();
+                unjournalled.name = "Unjournalled metadata".into();
+                store
+                    .xtream_row_transaction(source, Some(&next), Some(&unjournalled), || Ok(()))
+                    .unwrap();
+            }
+            fs::write(
+                dir.join(sources::temp_name("sources.json")),
+                b"retain fenced source temp",
+            )
+            .unwrap();
+            fs::write(
+                dir.join("guide-gd-sentinel.json.tmp"),
+                b"retain fenced guide temp",
+            )
+            .unwrap();
+            let bytes = recovery_snapshot(dir);
+            drop(provider);
+            drop(store);
+            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
+            for _ in 0..2 {
+                let loaded = cold_store.load_with_guide_prune(&guides).unwrap();
+                assert_eq!(loaded.notice, Some(sources::Notice::Unreadable));
+                assert_eq!(loaded.saved, sources::Saved::default());
+                assert!(cold_store.read_receipt().is_err());
+                assert!(cold_store
+                    .save_owned_with_receipt(sources::Saved::default(), true)
+                    .is_err());
+                assert!(!cold_store.xtream_authority().configured(source));
+                assert!(!cold_store.xtream_authority().configured(peer));
+                assert_eq!(cold.connection_status(source), None);
+                assert_eq!(cold.connection_status(peer), None);
+                assert!(cold.load_cache(source).is_none());
+                assert!(cold.load_cache(peer).is_none());
+                assert_eq!(recovery_snapshot(dir), bytes);
+            }
+        }
     }
 
     #[test]

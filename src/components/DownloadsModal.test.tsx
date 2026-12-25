@@ -13,6 +13,7 @@ vi.mock('../lib/native', async (importOriginal) => {
   const actual = await importOriginal<typeof nativeModule>()
   return {
     ...actual,
+    inNativeShell: vi.fn(),
     getDownloads: vi.fn(),
     getDownloadStorageCapacity: vi.fn(),
     pauseDownload: vi.fn(),
@@ -84,6 +85,7 @@ describe('DownloadsModal', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(true)
     vi.mocked(nativeModule.getDownloads).mockResolvedValue(mockItems)
     vi.mocked(nativeModule.getDownloadStorageCapacity).mockResolvedValue({ status: 'unsupported' })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }))
@@ -104,6 +106,7 @@ describe('DownloadsModal', () => {
     const activeKey = 'kinora.active_profile.v1'
     const oldProfiles = localStorage.getItem(profileKey)
     const oldActive = localStorage.getItem(activeKey)
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
     localStorage.setItem(profileKey, JSON.stringify([
       { id: 'default', name: 'Owned test', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
       { id: 'qa_guest', name: 'Guest test', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 2 },
@@ -140,6 +143,17 @@ describe('DownloadsModal', () => {
       expect(task('Pause download')?.textContent).not.toContain('Download paused.')
       const unconfirmed = 'Pause could not be confirmed. Check the download’s current status before trying again.'
       expect([...host.querySelectorAll('.downloads-modal [role="alert"]')].map((row) => row.textContent)).toContain(unconfirmed)
+      // A refused readback makes the inventory unknown. Fenced controls
+      // cannot issue a second mutation until the user checks the inventory.
+      expect(host.querySelector('[aria-label="Pause Interstellar"]')?.getAttribute('aria-disabled')).toBe('true')
+      expect(host.textContent).toContain('Showing last checked status; files and progress are not currently verified.')
+      expect(host.textContent).toContain('Last recorded:')
+      expect(host.textContent).not.toContain('ETA:')
+      await click('[aria-label="Pause Interstellar"]')
+      expect(vi.mocked(nativeModule.pauseDownload).mock.calls).toEqual([[item.id]])
+      downloading.mockResolvedValueOnce([item])
+      await click('[aria-label="Retry loading downloads"]')
+      expect(host.querySelector('[aria-label="Pause Interstellar"]')?.getAttribute('aria-disabled')).toBe('false')
       downloading.mockResolvedValueOnce([paused])
       await click('[aria-label="Pause Interstellar"]')
       expect(task('Pause download')?.textContent).toContain('Download paused.')
@@ -152,7 +166,19 @@ describe('DownloadsModal', () => {
       if (trigger.getAttribute('aria-expanded') !== 'true') await click('.ds-task-btn')
       expect(task('Pause download')?.textContent).toContain('Download paused.')
       expect(vi.mocked(nativeModule.pauseDownload).mock.calls).toEqual([[item.id], [item.id]])
+      const raw = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
+        .filter(key => key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key))
+        .map(key => localStorage.getItem(key)!)
+      expect(raw).toHaveLength(2)
+      const rows = raw.map(value => JSON.parse(value))
+      expect(rows.map(row => row.status).sort()).toEqual(['completed', 'unconfirmed'])
+      expect(rows.every(row => row.kind === 'download-pause' && row.profileId === 'default')).toBe(true)
+      expect(raw.join('')).not.toContain(item.url)
+      expect(raw.join('')).not.toContain(item.title)
     } finally {
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
       if (oldProfiles === null) localStorage.removeItem(profileKey)
       else localStorage.setItem(profileKey, oldProfiles)
       if (oldActive === null) localStorage.removeItem(activeKey)
@@ -448,7 +474,7 @@ describe('DownloadsModal', () => {
   it('keeps a failed transfer in Queue with its error and Retry action', async () => {
     vi.useFakeTimers()
     const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Connection interrupted' }
-    const cancelled = { ...mockItems[2]!, status: 'cancelled' as const }
+    const cancelled = { ...mockItems[2]!, status: 'cancelled' as const, downloadedBytes: 0, totalBytes: 0, filePath: null }
     const resumed = { ...mockItems[0]!, status: 'downloading' as const }
     vi.mocked(nativeModule.getDownloads)
       .mockResolvedValueOnce([mockItems[0]!, mockItems[1]!, cancelled])
@@ -679,7 +705,7 @@ describe('DownloadsModal', () => {
 
   it('shows an unconfirmed Cancel inline until a deliberate action reads back confirmed cancellation', async () => {
     const current = mockItems[0]!
-    const cancelled = { ...current, status: 'cancelled' as const, downloadedBytes: 0, totalBytes: 0 }
+    const cancelled = { ...current, status: 'cancelled' as const, downloadedBytes: 0, totalBytes: 0, filePath: null }
     vi.mocked(nativeModule.getDownloads)
       .mockResolvedValueOnce(mockItems)
       .mockResolvedValueOnce(mockItems)
@@ -706,6 +732,68 @@ describe('DownloadsModal', () => {
     expect(host.querySelector('[aria-label="Download progress for Interstellar"]')).toBeNull()
     expect(host.textContent).toContain('Dune: Part Two')
     expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+  })
+
+  it('does not confirm cancelled status with retained progress; offers explicit cleanup retry', async () => {
+    const current = mockItems[0]!
+    const pending = { ...current, status: 'cancelled' as const, speedBps: 0, etaSeconds: null,
+      errorMessage: 'Cancellation cleanup is pending. Saved progress may remain; retry cleanup.' }
+    const cleaned = { ...pending, downloadedBytes: 0, totalBytes: 0, filePath: null, errorMessage: null }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([current, mockItems[1]!])
+      .mockResolvedValueOnce([pending, mockItems[1]!])
+      .mockResolvedValueOnce([cleaned, mockItems[1]!])
+    vi.mocked(nativeModule.cancelDownload).mockResolvedValue(undefined)
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    await click('[aria-label="Cancel Interstellar"]')
+    await click('.download-confirmation .btn-danger')
+    expect(host.textContent).toContain('Cleanup pending')
+    expect(host.textContent).toContain('Cleanup not confirmed. Last recorded progress:')
+    expect(host.textContent).toContain('Cancellation cleanup is not confirmed.')
+    expect(host.textContent).toContain('Dune: Part Two')
+    expect(host.querySelector('[aria-label="Resume download Interstellar"]')).toBeNull()
+    const queue = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent?.includes('Queue'))!
+    await act(async () => queue.click())
+    expect(host.textContent).toContain('Interstellar')
+    await click('[aria-label="Retry cleanup Interstellar"]')
+    await click('.download-confirmation .btn-secondary')
+    expect(nativeModule.cancelDownload).toHaveBeenCalledTimes(1)
+    await click('[aria-label="Retry cleanup Interstellar"]')
+    await click('.download-confirmation .btn-danger')
+    expect(nativeModule.cancelDownload).toHaveBeenCalledTimes(2)
+    expect(host.textContent).not.toContain('Interstellar')
+    expect(host.textContent).toContain('No downloads waiting')
+    expect(nativeModule.resumeDownload).not.toHaveBeenCalled()
+    expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
+  })
+
+  it('shows removal pending rather than confirmed cancellation and allows only Delete retry', async () => {
+    const pending = { ...mockItems[1]!, status: 'cancelled' as const, downloadedBytes: 0, totalBytes: 0, filePath: null,
+      errorMessage: 'Download removal is pending. Saved data may remain; retry Delete.' }
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([pending]).mockResolvedValueOnce([])
+    vi.mocked(nativeModule.deleteDownload).mockResolvedValue(undefined)
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    expect(host.textContent).toContain('Removal pending')
+    expect(host.querySelector('[aria-label="Retry cleanup Dune: Part Two"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Resume download Dune: Part Two"]')).toBeNull()
+    const retryRemoval = host.querySelector<HTMLButtonElement>('[aria-label="Retry removal Dune: Part Two"]')!
+    expect(retryRemoval.textContent).toContain('Retry removal')
+    expect(host.textContent).toContain('Saved data may remain; select Retry removal.')
+    await act(async () => retryRemoval.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('.download-confirmation .btn-danger')!.click())
+    expect(nativeModule.deleteDownload).toHaveBeenCalledExactlyOnceWith(pending.id)
+    expect(host.textContent).not.toContain('Dune: Part Two')
+  })
+
+  it('reports unsupported browser downloads instead of inventing an empty saved queue', async () => {
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(false)
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    expect(host.textContent).toContain('Downloads require the Kinora desktop app')
+    expect(host.textContent).not.toContain('No downloads saved on this device')
+    expect(host.textContent).not.toContain('All (0)')
+    expect(nativeModule.getDownloads).not.toHaveBeenCalled()
+    expect(nativeModule.getDownloadStorageCapacity).not.toHaveBeenCalled()
   })
 
   it('keeps Downloads open and offers Retry when the native probe confirms a missing movie', async () => {
@@ -828,6 +916,8 @@ describe('DownloadsModal', () => {
 
     await act(async () => rejectLoad(new Error('Synthetic downloads read failure')))
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load downloads')
+    expect(host.textContent).toContain('saved inventory is unknown')
+    expect(host.textContent).not.toContain('All (0)')
     expect(host.textContent).not.toContain('No downloads saved on this device')
 
     vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([mockItems[1]!])

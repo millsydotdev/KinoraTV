@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import type { MediaResource, PersonalResourceItem } from '../data/personalLibrary'
 import type { Resolved } from '../data/refs'
 
@@ -43,7 +44,7 @@ export function resolveEducationLesson(ref: string, sources: readonly SavedResou
   const resource = playableEducationLessons(sources).find((lesson) => lesson.id === id)
   const streamUrl = resource && educationLessonUrl(resource.playbackUrl ?? '')
   if (!resource || !streamUrl) return undefined
-  const meta = ['Lesson video', resource.provider, resource.subcategory].filter(Boolean).join(' · ')
+  const meta = ['Lesson video', cataloguePublisherLabel(resource), resource.subcategory].filter(Boolean).join(' · ')
   return {
     kind: 'movie',
     ref,
@@ -56,7 +57,7 @@ export function resolveEducationLesson(ref: string, sources: readonly SavedResou
     streamUrl,
     item: {
       kind: 'movie', id, title: resource.name, year: 0, runtime: 0, genres: [],
-      tagline: resource.provider, synopsis: resource.description, art: resource.artworkUrl ?? '',
+      tagline: cataloguePublisherLabel(resource), synopsis: resource.description, art: resource.artworkUrl ?? '',
       focus: 50, added: resource.dateDiscovered, audio: [], subtitles: [],
     },
   }

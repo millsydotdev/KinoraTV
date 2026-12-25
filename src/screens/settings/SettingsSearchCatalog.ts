@@ -2,6 +2,7 @@ import { defaultPrefs } from '../../state/store'
 import { resolveGeometry } from '../../lib/geometry'
 import { ACCENT_ROLES, ACCENT_ROLE_LABELS, defaultAccentRoleValue } from '../../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_SURFACES, type MaterialProperty } from '../../lib/material'
+import { BINDABLE_ACTIONS } from '../../lib/inputManager'
 import { DEFAULT_AI_VOICE_CONFIG } from '../../lib/voiceAndAgent'
 
 type ItemDetails = { defaultValue?: string; description?: string; dependency?: string; nativeOnly?: boolean; fallbackRowId?: string }
@@ -32,7 +33,7 @@ export const extraSettingLinks = [
   appearance('Accent distribution','appearance-accent-distribution','colour accent distribution minimal balanced immersive custom role',defaultPrefs.appearance.accentDistribution),
   appearance('Accent intensity','appearance-accent-intensity','colour intensity illumination highlights accent',percent(defaultPrefs.appearance.accentIntensity)),
   appearance('Secondary accent source','appearance-secondary-source','companion secondary accent automatic inherited custom colour',defaultPrefs.appearance.secondaryAccentMode),
-  appearance('Secondary accent colour','appearance-secondary-colour','companion secondary custom colour color picker',undefined,'Select Custom override to enable this colour.'),
+  appearance('Secondary accent colour','appearance-secondary-colour','companion secondary custom colour color picker',undefined,'Select Custom override to enable this colour.','appearance-secondary-source'),
   appearance('Environmental tint colour','appearance-environment-tint','environment tint colour warm cool lighting custom'),
   ...ACCENT_ROLES.map((role)=>appearance(`${ACCENT_ROLE_LABELS[role]} accent influence`,`accent-role-${role}`,`accent role custom influence ${ACCENT_ROLE_LABELS[role]}`,percent(defaultAccentRoleValue('balanced',role)),'Choose Custom accent distribution before adjusting individual roles.','appearance-accent-distribution')),
   ...materialProperties.flatMap(([property,globalLabel,surfaceLabel])=>[
@@ -48,6 +49,14 @@ export const extraSettingLinks = [
   appearance('Toggle text size','appearance-toggle-text-size','text size large standard accessibility typography',defaultPrefs.textSize,'Changes the active profile’s text-size preference.'),
   appearance('Interface density','appearance-interface-density','density compact comfortable spacious interface spacing',defaultPrefs.density,'Changes the active profile’s interface density.'),
   item('appearance','Popout live preview','appearance-live-preview','live preview popout theme example',{description:'Open the illustrative interface preview; search does not open the popout.'}),
+  item('casting','Scan for casting receivers','setting-cast-scan','cast network scan find discover receiver device',{nativeOnly:true,dependency:'Requires the desktop app and an available local network. Search does not start discovery.'}),
+  item('casting','Disconnect active receiver','setting-cast-disconnect','cast receiver disconnect end session',{dependency:'Requires an active casting session. Search does not disconnect it.',fallbackRowId:'setting-cast-scan'}),
+  item('casting','Receiver volume','setting-cast-volume','cast receiver speaker volume audio level',{dependency:'Requires an active casting session; volume is reported by the receiver.',fallbackRowId:'setting-cast-scan'}),
+  item('data','Run or resume setup','set-run-setup','first run onboarding setup continue resume recovery restart',{description:'Find the current setup or recovery action without starting, resetting or changing setup.'}),
+  item('shortcuts','Scan for controllers','setting-input-scan','find scan detection gamepad remote controller',{dependency:'Controller detection depends on available connected hardware. Search does not scan.'}),
+  item('shortcuts','Live input tester','setting-input-tester','verify controller keyboard remote detection live input test',{description:'Read actual input events detected by this session; no controller is simulated.'}),
+  item('shortcuts','Reset custom input bindings','setting-input-reset-all','reset defaults remap keyboard remote controller bindings',{description:'Find the reset action without resetting any binding.',defaultValue:'No custom overrides'}),
+  ...BINDABLE_ACTIONS.map(spec=>item('shortcuts','Remap '+spec.label,'setting-input-remap-'+spec.action,'key binding shortcut controller remote remap '+spec.label+' '+spec.defaultKeyLabel,{description:spec.description,defaultValue:spec.defaultKeyLabel,dependency:'Press Bind, then deliberately enter a keyboard, remote or controller button.'})),
   item('casting','Google Cast (Chromecast)','set-google-cast-chromecast','cast chromecast receiver HLS video',{nativeOnly:true,dependency:native}),
   item('casting','Apple AirPlay','set-apple-airplay','apple airplay casting receiver planned unsupported',{description:'AirPlay discovery and streaming are planned, not currently offered.'}),
   item('casting','Enable Casting','set-casting-is-off','casting enable feature flag receiver',{dependency:'The Enable Casting control is visible when casting is off.',fallbackRowId:'set-dlna-upnp-av'}),
@@ -60,13 +69,13 @@ export const extraSettingLinks = [
   item('profiles','Daily screen-time allowance','set-daily-screen-time-allowance','kids child daily limit screen time allowance minutes',{defaultValue:'60 minutes',dependency:'Enable Kids bedtime curfew first.',fallbackRowId:'set-enable-kids-bedtime-curfew'}),
   item('profiles','Parental Lock PIN','set-parental-lock-pin','parental pin passcode change remove set protection lock',{defaultValue:'No PIN configured',description:'Search does not display or change the PIN.'}),
   item('playback','Custom User-Agent','set-custom-user-agent','custom user agent header string identity client request',{defaultValue:'None',dependency:'Choose a non-default User-Agent profile first.',fallbackRowId:'set-user-agent-profile'}),
-  item('sources','Manage sources','set-manage-sources','source add manage playlist xmltv server provider'),
-  item('sources','Last refresh attempt','set-last-refresh-attempt','source refresh last attempted timestamp status'),
+  item('sources','Manage sources','set-manage-sources','source add manage playlist xmltv server provider',{description:'Open Sources to add, edit or remove configured media sources; searching does not change them.'}),
+  item('sources','Last refresh attempt','set-last-refresh-attempt','source refresh last attempted timestamp status',{description:'Read the last attempted refresh time, not a successful refresh claim.',defaultValue:'Never'}),
   item('sources','Stream health & failures','set-stream-health-failures','source health stream offline errors retry failure',{description:'Review playback health, not background stream probing.'}),
   item('sources','Xtream provider failover & mirrors','set-xtream-provider-failover-mirrors','xtream mirrors servers backup failover',{dependency:'Manage mirrors on the configured provider’s Active Sources card.'}),
   item('storage','Scan Library','set-scan-library','native local media scan rescan folder files index refresh',{nativeOnly:true,dependency:native,fallbackRowId:'set-local-folders'}),
   item('storage','Storage volumes','set-storage-volumes','local disk capacity mount volume refresh file manager',{dependency:'Volume capacity and file-manager actions require applicable native support.'}),
-  item('storage','Media indexed by Kinora','set-media-indexed-by-kinora','indexed storage bytes local personal media library'),
+  item('storage','Media indexed by Kinora','set-media-indexed-by-kinora','indexed storage bytes local personal media library',{description:'Review the indexed media size reported by the local library; this is not total disk capacity.',dependency:'Depends on configured local media and current indexing information.'}),
   item('data','Clear viewing history','set-clear-viewing-history','clear delete history recently watched resume points',{description:'Search does not remove viewing history.'}),
   item('data','Platform Operating Mode','set-platform-operating-mode','standalone server client mode home network',{defaultValue:'Standalone',dependency:'Server and client modes require the desktop app.'}),
   item('data','Server connection','set-server-connection','network client server connection HTTPS pair PIN fingerprint scan LAN sync disconnect',{nativeOnly:true,dependency:'Choose Client mode and verify server TLS fingerprint before pairing.',fallbackRowId:'set-platform-operating-mode'}),
@@ -85,18 +94,18 @@ export const extraSettingLinks = [
   item('data','Empty the library','set-empty-the-library','empty clear delete library favourites watchlist progress history',{description:'Find the confirmation; search does not remove anything.'}),
   item('data','Erase all data (Factory reset)','set-erase-all-data-factory-reset','erase factory reset all data sources profiles restart',{description:'Find the explicit reset confirmation; search does not erase anything.'}),
   item('about','Automatic update checks','set-automatic-update-checks','software update automatic startup official release check',{nativeOnly:true,dependency:'Requires the installed app; installation requires confirmation.',fallbackRowId:'set-updates'}),
-  item('about','Third-party notices','set-third-party-notices','software libraries third party license licence notice'),
+  item('about','Third-party notices','set-third-party-notices','software libraries third party license licence notice',{description:'Read the licence notices for the packages shipped with Kinora.'}),
   item('notifications','Active reminders','set-active-reminders','notifications upcoming programmes reminder count',{description:'Review the current scheduled-reminder count.'}),
   ...([
     ['Play / Pause','set-play-pause','space toggle playback'],['Fullscreen','set-fullscreen','F fullscreen video'],['Mute Volume','set-mute-volume','mute audio'],['Seek -10s / +10s','set-seek-10s-10s','seek backward forward ten seconds'],['Volume Level','set-volume-level','increase decrease volume'],['Subtitles','set-subtitles','captions subtitle track'],['Direct Channel Keypad','set-direct-channel-keypad','numeric channel tune remote'],['Next / Previous Channel','set-next-previous-channel','channel up down tune'],['Directional Remote','set-directional-remote','remote directional arrow D-pad'],['Back / Return','set-back-return','back escape sheet close'],['Red Button (F1)','set-red-button-f1','library favourites remote red'],['Green Button (F2)','set-green-button-f2','TV guide remote green'],['Yellow Button (F3)','set-yellow-button-f3','command palette search remote yellow'],['Blue Button (F4)','set-blue-button-f4','sources discovery remote blue'],
   ] as const).map(([label,id,keywords])=>item('shortcuts',label,id,keywords,{description:'Read the existing keyboard or remote shortcut; search does not perform the action.'})),
-  item('about','Active data directory','set-active-data-directory','local data directory settings storage path',{nativeOnly:true,dependency:'Location information depends on runtime capability.'}),
+  item('about','Active data directory','set-active-data-directory','local data directory settings storage path',{nativeOnly:true,dependency:'Location information depends on runtime capability.',fallbackRowId:'set-updates'}),
   item('about','Kinora Server compatibility','set-kinora-server-compatibility','server version compatibility connected client',{dependency:'Shown when a server compatibility result exists.',fallbackRowId:'set-updates'}),
   item('about','Your content','set-your-content','source content ownership lawful media personal library',{description:'Kinora plays the sources you add.'}),
   item('about','Hanken Grotesk','set-hanken-grotesk','interface typeface font SIL open font license',{description:'Find the shipped typeface licence information.'}),
   item('privacy','Encrypted Credential Vault','set-encrypted-credential-vault','privacy encrypted vault credentials authentication',{nativeOnly:true,dependency:native}),
-  item('privacy','Application Telemetry','set-application-telemetry','privacy tracking analytics telemetry collection'),
-  item('privacy','Crash Reports','set-crash-reports','privacy crash reports local diagnostic consent'),
+  item('privacy','Application Telemetry','set-application-telemetry','privacy tracking analytics telemetry collection',{description:'Read the strict no-tracking policy; this is information, not a switch.'}),
+  item('privacy','Crash Reports','set-crash-reports','privacy crash reports local diagnostic consent',{description:'Read the local-only crash-report policy; no automatic transmission is offered.'}),
   item('genres','Provider category mapping','settings-genre-mapping','genre normalize normalise raw provider custom mapping category',{description:'Find the existing form without saving a mapping.'}),
   item('genres','Live normalisation classifier test','genre-mapping-test-input','genre category classifier normalization mapping test',{description:'Try a category without saving a mapping.'}),
 ]

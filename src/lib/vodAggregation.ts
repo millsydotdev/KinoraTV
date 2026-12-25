@@ -3,6 +3,7 @@
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
 import type { XtreamSeriesDetails } from './native'
+import { ownedXtreamStreamUrl } from './xtreamPlaybackRef'
 import type { StreamVariant, XtreamTitle } from '../data/types'
 import { cleanChannelTitle } from '../state/playlists'
 
@@ -115,7 +116,7 @@ export function aggregateVodTitles(
     const srcName = sourceNames[item.sourceId] || 'Source'
     const streamId = String(item.id)
     const ext = item.extension || 'mp4'
-    const streamUrl = `xtream://${item.sourceId}/${item.kind === 'series' ? 'series' : 'movie'}/${streamId}?ext=${ext}`
+    const streamUrl = ownedXtreamStreamUrl(item.sourceId,item.kind==='series'?'series':'movie',streamId,item.playbackPublication,ext)
 
     const variant: AggregatedVodVariant = {
       id: `${item.sourceId}:${streamId}`,
@@ -184,7 +185,7 @@ export function findAlternateVodVariants(
     const srcName = sourceNames[item.sourceId] || `Server ${index + 1}`
     const streamId = String(item.id)
     const ext = item.extension || 'mp4'
-    const streamUrl = `xtream://${item.sourceId}/${item.kind === 'series' ? 'series' : 'movie'}/${streamId}?ext=${ext}`
+    const streamUrl = ownedXtreamStreamUrl(item.sourceId,item.kind==='series'?'series':'movie',streamId,item.playbackPublication,ext)
 
     return {
       id: `${item.sourceId}:${streamId}`,

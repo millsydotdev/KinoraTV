@@ -2,18 +2,18 @@ import type { TargetRect } from '../lib/guidedTourLayout'
 
 type Props = {
   target: TargetRect
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number; left?: number; top?: number; right?: number; bottom?: number }
   reduceMotion: boolean
 }
 
 export function GuidedTourSpotlight({ target, viewport, reduceMotion }: Props) {
-  const area = {
-    x: Math.max(0, target.left - 10),
-    y: Math.max(0, target.top - 10),
-    width: target.width + 20,
-    height: target.height + 20,
-    rx: target.radius + 10,
-  }
+  const padding=target.clipped ? 0 : 10
+  const left=Math.max(viewport.left??0,target.left-padding)
+  const top=Math.max(viewport.top??0,target.top-padding)
+  const right=Math.min(viewport.right??viewport.width,target.right+padding)
+  const bottom=Math.min(viewport.bottom??viewport.height,target.bottom+padding)
+  const width=Math.max(0,right-left),height=Math.max(0,bottom-top)
+  const area={x:left,y:top,width,height,rx:Math.min(target.radius+padding,width/2,height/2)}
   const motion = reduceMotion ? ' is-still' : ''
   return (
     <svg className={`guided-tour-spotlight${motion}`} viewBox={`0 0 ${viewport.width} ${viewport.height}`} preserveAspectRatio="none" aria-hidden="true" data-tour-spotlight>

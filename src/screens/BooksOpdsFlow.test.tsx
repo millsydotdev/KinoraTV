@@ -133,7 +133,7 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     cachedFiles.clear()
     // Seed a single public OPDS fixture catalogue for deterministic browsing
     localStorage.setItem('kinora.opds.catalogs.v1', JSON.stringify([
-      { id: 'fixture-opds', name: 'Fixture OPDS', url: 'https://opds.example.test/page-1.xml', isDefault: true },
+      { id: 'fixture-opds', name: 'Fixture OPDS', url: 'https://opds.example.test/page-1.xml', isDefault: false },
     ]))
     fetchFeedXml.mockReset().mockImplementation(async (url: string) => {
       if (url.includes('broken.txt')) throw new Error('HTTP 503 Unavailable')

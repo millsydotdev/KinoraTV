@@ -277,16 +277,17 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
   put('kinora.media_server_items.v1',cache)
  }
  const providerId='xt-c17-maker',otherProviderId='xt-c17-other'
+ const primaryPublication='4'.repeat(32),peerPublication='5'.repeat(32),detailPublication='6'.repeat(32)
  const source=(id,name,series)=>({id,name,addedAt:1765000000,lastSuccess:1765000000,movies:ownedResults?1:0,series,enabled:true})
  const providerSources=providerProof?[source(providerId,'Authored Relay Source',3),source(otherProviderId,'Other Relay Source',1)]:[]
  const title=(id,name,categoryId)=>({id,name,categoryId,year:2024,plot:'Source-supplied series overview.',extension:'webm',artworkKey:'authored:c17:series:'+id})
- const providerList=sourceId=>({movies:ownedResults?[title(
+ const providerList=sourceId=>({playbackPublication:sourceId===providerId?primaryPublication:peerPublication,movies:ownedResults?[title(
   sourceId===providerId?'100':'101',sourceId===providerId?'Authored Relay Feature':'Other Provider Feature','c17-drama',
  )]:[],series:sourceId===providerId?[
   title('100',ownedResults?'Authored Relay Series':'Provider Field Radio','c17-drama'),title('200','Same Source Drama','c17-drama'),title('300','Different Category','c17-news'),
  ]:sourceId===otherProviderId?[title('100','Other Source Drama','c17-drama')]:[]})
  const episode=(id,number,title,plot,runtimeSeconds,releaseDate)=>({id,number,title,plot,runtimeSeconds,releaseDate,extension:'webm',artworkKey:'authored:c17:episode:'+id})
- const seriesDetails={plot:'An authored series description for the exact configured source.',genre:'Drama, Mystery',cast:'Ada Relay, Bea Field',seasons:[
+ const seriesDetails={sourceId:providerId,seriesId:'100',playbackPublication:primaryPublication,detailPublication,plot:'An authored series description for the exact configured source.',genre:'Drama, Mystery',cast:'Ada Relay, Bea Field',seasons:[
   {number:1,episodes:[episode('first',1,'First Relay','Season one, not the requested episode.',1200,'2024-07-01')]},
   {number:2,episodes:[episode('exact',4,'Last Relay','The exact second-season episode description.',1440,'2024-08-09')]},
  ]}
@@ -390,9 +391,9 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
      return null
     case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return[]
     case 'open_xtream_stream':
-     if(heroProof&&heroSession===null&&args?.sourceId==='xt-c17-maker'&&args?.streamType==='movie'&&String(args?.itemId)==='100'&&args?.extension==='webm'){
+     if(heroProof&&heroSession===null&&args?.sourceId==='xt-c17-maker'&&args?.streamType==='movie'&&String(args?.itemId)==='100'&&args?.extension==='webm'&&args?.publication===primaryPublication){
       heroSession=26431
-      window.kinora271.heroOpens=[{sourceId:args.sourceId,type:args.streamType,id:String(args.itemId),format:args.extension}]
+      window.kinora271.heroOpens=[{sourceId:args.sourceId,type:args.streamType,id:String(args.itemId),format:args.extension,publication:args.publication}]
       return {url:heroHandle,session:heroSession,format:'direct'}
      }
      if(heroProof){window.kinora271.unexpected.push(cmd);throw{code:'blocked',message:'Unexpected Featured playback admission'}}
@@ -1040,7 +1041,7 @@ async function run(w,h,demo){
       window.__kinoraPlayback?.activeStream?.ref!==ref||v.getVideoPlaybackQuality().totalVideoFrames<4)return
     return {time:v.currentTime,frames:v.getVideoPlaybackQuality().totalVideoFrames}
    },ref).then(handle=>handle.jsonValue())
-   assert.deepEqual(await page.evaluate(()=>window.kinora271.heroOpens),[{sourceId:'xt-c17-maker',type:'movie',id:'100',format:'webm'}])
+   assert.deepEqual(await page.evaluate(()=>window.kinora271.heroOpens),[{sourceId:'xt-c17-maker',type:'movie',id:'100',format:'webm',publication:'4'.repeat(32)}])
    assert.deepEqual(await page.evaluate(()=>window.kinora271.unexpected),[])
    assert.deepEqual([...new Set(heroTransfers)],[heroPreview,heroMovie])
    assert.deepEqual(trailerRequests,[])

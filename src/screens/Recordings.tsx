@@ -234,7 +234,7 @@ function RecordingsView() {
     deleteLock.current = true
     setDeletingRecordingId(rec.id)
     setDeleteFailure(null)
-    const task = startTask('Delete recording', 'Waiting for the recorder…', undefined, 'profile')
+    const task = startTask('Delete recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-delete')
     try {
       const snapshot = await store.deleteRecording(rec.id, true)
       const removed = snapshot !== undefined && snapshot.every((entry) => entry.id && entry.id !== rec.id)
@@ -313,7 +313,7 @@ function RecordingsView() {
   const handleStop = async (rec: Recording) => {
     if (!hasExactOwner(rec) || stoppingIds.current.has(rec.id)) return
     stoppingIds.current.add(rec.id)
-    const task = startTask('Stop recording', 'Waiting for the recorder…', undefined, 'profile')
+    const task = startTask('Stop recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-stop')
     try {
       const stopped = await store.stopRecording(rec.id)
       if (stopped.id === rec.id && stopped.status === 'completed') {
@@ -340,7 +340,7 @@ function RecordingsView() {
   const handleCancel = async (rec: Recording) => {
     if (!hasExactOwner(rec) || cancellingRecordingId || scheduleChangePending(rec.id)) return
     setCancellingRecordingId(rec.id)
-    const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile')
+    const task = startTask('Cancel scheduled recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-cancel')
     try {
       const cancelled = await store.cancelRecording(rec.id)
       if (cancelled.id === rec.id && cancelled.status === 'cancelled') {

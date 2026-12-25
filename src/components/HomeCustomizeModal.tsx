@@ -5,7 +5,7 @@ import {
   DEFAULT_HOME_SECTIONS, homeHubScheduleSize, homeHubScheduleVisible,
   withHomeHubScheduleSize, withHomeHubScheduleVisibility, withHomeWidgetVisibility,
 } from '../state/userPreferences'
-import { findContentWidgetPlacement, listHomeContentWidgets } from '../lib/contentWidgetRegistry'
+import { findContentWidgetPlacement, listHomeContentWidgets, HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET, normalizeHomeHubActivityVisibility } from '../lib/contentWidgetRegistry'
 import { Button } from './design-system/Button'
 import { Select } from './design-system/Select'
 import { useStore } from '../state/store'
@@ -32,6 +32,9 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   const store = useStore()
   const userPrefs = store.userPreferences
   const [failed, setFailed] = useState(false)
+  const uncertain = userPrefs?.saveState === 'unconfirmed'
+  const writerStatus = userPrefs?.writerStatus ?? 'unavailable'
+  const writeBlocked = uncertain || writerStatus !== 'ready'
   const saved = userPrefs?.preferences.homeSectionsConfig ?? DEFAULT_HOME_SECTIONS
   const orderedSaved = [...saved].sort((a, b) => a.order - b.order)
   const sections = [
@@ -40,6 +43,8 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   ].map((section, index) => ({ ...section, order: index + 1 }))
   const currentDensity = userPrefs?.preferences.cardDensity ?? 'comfortable'
   const showHubSchedule = homeHubScheduleVisible(saved)
+  const activityVisibility = normalizeHomeHubActivityVisibility(userPrefs?.preferences.homeHubActivityVisibility)
+  const activityWidget = HOME_SIDE_HUB_CURRENT_ACTIVITY_WIDGET
   const { list: railList, rememberFocus } = useReorderFocus()
 
   const handleToggle = (id: string) => {
@@ -71,6 +76,9 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="Personalise Home Screen">
       <div className="home-customize-content">
+        {writerStatus !== "ready" && <div role="status" className="customize-hint">
+          {writerStatus === "pending" ? "Checking preference write access…" : <>Preference write access is unavailable. Close other Kinora windows if open, then <button className="btn btn-ghost btn-small" type="button" onClick={userPrefs?.retryWriter}>Retry access</button>.</>}
+        </div>}
         <section className="customize-section" aria-label="Widget gallery">
           <h3 className="customize-label widget-gallery-heading">Widget gallery</h3>
           <ul className="widget-gallery-list">
@@ -83,20 +91,20 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                   <div role="group" aria-label={home.pickerTitle} className="widget-gallery-controls">
                     <strong>{home.pickerTitle}</strong>
                     <p className="faint customize-hint">{home.subtitle}</p>
-                    <Button size="small"
+                    <Button disabled={writeBlocked} size="small"
                       aria-label={homeAction + ': ' + home.pickerTitle}
                       onClick={() => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeWidgetVisibility(saved, home.id, !homeVisible)))}
                     >
                       {homeAction}
                     </Button>
                     {sideHub && <>
-                      <Button size="small"
+                      <Button disabled={writeBlocked} size="small"
                         aria-label={hubAction + ': ' + sideHub.title}
                         onClick={() => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeHubScheduleVisibility(saved, !showHubSchedule)))}
                       >
                         {hubAction}
                       </Button>
-                      <Select label="Schedule size" disabled={!showHubSchedule} value={homeHubScheduleSize(saved)}
+                      <Select label="Schedule size" disabled={writeBlocked || !showHubSchedule} value={homeHubScheduleSize(saved)}
                         options={Object.entries(sideHub.sizes).map(([value, { label }]) => ({ value, label }))}
                         onChange={event => setFailed(!userPrefs?.setHomeSectionsConfig(withHomeHubScheduleSize(saved, event.currentTarget.value)))}
                       />
@@ -105,6 +113,21 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                 </li>
               )
             })}
+            <li className="widget-gallery-item">
+              <div role="group" aria-label={activityWidget.title} className="widget-gallery-controls">
+                <strong>{activityWidget.title}</strong>
+                <p className="faint customize-hint">{activityWidget.subtitle}</p>
+                {([['playback', activityWidget.playbackLabel], ['tasks', activityWidget.tasksLabel]] as const).map(([part, label]) => (
+                  <Button key={part} disabled={writeBlocked} size="small"
+                    aria-label={`Show ${label} summary`}
+                    aria-pressed={activityVisibility[part]}
+                    onClick={() => setFailed(!userPrefs?.setHomeHubActivityVisible(part, !activityVisibility[part]))}
+                  >
+                    {label}: {activityVisibility[part] ? 'Shown' : 'Hidden'}
+                  </Button>
+                ))}
+              </div>
+            </li>
           </ul>
         </section>
 
@@ -121,6 +144,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
               <button
                 key={d.id}
                 type="button"
+                disabled={writeBlocked}
                 className={`density-btn ${currentDensity === d.id ? 'is-active' : ''}`}
                 aria-pressed={currentDensity === d.id}
                 onClick={() => {
@@ -137,7 +161,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
         <section className="customize-section">
           <div className="customize-section-header">
             <label className="customize-label">Discovery Rails & Ordering</label>
-            <button type="button" className="btn btn-ghost btn-small" onClick={handleReset}>
+            <button type="button" className="btn btn-ghost btn-small" disabled={writeBlocked} onClick={handleReset}>
               Reset Default
             </button>
           </div>
@@ -151,7 +175,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                 {!findContentWidgetPlacement(s.id, 'home') && (
                   <button
                     type="button"
-                    className="customize-visibility-btn"
+                    className="customize-visibility-btn" disabled={writeBlocked}
                     aria-label={s.visible ? `Hide ${s.title}` : `Show ${s.title}`}
                     onClick={() => handleToggle(s.id)}
                     title={s.visible ? 'Visible on Home' : 'Hidden from Home'}
@@ -165,7 +189,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="icon-btn"
                     data-move-direction="up"
-                    disabled={idx === 0 || idx >= orderedSaved.length}
+                    disabled={writeBlocked || idx === 0 || idx >= orderedSaved.length}
                     aria-label={`Move ${s.title} up`}
                     onClick={() => handleMove(idx, 'up')}
                   >
@@ -175,7 +199,7 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="icon-btn"
                     data-move-direction="down"
-                    disabled={idx >= orderedSaved.length - 1}
+                    disabled={writeBlocked || idx >= orderedSaved.length - 1}
                     aria-label={`Move ${s.title} down`}
                     onClick={() => handleMove(idx, 'down')}
                   >
@@ -188,7 +212,9 @@ function HomeCustomizeEditor({ onClose }: { onClose: () => void }) {
         </section>
       </div>
       <div className="dialog-actions">
-        <SaveIndicator status={failed ? 'error' : userPrefs?.saveState ?? 'idle'} />
+         {uncertain
+          ? <div role="status" className="ds-save-indicator ds-save-error">Save not confirmed. Reload Kinora or switch profiles before editing again.</div>
+          : <SaveIndicator status={failed ? 'error' : userPrefs?.saveState === 'unconfirmed' ? 'idle' : userPrefs?.saveState ?? 'idle'} />}
         <button type="button" className="btn btn-primary" onClick={onClose}>
           Done
         </button>

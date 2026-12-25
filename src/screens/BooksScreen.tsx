@@ -11,7 +11,7 @@ import { useToast } from '../components/Toast'
 import type { NotificationLevel } from '../components/Notifications'
 import { useProfiles, isProfileStoreMutationAllowed } from '../state/profiles'
 import type { OpdsEntry } from '../lib/opds'
-import { getOpdsCatalogs } from '../state/opdsCatalogs'
+import { useOpdsCatalogReceipt } from '../state/useOpdsCatalogReceipt'
 import { MAX_BOOK_FILE_BYTES } from '../lib/bookLimits'
 import {
   BOOKSHELF_CAPACITY,
@@ -25,7 +25,7 @@ import {
 } from '../state/bookshelf'
 import { cachedFileMatchesEdition, loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
 import { getDownloads, inNativeShell, type DownloadItem } from '../lib/native'
-import { getOfflinePlaybackUrl, statusLabel } from '../lib/downloader'
+import { getOfflinePlaybackUrl, downloadCleanupPending, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
 import './Bookshelf.css'
 
@@ -81,7 +81,8 @@ export function BooksScreen() {
   const [localOpening, setLocalOpening] = useState<LocalBookOpening | null>(null)
   const currentLocalOpening = localOpening?.profileId === profileId ? localOpening : null
 
-  const catalogues = getOpdsCatalogs()
+  const {receipt:opdsReceipt,refresh:refreshOpdsReceipt}=useOpdsCatalogReceipt()
+  const catalogues=opdsReceipt.status==='ready'?opdsReceipt.catalogues:[]
   const requestedCatalogueId = searchParams.get('catalogue')
   const requestedCatalogue = requestedCatalogueId && !store.isKidsMode
     ? catalogues.find((catalogue) => catalogue?.id === requestedCatalogueId)
@@ -432,7 +433,8 @@ export function BooksScreen() {
         }
         if (!currentShelf()) return
         if (downloadItem && downloadItem.kind === 'book' && downloadItem.status !== 'completed') {
-          const status = statusLabel(downloadItem.status).toLowerCase()
+          const cleanup = downloadCleanupPending(downloadItem)
+          const status = cleanup === 'cancel' ? 'awaiting cancellation cleanup' : cleanup === 'delete' ? 'awaiting removal' : statusLabel(downloadItem.status).toLowerCase()
           toast(`"${entry.title}" is ${status}. View Downloads to check its progress.`, {
             label: 'View Downloads',
             run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
@@ -757,6 +759,8 @@ export function BooksScreen() {
         <p className="media-hero-subtitle">
           Read local EPUB, PDF, text, HTML, and CBZ books with saved progress and bookmarks, or browse open OPDS catalogues through Kinora's guarded feed fetcher.
         </p>
+        {!store.isKidsMode&&opdsReceipt.status!=='ready'&&<p role="alert">Saved OPDS catalogue settings could not be verified. <button type="button" className="btn btn-secondary btn-small" onClick={refreshOpdsReceipt}>Retry OPDS source index</button> <Link to="/sources?section=opds">Manage OPDS source recovery</Link></p>}
+        {requestedCatalogueId&&!requestedCatalogue&&<p role="status">This OPDS catalogue is no longer available in the current source configuration. {!store.isKidsMode&&<Link to="/sources?section=opds">Manage OPDS catalogues in Sources</Link>}</p>}
         {!inNativeShell() && <p className="muted" role="note">Browser preview cannot fetch OPDS catalogue addresses. Catalogue browsing is available in the Kinora desktop app.</p>}
         {!inNativeShell() && <ContextualTip>Open a local book here without connecting an online catalogue. To browse an OPDS address, use the desktop app.</ContextualTip>}
 
@@ -1022,6 +1026,7 @@ export function BooksScreen() {
         onCatalogConnected={() => completeOnboardingStep(profileId)}
         onDownloadStarted={(entry, item) => recordOpdsDownload(entry, item, modalRecovery)}
         initialCatalogUrl={requestedCatalogue?.url}
+        initialCatalogId={requestedCatalogueId??undefined}
         manageSourcesLink={!store.isKidsMode && <Link to={fromOnboarding ? "/sources?section=opds&onboarding=books" : "/sources?section=opds"} onClick={() => setOpdsModalOpen(false)}>Manage OPDS catalogues in Sources</Link>}
         onClose={() => {
           if (!ownerCurrent()) return

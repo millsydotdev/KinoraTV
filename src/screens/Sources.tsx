@@ -7,26 +7,26 @@ import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import { DemoNote, Segmented, StateBlock, Switch } from '../components/ui'
 import { clock, dayLabel, relative, useNow } from '../lib/time'
 import {
-  connectXtream, disconnectXtream, fetchGuide, fetchPlaylist, guideChannels, guideProgrammes, inNativeShell, readGuideFile, readPlaylistFile, removeGuide, testSourceConnection, testXtreamConnection,
+  prepareXtreamSource, cancelPreparedXtreamSource, type PreparedXtreamSource, fetchGuide, fetchPlaylist, guideChannels, guideProgrammes, inNativeShell, readGuideFile, readPlaylistFile, removeGuide, testSourceConnection, testXtreamConnection,
   type ConnectionTestResult, type GuideChannel, type GuideSummary, type PlaylistReport, type StorageNotice, type XtreamConnectionReport,
 } from '../lib/native'
 import { GUIDE_ACCEPT, checkGuideUrl, guideFileName, guideStatusText, guideStatusTone, readGuideForPreview, type GuideSource } from '../state/guides'
 import {
-  NOT_TESTED, UNCATEGORISED, addressLabel, channelGroups, checkPlaylistUrl, defaultName, fileLabel, readForPreview, statusText, statusTone, toChannels, unavailableReason,
+  NOT_TESTED, UNCATEGORISED, addressLabel, channelGroups, checkPlaylistUrl, defaultName, fileLabel, readForPreview, statusText, playlistEntryCount, xtreamLiveRoleCount, statusTone, toChannels, unavailableReason,
   type PlaylistSource,
 } from '../state/playlists'
 import { useStore, type XtreamSource } from '../state/store'
 import { loadNewsFeed, newsUrl } from '../lib/newsFeeds'
-import { isSportsPublisherFeed, publisherFeedHostname, SPORTS_PUBLISHER_FEED } from '../lib/publisherFeeds'
+import { isPublisherFeed as isPublisherFeedResource, isSportsPublisherFeed, publisherFeedHostname, usePublisherSourceReceipt, SPORTS_PUBLISHER_FEED } from '../lib/publisherFeeds'
 import { EDUCATION_LESSON_TAG, educationLessonUrl } from '../lib/educationLessons'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { isPausedOnboardingHandoff, nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
 import { XtreamServerModal } from '../components/XtreamServerModal'
 import { StreamCheckerModal } from '../components/StreamCheckerModal'
-import { StalkerServerModal } from '../components/StalkerServerModal'
 import { MediaServerModal } from '../components/MediaServerModal'
 import { useMediaServers } from '../state/mediaServers'
 import { useLocalMedia } from '../state/localMedia'
@@ -35,26 +35,25 @@ import { MetadataSources } from './MetadataSources'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
-  connectStalker,
-  loadStalkerCatalogue,
-  type StalkerCatalogue,
+  getOwnedStalkerStatus,
+  cancelSetupFetch,
+  type OwnedStalkerStatus,
 } from '../lib/native'
 import {
   formatMacInput,
   isValidMacAddress,
-  saveStalkerPortal,
-  saveStalkerVodItems,
-  stalkerToPlaylistReport,
+
 } from '../lib/stalker'
 import { SourcesPersonalTab } from './SourcesPersonalTab'
 import { SourcesTechnicalTab } from './SourcesTechnicalTab'
 import { configuredOpdsCatalogs, OpdsSources } from './OpdsSources'
-import { getOpdsCatalogs } from '../state/opdsCatalogs'
+import { useOpdsCatalogReceipt } from '../state/useOpdsCatalogReceipt'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
 import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
 import { fetchPodcastFeed, type PodcastParseResult } from '../lib/podcast'
-import { savePodcastSubscription } from '../state/podcastSubscriptions'
+import { savePodcastSubscription, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 import './Sources.css'
 
@@ -102,9 +101,16 @@ export function Sources() {
   const focusedSourceSettings = localFoldersFocus || metadataFocus
   const { libraries: localLibraries } = useLocalMedia()
   const localFolderCount = store.isKidsMode ? 0 : localLibraries.length
+  const podcastReceipt=usePodcastSourceReceipt(store.activeProfile.id)
+  const podcastCount=podcastReceipt.status==='ready'?podcastReceipt.subscriptions.length:null
+  const publisherReceipt=usePublisherSourceReceipt(store.activeProfile.id)
+  const publisherCount=store.isKidsMode?0:publisherReceipt.status==='ready'?publisherReceipt.sources.length:null
+  const {receipt:audiobookReceipt,refresh:reloadAudiobookReceipt}=useFeedAudiobookReceipt(store.activeProfile.id,!store.isKidsMode)
+  const audiobookCount=audiobookReceipt.status==='ready'?audiobookReceipt.books.length:null
   const opdsFocus = params.get('section') === 'opds'
-  const [opdsCatalogues, setOpdsCatalogues] = useState(getOpdsCatalogs)
-  const savedOpds = store.isKidsMode ? [] : configuredOpdsCatalogs(opdsCatalogues)
+  const {receipt:opdsReceipt,refresh:refreshOpdsReceipt}=useOpdsCatalogReceipt()
+  const savedOpds=store.isKidsMode||opdsReceipt.status!=='ready'?[]:configuredOpdsCatalogs(opdsReceipt.catalogues)
+  const opdsCount=store.isKidsMode?0:opdsReceipt.status==='ready'?savedOpds.length:null
   const booksSetupLink = params.get('onboarding') === 'books'
   const podcastSetupLink = params.get('onboarding') === 'podcasts'
   const fromPodcastSetup = isPausedOnboardingHandoff(params, 'podcasts', store.setupStatus, store.setupStep)
@@ -126,7 +132,6 @@ export function Sources() {
     setSourceRemoveFailure(null)
   }
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
-  const [stalkerModalOpen, setStalkerModalOpen] = useState(false)
   const [mediaServerModalOpen, setMediaServerModalOpen] = useState(false)
   const { servers: mediaServers, reload: refreshMediaServers } = useMediaServers()
 
@@ -191,14 +196,17 @@ export function Sources() {
     setRemoveId(null)
   }
 
+  const savedSourceCountUnavailable = store.storageNotice === 'unreadable' || store.storageNotice === 'newer-version'
   const listedConfiguredCount = store.playlists.length + store.guides.length + store.xtreamSources.length
   const configuredServerCount = mediaServers.length
-  const configuredCount = listedConfiguredCount + configuredServerCount + savedOpds.length + localFolderCount
+  const knownSourceCount=(savedSourceCountUnavailable ? 0 : listedConfiguredCount)+configuredServerCount+(opdsCount??0)+localFolderCount+(podcastCount??0)+(audiobookCount??0)+(publisherCount??0)
+  const unavailableCounts=[...(savedSourceCountUnavailable?['Saved playlist, guide and IPTV provider count unavailable']:[]),...(podcastCount===null?['Podcast feed count unavailable']:[]),...(audiobookCount===null?['Audiobook feed count unavailable']:[]),...(opdsCount===null?['OPDS catalogue count unavailable']:[]),...(publisherCount===null?['Publisher feed count unavailable']:[])]
+  const configuredCount=unavailableCounts.length?null:knownSourceCount
   const sampleCount = store.sources.length
   const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
     { id: 'active', label: 'Active Sources' },
-    { id: 'my-sources', label: `My Sources (${store.mediaLibrary.mySources.length})` },
+    { id: 'my-sources', label: podcastCount!==null&&podcastCount>0?`My Sources (${store.mediaLibrary.mySources.length} ${store.mediaLibrary.mySources.length===1?'resource':'resources'} · ${podcastCount} ${podcastCount===1?'feed':'feeds'})`:`My Sources (${store.mediaLibrary.mySources.length})` },
     ...(isSourceDiscoveryEnabled ? [{ id: 'discovery', label: 'Discovery' }] : []),
     { id: 'technical', label: 'Technical & EPG' },
   ]
@@ -219,9 +227,9 @@ export function Sources() {
         tabs={tabs}
         search={false}
         actions={
-          <Link to="/sources/add" className="btn btn-primary btn-small sources-add-header" aria-label="Add a source" data-tour="source-add">
+          <Link to={savedSourceCountUnavailable ? '/sources/add?kind=podcast' : '/sources/add'} className="btn btn-primary btn-small sources-add-header" aria-label={savedSourceCountUnavailable ? "Add a feed or personal resource" : "Add a source"} data-tour="source-add">
             <Icon name="plus" size={16} />
-            <span>Add Source</span>
+            <span>{savedSourceCountUnavailable ? 'Add feed or resource' : 'Add Source'}</span>
           </Link>
         }
       />
@@ -260,15 +268,11 @@ export function Sources() {
                 Media Servers {mediaServers.length > 0 ? `(${mediaServers.length})` : ''}
               </button>
             )}
-            {isStalkerEnabled && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-small"
-                onClick={() => setStalkerModalOpen(true)}
-              >
+            {isStalkerEnabled && !savedSourceCountUnavailable && (
+              <Link className="btn btn-secondary btn-small" to="/sources/add?kind=stalker">
                 <Icon name="sources" size={15} />
                 Stalker / MAG
-              </button>
+              </Link>
             )}
           </div>
         )}
@@ -277,15 +281,47 @@ export function Sources() {
           <p className="muted" role="status">Personal media servers are turned off. You can return to setup without connecting a server.</p>
         )}
 
+        {store.remoteBroadcastSync==='failed'&&<div className="sources-foot" role="status">Remote channel and source sync could not be confirmed. <button type="button" className="btn btn-secondary btn-small" onClick={store.retryRemoteBroadcast}>Retry remote sync</button></div>}
+        {store.remoteBroadcastSync==='limited'&&<div className="sources-foot" role="status">Remote channel limit reached. Some ready channels were not shared.</div>}
+        {store.remoteStalkerUnsupported&&<div className="sources-foot" role="status">Stalker portal sources are not shared with paired devices; remote playback is not supported.</div>}
         {store.storageNotice && (
           <div className="sources-foot" role="status"><DemoNote>{STORAGE_NOTICES[store.storageNotice]}</DemoNote></div>
         )}
 
-        {tab === 'active' && (configuredCount > 0 || sampleCount > 0) && (
+        {tab === 'active' && (configuredCount===null || configuredCount > 0 || sampleCount > 0) && (
           <p className="sources-count-bar faint tnum" role="status">
-            Configured sources: {configuredCount}{sampleCount > 0 && <> · Sample sources: {sampleCount}</>}
+            {configuredCount===null?`Other configured sources: ${knownSourceCount} · ${unavailableCounts.join(' · ')}`:`Configured sources: ${configuredCount}`}{sampleCount > 0 && <> · Sample sources: {sampleCount}</>}
           </p>
         )}
+
+        {tab === 'active' && !focusedSourceSettings && (podcastCount===null || podcastCount>0) && (
+          <StateBlock icon="audio" title={podcastCount===null?'Saved podcast feeds unavailable':'Podcast feeds are configured'} action={
+            <Link className="btn btn-secondary" to="/sources?tab=my-sources">Manage podcast feeds</Link>
+          }>
+            {podcastCount===null?'The saved feed index could not be verified. No feed count or availability is assumed.':`${podcastCount} saved ${podcastCount===1?'feed supplies':'feeds supply'} the Podcasts and Search catalogues. Playback has not been checked.`}
+          </StateBlock>
+        )}
+
+        {tab==='active'&&!focusedSourceSettings&&!store.isKidsMode&&(publisherCount===null||publisherCount>0)&&<section aria-label="Publisher feed sources" className="podcast-sources">
+          <h2>Publisher feed sources</h2>
+          <p className="muted">One configured publisher feed belongs to its declared News or Sports desk, not a playable media catalogue.</p>
+          {publisherReceipt.status==='unavailable'?<p role="alert">Saved publisher feed sources could not be verified. No feed count or availability is assumed.</p>:
+            <ul className="podcast-sources-list">{publisherReceipt.sources.map(source=><li key={source.id}>
+              <div><h3>{source.name}</h3><p className="muted">{source.category==='sports'?'Sports':'News'} · {publisherFeedHostname(source.url)} · {source.enabled?'Enabled':'Disabled'}</p></div>
+              <Link className="btn btn-secondary btn-small" to={'/sources?'+new URLSearchParams({tab:'my-sources',select:source.id})}>Manage publisher feed</Link>
+            </li>)}</ul>}
+        </section>}
+
+        {tab==='active'&&!focusedSourceSettings&&!store.isKidsMode&&<section aria-label="Audiobook feed sources" className="podcast-sources">
+          <h2>Audiobook feed sources</h2>
+          <p className="muted">A public single-audiobook RSS or Atom feed belongs to this profile. Source listings do not verify playback.</p>
+          {audiobookReceipt.status==='unavailable'?<p role="alert">Saved audiobook feed sources could not be verified. <button type="button" className="btn btn-secondary btn-small" onClick={reloadAudiobookReceipt}>Retry audiobook source index</button></p>:
+            audiobookReceipt.books.length>0?<ul className="podcast-sources-list">{audiobookReceipt.books.map(book=><li key={book.id}>
+              <div><h3>{book.title}</h3><p className="muted">{book.chapters.length} {book.chapters.length===1?'recording':'recordings'} · {new URL(book.feedUrl).host}</p></div>
+              <Link className="btn btn-secondary btn-small" to={'/audiobooks?'+new URLSearchParams({book:book.id})} aria-label={`Manage ${book.title} audiobook feed`}>Manage in Audiobooks</Link>
+            </li>)}</ul>:<p>No audiobook feeds added to this profile.</p>}
+          {inNativeShell()&&<Link className="btn btn-secondary btn-small" to="/audiobooks">Add audiobook feed in Audiobooks</Link>}
+        </section>}
 
         {tab === 'active' && !focusedSourceSettings && localFolderCount > 0 && (
           <StateBlock icon="folder" title="Local media libraries are configured" action={
@@ -310,7 +346,7 @@ export function Sources() {
           </section>
         )}
         {tab === 'active' && !focusedSourceSettings && <OpdsSources key={store.activeProfile.id} catalogues={savedOpds} focused={opdsFocus}
-          canManage={!store.isKidsMode} onChanged={() => setOpdsCatalogues(getOpdsCatalogs())} onConnected={() => {
+          canManage={!store.isKidsMode} onChanged={refreshOpdsReceipt} onConnected={() => {
             const current = setupBookSource.current
             if (current.active && current.profileId === store.activeProfile.id) {
               store.saveSetupStep(nextOnboardingWorkflowStep(current.path, current.interests, 'books'), { completed: 'books' })
@@ -333,13 +369,17 @@ export function Sources() {
         ) : tab === 'discovery' ? (
           <Discovery />
         ) : !hasInlineSourceRows ? (
-          configuredServerCount > 0 ? (
+          savedSourceCountUnavailable ? (
+            <StateBlock icon="sources" title="Saved sources unavailable">
+              Kinora could not verify saved source configuration. Kinora will not overwrite it. Restart Kinora before editing.
+            </StateBlock>
+          ) : configuredServerCount > 0 ? (
             <StateBlock icon="server" title="Media servers are configured">
               {isMediaServersEnabled
                 ? 'Open Media Servers to manage these connections. Saved settings do not confirm availability.'
                 : 'Media-server tools are turned off. Saved connections have not been removed.'}
             </StateBlock>
-          ) : savedOpds.length > 0 || localFolderCount > 0 ? null : (
+          ) : opdsCount===null || savedOpds.length > 0 || localFolderCount > 0 || podcastCount===null || podcastCount>0 || audiobookCount===null || audiobookCount>0 || publisherCount===null || publisherCount>0 ? null : (
             <>
               <StateBlock icon="sources" title="No sources yet" action={<Link to="/sources/add" className="btn btn-primary" data-tour="source-add"><Icon name="plus" size={18} />Add Source</Link>}>
                 Add an M3U playlist you are allowed to use, such as your own tuner's channel lineup, or an XMLTV guide feed.
@@ -419,7 +459,7 @@ export function Sources() {
                     <strong>{source.name}</strong>
                     <span className="faint">
                       {[
-                        source.hasLive || (source.liveChannels ?? 0) > 0 ? `${source.liveChannels ?? 0} live channels` : null,
+                        source.hasLive || (source.liveChannels ?? 0) > 0 ? `${source.liveChannels ?? 0} live service entries` : null,
                         source.hasVod || source.movies > 0 ? `${source.movies} movies` : null,
                         source.hasSeries || source.series > 0 ? `${source.series} series` : null,
                         source.hasEpg ? 'EPG' : null,
@@ -478,8 +518,8 @@ export function Sources() {
             </button>
           </>}
         >
-          {playlistToRemove && <p className="muted">{playlistToRemove.name} and its {playlistToRemove.channels.length} channels {inNativeShell()
-            ? 'will be removed from Live TV, and from your favourites, history and collections. Other sources are not affected.'
+          {playlistToRemove && <p className="muted">{playlistToRemove.name} and its {playlistEntryCount(playlistToRemove.channels)} {inNativeShell()
+            ? 'will be removed from the TV and radio catalogues, where applicable, and from your favourites, history and collections. Other sources are not affected.'
             : 'will be hidden for this browser session. Saved Library items will not change.'}</p>}
           {removingSource && <p role="status">Saving this change…</p>}
           {sourceRemoveFailure && sourceRemoveFailure.id === removeId && <p className="field-error" role="alert">{sourceRemoveFailure.message}</p>}
@@ -505,29 +545,7 @@ export function Sources() {
           onServerUpdated={refreshMediaServers}
         />
 
-        <StalkerServerModal
-          open={stalkerModalOpen}
-          onClose={() => setStalkerModalOpen(false)}
-          onPortalConnected={(cat) => {
-            const portalName = cat.profile.name || 'MAG Portal'
-            const report = stalkerToPlaylistReport(cat)
-            store.addPlaylist(
-              {
-                name: portalName,
-                origin: 'url',
-                url: cat.portalUrl,
-                label: 'Stalker Portal',
-              },
-              report
-            )
-            const vodSaved = saveStalkerVodItems(cat.portalUrl, portalName, cat)
-            toast(
-              vodSaved.length > 0
-                ? `Connected Stalker portal with ${report.channels.length} channels and ${vodSaved.length} on-demand titles.`
-                : `Connected Stalker portal with ${report.channels.length} channels.`
-            )
-          }}
-        />
+
       </div>
     </>
   )
@@ -588,13 +606,22 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const now = useNow()
   const store = useStore()
   const toast = useToast()
+  const captureFeedbackOwner = useProfileFeedbackOwner()
   const fileInput = useRef<HTMLInputElement>(null)
   const refreshButton = useRef<HTMLButtonElement>(null)
   const connTokenRef = useRef(0)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
   const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
+  const isStalkerSource=s.label==='Stalker Portal'
+  const [stalkerStatus,setStalkerStatus]=useState<OwnedStalkerStatus|null>(null)
   const busy = s.status === 'importing'
+  useEffect(()=>{
+    if(!isStalkerSource||busy)return
+    let live=true
+    void getOwnedStalkerStatus(s.id).then(status=>{if(live)setStalkerStatus(status)},()=>{if(live)setStalkerStatus(null)})
+    return()=>{live=false}
+  },[isStalkerSource,busy,s.id,s.lastSuccess])
   const refreshed = s.status === 'parsed' && s.op > 0 && !s.error
   const groups = channelGroups(s.channels).length
   const isFile = s.origin === 'file'
@@ -602,22 +629,24 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const availability = !busy && !isFile && s.status === 'saved' ? unavailableReason(s) : null
 
   const handleRefreshPlaylist = async () => {
+    const feedbackIsCurrent = captureFeedbackOwner()
+    if (!feedbackIsCurrent()) return
     let taskId: string | undefined
     try {
       const result = await store.refreshPlaylist(s, () => {
-        const id = startTask(`Refreshing ${s.name}`, 'Downloading playlist…')
+        const id = startTask(`Refreshing ${s.name}`, 'Downloading playlist…', undefined, 'profile', 'playlist-refresh')
         taskId = id
         // Store owns the operation while this view can unmount or change profile.
         return () => cancelTask(id)
       })
       if (!taskId) {
-        if (!result.ok && !result.superseded) toast(result.error)
+        if (!result.ok && !result.superseded && feedbackIsCurrent()) toast(result.error)
       } else if (result.ok) completeTask(taskId, undefined, result.warningCount)
       else if (result.superseded) cancelTask(taskId)
       else failTask(taskId, result.error)
     } catch {
       if (taskId) failTask(taskId, 'Playlist refresh failed.')
-      else toast('Playlist refresh failed.')
+      else if (feedbackIsCurrent()) toast('Playlist refresh failed.')
     }
   }
 
@@ -654,7 +683,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       <div className="playlist-detail-summary">
         <span className="source-icon"><Icon name={isFile ? 'folder' : 'live'} /></span>
         <div>
-          <p className="playlist-detail-type">{isFile ? 'M3U playlist file' : 'M3U playlist from an address'}</p>
+          <p className="playlist-detail-type">{isStalkerSource ? 'Stalker / MAG portal' : isFile ? 'M3U playlist file' : 'M3U playlist from an address'}</p>
           <div className="playlist-detail-status" role="status" aria-atomic="true">
             <span className={`pill pill-${cancelled ? 'pending' : statusTone(s)}`}>
               {cancelled ? 'Refresh cancelled' : busy && !isFile ? 'Refreshing…' : statusText(s)}
@@ -668,7 +697,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       {s.status === 'failed' && s.error && !cancelled && (
         <>
           <p className="playlist-detail-error field-error" role="alert">
-            {s.error}{s.lastSuccess ? ' The channels from the last successful import are still shown.' : ''}
+            {s.error}{s.lastSuccess ? (s.channels.some(c => c.broadcastRole === 'radio' || c.broadcastRole === 'unknown') ? ' The entries from the last successful import are still shown.' : ' The channels from the last successful import are still shown.') : ''}
           </p>
           <ContextualTip>Check whether this playlist still opens at its original location before refreshing it again.</ContextualTip>
         </>
@@ -686,7 +715,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
       <section className="playlist-detail-section">
         <h3>Import and playback</h3>
         <dl className="playlist-detail-facts">
-          <div><dt>Channels</dt><dd className="tnum">{s.channels.length} in {groups} {groups === 1 ? 'group' : 'groups'}</dd></div>
+          <div><dt>{s.channels.some(c => c.broadcastRole === 'radio' || c.broadcastRole === 'unknown') ? 'Playlist entries' : 'Channels'}</dt><dd className="tnum">{playlistEntryCount(s.channels)} in {groups} {groups === 1 ? 'group' : 'groups'}</dd></div>
           <div><dt>Skipped</dt><dd className="tnum">{s.skipped} malformed, {s.duplicates} exact repeats</dd></div>
         </dl>
         <p className="playlist-detail-note"><strong>Playback not tested.</strong>{s.lastSuccess ? ' Kinora has read the channel list; it has not tried to play any stream.' : ' No successful playlist import yet.'}</p>
@@ -726,6 +755,12 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                   type="button"
                   className="btn btn-secondary btn-small"
                   onClick={() => {
+                    if(isStalkerSource){
+                      void store.cancelStalkerRefresh(s.id,s.op).then(cancelled=>{
+                        if(cancelled){refreshButton.current?.focus();toast(`Cancelled refresh for ${s.name}`)}
+                      })
+                      return
+                    }
                     if (!store.cancelRefreshPlaylist(s.id, s.op)) return
                     refreshButton.current?.focus()
                     toast(`Cancelled refresh for ${s.name}`)
@@ -734,6 +769,8 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                   <Icon name="close" size={16} />Cancel
                 </button>
               )}
+              {isStalkerSource ? (stalkerStatus?.status==='reconnect-required' &&
+                <Link className="btn btn-secondary btn-small" to={`/sources/add?kind=stalker&source=${encodeURIComponent(s.id)}`}>Reconnect saved Stalker portal</Link>) :
               <button
                 type="button"
                 className="btn btn-secondary btn-small"
@@ -741,7 +778,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                 disabled={testingConn || busy}
               >
                 <Icon name="activity" size={16} />{testingConn ? 'Testing…' : 'Test Connection'}
-              </button>
+              </button>}
             </>
           ) : (
             <>
@@ -767,14 +804,17 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const [serverModalOpen, setServerModalOpen] = useState(false)
+  const liveRows=store.xtreamCatalogue.liveStreams.filter(row=>row.sourceId===source.id)
+  const liveCount=liveRows.length===source.liveChannels?xtreamLiveRoleCount(liveRows):`${source.liveChannels??0} entries last reported`
   return (
-    <div className="source-detail">
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+    <div className="source-detail xtream-detail">
+      <div className="xtream-detail-status">
         <span className="pill pill-pending">{xtreamCredentialLabel(source)}</span>
         {source.enabled === false && <span className="pill pill-pending">Disabled</span>}
       </div>
 
-      <div style={{ marginBottom: 16 }}>
+      <div className="setting-line xtream-detail-enabled">
+        <span>{source.enabled !== false ? 'Provider enabled' : 'Provider disabled'}</span>
         <Switch
           checked={source.enabled !== false}
           label={source.enabled !== false ? 'Provider Enabled' : 'Provider Disabled'}
@@ -785,10 +825,10 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         />
       </div>
 
-      <dl className="detail-facts">
+      <dl className="playlist-detail-facts">
         <div><dt>Type</dt><dd>Managed IPTV Provider (Live TV, VOD, Series, EPG)</dd></div>
         <div><dt>Connection check</dt><dd>Credential status does not confirm account validity, availability or playback.</dd></div>
-        <div><dt>Live TV</dt><dd className="tnum">{source.liveChannels ?? 0} channels</dd></div>
+        <div><dt>Live services</dt><dd className="tnum">{liveCount}</dd></div>
         <div><dt>Movies</dt><dd className="tnum">{source.movies} titles</dd></div>
         <div><dt>Series</dt><dd className="tnum">{source.series} series</dd></div>
         <div><dt>EPG Guide</dt><dd>{source.hasEpg ? 'Supported' : 'Not reported'}</dd></div>
@@ -801,7 +841,7 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         <div><dt>Saved</dt><dd>Provider configuration and credentials are saved in the local encrypted vault.</dd></div>
       </dl>
 
-      <div className="title-actions">
+      <div className="playlist-detail-actions">
         {source.connected && (
           <button
             type="button"
@@ -939,7 +979,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
   const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
   const handleRefreshGuide = async (file?: File) => {
-    const taskId = startTask(`Updating ${g.name}`, file ? 'Reading XMLTV guide file…' : 'Fetching XMLTV guide…')
+    const taskId = startTask(`Updating ${g.name}`, file ? 'Reading XMLTV guide file…' : 'Fetching XMLTV guide…', undefined, 'profile', file ? 'guide-reimport' : 'guide-refresh')
     try {
       const result = file ? await store.reimportGuide(g.id, file) : await store.refreshGuide(g)
       if (result.kind === 'applied') completeTask(taskId, undefined, result.warningCount)
@@ -1010,7 +1050,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
           <div className="guide-for">
             {store.playlists.map((p) => (
               <div key={p.id} className="setting-line">
-                <span><strong>{p.name}</strong><span className="faint"> · {p.channels.length} channels</span></span>
+                <span><strong>{p.name}</strong><span className="faint"> · {playlistEntryCount(p.channels)}</span></span>
                 <Switch checked={g.playlists.includes(p.id)} label={`Use ${g.name} for ${p.name}`} onChange={(on) => togglePlaylist(p.id, on)} />
               </div>
             ))}
@@ -1239,7 +1279,7 @@ export function AddSource() {
   const [name, setName] = useState('')
   const kindParam = searchParams.get('kind')
   const initialKind: ExtendedSourceKind = sourceParam
-    ? 'xtream'
+    ? (kindParam==='stalker'?'stalker':'xtream')
     : typeOptions.some((o) => o.value === kindParam)
       ? (kindParam as ExtendedSourceKind)
       : 'm3u'
@@ -1269,7 +1309,11 @@ export function AddSource() {
   const [notes, setNotes] = useState('')
   const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult } | null>(null)
   const activeProfile = useRef(store.activeProfile.id)
+  const sourceOwner = useRef({ profileId: store.activeProfile.id, generation: 0 })
+  if (sourceOwner.current.profileId !== store.activeProfile.id)
+    sourceOwner.current = {profileId:store.activeProfile.id,generation:sourceOwner.current.generation+1}
   activeProfile.current = store.activeProfile.id
+  const previewOwner=useRef<typeof sourceOwner.current|null>(null)
   const customPreviewOwner = useRef<string | null>(null)
   const [customPreview, setCustomPreview] = useState<Omit<MediaResource, 'id'> | null>(null)
   const [errors, setErrors] = useState<{ name?: string; url?: string }>({})
@@ -1307,23 +1351,50 @@ export function AddSource() {
   // added, Rust forgets it when this page closes.
   const [guideId] = useState(() => `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
   const guideAdded = useRef(false)
-  useEffect(() => () => { if (!guideAdded.current) void removeGuide(guideId).catch(() => undefined) }, [guideId])
+  const guideImportStarted = useRef(false)
+  const guideReadPending = useRef(false)
+  const guideCommitPending=useRef(false)
+  const sourcePageActive=useRef(true)
+  useEffect(() => {
+    sourcePageActive.current=true
+    return () => {
+      sourcePageActive.current=false
+      if (guideImportStarted.current && !guideReadPending.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId).catch(() => undefined)
+    }
+  }, [guideId])
   const [guidePreview, setGuidePreview] = useState<{
     origin: GuideSource['origin']; url: string | null; label: string; summary: GuideSummary; matches: { matched: number; wanted: number } | null
   } | null>(null)
   const [forPlaylists, setForPlaylists] = useState(() => store.playlists.map((p) => p.id))
-  const [xtreamPreview, setXtreamPreview] = useState<{ server: string; catalogue: Awaited<ReturnType<typeof connectXtream>> } | null>(null)
+  const [xtreamPreview, setXtreamPreview] = useState<{ server: string; prepared:PreparedXtreamSource; owner:object } | null>(null)
   const [testingXtream, setTestingXtream] = useState(false)
   const [xtreamTestResult, setXtreamTestResult] = useState<XtreamConnectionReport | null>(null)
   const xtreamId = useRef(sourceParam ?? `xt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
-  const xtreamAdded = useRef(false)
+  const xtreamPreparedToken=useRef<string|null>(null)
+  const xtreamCommitting=useRef(false)
   const xtreamPageActive = useRef(true)
+  // The Store's durable profile generation changes even across A→B→A
+  // where React might never render the intermediate profile ID.
+  const xtreamProfileOwner=useRef(store.sourceEditOwner)
+  xtreamProfileOwner.current=store.sourceEditOwner
+  const discardXtreamPreview=()=>{
+    const token=xtreamPreparedToken.current
+    xtreamPreparedToken.current=null
+    if(token&&!xtreamCommitting.current)void cancelPreparedXtreamSource(token).catch(()=>false)
+    setXtreamPreview(null)
+  }
   const isXtream = kind === 'xtream'
   const isStalker = kind === 'stalker'
   const [stalkerMac, setStalkerMac] = useState('00:1A:79:')
   const [vkOpen, setVkOpen] = useState(false)
   const [importBundledEpg, setImportBundledEpg] = useState(false)
-  const [stalkerPreview, setStalkerPreview] = useState<StalkerCatalogue | null>(null)
+  const [stalkerPrepared,setStalkerPrepared]=useState(false)
+  const stalkerOperation=useRef<string|null>(null)
+  const stalkerReconnect=sourceParam&&kindParam==='stalker'?store.playlists.find(row=>row.id===sourceParam&&row.label==='Stalker Portal'):undefined
+  useEffect(()=>{
+    if(stalkerReconnect){setName(stalkerReconnect.name);setUrl(stalkerReconnect.url??'')}
+  },[stalkerReconnect?.id,stalkerReconnect?.name,stalkerReconnect?.url])
+  useEffect(()=>()=>{if(stalkerOperation.current)void cancelSetupFetch(stalkerOperation.current).catch(()=>false)},[])
   const sourceToReconnect = store.xtreamSources.find((source) => source.id === sourceParam)
   useEffect(() => {
     if (sourceToReconnect) setName(sourceToReconnect.name)
@@ -1332,7 +1403,10 @@ export function AddSource() {
     xtreamPageActive.current = true
     return () => {
       xtreamPageActive.current = false
-      if (!xtreamAdded.current) void disconnectXtream(xtreamId.current).catch(() => undefined)
+      // A preview is only an opaque native memory token, never a connected
+      // source. Cancelling it cannot disconnect an existing provider.
+      const token=xtreamPreparedToken.current
+      if(token&&!xtreamCommitting.current)void cancelPreparedXtreamSource(token).catch(()=>false)
     }
   }, [])
 
@@ -1375,6 +1449,7 @@ export function AddSource() {
   }, [isDirty])
 
   const handleBack = () => {
+    if (busy) return
     if (isDirty) {
       setShowUnsavedConfirm(true)
     } else {
@@ -1405,11 +1480,13 @@ export function AddSource() {
     const token = ++attempt.current
     setBusy(true)
     setErrors({})
+    const owner=sourceOwner.current
     const result = await readForPreview(read)
     reading.current = false
-    if (token !== attempt.current) return // a newer attempt started; this result is stale
+    if (token !== attempt.current || owner!==sourceOwner.current) { if(token===attempt.current)setBusy(false); return } // a newer attempt started; this result is stale
     setBusy(false)
     if ('error' in result) return setErrors({ url: result.error })
+    previewOwner.current=owner
     setPreview({ origin: next.origin, url: next.url, label: next.label, report: result.report })
     setGuidePreview(null)
     if (!name.trim()) setName(next.name)
@@ -1422,17 +1499,24 @@ export function AddSource() {
     const token = ++attempt.current
     setBusy(true)
     setErrors({})
+    const owner=sourceOwner.current
     const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
+    guideImportStarted.current=true
+    guideReadPending.current=true
     const result = await readGuideForPreview(read, async () => {
       if (ids.length === 0) return { matched: 0, wanted: 0 }
       const t = Date.now()
       const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000)
       return answers ? { matched: answers[0]?.matches.filter((m) => m.channel).length ?? 0, wanted: ids.length } : null
+    }).finally(()=>{
+      guideReadPending.current=false
+      if(!sourcePageActive.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId).catch(()=>undefined)
     })
     reading.current = false
-    if (token !== attempt.current) return
+    if (token !== attempt.current || owner!==sourceOwner.current) { if(token===attempt.current)setBusy(false); return }
     setBusy(false)
     if ('error' in result) return setErrors({ url: result.error })
+    previewOwner.current=owner
     setGuidePreview({ origin: next.origin, url: next.url, label: next.label, ...result })
     setPreview(null)
     if (!name.trim()) setName(next.name)
@@ -1470,8 +1554,8 @@ export function AddSource() {
         ? 'Sports feeds are not available on children’s profiles.' : 'News feeds are not available on children’s profiles.' })
       if (isSportsFeed && !inNativeShell()) return setErrors({ url: 'Connecting sports feeds requires the native Kinora app.' })
       const alreadyConnected = store.mediaLibrary.mySources.some(({ resource }) =>
-        (isSportsFeed ? isSportsPublisherFeed(resource) : resource.tags?.includes('news-feed')) && newsUrl(resource.url) === address)
-      if (alreadyConnected) return setErrors({ url: `This ${publisherName} feed already exists in this profile. Manage or re-enable it in My Sources.` })
+        isPublisherFeedResource(resource) && newsUrl(resource.url) === address)
+      if (alreadyConnected) return setErrors({ url: 'This publisher feed already exists in this profile. Manage or re-enable the same source in My Sources.' })
       const profileId = store.activeProfile.id
       const token = ++attempt.current
       const controller = isSportsFeed ? new AbortController() : null
@@ -1605,28 +1689,18 @@ export function AddSource() {
       return
     }
     if (isStalker) {
+      if(!nativeSourceImportAvailable||store.isKidsMode)return setErrors({url:'Adding a Stalker portal requires the installed app and a grown-up profile.'})
+      if(sourceParam&&!stalkerReconnect)return setErrors({url:'The selected saved Stalker source is not available. Return to Sources.'})
       if (!url.trim() || !isValidMacAddress(stalkerMac)) {
-        setErrors({
-          url: !url.trim() ? 'Enter your Stalker portal server address.' : undefined,
-          name: !isValidMacAddress(stalkerMac) ? 'Enter a valid 6-byte hexadecimal MAC address (e.g. 00:1A:79:AB:CD:EF).' : undefined,
-        })
+        setErrors({url:!url.trim()?'Enter your Stalker portal server address.':undefined,name:!isValidMacAddress(stalkerMac)?'Enter a valid registered device MAC address.':undefined})
         return
       }
-      setBusy(true)
+      // No native preview has yet been fetched or saved. The final explicit
+      // Add/Connect action checks all pages and commits the source once.
       setErrors({})
-      try {
-        const prof = await connectStalker(url.trim(), stalkerMac)
-        if (!prof) throw new Error('Could not connect to the Stalker portal.')
-        const cat = await loadStalkerCatalogue()
-        if (!cat) throw new Error('Could not load Stalker catalogue.')
-        setStalkerPreview(cat)
-        if (!name.trim()) setName(prof.name || 'MAG Portal')
-        setStep(2)
-      } catch (err: unknown) {
-        setErrors({ url: err instanceof Error ? err.message : 'Could not connect to Stalker portal.' })
-      } finally {
-        setBusy(false)
-      }
+      if(!name.trim())setName(stalkerReconnect?.name??'My Stalker portal')
+      setStalkerPrepared(true)
+      setStep(2)
       return
     }
     if (isXtream) {
@@ -1639,26 +1713,35 @@ export function AddSource() {
       const token = ++attempt.current
       setBusy(true)
       setErrors({})
-      void connectXtream(xtreamId.current, url.trim(), username, password).then(async (catalogue) => {
-        if (!xtreamPageActive.current || token !== attempt.current) {
-          await disconnectXtream(xtreamId.current).catch(() => undefined)
+      const owner=xtreamProfileOwner.current
+      const owns=store.canWriteSourceOwner
+      if(!owns()||!nativeSourceImportAvailable||store.isKidsMode||(sourceParam&&!sourceToReconnect)){
+        reading.current=false;setBusy(false);setErrors({url:'The exact provider is unavailable. Return to Sources and try again.'});return
+      }
+      discardXtreamPreview()
+      const server=url.trim()
+      void prepareXtreamSource(xtreamId.current,Boolean(sourceToReconnect),server,username,password).then(async prepared=>{
+        if(!xtreamPageActive.current||token!==attempt.current||owner!==xtreamProfileOwner.current||!owns()){
+          if(prepared)await cancelPreparedXtreamSource(prepared.token).catch(()=>false)
+          if(xtreamPageActive.current&&token===attempt.current){reading.current=false;setBusy(false);setUsername('');setPassword('')}
           return
         }
         setUsername('')
         setPassword('')
-        reading.current = false
+        reading.current=false
         setBusy(false)
-        if (!catalogue) return setErrors({ url: 'Kinora could not connect to this provider. Check the address and login, then try again.' })
-        setXtreamPreview({ server: url.trim(), catalogue })
-        if (!name.trim()) setName(sourceToReconnect?.name ?? 'My provider')
+        if(!prepared)return setErrors({url:'Kinora could not validate this provider. Check the address and login, then try again.'})
+        xtreamPreparedToken.current=prepared.token
+        setXtreamPreview({server,prepared,owner})
+        if(!name.trim())setName(sourceToReconnect?.name??'My provider')
         setStep(2)
-      }).catch((error: unknown) => {
-        if (!xtreamPageActive.current || token !== attempt.current) return
+      }).catch(()=>{
+        if(!xtreamPageActive.current||token!==attempt.current)return
         setUsername('')
         setPassword('')
-        reading.current = false
+        reading.current=false
         setBusy(false)
-        setErrors({ url: error instanceof Error ? error.message : 'Kinora could not connect to this provider.' })
+        setErrors({url:'Kinora could not validate this provider. Check your connection and login, then try again.'})
       })
       return
     }
@@ -1686,7 +1769,7 @@ export function AddSource() {
     setBusy(true)
     setErrors({})
     try {
-      if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId)) {
+      if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId,()=>token===attempt.current&&profileId===activeProfile.current)) {
         throw new Error('The source could not be saved. Existing subscriptions were not replaced.')
       }
       if (token !== attempt.current || profileId !== activeProfile.current) return
@@ -1728,22 +1811,22 @@ export function AddSource() {
         return
       }
       if ((isValidatedNews || isValidatedSports) && (publisherPreview?.profileId !== activeProfile.current ||
-          (isValidatedSports && (!isSportsFeed || store.isKidsMode)))) {
+          store.isKidsMode || (isValidatedSports && !isSportsFeed))) {
         setPublisherPreview(null)
         setCustomPreview(null)
         setErrors({ url: `The active profile changed. Validate the ${isValidatedSports ? 'sports' : 'news'} feed again.` })
         setStep(1)
         return
       }
-      if (isValidatedSports) {
-        const result = store.mediaLibrary.saveSportsPublisherFeed(customPreview, notes.trim() || undefined)
+      if (isValidatedNews || isValidatedSports) {
+        const result = store.mediaLibrary.savePublisherFeed(customPreview, notes.trim() || undefined)
         if (result !== 'saved') {
-          setErrors({ url: result === 'exists' ? 'This sports feed already exists in this profile.'
-            : 'Could not save this sports feed. Check storage and try again.' })
+          setErrors({ url: result === 'exists' ? 'This publisher feed already exists in this profile.'
+            : 'Could not save this publisher feed. Check storage and try again.' })
           return
         }
-        toast(`Added ${name.trim()} to your sports feeds.`)
-        navigate('/sports')
+        toast(`Added ${name.trim()} to your ${isValidatedSports?'sports':'news'} feeds.`)
+        navigate(isValidatedSports?'/sports':'/news')
         return
       }
       if (isValidatedLesson && lessonAdding.current) return
@@ -1758,111 +1841,150 @@ export function AddSource() {
       navigate(isValidatedLesson ? '/education' : isValidatedNews ? '/news' : '/sources?tab=my-sources')
       return
     }
-    if (stalkerPreview) {
-      if (!checkName()) return
-      const report = stalkerToPlaylistReport(stalkerPreview)
-      store.addPlaylist(
-        {
-          name: name.trim(),
-          origin: 'url',
-          url: stalkerPreview.portalUrl,
-          label: 'Stalker Portal',
-        },
-        report
-      )
-      const vodSaved = saveStalkerVodItems(stalkerPreview.portalUrl, name.trim(), stalkerPreview)
-      saveStalkerPortal({
-        id: `stalker-${Date.now().toString(36)}`,
-        portalUrl: stalkerPreview.portalUrl,
-        mac: stalkerPreview.mac,
-        label: name.trim(),
-        lastConnected: new Date().toISOString(),
-        channelCount: report.channels.length,
-        vodCount: vodSaved.length,
-        expDate: stalkerPreview.profile.expDate,
-      })
-      toast(
-        vodSaved.length > 0
-          ? `Added ${name.trim()}: ${report.channels.length} channels and ${vodSaved.length} on-demand titles from Stalker portal.`
-          : `Added ${name.trim()}: ${report.channels.length} channels from Stalker portal.`
-      )
-      navigate('/sources')
+    if (isStalker && stalkerPrepared) {
+      if(busy||!checkName()||!nativeSourceImportAvailable||store.isKidsMode)return
+      if(sourceParam&&!stalkerReconnect){setErrors({url:'The saved source changed. Return to Sources.'});return}
+      if(!isValidMacAddress(stalkerMac)){setErrors({url:'Enter the exact registered MAC address.'});setStep(1);return}
+      const operationId=`stalker-setup-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`
+      const token=++attempt.current
+      stalkerOperation.current=operationId
+      setBusy(true);setErrors({})
+      void (stalkerReconnect
+        ? store.reconnectStalkerSource(stalkerReconnect.id,stalkerMac,operationId)
+        : store.addStalkerSource({portalUrl:url.trim(),mac:stalkerMac,name:name.trim()},operationId)).then(receipt=>{
+          if(token!==attempt.current)return
+          setStalkerMac('')
+          toast(`${stalkerReconnect?'Reconnected':'Added'} ${receipt.source.name}: ${receipt.catalogue.channels.length} channels and ${receipt.catalogue.vod.length} on-demand titles.`)
+          navigate('/sources')
+        },error=>{if(token===attempt.current)setErrors({url:error instanceof Error?error.message:'Stalker source could not be saved.'})})
+        .finally(()=>{if(stalkerOperation.current===operationId)stalkerOperation.current=null;if(token===attempt.current)setBusy(false)})
       return
     }
-    if (xtreamPreview?.catalogue) {
-      if (!checkName()) return
-      const cat = xtreamPreview.catalogue
-      const liveCount = cat.liveStreams?.length ?? 0
-      const source: XtreamSource = {
-        id: xtreamId.current,
-        name: name.trim(),
-        addedAt: sourceToReconnect?.addedAt ?? Date.now(),
-        lastSuccess: Date.now(),
-        movies: cat.movies.length,
-        series: cat.series.length,
-        liveChannels: liveCount,
-        hasLive: Boolean(cat.capabilities?.hasLive ?? liveCount > 0),
-        hasVod: Boolean(cat.capabilities?.hasVod ?? cat.movies.length > 0),
-        hasSeries: Boolean(cat.capabilities?.hasSeries ?? cat.series.length > 0),
-        hasEpg: Boolean(cat.capabilities?.hasEpg),
-        hasCatchup: Boolean(cat.capabilities?.hasCatchup),
-        status: xtreamAccountStatusText(cat.userInfo?.status),
-        expDate: cat.userInfo?.expDate ?? null,
-        capabilities: cat.capabilities ?? null,
-        userInfo: cat.userInfo ?? null,
-        serverInfo: cat.serverInfo ?? null,
-        connected: true,
-        server: xtreamPreview.server,
-        enabled: true,
+    if(xtreamPreview){
+      if(reading.current||!checkName())return
+      if(xtreamPreview.owner!==xtreamProfileOwner.current||xtreamPreparedToken.current!==xtreamPreview.prepared.token||store.isKidsMode||!store.canWriteSourceOwner()){
+        discardXtreamPreview();setStep(1);setErrors({url:'The source setup changed. Review this provider again.'});return
       }
-      store.addXtreamSource(source, cat)
-      xtreamAdded.current = true
-      toast(`Added ${name.trim()}: ${liveCount} channels, ${source.movies} movies and ${source.series} series.`)
-      navigate('/sources')
+      const prepared=xtreamPreview.prepared
+      const token=++attempt.current
+      const current=()=>xtreamPageActive.current&&token===attempt.current&&xtreamProfileOwner.current===xtreamPreview.owner&&store.canWriteSourceOwner()
+      reading.current=true;xtreamCommitting.current=true;setBusy(true);setErrors({})
+      void store.commitXtreamSource(prepared.sourceId,prepared.token,name.trim(),current).then(receipt=>{
+        xtreamPreparedToken.current=null
+        if(current()&&receipt.ownerCurrent){
+          toast(`${sourceToReconnect?'Reconnected':'Added'} ${receipt.source.name}: ${xtreamLiveRoleCount(receipt.catalogue.liveStreams??[])}, ${receipt.source.movies} movies and ${receipt.source.series} series.`)
+          navigate('/sources')
+        }
+      }).catch(()=>{
+        if(current()){setXtreamPreview(null);setStep(1);setErrors({url:'The provider could not be saved. Review the source and try again.'})}
+      }).finally(()=>{
+        xtreamCommitting.current=false
+        reading.current=false
+        // If the store refused before native admission, retire the draft.
+        // Already-consumed tokens have no operation on the saved account.
+        void cancelPreparedXtreamSource(prepared.token).catch(()=>false)
+        xtreamPreparedToken.current=null
+        if(xtreamPageActive.current&&token===attempt.current){
+          setBusy(false)
+          if(!current()){setXtreamPreview(null);setStep(1)}
+        }
+      })
       return
     }
-    if (guidePreview) {
-      store.addGuide(guideId, { name: name.trim(), origin: guidePreview.origin, url: guidePreview.url, label: guidePreview.label, playlists: forPlaylists }, guidePreview.summary)
-      guideAdded.current = true
-      toast(`Added ${name.trim()}: ${guidePreview.summary.programmes} programmes.`)
-      navigate('/sources')
+    if ((!guidePreview && !preview) || reading.current || !checkName()) return
+    if (previewOwner.current!==sourceOwner.current || !nativeSourceImportAvailable || store.isKidsMode) {
+      setPreview(null)
+      setGuidePreview(null)
+      setStep(1)
+      setErrors({url:'The active profile changed or source editing is unavailable. Review the source again.'})
       return
     }
-    if (!preview) return
-    const playlistId = store.addPlaylist({ name: name.trim(), origin: preview.origin, url: preview.url, label: preview.label }, preview.report)
-    const n = preview.report.channels.length
-    const bundledUrl = importBundledEpg ? preview.report.epgUrls?.[0] : undefined
-    if (bundledUrl) {
-      const bundledGuideId = `gd-${Date.now().toString(36)}`
-      const guideName = `${name.trim()} Guide`
-      void fetchGuide(bundledGuideId, bundledUrl)
-        .then((summary) => {
-          if (summary) {
-            store.addGuide(
-              bundledGuideId,
-              {
-                name: guideName,
-                origin: 'url',
-                url: bundledUrl,
-                label: addressLabel(bundledUrl),
-                playlists: [playlistId],
-              },
-              summary,
-            )
-            toast(`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`)
+    const owner=sourceOwner.current
+    const token=++attempt.current
+    const current=()=>sourcePageActive.current&&sourceOwner.current===owner&&token===attempt.current
+    const finishSaving=()=>{
+      reading.current=false
+      if(sourcePageActive.current&&token===attempt.current){
+        setBusy(false)
+        if(sourceOwner.current!==owner){
+          setPreview(null)
+          setGuidePreview(null)
+          setStep(1)
+          setErrors({url:'The active profile changed. Review the source again.'})
+        }
+      }
+    }
+    reading.current=true
+    setBusy(true)
+    setErrors({})
+    const fail=(uncertain:boolean)=>{
+      if(current())setErrors({url:uncertain?'The save could not be verified. Restart Kinora to reload your saved sources before retrying.':'Your source could not be saved. Your draft is still here; try again.'})
+    }
+    if(guidePreview){
+      guideCommitPending.current=true
+      void store.addCheckedGuide(guideId,{name:name.trim(),origin:guidePreview.origin,url:guidePreview.url,label:guidePreview.label,playlists:forPlaylists},guidePreview.summary,current).then(receipt=>{
+        // Uncertain means the persisted config may own the cache. Leave
+        // it alone until startup can reconcile; never delete on unmount.
+        if(receipt.status!=='failed')guideAdded.current=true
+        if(receipt.status!=='saved'){fail(receipt.status==='uncertain');return}
+        if(current()){
+          toast(`Added ${name.trim()}: ${guidePreview.summary.programmes} programmes.`)
+          navigate('/sources')
+        }
+      }).finally(()=>{
+        guideCommitPending.current=false
+        if(guideImportStarted.current&&!sourcePageActive.current&&!guideAdded.current)void removeGuide(guideId).catch(()=>undefined)
+        finishSaving()
+      })
+      return
+    }
+    if(!preview)return
+    const count = playlistEntryCount(preview.report.channels)
+    const bundledUrl=importBundledEpg?preview.report.epgUrls?.[0]:undefined
+    void (async()=>{
+      try{
+        const receipt=await store.addCheckedPlaylist({name:name.trim(),origin:preview.origin,url:preview.url,label:preview.label},preview.report,current)
+        if(receipt.status!=='saved'){fail(receipt.status==='uncertain');return}
+        if(!current())return
+        toast(`Added ${name.trim()}: ${count}. Streams have not been playback-tested.`)
+        if(bundledUrl){
+          const bundledGuideId=`gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`
+          const guideName=`${name.trim()} Guide`
+          let preserveCache=false
+          try{
+            const summary=await fetchGuide(bundledGuideId,bundledUrl)
+            if(!current())return
+            if(!summary)throw new Error('Missing bundled guide summary.')
+            const result=await store.addCheckedGuide(bundledGuideId,{name:guideName,origin:'url',url:bundledUrl,label:addressLabel(bundledUrl),playlists:[receipt.id]},summary,current)
+            preserveCache=result.status!=='failed'
+            if(current())toast(result.status==='saved'?`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`:'Saved playlist, but the bundled XMLTV guide could not be saved.')
+          }catch{
+            if(current())toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
+          }finally{
+            if(!preserveCache)void removeGuide(bundledGuideId).catch(()=>undefined)
           }
-        })
-        .catch(() => {
-          toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
-        })
-    }
-    toast(`Added ${name.trim()}: ${n} channels. Streams have not been playback-tested.`)
-    navigate('/sources')
+        }
+        if(current())navigate('/sources')
+      }finally{
+        finishSaving()
+      }
+    })()
   }
 
   const report = preview?.report
   const groups = useMemo(() => report ? channelGroups(toChannels('preview', report.channels)) : [], [report])
   const steps = ['Discover', 'Validate', 'Add']
+  const savedSourceUnavailable = store.storageNotice === 'unreadable' || store.storageNotice === 'newer-version'
+  if (savedSourceUnavailable && !isPersonalMedia) return (
+    <>
+      <PageHeader title="Saved sources unavailable" tabs={<Link className="text-link" to="/sources"><Icon name="back" size={16} />Back to Sources</Link>} />
+      <div className="page add-source"><StateBlock icon="sources" title="Source configuration unavailable" action={<Link to="/sources/add?kind=podcast" className="btn btn-secondary" onClick={()=>setKind('podcast')}>Add an independent feed</Link>}>
+        {store.storageNotice === 'newer-version'
+          ? <>{STORAGE_NOTICES['newer-version']} Open this library in the newer Kinora version that wrote it, or another compatible version, before editing.</>
+          : <>{STORAGE_NOTICES.unreadable} Restart Kinora to try reading the saved sources again before editing.</>}
+      </StateBlock></div>
+    </>
+  )
   return (
     <>
       <PageHeader title={isSportsFeed ? "Connect Sports Feed" : isNewsFeed ? "Connect News Feed" : "Add Source"} tabs={<button type="button" className="text-link" onClick={handleBack}><Icon name="back" size={16} />Back to Sources</button>} />
@@ -1913,7 +2035,7 @@ export function AddSource() {
                 </p>
                 {xtreamTestResult.success && xtreamTestResult.capabilities && (
                   <ul className="check-list">
-                    <li><Icon name="check" size={16} />Live TV: {xtreamTestResult.capabilities.liveCount} channels across {xtreamTestResult.capabilities.liveCategoriesCount} categories</li>
+                    <li><Icon name="check" size={16} />Live services: {xtreamTestResult.capabilities.liveCount} entries across {xtreamTestResult.capabilities.liveCategoriesCount} categories</li>
                     <li><Icon name="check" size={16} />Movies / VOD: {xtreamTestResult.capabilities.vodCount} titles across {xtreamTestResult.capabilities.vodCategoriesCount} categories</li>
                     <li><Icon name="check" size={16} />Series: {xtreamTestResult.capabilities.seriesCount} series across {xtreamTestResult.capabilities.seriesCategoriesCount} categories</li>
                     <li><Icon name={xtreamTestResult.capabilities.hasEpg ? 'check' : 'info'} size={16} />EPG Guide: {xtreamTestResult.capabilities.hasEpg ? 'Available' : 'None detected'}</li>
@@ -1924,7 +2046,7 @@ export function AddSource() {
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+            <div className="provider-add-actions">
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -1943,7 +2065,7 @@ export function AddSource() {
                 {busy ? 'Connecting and importing…' : sourceToReconnect ? 'Reconnect & Refresh' : 'Connect & Import Provider Services'}
               </button>
             </div>
-            <p className="faint add-note">A single provider connection provides access to Live TV channels, categories, VOD movies, series, and EPG guide data as ONE managed source. Credentials stay in memory and are not stored in plain text or saved to disk.</p>
+            <p className="faint add-note">A single provider connection provides access to Live TV channels, categories, VOD movies, series, and EPG guide data as ONE managed source. Testing does not save credentials. Saved credentials are encrypted by the native app; no plaintext credentials are stored in the renderer.</p>
           </form>
         )}
 
@@ -1952,7 +2074,7 @@ export function AddSource() {
             <fieldset disabled={busy} className="add-source-fields">
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
-              <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
+              <Segmented label="Source type" value={kind} onChange={setKind} options={savedSourceUnavailable ? typeOptions.filter(option=>['radio','podcast','api','custom'].includes(option.value)) : typeOptions} className="type-picker" />
             </div>
 
             {kind !== 'podcast' && <label className="field">
@@ -2059,10 +2181,10 @@ export function AddSource() {
 
         {step === 1 && isStalker && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
-            <div className="field" data-tour="source-type">
+            {!sourceParam&&<div className="field" data-tour="source-type">
               <span>Source Type</span>
               <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
-            </div>
+            </div>}
             <label className="field">
               <span>Stalker portal address</span>
               <input
@@ -2074,7 +2196,7 @@ export function AddSource() {
                 onChange={(e) => { setUrl(e.target.value); setErrors({}) }}
                 placeholder="http://portal.example.com/c/ or /server/load.php"
                 aria-invalid={errors.url ? true : undefined}
-                disabled={busy}
+                disabled={busy||Boolean(sourceParam)}
                 autoFocus
               />
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Enter the Ministra or Stalker portal URL provided by your service.</span>}
@@ -2094,7 +2216,7 @@ export function AddSource() {
             </label>
             <div className="add-actions">
               <button type="submit" className="btn btn-primary btn-block" disabled={busy || !url.trim() || !isValidMacAddress(stalkerMac)}>
-                {busy ? 'Connecting portal…' : 'Continue'}
+                Continue
               </button>
             </div>
           </form>
@@ -2134,84 +2256,74 @@ export function AddSource() {
           </form>
         )}
 
-        {step === 2 && stalkerPreview && (
-          <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
+        {step === 2 && isStalker && stalkerPrepared && (
+          <form className="add-form" onSubmit={(e) => { e.preventDefault(); if(checkName())setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />Stalker portal verified: {stalkerPreview.channels.length} channels</p>
-              <ul className="check-list">
-                <li><Icon name="check" size={16} />{stalkerPreview.genres.length} genres and categories</li>
-                <li><Icon name="check" size={16} />{stalkerPreview.vod.length} VOD movie and on-demand titles</li>
-                {stalkerPreview.profile.expDate && <li><Icon name="info" size={16} />Subscription valid through {stalkerPreview.profile.expDate}</li>}
-                <li><Icon name="info" size={16} />Authenticated with device MAC {stalkerPreview.mac}</li>
-              </ul>
+              <p className="validate-status">Ready to check the portal</p>
+              <p>Kinora will authenticate your registered device and read the full supported live and on-demand catalogue when you confirm. Nothing has been saved yet.</p>
             </div>
-            <label className="field">
-              <span>Name</span>
-              <input className="input" value={name} maxLength={48} onChange={(e) => setName(e.target.value)} placeholder="For example: Living room MAG portal" aria-invalid={errors.name ? true : undefined} />
-              {errors.name && <span className="field-error">{errors.name}</span>}
+            <label className="field"><span>Name</span>
+              <input className="input" value={name} maxLength={48} onChange={e=>setName(e.target.value)} disabled={Boolean(stalkerReconnect)} aria-invalid={Boolean(errors.name)} />
+              {errors.name&&<span className="field-error">{errors.name}</span>}
             </label>
-            <div className="add-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>Back</button>
-              <button type="submit" className="btn btn-primary">Continue</button>
-            </div>
+            <div className="add-actions"><button type="button" className="btn btn-secondary" onClick={()=>setStep(1)}>Back</button><button type="submit" className="btn btn-primary">Continue</button></div>
           </form>
         )}
 
-        {step === 3 && stalkerPreview && (
-          <div className="add-form">
+        {step === 3 && isStalker && stalkerPrepared && (
+          <div className="add-form" aria-busy={busy}>
             <dl className="detail-facts">
               <div><dt>Name</dt><dd>{name.trim()}</dd></div>
-              <div><dt>Address</dt><dd className="source-url-full">{stalkerPreview.portalUrl}</dd></div>
               <div><dt>Type</dt><dd>Stalker / MAG portal</dd></div>
-              <div><dt>MAC Address</dt><dd className="tnum">{stalkerPreview.mac}</dd></div>
-              <div><dt>Channels</dt><dd className="tnum">{stalkerPreview.channels.length}</dd></div>
-              <div><dt>VOD Titles</dt><dd className="tnum">{stalkerPreview.vod.length}</dd></div>
-              <div><dt>Saved</dt><dd>On this device</dd></div>
+              <div><dt>Device credential</dt><dd>Registered MAC, stored privately by Kinora</dd></div>
+              <div><dt>Status</dt><dd>{busy?'Checking and saving complete catalogue…':'Not yet verified or saved'}</dd></div>
             </dl>
-            <p className="muted">Live TV channels are added to your playlist channel catalogue, with protected stream links.</p>
+            {errors.url&&<p className="field-error" role="alert">{errors.url}</p>}
+            <p className="muted">A failed or incomplete catalogue is not saved as a successful source.</p>
             <div className="add-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Source</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>setStep(2)}>Back</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={add}><Icon name="plus" size={18}/>{busy?'Connecting and saving…':stalkerReconnect?'Reconnect saved source':'Add Source'}</button>
             </div>
           </div>
         )}
 
-        {step === 2 && xtreamPreview?.catalogue && (
+        {step === 2 && xtreamPreview?.prepared && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
               <p className="validate-status is-ok"><Icon name="check" size={18} />Provider services discovered</p>
               <ul className="check-list">
-                <li><Icon name="check" size={16} />Live TV: {xtreamPreview.catalogue.liveStreams?.length ?? 0} channels across {xtreamPreview.catalogue.liveCategories?.length ?? 0} categories</li>
-                <li><Icon name="check" size={16} />Movies / VOD: {xtreamPreview.catalogue.movies.length} titles across {xtreamPreview.catalogue.vodCategories?.length ?? 0} categories</li>
-                <li><Icon name="check" size={16} />Series: {xtreamPreview.catalogue.series.length} series across {xtreamPreview.catalogue.seriesCategories?.length ?? 0} categories</li>
-                <li><Icon name={xtreamPreview.catalogue.capabilities?.hasEpg ? 'check' : 'info'} size={16} />EPG Guide: {xtreamPreview.catalogue.capabilities?.hasEpg ? 'Available' : 'None detected'}</li>
-                <li><Icon name={xtreamPreview.catalogue.capabilities?.hasCatchup ? 'check' : 'info'} size={16} />Catch-up TV: {xtreamPreview.catalogue.capabilities?.hasCatchup ? 'Supported' : 'Not supported'}</li>
-                {xtreamPreview.catalogue.userInfo?.status && (
-                  <li><Icon name="info" size={16} />Account Status: {xtreamPreview.catalogue.userInfo.status}{xtreamPreview.catalogue.userInfo.expDate ? ` (Expires: ${xtreamPreview.catalogue.userInfo.expDate})` : ''}</li>
+                <li><Icon name="check" size={16} />Live services: {xtreamPreview.prepared.liveChannels} across {xtreamPreview.prepared.liveCategories} categories</li>
+                <li><Icon name="check" size={16} />Movies / VOD: {xtreamPreview.prepared.movies} titles across {xtreamPreview.prepared.vodCategories} categories</li>
+                <li><Icon name="check" size={16} />Series: {xtreamPreview.prepared.series} series across {xtreamPreview.prepared.seriesCategories} categories</li>
+                <li><Icon name={xtreamPreview.prepared.hasEpg ? 'check' : 'info'} size={16} />EPG Guide: {xtreamPreview.prepared.hasEpg ? 'Available' : 'None detected'}</li>
+                <li><Icon name={xtreamPreview.prepared.hasCatchup ? 'check' : 'info'} size={16} />Catch-up TV: {xtreamPreview.prepared.hasCatchup ? 'Supported' : 'Not supported'}</li>
+                {xtreamPreview.prepared.status && (
+                  <li><Icon name="info" size={16} />Account Status: {xtreamPreview.prepared.status}{xtreamPreview.prepared.expDate ? ` (Expires: ${xtreamPreview.prepared.expDate})` : ''}</li>
                 )}
                 <li><Icon name="info" size={16} />Provider credentials stay protected in Rust memory. All services are managed as one unified source.</li>
               </ul>
             </div>
             <label className="field"><span>Source name</span><input className="input" value={name} maxLength={48} onChange={(e) => setName(e.target.value)} aria-invalid={errors.name ? true : undefined} />{errors.name && <span className="field-error" role="alert">{errors.name}</span>}</label>
-            <div className="add-actions"><button type="button" className="btn btn-secondary" onClick={() => { setStep(1); setXtreamPreview(null) }}>Back</button><button type="submit" className="btn btn-primary">Continue</button></div>
+            <div className="add-actions"><button type="button" className="btn btn-secondary" onClick={() => { setStep(1); discardXtreamPreview() }}>Back</button><button type="submit" className="btn btn-primary">Continue</button></div>
           </form>
         )}
 
-        {step === 3 && xtreamPreview?.catalogue && (
+        {step === 3 && xtreamPreview?.prepared && (
           <div className="add-form">
             <dl className="detail-facts">
               <div><dt>Name</dt><dd>{name.trim()}</dd></div>
               <div><dt>Server</dt><dd className="source-url-full">{xtreamPreview.server}</dd></div>
-              <div><dt>Live TV</dt><dd>{xtreamPreview.catalogue.liveStreams?.length ?? 0} channels ({xtreamPreview.catalogue.liveCategories?.length ?? 0} categories)</dd></div>
-              <div><dt>Movies / VOD</dt><dd>{xtreamPreview.catalogue.movies.length} titles ({xtreamPreview.catalogue.vodCategories?.length ?? 0} categories)</dd></div>
-              <div><dt>Series</dt><dd>{xtreamPreview.catalogue.series.length} series ({xtreamPreview.catalogue.seriesCategories?.length ?? 0} categories)</dd></div>
-              <div><dt>EPG Guide</dt><dd>{xtreamPreview.catalogue.capabilities?.hasEpg ? 'Included' : 'Not detected'}</dd></div>
-              <div><dt>Catch-up</dt><dd>{xtreamPreview.catalogue.capabilities?.hasCatchup ? 'Supported' : 'Not supported'}</dd></div>
-              {xtreamPreview.catalogue.userInfo?.status && <div><dt>Account</dt><dd>{xtreamPreview.catalogue.userInfo.status}</dd></div>}
+              <div><dt>Live services</dt><dd>{xtreamPreview.prepared.liveChannels} ({xtreamPreview.prepared.liveCategories} categories)</dd></div>
+              <div><dt>Movies / VOD</dt><dd>{xtreamPreview.prepared.movies} titles ({xtreamPreview.prepared.vodCategories} categories)</dd></div>
+              <div><dt>Series</dt><dd>{xtreamPreview.prepared.series} series ({xtreamPreview.prepared.seriesCategories} categories)</dd></div>
+              <div><dt>EPG Guide</dt><dd>{xtreamPreview.prepared.hasEpg ? 'Included' : 'Not detected'}</dd></div>
+              <div><dt>Catch-up</dt><dd>{xtreamPreview.prepared.hasCatchup ? 'Supported' : 'Not supported'}</dd></div>
+              {xtreamPreview.prepared.status && <div><dt>Account</dt><dd>{xtreamPreview.prepared.status}</dd></div>}
               <div><dt>Managed As</dt><dd>Single unified provider source</dd></div>
             </dl>
             <p className="muted">All provider services (Live TV channels, VOD movies, TV series, and EPG listings) are managed as one unified source. Disabling, refreshing, or removing this source handles all services together.</p>
-            <div className="add-actions"><button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button><button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Provider Source</button></div>
+            {(errors.url||errors.name)&&<p className="field-error" role="alert">{errors.url||errors.name}</p>}
+            <div className="add-actions"><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setStep(2)}>Back</button><button type="button" className="btn btn-primary" disabled={busy} onClick={add}><Icon name="plus" size={18} />{busy?'Saving…':'Add Provider Source'}</button></div>
           </div>
         )}
 
@@ -2270,7 +2382,7 @@ export function AddSource() {
             <dl className="detail-facts">
               <div><dt>Name</dt><dd>{name.trim()}</dd></div>
               <div><dt>{isSportsFeed ? 'Publisher host' : 'Address'}</dt>
-                <dd className="source-url-full">{isSportsFeed ? publisherFeedHostname(customPreview.url) : customPreview.url}</dd></div>
+                <dd className="source-url-full">{isPublisherFeed ? publisherFeedHostname(customPreview.url) : customPreview.url}</dd></div>
               <div><dt>Category</dt><dd>{getCategory(customPreview.category)?.name ?? customPreview.category}</dd></div>
               <div><dt>Subcategory</dt><dd>{customPreview.subcategory}</dd></div>
               {(!isSportsFeed || customPreview.provider !== publisherFeedHostname(customPreview.url)) &&
@@ -2291,7 +2403,7 @@ export function AddSource() {
         {step === 2 && report && preview && (
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
             <div className="validate-box">
-              <p className="validate-status is-ok"><Icon name="check" size={18} />Playlist read: {report.channels.length} channels</p>
+              <p className="validate-status is-ok"><Icon name="check" size={18} />Playlist read: {playlistEntryCount(report.channels)}</p>
               <ul className="check-list">
                 <li><Icon name="check" size={16} />{groups.length} {groups.length === 1 ? 'group' : 'groups'}{groups.includes(UNCATEGORISED) ? `, including ${UNCATEGORISED}` : ''}</li>
                 {report.skipped > 0 && <li><Icon name="warning" size={16} />{report.skipped} malformed {report.skipped === 1 ? 'entry was' : 'entries were'} skipped</li>}
@@ -2337,7 +2449,7 @@ export function AddSource() {
                 <div className="guide-for">
                   {store.playlists.map((p) => (
                     <div key={p.id} className="setting-line">
-                      <span><strong>{p.name}</strong><span className="faint"> · {p.channels.length} channels</span></span>
+                      <span><strong>{p.name}</strong><span className="faint"> · {playlistEntryCount(p.channels)}</span></span>
                       <Switch checked={forPlaylists.includes(p.id)} label={`Use this guide for ${p.name}`} onChange={(on) => setForPlaylists((l) => (on ? [...l, p.id] : l.filter((x) => x !== p.id)))} />
                     </div>
                   ))}
@@ -2362,9 +2474,10 @@ export function AddSource() {
               <div><dt>Saved</dt><dd>On this device, with its programmes</dd></div>
             </dl>
             <p className="muted">Live TV shows its programmes for the channels it matches, in your local time.</p>
+            {errors.url && <p className="field-error" role="alert">{errors.url}</p>}
             <div className="add-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Source</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setStep(2)}>Back</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={add}><Icon name="plus" size={18} />{busy ? 'Saving…' : 'Add Source'}</button>
             </div>
           </div>
         )}
@@ -2375,7 +2488,7 @@ export function AddSource() {
               <div><dt>Name</dt><dd>{name.trim()}</dd></div>
               <div><dt>{preview.origin === 'url' ? 'Address' : 'File'}</dt><dd className="source-url-full">{preview.label}</dd></div>
               <div><dt>Type</dt><dd>{preview.origin === 'url' && (kind === 'm3u' || kind === 'm3u8' || kind === 'xmltv' || kind === 'url-list') ? kindLabel[kind] : 'M3U playlist file'}</dd></div>
-              <div><dt>Channels</dt><dd className="tnum">{report.channels.length}</dd></div>
+              <div><dt>{report.channels.some(c => c.broadcastRole === 'radio' || c.broadcastRole === 'unknown') ? 'Playlist entries' : 'Channels'}</dt><dd className="tnum">{playlistEntryCount(report.channels)}</dd></div>
               {report.epgUrls && report.epgUrls.length > 0 && (
                 <div><dt>TV Guide</dt><dd className="source-url-full">{report.epgUrls.map((u) => addressLabel(u)).join(', ')}</dd></div>
               )}
@@ -2387,15 +2500,17 @@ export function AddSource() {
                 <input
                   type="checkbox"
                   checked={importBundledEpg}
+                  disabled={busy}
                   onChange={(e) => setImportBundledEpg(e.target.checked)}
                 />
                 <span>Also import bundled XMLTV guide from {addressLabel(report.epgUrls[0]!)}</span>
               </label>
             )}
             <p className="muted">Its channels replace the demonstration channels in Live TV while you have imported playlists.</p>
+            {errors.url && <p className="field-error" role="alert">{errors.url}</p>}
             <div className="add-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button type="button" className="btn btn-primary" onClick={add}><Icon name="plus" size={18} />Add Source</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setStep(2)}>Back</button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={add}><Icon name="plus" size={18} />{busy ? 'Saving…' : 'Add Source'}</button>
             </div>
           </div>
         )}

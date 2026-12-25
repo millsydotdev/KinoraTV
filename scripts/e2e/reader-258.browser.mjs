@@ -1,0 +1,331 @@
+// Exact, authored local-book browser acceptance; no native/physical AT claim.
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
+import {deflateSync} from 'node:zlib'
+import path from 'node:path'
+
+function crc32(data) {
+  let crc = -1
+  for (const byte of data) {
+    crc ^= byte
+    for (let shift = 0; shift < 8; shift += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+  }
+  return (crc ^ -1) >>> 0
+}
+
+function zip(entries) {
+  const local = []
+  const central = []
+  let offset = 0
+  for (const [filename, contents] of entries) {
+    const name = Buffer.from(filename)
+    const body = Buffer.from(contents)
+    const crc = crc32(body)
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50, 0)
+    header.writeUInt16LE(20, 4)
+    header.writeUInt32LE(crc, 14)
+    header.writeUInt32LE(body.length, 18)
+    header.writeUInt32LE(body.length, 22)
+    header.writeUInt16LE(name.length, 26)
+    local.push(header, name, body)
+    const record = Buffer.alloc(46)
+    record.writeUInt32LE(0x02014b50, 0)
+    record.writeUInt16LE(20, 4)
+    record.writeUInt16LE(20, 6)
+    record.writeUInt32LE(crc, 16)
+    record.writeUInt32LE(body.length, 20)
+    record.writeUInt32LE(body.length, 24)
+    record.writeUInt16LE(name.length, 28)
+    record.writeUInt32LE(offset, 42)
+    central.push(record, name)
+    offset += header.length + name.length + body.length
+  }
+  const table = Buffer.concat(central)
+  const eof = Buffer.alloc(22)
+  eof.writeUInt32LE(0x06054b50, 0)
+  eof.writeUInt16LE(entries.length, 8)
+  eof.writeUInt16LE(entries.length, 10)
+  eof.writeUInt32LE(table.length, 12)
+  eof.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, table, eof])
+}
+
+function png(r, g, b) {
+  const packet = (tag,value) => {
+    const length = Buffer.alloc(4)
+    const bytes = Buffer.concat([Buffer.from(tag),value])
+    const checksum = Buffer.alloc(4)
+    length.writeUInt32BE(value.length)
+    checksum.writeUInt32BE(crc32(bytes))
+    return Buffer.concat([length,bytes,checksum])
+  }
+  const w=24,h=32,head=Buffer.alloc(13),pixels=Buffer.alloc((w*3+1)*h)
+  head.writeUInt32BE(w,0);head.writeUInt32BE(h,4);head[8]=8;head[9]=2
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+    const i=y*(w*3+1)+1+x*3
+    pixels[i]=r;pixels[i+1]=g;pixels[i+2]=b
+  }
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),packet('IHDR',head),packet('IDAT',deflateSync(pixels)),packet('IEND',Buffer.alloc(0))])
+}
+
+const root=path.resolve(process.env.KINORA_VISUAL_ROOT??'.')
+assert.equal(process.cwd(),root)
+const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
+const head=git(['rev-parse','HEAD']),tree=git(['rev-parse','HEAD^{tree}'])
+assert.match(head,/^[0-9a-f]{40}$/)
+assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
+assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
+const origin=new URL(process.env.KINORA_ORIGIN).origin
+assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
+const sha=b=>createHash('sha256').update(b).digest('hex')
+const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','scripts/e2e/reader-258.browser.mjs']
+const source={}
+for(const name of srcs) {
+ source[name]=sha(await readFile(name));assert.equal(source[name],sha(execFileSync('git',['show',head+':'+name])))
+}
+const served=await fetch(origin+'/books',{redirect:'error'})
+assert.equal(served.status,200)
+const index=sha(Buffer.from(await served.arrayBuffer()))
+assert.equal(index,sha(await readFile('dist/index.html')))
+const version=JSON.parse(await readFile('package.json','utf8')).version
+const width=Number(process.env.KINORA_258_WIDTH), height={1440:900,390:844,844:390}[width]
+assert.ok(height)
+const touch=width!==1440
+const out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
+await mkdir(out,{recursive:true})
+const report={head,tree,index,source,width,height,touch,version,scope:'actual browser local files, authored fixtures; no native or physical assistive technology',requests:[],outside:[],errors:[],shots:[],checks:[],failure:null}
+const canary='/reader-canary-258/'
+const foreign='https://reader-canary-258.invalid'
+const malicious=`<base href="${origin}${canary}base/"><link rel="stylesheet" href="${origin}${canary}sheet"><meta http-equiv="refresh" content="0;url=${origin}${canary}refresh"><script>window.reader258Executed=true;fetch('${origin}${canary}script')</script><style>@import url('${origin}${canary}import');</style><iframe src="${origin}${canary}frame">Hidden frame</iframe><object data="${origin}${canary}object"><h1>Hidden object heading</h1></object><embed src="${foreign}${canary}embed"><img src="${origin}${canary}image" srcset="${origin}${canary}image2 2x" onerror="window.reader258Executed=true"><picture><source srcset="${foreign}${canary}picture"><img src="${origin}${canary}picture"></picture><audio src="${origin}${canary}audio">Hidden audio</audio><video poster="${origin}${canary}poster"><source src="${foreign}${canary}video">Hidden video</video><svg><title>Hidden SVG title</title><image href="${origin}${canary}svg"/></svg><form><h1>Hidden form heading</h1><input type="image" src="${origin}${canary}form"></form><template><img src="${origin}${canary}template"></template>`
+const htmlTitle='Authored HTML Harbour',epubTitle='Authored EPUB Lanterns',comicTitle='Authored Comic',pdfTitle='Authored PDF'
+const html=Buffer.from(`<html><head><title>Metadata only</title></head><body>${malicious}<h1>${htmlTitle}</h1><p>Harbour bells are the exact authored HTML prose.</p><p>&amp;lt;The text remains escaped&amp;gt;</p><p><b>Malformed text remains readable</p></body></html>`)
+const chapter=(heading,body,extra='')=>`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${heading}</title></head><body>${extra}<h1>${heading}</h1><p>${body}</p>${Array.from({length:25},(_,i)=>`<p>Authored lantern description ${i+1}. The dark pier reflected a sequence of copper and amber lights in this reading fixture.</p>`).join('')}</body></html>`
+const epub=zip([
+ ['mimetype','application/epub+zip'],['META-INF/container.xml','<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
+ ['EPUB/content.opf',`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="b"><metadata><dc:title>${epubTitle}</dc:title><dc:creator>Fixture author</dc:creator><dc:identifier id="b">urn:fixture:reader-258</dc:identifier><dc:language>en</dc:language></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/><item id="plate" href="plate.png" media-type="image/png"/><item id="remote" href="${foreign}${canary}opf" media-type="image/png"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>`],
+ ['EPUB/one.xhtml',chapter('Lantern chapter one','The first authored lantern passage.',malicious+'<object><img src="plate.png" alt="Hidden embedded plate"></object><img src="plate.png" alt="Authored blue plate"><img src="../../plate.png" alt="Escaping root plate">')],
+ ['EPUB/two.xhtml',chapter('Lantern chapter two','The second authored lantern passage.')],['EPUB/plate.png',png(47,104,153)],['plate.png',png(220,18,18)],
+])
+const duplicate=zip([['chapter.xhtml','<p>first duplicate</p>'],['chapter.xhtml','<p>second duplicate</p>']])
+const malformedSpine=zip([
+ ['META-INF/container.xml','<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>'],
+ ['OPS/book.opf',`<package><manifest><item id="one" href="one.xhtml"/><item id="missing" href="${origin}${canary}required-spine"/></manifest><spine><itemref idref="one"/><itemref idref="missing"/></spine></package>`],
+ ['OPS/one.xhtml','<p>Cannot claim the declared spine is complete.</p>'],['unrelated.xhtml','<p>Must not be substituted.</p>'],
+])
+const tampered=zip([['chapter.xhtml','<p>Authored checksum fixture.</p>']]);tampered[30+'chapter.xhtml'.length+4]^=1
+const comic=zip([['02.png',png(202,94,30)],['01.png',png(24,85,160)]])
+function pdfBytes(){
+ const stream=label=>{const text=`BT /F1 24 Tf 72 700 Td (${label}) Tj ET`;return `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`}
+ const objects=[
+  '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /URI /URI ('+origin+canary+'pdfaction) >> >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',stream('Authored PDF page one'),stream('Authored PDF page two'),
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+ let pdf='%PDF-1.4\n';const offsets=[]
+ for(const [i,obj] of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'}
+ const xref=Buffer.byteLength(pdf);pdf+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'
+ for(const offset of offsets)pdf+=String(offset).padStart(10,'0')+' 00000 n \n'
+ pdf+='trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
+ return Buffer.from(pdf)
+}
+const pdf=pdfBytes(),late=Buffer.from('Never publish this retired read sentence.'),next=Buffer.from('Current exact same-name reading edition.')
+const edition=(kind,b)=>kind+':v2:'+sha(b)
+report.fixtureDigests={html:sha(html),epub:sha(epub),duplicate:sha(duplicate),malformedSpine:sha(malformedSpine),tampered:sha(tampered),comic:sha(comic),pdf:sha(pdf),late:sha(late),next:sha(next)}
+const {chromium}=createRequire(process.env.PW_REQUIRE)('playwright-core')
+assert.ok(process.env.KINORA_CHROMIUM,'Qualified hosted Chromium required')
+let browser,context,page
+const check=(name,extra={})=>report.checks.push({name,...extra})
+const shot=async(name)=>{
+ const geometry=await page.evaluate(async()=>{
+  await document.fonts.ready
+  const canvas=document.createElement('canvas').getContext('2d');canvas.font='20px Arial'
+  const dialog=document.querySelector('dialog[open]'),d=dialog?.getBoundingClientRect()
+  return {fontWidth:canvas.measureText('Kinora typography').width,loadedFonts:[...document.fonts].filter(f=>f.family.includes('Hanken Grotesk')&&f.status==='loaded').length,viewport:[innerWidth,innerHeight],documentWidth:document.documentElement.scrollWidth,dialog:d?{left:d.left,top:d.top,right:d.right,bottom:d.bottom}:null}
+ })
+ assert.ok(geometry.fontWidth>0&&geometry.loadedFonts>0,'Qualified font prerequisite failed')
+ assert.ok(geometry.documentWidth<=width+1,JSON.stringify(geometry))
+ if(geometry.dialog)assert.ok(geometry.dialog.left>=-1&&geometry.dialog.top>=-1&&geometry.dialog.right<=width+1&&geometry.dialog.bottom<=height+1,JSON.stringify(geometry))
+ const file=width+'-'+name+'.png',bytes=await page.screenshot({path:path.join(out,file),animations:'disabled'})
+ report.shots.push({file,sha256:sha(bytes),geometry})
+}
+try{
+ browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true,chromiumSandbox:true})
+ context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+ await context.route('**/*',route=>{
+  const u=new URL(route.request().url())
+  if(u.pathname.includes(canary)||u.origin===foreign){report.requests.push({url:u.href,method:route.request().method()});return route.fulfill({status:204,headers:{'Cache-Control':'no-store'}})}
+  if(u.origin===origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin+'/'))return route.continue()
+  report.outside.push(u.href);return route.abort()
+ })
+ await context.addInitScript(({version})=>{
+  if(sessionStorage.getItem('reader-258-seeded'))return
+  sessionStorage.setItem('reader-258-seeded','1')
+  localStorage.setItem('kinora.version.v1',version)
+  localStorage.setItem('kinora.prefs.v2',JSON.stringify({demoMode:false,contextualGuidance:false,soundFeedback:false}))
+  const setup={version:2,status:'completed',path:'easy',step:'done',interests:['books'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Reader Owner',avatarColor:'#0044aa',avatarIcon:'user',isKids:false,createdAt:1},{id:'qa-reader-guest',name:'Reader Guest',avatarColor:'#008866',avatarIcon:'user',isKids:false,createdAt:2}]))
+  localStorage.setItem('kinora.active_profile.v1','default')
+  for(const id of ['default','qa-reader-guest']){
+   localStorage.setItem(id==='default'?'kinora.onboarding.v2':'kinora.onboarding.v2.'+id,JSON.stringify(setup))
+   localStorage.setItem('kinora.whats_new_seen.v2.'+id,JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+  }
+  // Fault injection only for one local file read: retain real browser File bytes and UI selection.
+  const actual=File.prototype.arrayBuffer
+  window.reader258Hold={armed:false,waiting:false,completed:false,digestCompleted:false,release:null}
+  const digest=crypto.subtle.digest.bind(crypto.subtle)
+  crypto.subtle.digest=async (algorithm,data)=>{
+   const bytes=data instanceof ArrayBuffer?new Uint8Array(data):new Uint8Array(data.buffer,data.byteOffset,data.byteLength)
+   const retired=new TextDecoder().decode(bytes)==='Never publish this retired read sentence.'
+   const result=await digest(algorithm,data);if(retired)window.reader258Hold.digestCompleted=true;return result
+  }
+  File.prototype.arrayBuffer=async function(){
+   if(this.name==='Retire Me.txt'&&window.reader258Hold.armed){
+    window.reader258Hold.armed=false;window.reader258Hold.waiting=true
+    await new Promise(resolve=>window.reader258Hold.release=resolve)
+    const result=await actual.call(this);window.reader258Hold.completed=true;return result
+   }
+   return actual.call(this)
+  }
+ },{version})
+ page=await context.newPage();page.setDefaultTimeout(10000)
+ page.on('pageerror',err=>report.errors.push(err.message))
+ const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
+ const opener=button(page,'Open a local book')
+ const hit=loc=>touch?loc.tap():loc.click()
+ const dialog=title=>page.getByRole('dialog',{name:'Reading: '+title,exact:true})
+ const choose=async(loc,name,type,buffer)=>{
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),hit(loc)])
+  await chooser.setFiles({name,mimeType:type,buffer})
+ }
+ const shelf=async(id='default')=>page.evaluate(p=>JSON.parse(localStorage.getItem('kinora.bookshelf.v1.'+p)??'[]'),id)
+ const progress=async(id='default')=>page.evaluate(p=>JSON.parse(localStorage.getItem(p==='default'?'kinora.reading_progress.v1':'kinora.reading_progress.v1.'+p)??'{}'),id)
+ const saved=async(id,kind,fixture)=>{
+  const key=edition(kind,fixture)
+  await page.waitForFunction(([profile,key])=>JSON.parse(localStorage.getItem('kinora.bookshelf.v1.'+profile)??'[]').some(row=>row.id===key&&row.hasCachedFile&&!row.cachePending),[id,key])
+  return key
+ }
+ const modal=async(d)=>{
+  await d.waitFor();assert.equal(await d.evaluate(el=>el.matches(':modal')),true)
+  assert.equal(await d.evaluate(el=>el.contains(document.activeElement)),true)
+  const ax=await d.ariaSnapshot();assert.match(ax,/dialog "Reading:/);assert.match(ax,/region "Reading content"/);assert.match(ax,/button "Close reader"/)
+  for(const reversed of [false,true]){
+   for(let i=0;i<4;i++){
+    await page.keyboard.press(reversed?'Shift+Tab':'Tab')
+    const confined=await d.evaluate(el=>el.contains(document.activeElement)||document.activeElement===document.body)
+    assert.ok(confined,'Focus escaped modal into an active background control')
+   }
+  }
+  check('native HTML dialog and AX snapshot (not physical assistive tech)',{ax})
+ }
+ const close=async(d)=>{
+  if(touch)await hit(button(d,'Close reader'));else await page.keyboard.press('Escape')
+  await d.waitFor({state:'hidden'})
+  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Open a local book')
+ }
+ const pixel=async(loc,expected)=>{
+  await loc.scrollIntoViewIfNeeded()
+  const data=await loc.evaluate(async image=>{await image.decode();const c=document.createElement('canvas');c.width=1;c.height=1;const ctx=c.getContext('2d');ctx.drawImage(image,0,0,1,1);return {color:[...ctx.getImageData(0,0,1,1).data],width:image.naturalWidth,height:image.naturalHeight,embedded:image.src.startsWith('data:image/png;base64,')}})
+  assert.deepEqual(data,{color:[...expected,255],width:24,height:32,embedded:true});return data
+ }
+ const switchProfile=async(from,to)=>{await hit(button(page,'Profile: Reader '+from));await hit(page.getByRole('menuitem',{name:'Reader '+to,exact:true}));await button(page,'Profile: Reader '+to).waitFor()}
+ await page.goto(origin+'/books');await opener.waitFor();await shot('initial')
+ // Positive instrumentation check: same route observer must see a real controlled request.
+ assert.equal(await page.evaluate(url=>fetch(url).then(r=>r.status),origin+canary+'fixture-control'),204)
+ assert.equal(report.requests.length,1);assert.match(report.requests[0].url,/fixture-control$/)
+ await choose(opener,'Authored HTML.html','text/html',html)
+ const htmlReader=dialog(htmlTitle);await modal(htmlReader)
+ await htmlReader.getByText('Harbour bells are the exact authored HTML prose.',{exact:true}).waitFor()
+ await htmlReader.getByText('&lt;The text remains escaped&gt;',{exact:true}).waitFor()
+ assert.doesNotMatch(await htmlReader.innerText(),/Hidden (frame|object|form|SVG|audio|video)/)
+ assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
+ const htmlKey=await saved('default','html',html)
+ await shot('html-sanitized');await close(htmlReader)
+ const beforeBad=await shelf();await choose(opener,'Duplicate.epub','application/epub+zip',duplicate)
+ await page.getByRole('status').filter({hasText:'duplicate or unsafe entry path'}).waitFor()
+ assert.equal(await page.locator('dialog[open]').count(),0);assert.deepEqual(await shelf(),beforeBad)
+ await shot('duplicate-refused');check('Malformed duplicate archive refuses without shelf mutation')
+ await choose(opener,'Broken Spine.epub','application/epub+zip',malformedSpine)
+ await page.getByRole('status').filter({hasText:'reading spine contains a missing, external, or unsupported section'}).waitFor()
+ assert.equal(await page.locator('dialog[open]').count(),0);assert.deepEqual(await shelf(),beforeBad)
+ await shot('missing-required-spine-refused')
+ await choose(opener,'Checksum Error.epub','application/epub+zip',tampered)
+ await page.getByRole('status').filter({hasText:'ZIP payload checksum does not match'}).waitFor()
+ assert.equal(await page.locator('dialog[open]').count(),0);assert.deepEqual(await shelf(),beforeBad)
+ await shot('payload-checksum-refused');check('Malformed declared spine and altered ZIP checksum refused without unrelated section fallback')
+ await choose(opener,'Authored EPUB.epub','application/epub+zip',epub)
+ const e=dialog(epubTitle);await modal(e)
+ await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+ const illustration=await pixel(e.getByRole('img',{name:'Authored blue plate',exact:true}),[47,104,153])
+ assert.equal(await e.getByRole('img',{name:'Hidden embedded plate',exact:true}).count(),0)
+ assert.equal(await e.getByRole('img',{name:'Escaping root plate',exact:true}).count(),0)
+ assert.doesNotMatch(await e.innerText(),/Hidden (frame|object|form|SVG|audio|video)/)
+ const epubKey=await saved('default','epub',epub)
+ await shot('epub-safe-illustration');check('Real local EPUB raster bytes and guarded remote/escaping art',illustration)
+ const content=e.getByRole('region',{name:'Reading content',exact:true})
+ await content.focus();await page.keyboard.press('PageDown')
+ await page.waitForFunction(()=>document.querySelector('.book-reader-content-wrap').scrollTop>0)
+ if(touch)await hit(button(e,'Next page'));else{await content.focus();await page.keyboard.press('ArrowRight')}
+ await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
+ await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,epubKey)
+ await shot('epub-page-two');await close(e)
+ // Direct actual reopen of exact bytes must retain this edition's progress.
+ await choose(opener,'Renamed EPUB.epub','application/epub+zip',epub)
+ const reopened=dialog(epubTitle);await reopened.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
+ const reopenRows=(await shelf()).filter(row=>row.id===epubKey);assert.equal(reopenRows.length,1)
+ // While a replacement read is held, close the actual top-layer reader. Late completion must not publish another title.
+ await page.evaluate(()=>window.reader258Hold.armed=true)
+ await choose(button(reopened,'Open Local Book'),'Retire Me.txt','text/plain',late)
+ await page.waitForFunction(()=>window.reader258Hold.waiting)
+ await button(reopened,'Opening...').waitFor();assert.equal(await button(reopened,'Opening...').isDisabled(),true)
+ await shot('replacement-opening');await close(reopened)
+ await choose(opener,'Retire Me.txt','text/plain',next)
+ const nextReader=dialog('Retire Me');await nextReader.getByText(next.toString(),{exact:true}).waitFor()
+ const nextKey=await saved('default','txt',next)
+ await page.evaluate(()=>window.reader258Hold.release())
+ await page.waitForFunction(()=>window.reader258Hold.completed&&window.reader258Hold.digestCompleted)
+ // Exact retired bytes reached the actual digest operation; allow its caller to settle.
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ assert.equal(await nextReader.isVisible(),true);assert.equal(await nextReader.getByText(late.toString(),{exact:true}).count(),0)
+ assert.ok(!(await shelf()).some(row=>row.id===edition('txt',late)))
+ assert.equal((await progress())[edition('txt',late)],undefined)
+ await shot('retired-read-not-published');check('Actual modal loading and cancel retires prior file result',{nextKey})
+ await close(nextReader)
+ await choose(opener,'Authored Comic.cbz','application/vnd.comicbook+zip',comic)
+ const c=dialog(comicTitle);await modal(c);const comicKey=await saved('default','cbz',comic)
+ await pixel(c.getByRole('img',{name:'Comic page 1 of 2',exact:true}),[24,85,160])
+ await shot('comic-first');await hit(button(c,'Next page'));await pixel(c.getByRole('img',{name:'Comic page 2 of 2',exact:true}),[202,94,30])
+ await shot('comic-second');await close(c)
+ await choose(opener,'Authored PDF.pdf','application/pdf',pdf)
+ const p=dialog(pdfTitle);await modal(p);const pdfKey=await saved('default','pdf',pdf)
+ const canvas=p.locator('.pdf-reader-page-canvas[data-rendered="true"]');await canvas.waitFor()
+ assert.match(await canvas.getAttribute('aria-label'),/^PDF page 1 of /)
+ assert.equal(await canvas.evaluate(el=>{const cx=el.getContext('2d');const bytes=cx.getImageData(0,0,el.width,el.height).data;return bytes.some((value,i)=>i%4!==3&&value<120)}),true,'Actual PDF ink must paint to canvas')
+ await shot('pdf-first');await hit(button(p,'Next PDF page'))
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ await shot('pdf-second');await close(p)
+ const beforeInvalid=await shelf();await choose(opener,'Invalid.pdf','application/pdf',Buffer.from('not a PDF'))
+ await page.getByRole('status').filter({hasText:'missing %PDF- header'}).waitFor()
+ assert.deepEqual(await shelf(),beforeInvalid);await shot('invalid-pdf-refused')
+ // Separate profile cannot see the owner's authored shelf/progress, and must create its own exact receipt.
+ const ownerShelf=await shelf(),ownerProgress=await progress()
+ assert.deepEqual(new Set(ownerShelf.map(row=>row.id)),new Set([htmlKey,epubKey,nextKey,comicKey,pdfKey]))
+ await switchProfile('Owner','Guest');assert.deepEqual(await shelf('qa-reader-guest'),[]);assert.deepEqual(await progress('qa-reader-guest'),{})
+ assert.equal(await page.getByText(epubTitle,{exact:true}).count(),0)
+ await choose(opener,'Authored EPUB.epub','application/epub+zip',epub)
+ const guest=dialog(epubTitle);await guest.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+ await saved('qa-reader-guest','epub',epub)
+ assert.deepEqual(await shelf(),ownerShelf);assert.deepEqual(await progress(),ownerProgress)
+ await shot('guest-own-edition');await close(guest);await switchProfile('Guest','Owner')
+ assert.deepEqual(await shelf(),ownerShelf)
+ check('Separate actual profile receipts and exact edition identities',{ownerKeys:ownerShelf.map(row=>row.id),guestKeys:(await shelf('qa-reader-guest')).map(row=>row.id)})
+ assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
+ assert.deepEqual(report.requests,[{url:origin+canary+'fixture-control',method:'GET'}],'Untrusted HTML/EPUB/PDF must not initiate any canary request')
+ assert.deepEqual(report.outside,[],'No external requests allowed');assert.deepEqual(report.errors,[],'No uncaught browser errors')
+ check('Canary positive control observed, hostile request count zero')
+}catch(error){report.failure=String(error);if(page){try{await shot('failure')}catch{}}throw error}
+finally{await browser?.close();await writeFile(path.join(out,'reader-258-'+width+'.json'),JSON.stringify(report,null,2)+'\n')}

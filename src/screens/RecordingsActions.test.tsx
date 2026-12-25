@@ -368,16 +368,18 @@ describe('Recordings action recovery', () => {
     unmount()
   })
 
-  it('keeps the real cancellation result private to its starting profile and rejects an unrelated acknowledgment', async () => {
+  it('retires a private cancellation after A-B-A and accepts only a fresh same-owner acknowledgment', async () => {
     const action = deferred<Recording>()
     const unrelated = { ...recording, id: 'rec-other', status: 'cancelled' as const }
     const store = storeWith([recording])
     store.cancelRecording.mockReturnValueOnce(action.promise)
       .mockResolvedValueOnce(unrelated)
+      .mockResolvedValueOnce({ ...recording, status: 'cancelled' })
     const profileKey = 'kinora.profiles.v1'
     const activeKey = 'kinora.active_profile.v1'
     const profiles = localStorage.getItem(profileKey)
     const active = localStorage.getItem(activeKey)
+    const previouslyStored = new Set(Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)!))
     localStorage.setItem(profileKey, JSON.stringify([
       { id: 'default', name: 'Owned recorder', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
       { id: 'qa_guest', name: 'Guest recorder', avatarColor: '#345678', avatarIcon: 'user', isKids: false, createdAt: 2 },
@@ -401,12 +403,27 @@ describe('Recordings action recovery', () => {
       await click('#owner-rec-profile')
       const taskTrigger = host.querySelector('.ds-task-btn')!
       if (taskTrigger.getAttribute('aria-expanded') !== 'true') await click('.ds-task-btn')
-      expect(row()?.textContent).toContain('Scheduled recording cancelled.')
+      expect(row()?.textContent).toContain('Not confirmed')
+      expect(row()?.textContent).not.toContain('Scheduled recording cancelled.')
+      expect(row()?.textContent).toContain('receipt is kept')
+      const receipts = () => Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)!)
+        .filter(key => key.startsWith('kinora.task_receipt.v1.') && !previouslyStored.has(key))
+        .map(key => JSON.parse(localStorage.getItem(key)!))
+      expect(receipts().map(value => value.status)).toEqual(['running'])
       await click(cancel)
       expect(row()?.textContent).toContain('Not confirmed')
       expect(row()?.textContent).not.toContain('Scheduled recording cancelled.')
+      expect(receipts().map(value => value.status).sort()).toEqual(['running','unconfirmed'])
+      // The fixture still advertises the same scheduled item. A fresh action in
+      // the selected owner can now accept its exact acknowledgement.
+      await click(cancel)
+      expect(row()?.textContent).toContain('Scheduled recording cancelled.')
+      expect(receipts().map(value => value.status).sort()).toEqual(['completed','running','unconfirmed'])
     } finally {
       unmount()
+      for (const key of Array.from({length: localStorage.length}, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !previouslyStored.has(key)) localStorage.removeItem(key)
+      }
       if (profiles === null) localStorage.removeItem(profileKey)
       else localStorage.setItem(profileKey, profiles)
       if (active === null) localStorage.removeItem(activeKey)

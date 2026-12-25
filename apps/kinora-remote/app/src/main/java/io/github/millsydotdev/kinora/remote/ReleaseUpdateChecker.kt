@@ -34,23 +34,35 @@ internal object ReleaseUpdateChecker {
     )
 
     data class SemVer(
-        val major: Int,
-        val minor: Int,
-        val patch: Int,
+        val major: Long,
+        val minor: Long,
+        val patch: Long,
         val prerelease: String?,
     )
 
+    private fun numericIdentifier(value: String): Boolean = value.isNotEmpty() && value.all { it in '0'..'9' }
+
     fun parseSemVer(raw: String): SemVer? {
-        val clean = raw.trim().trimStart('v', 'V').substringBefore('+')
-        val dashIdx = clean.indexOf('-')
-        val numericPart = if (dashIdx >= 0) clean.substring(0, dashIdx) else clean
-        val pre = if (dashIdx >= 0) clean.substring(dashIdx + 1).ifBlank { null } else null
+        val trimmed = raw.trim()
+        val clean = if (trimmed.startsWith('v') || trimmed.startsWith('V')) trimmed.substring(1) else trimmed
+        val withoutBuild = clean.substringBefore('+')
+        val build = if ('+' in clean) clean.substringAfter('+') else null
+        val numericPart = withoutBuild.substringBefore('-')
+        val pre = if ('-' in withoutBuild) withoutBuild.substringAfter('-') else null
+        fun validIdentifiers(value: String, prerelease: Boolean): Boolean = value.split('.').all { id ->
+            id.isNotEmpty() && id.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' || it == '-' } &&
+                !(prerelease && id.length > 1 && id.startsWith('0') && numericIdentifier(id))
+        }
+        fun numeric(value: String): Long? {
+            if (!numericIdentifier(value) || (value.length > 1 && value.startsWith('0'))) return null
+            // Match the native updater's unsigned 32-bit version component range.
+            return value.toLongOrNull()?.takeIf { it <= 4294967295L }
+        }
+        if (build != null && !validIdentifiers(build, false)) return null
+        if (pre != null && !validIdentifiers(pre, true)) return null
         val nums = numericPart.split('.')
-        if (nums.size < 2) return null
-        val major = nums[0].toIntOrNull() ?: return null
-        val minor = nums[1].toIntOrNull() ?: return null
-        val patch = if (nums.size >= 3) (nums[2].toIntOrNull() ?: return null) else 0
-        return SemVer(major, minor, patch, pre)
+        if (nums.size != 3) return null
+        return SemVer(numeric(nums[0]) ?: return null, numeric(nums[1]) ?: return null, numeric(nums[2]) ?: return null, pre)
     }
 
     fun isNewer(remote: String, current: String): Boolean {
@@ -74,12 +86,12 @@ internal object ReleaseUpdateChecker {
         val minLen = minOf(rParts.size, cParts.size)
         for (i in 0 until minLen) {
             if (rParts[i] != cParts[i]) {
-                val rn = rParts[i].toIntOrNull()
-                val cn = cParts[i].toIntOrNull()
+                val rn = numericIdentifier(rParts[i])
+                val cn = numericIdentifier(cParts[i])
                 return when {
-                    rn != null && cn != null -> rn > cn
-                    rn != null && cn == null -> false
-                    rn == null && cn != null -> true
+                    rn && cn -> if (rParts[i].length != cParts[i].length) rParts[i].length > cParts[i].length else rParts[i] > cParts[i]
+                    rn -> false
+                    cn -> true
                     else -> rParts[i] > cParts[i]
                 }
             }
@@ -108,33 +120,38 @@ internal object ReleaseUpdateChecker {
             url.userInfo == null
     }
 
+    private fun decodeManifest(json: String): Map<String, Any?> =
+        StrictManifestJson(json).parse()
+
     fun parseManifestForRemote(manifestJson: String, currentVersion: String): RemoteUpdateInfo? {
-        val version = extractJsonString(manifestJson, "version")?.trim() ?: return null
+        val manifest = runCatching { decodeManifest(manifestJson) }.getOrNull() ?: return null
+        return parseOwnedManifest(manifest, currentVersion)
+    }
+
+    private fun parseOwnedManifest(manifest: Map<String, Any?>, currentVersion: String): RemoteUpdateInfo? {
+        val version = manifest["version"] as? String ?: return null
         if (!isNewer(version, currentVersion)) return null
-
-        val cleanVersion = version.trimStart('v', 'V')
+        val cleanVersion = version.trim().removePrefix("v").removePrefix("V")
         val fallbackReleaseUrl = "${REPO_RELEASES_PREFIX}tag/v$cleanVersion"
-        val parsedReleaseUrl = extractJsonString(manifestJson, "release_url")
-            ?.takeIf(::isTrustedReleaseLink)
-            ?: fallbackReleaseUrl
+        val parsedReleaseUrl = (manifest["release_url"] as? String)
+            ?.takeIf { it == fallbackReleaseUrl } ?: fallbackReleaseUrl
 
-        val remoteBlock = extractNestedObject(manifestJson, "kinora-remote")
-        val apkUrl = remoteBlock?.let { extractJsonString(it, "url") }
-            ?.takeIf(::isTrustedReleaseLink)
-        val sha256 = remoteBlock?.let { extractJsonString(it, "sha256") }
+        // Only this exact nested Android entry owns a Remote APK. A TV or nested unrelated asset never qualifies.
+        val remote = (manifest["android"] as? Map<*, *>)?.get("kinora-remote") as? Map<*, *>
+        val ownedApkUrl = "${REPO_RELEASES_PREFIX}download/v$cleanVersion/KinoraRemote_${cleanVersion}_android.apk"
+        val sha256 = (remote?.get("sha256") as? String)
             ?.takeIf { it.matches(Regex("^[a-fA-F0-9]{64}$")) }
-
-        return RemoteUpdateInfo(
-            latestVersion = cleanVersion,
-            downloadUrl = apkUrl ?: parsedReleaseUrl,
-            releaseUrl = parsedReleaseUrl,
-            sha256 = sha256,
-        )
+        val apkUrl = (remote?.get("url") as? String)?.takeIf { it == ownedApkUrl && sha256 != null }
+        return RemoteUpdateInfo(cleanVersion, apkUrl ?: parsedReleaseUrl, parsedReleaseUrl, sha256.takeIf { apkUrl != null })
     }
 
     fun fetchLatestUpdate(currentVersion: String): RemoteUpdateInfo? {
-        val json = fetchManifestJson(MANIFEST_URL)
-        return parseManifestForRemote(json, currentVersion)
+        val manifest = decodeManifest(fetchManifestJson(MANIFEST_URL))
+        val latest = manifest["version"] as? String
+        if (parseSemVer(currentVersion) == null || latest == null || parseSemVer(latest) == null) {
+            throw IllegalStateException("Could not verify the installed or release version.")
+        }
+        return parseOwnedManifest(manifest, currentVersion)
     }
 
     /**
@@ -328,67 +345,98 @@ internal object ReleaseUpdateChecker {
         throw IllegalStateException("Too many redirects while checking for updates.")
     }
 
-    private fun extractJsonString(json: String, key: String): String? {
-        val pattern = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-        val match = pattern.find(json) ?: return null
-        return unescapeJsonString(match.groupValues[1])
-    }
-
-    private fun extractNestedObject(json: String, key: String): String? {
-        val keyPattern = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\{")
-        val match = keyPattern.find(json) ?: return null
-        val startIdx = match.range.last
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (i in startIdx until json.length) {
-            val ch = json[i]
-            if (inString) {
-                if (escaped) {
-                    escaped = false
-                } else if (ch == '\\') {
-                    escaped = true
-                } else if (ch == '"') {
-                    inString = false
-                }
-                continue
+    /**
+     * Strict bounded JSON reader. Android's JSONObject silently accepts duplicate keys
+     * and lenient syntax; a release manifest must not have either. Every object key is
+     * decoded before duplicate detection, including escaped equivalents.
+     */
+    private class StrictManifestJson(private val input: String) {
+        private var index = 0
+        private fun fail(): Nothing = throw IllegalArgumentException("Invalid update manifest JSON.")
+        private fun spaces() { while (index < input.length && input[index] in " \t\r\n") index++ }
+        private fun take(c: Char): Boolean { spaces(); if (index < input.length && input[index] == c) { index++; return true }; return false }
+        private fun expect(c: Char) { if (!take(c)) fail() }
+        fun parse(): Map<String, Any?> {
+            if (input.length > MAX_RESPONSE_BYTES) fail()
+            val result = obj(0)
+            spaces()
+            if (index != input.length) fail()
+            return result
+        }
+        private fun obj(depth: Int): Map<String, Any?> {
+            if (depth > 32) fail()
+            expect('{')
+            val result = linkedMapOf<String, Any?>()
+            if (take('}')) return result
+            do {
+                val key = string()
+                if (result.containsKey(key)) fail()
+                expect(':')
+                result[key] = value(depth + 1)
+                if (take('}')) return result
+                expect(',')
+            } while (true)
+        }
+        private fun array(depth: Int): List<Any?> {
+            if (depth > 32) fail()
+            expect('[')
+            val result = mutableListOf<Any?>()
+            if (take(']')) return result
+            do {
+                result.add(value(depth + 1))
+                if (take(']')) return result
+                expect(',')
+            } while (true)
+        }
+        private fun literal(word: String, result: Any?): Any? {
+            if (!input.startsWith(word, index)) fail()
+            index += word.length
+            return result
+        }
+        private fun value(depth: Int): Any? {
+            spaces()
+            return when (input.getOrNull(index) ?: fail()) {
+                '{' -> obj(depth)
+                '[' -> array(depth)
+                '"' -> string()
+                't' -> literal("true", true)
+                'f' -> literal("false", false)
+                'n' -> literal("null", null)
+                '-', in '0'..'9' -> number()
+                else -> fail()
             }
-            when (ch) {
-                '"' -> inString = true
-                '{' -> depth += 1
-                '}' -> {
-                    depth -= 1
-                    if (depth == 0) {
-                        return json.substring(startIdx, i + 1)
+        }
+        private fun number(): Number {
+            val start = index
+            while (index < input.length && input[index] in "-+0123456789.eE") index++
+            val raw = input.substring(start, index)
+            if (!raw.matches(Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?"))) fail()
+            // Numeric metadata does not grant asset authority, but syntactically valid JSON numbers are accepted.
+            return raw.toBigDecimalOrNull() ?: fail()
+        }
+        private fun string(): String {
+            expect('"')
+            val result = StringBuilder()
+            while (index < input.length) {
+                val c = input[index++]
+                if (c == '"') return result.toString()
+                if (c < ' ') fail()
+                if (c != '\\') { result.append(c); continue }
+                val escape = input.getOrNull(index++) ?: fail()
+                result.append(when (escape) {
+                    '"', '\\', '/' -> escape
+                    'b' -> '\b'; 'f' -> '\u000c'; 'n' -> '\n'; 'r' -> '\r'; 't' -> '\t'
+                    'u' -> {
+                        if (index + 4 > input.length) fail()
+                        val hex = input.substring(index, index + 4)
+                        if (!hex.matches(Regex("[0-9a-fA-F]{4}"))) fail()
+                        index += 4
+                        hex.toInt(16).toChar()
                     }
-                }
+                    else -> fail()
+                })
             }
+            fail()
         }
-        return null
-    }
-
-    private fun unescapeJsonString(raw: String): String {
-        val sb = StringBuilder(raw.length)
-        var i = 0
-        while (i < raw.length) {
-            val ch = raw[i]
-            if (ch == '\\' && i + 1 < raw.length) {
-                val next = raw[i + 1]
-                when (next) {
-                    '"' -> sb.append('"')
-                    '\\' -> sb.append('\\')
-                    '/' -> sb.append('/')
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    else -> sb.append(next)
-                }
-                i += 2
-            } else {
-                sb.append(ch)
-                i += 1
-            }
-        }
-        return sb.toString()
     }
 }

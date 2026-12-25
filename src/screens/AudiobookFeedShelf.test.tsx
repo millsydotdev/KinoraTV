@@ -7,8 +7,8 @@ import { saveFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
 import { saveAudiobookDownloadBinding } from '../lib/audiobookOffline'
 import { AudiobookFeedShelf } from './AudiobookFeedShelf'
 
-const { playAudioSequence, playAudio, toggleAudioPlay, getDownloads } = vi.hoisted(() => ({
-  playAudioSequence: vi.fn(), playAudio: vi.fn(), toggleAudioPlay: vi.fn(), getDownloads: vi.fn(),
+const { playAudioSequence, playAudio, toggleAudioPlay, getDownloads, startDownload } = vi.hoisted(() => ({
+  playAudioSequence: vi.fn(), playAudio: vi.fn(), toggleAudioPlay: vi.fn(), getDownloads: vi.fn(), startDownload: vi.fn(),
 }))
 
 vi.mock('../lib/native', async (read) => ({
@@ -19,7 +19,7 @@ vi.mock('../state/store', () => ({
     activeProfile: { id: 'listener' }, isKidsMode: false, mediaLibrary: { playAudioSequence, playAudio, toggleAudioPlay },
   }),
 }))
-vi.mock('../components/useTrackedDownloadAdmission', () => ({ useTrackedDownloadAdmission: () => vi.fn() }))
+vi.mock('../components/useTrackedDownloadAdmission', () => ({ useTrackedDownloadAdmission: () => startDownload }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,6 +42,7 @@ describe('Audiobook shelf playback ownership', () => {
     playAudioSequence.mockReset()
     playAudio.mockReset()
     toggleAudioPlay.mockReset()
+    startDownload.mockReset()
     saveFeedAudiobooks(localStorage, 'listener', [book])
     saveAudiobookDownloadBinding(localStorage, 'listener', one.id, 'owned-slow')
     saveAudiobookDownloadBinding(localStorage, 'listener', two.id, 'owned-selected')
@@ -71,6 +72,36 @@ describe('Audiobook shelf playback ownership', () => {
     await act(async () => { release(reply()) })
     expect(playAudio.mock.calls.map(([track]) => track.id)).toEqual(newer === 'online' ? [] : [two.id])
     expect(loadBindings()).toEqual({ [one.id]: 'owned-slow', [two.id]: 'owned-selected' })
+  })
+
+  it.each([
+    ['Cancellation cleanup is pending. Saved progress may remain; retry cleanup.', 'Cleanup pending'],
+    ['Download removal is pending. Saved data may remain; retry Delete.', 'Removal pending'],
+  ])('keeps the exact chapter bound until checked cleanup: %s', async (errorMessage, label) => {
+    const pending = parseDownloadItem({ id: 'owned-slow', url: one.url, kind: 'audio', extension: 'mp3',
+      status: 'cancelled', errorMessage, downloadedBytes: 32, totalBytes: 80, filePath: '/authored/partial.mp3' })
+    getDownloads.mockResolvedValue([pending, file('owned-selected', two.url)])
+    const select = host.querySelector('select')!
+    for (const value of ['', book.id]) await act(async () => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(host.textContent).toContain(label)
+    expect(action('Manage download for Slow chapter')).toBeDefined()
+    expect(action('Check download for Slow chapter')).toBeDefined()
+    expect(action('Save Slow chapter offline')).toBeUndefined()
+    expect(startDownload).not.toHaveBeenCalled()
+    expect(loadBindings()).toEqual({ [one.id]: 'owned-slow', [two.id]: 'owned-selected' })
+    const cleared = parseDownloadItem({ id: 'owned-slow', url: one.url, kind: 'audio', extension: 'mp3',
+      status: 'cancelled', errorMessage: null, downloadedBytes: 0, totalBytes: 0, filePath: null })
+    getDownloads.mockResolvedValue([cleared, file('owned-selected', two.url)])
+    await hit('Check download for Slow chapter')
+    expect(action('Save Slow chapter offline')).toBeDefined()
+    startDownload.mockResolvedValue(parseDownloadItem({ id: 'new-owned-download', url: one.url, kind: 'audio', extension: 'mp3', status: 'queued' }))
+    await hit('Save Slow chapter offline')
+    expect(startDownload).toHaveBeenCalledOnce()
+    expect(startDownload).toHaveBeenCalledWith('provider-file', one.url, `${book.title} · ${one.title}`, 'audio', 'mp3')
+    expect(loadBindings()).toEqual({ [one.id]: 'new-owned-download', [two.id]: 'owned-selected' })
   })
 
   it('retires a saved chapter when a new shelf selection leaves and returns to its book', async () => {

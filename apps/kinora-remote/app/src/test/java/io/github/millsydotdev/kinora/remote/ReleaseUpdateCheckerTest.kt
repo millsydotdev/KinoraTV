@@ -25,6 +25,21 @@ class ReleaseUpdateCheckerTest {
         assertTrue(ReleaseUpdateChecker.isNewer("0.7.0", "0.7.0-rc.2"))
     }
 
+    @Test fun rejectsMalformedVersionsAndPreservesUnboundedPrereleaseOrdering() {
+        for (invalid in listOf("", "v", "vv1.2.3", "vV1.2.3", "1.2", "1.2.3.4", "01.2.3",
+            "1.02.3", "1.2.03", "1.2.3-", "1.2.3+", "1.2.3-alpha..1", "1.2.3-alpha.01",
+            "1.2.3+build..1", "1.2.3+one+two", "1.2.3-α", "1.2.3+bad_value", "4294967296.0.0", "+1.2.3")) {
+            assertNull(invalid, ReleaseUpdateChecker.parseSemVer(invalid))
+            assertFalse(invalid, ReleaseUpdateChecker.isNewer(invalid, "0.0.0"))
+            assertFalse(invalid, ReleaseUpdateChecker.isNewer("2.0.0", invalid))
+        }
+        assertNotNull(ReleaseUpdateChecker.parseSemVer("V1.2.3-alpha-1.0+001"))
+        assertNotNull(ReleaseUpdateChecker.parseSemVer("4294967295.0.0"))
+        assertTrue(ReleaseUpdateChecker.isNewer("1.0.0-100000000000000000000", "1.0.0-99999999999999999999"))
+        assertTrue(ReleaseUpdateChecker.isNewer("1.0.0-alpha", "1.0.0-99999999999999999999"))
+        assertFalse(ReleaseUpdateChecker.isNewer("1.0.0+new", "1.0.0+old"))
+    }
+
     @Test fun parsesAndroidRemoteApkFromLatestManifest() {
         val sha = "a".repeat(64)
         val manifest = """
@@ -82,6 +97,32 @@ class ReleaseUpdateCheckerTest {
         assertFalse(ReleaseUpdateChecker.isTrustedFetchUrl("https://evil.example/latest.json"))
         assertTrue(ReleaseUpdateChecker.isTrustedFetchUrl(ReleaseUpdateChecker.MANIFEST_URL))
         assertTrue(ReleaseUpdateChecker.isTrustedFetchUrl("https://objects.githubusercontent.com/github-production-release-asset/123"))
+    }
+
+    @Test fun refusesMalformedDuplicateAndMisownedManifestData() {
+        val url = "https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.1/KinoraRemote_0.7.1_android.apk"
+        val sha = "a".repeat(64)
+        val validRemote = """{"url":"$url","sha256":"$sha"}"""
+        for (json in listOf(
+            """{"version":"0.7.1","version":"0.7.2"}""",
+            """{"version":"0.7.1","ver\u0073ion":"0.7.2"}""",
+            """{"version":"0.7.1"} trailing""",
+            """{"version":"0.7.1",}""",
+            """{"nested":{"version":"0.7.1"}}""",
+            """{"version":0.71}""",
+            """{"version":"0.7.1","android":{"kinora-remote":$validRemote,"kinora-remote":$validRemote}}""",
+        )) assertNull(json, ReleaseUpdateChecker.parseManifestForRemote(json, "0.7.0"))
+
+        for (json in listOf(
+            """{"version":"0.7.1","other":{"kinora-remote":$validRemote}}""",
+            """{"version":"0.7.1","android":{"kinora-tv":$validRemote}}""",
+            """{"version":"0.7.1","android":{"kinora-remote":{"url":"$url"}}}""",
+            """{"version":"0.7.1","android":{"kinora-remote":{"url":"${url.replace("0.7.1", "0.7.2")}","sha256":"$sha"}}}""",
+        )) {
+            val fallback = ReleaseUpdateChecker.parseManifestForRemote(json, "0.7.0")!!
+            assertEquals("https://github.com/millsydotdev/KinoraTV/releases/tag/v0.7.1", fallback.downloadUrl)
+            assertNull(fallback.sha256)
+        }
     }
 
     @Test fun verifiesApkSha256AtomicallyAndRejectsTamperedOrOversizedStreams() {

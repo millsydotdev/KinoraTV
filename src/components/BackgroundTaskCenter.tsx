@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, type TaskFeedbackDetail } from '../lib/taskFeedback'
 import { useProfiles } from '../state/profiles'
+import { TASK_RECEIPT_LABELS, readTaskReceipts, writeTaskReceipt, removeTaskReceipt, receiptRecovery, parseTaskReceipt, taskReceiptKey, type TaskReceipt, type TaskReceiptKind } from '../lib/taskReceipts'
 import { Icon } from './Icon'
 import { Button } from './design-system/Button'
 import { Badge } from './design-system/Badge'
@@ -11,6 +12,7 @@ import './BackgroundTaskCenter.css'
 export interface BackgroundTask {
   id: string
   actorId: string
+  actorCreatedAt?: number
   visibility?: 'profile'
   name: string
   stage: string
@@ -21,76 +23,260 @@ export interface BackgroundTask {
   startedAt: number
   completedAt?: number
   error?: string
+  receiptKind?: TaskReceiptKind
+  receiptSaved?: boolean
+  restored?: boolean
+  pendingReceipt?: boolean
+  receiptNotice?: string
 }
 
 interface BackgroundTaskContextType {
   tasks: BackgroundTask[]
   activeTasks: BackgroundTask[]
-  startTask: (name: string, initialStage: string, progress?: number, visibility?: 'profile') => string
+  startTask: (name: string, initialStage: string, progress?: number, visibility?: 'profile', receiptKind?: TaskReceiptKind) => string
   updateTask: (id: string, updates: { stage?: string; progress?: number }) => void
   completeTask: (id: string, result?: string, warningCount?: number) => void
   failTask: (id: string, error: string) => void
   unconfirmTask: (id: string, result: string) => void
   cancelTask: (id: string) => void
-  clearCompleted: () => void
+  clearCompleted: () => boolean
+  recheckPendingReceipt: (id: string) => boolean
+  forgetPendingReceipt: (id: string) => boolean
+  historyUnavailable: boolean
 }
 
 const BackgroundTaskContext = createContext<BackgroundTaskContextType | null>(null)
+function safeTaskStorage(): Storage | null {
+  try { return typeof window !== 'undefined' ? window.localStorage : null } catch { return null }
+}
+type TaskOwner = { profileId: string; createdAt: number; epoch: number | null }
+function retiredTask(task: BackgroundTask): BackgroundTask {
+  return { ...task, name: task.receiptKind ? TASK_RECEIPT_LABELS[task.receiptKind] : 'Background request',
+    stage: '', progress: undefined, status: 'unconfirmed', completedAt: Math.max(task.startedAt, Date.now()),
+    result: 'The originating profile changed before this window confirmed the outcome.',
+    error: undefined, warningCount: undefined, receiptSaved: task.receiptKind ? false : undefined }
+}
 
 export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
-  const { activeProfile: { id: profileId } } = useProfiles()
+  const profiles = useProfiles()
+  const { id: profileId, createdAt } = profiles.activeProfile
   const [tasks, setTasks] = useState<BackgroundTask[]>([])
-
-  const startTask = useCallback((name: string, initialStage: string, progress?: number, visibility?: 'profile'): string => {
-    const id = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    const newTask: BackgroundTask = {
-      id,
-      actorId: profileId,
-      visibility,
-      name,
-      stage: initialStage,
-      progress,
-      status: 'running',
-      startedAt: Date.now(),
+  const [historyUnavailable, setHistoryUnavailable] = useState(false)
+  const tasksRef = useRef<BackgroundTask[]>([])
+  const mounted = useRef(true)
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const profileRef = useRef(profiles)
+  profileRef.current = profiles
+  const receipts = useRef(new Map<string, { receipt: TaskReceipt; raw: string }>())
+  const publish = useCallback((rows: BackgroundTask[]) => {
+    if (!mounted.current) return
+    tasksRef.current = rows
+    setTasks(rows)
+  }, [])
+  const ownerIsCurrent = useCallback((receipt: Pick<TaskReceipt, 'profileId' | 'profileCreatedAt'>) => {
+    const current = profileRef.current
+    const snapshot = current.getProfileOwnershipSnapshot()
+    return snapshot?.profileId === receipt.profileId && current.activeProfile.createdAt === receipt.profileCreatedAt
+  }, [])
+  const owners = useRef(new Map<string, TaskOwner>())
+  const captureOwner = useCallback((): TaskOwner | null => {
+    const current = profileRef.current
+    if (!current.isProfileOwnershipCurrent()) return null
+    const snapshot = current.getProfileOwnershipSnapshot()
+    return { profileId: current.activeProfile.id, createdAt: current.activeProfile.createdAt, epoch: snapshot?.epoch ?? null }
+  }, [])
+  const sameOwner = useCallback((owner: TaskOwner | undefined) => {
+    const current = captureOwner()
+    return Boolean(owner && current && owner.profileId === current.profileId && owner.createdAt === current.createdAt && owner.epoch === current.epoch)
+  }, [captureOwner])
+  const viewOwner = useMemo(() => captureOwner(), [profiles, captureOwner])
+  // A registry change from another renderer or focus return must invalidate
+  // the visible view even when the context's last published id is unchanged.
+  const [, recheckAdmission] = useState(0)
+  useEffect(() => {
+    const wake = () => recheckAdmission(value => value + 1)
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'kinora.profiles.v1' || event.key === 'kinora.active_profile.v1') wake()
     }
-    setTasks((prev) => [newTask, ...prev])
+    window.addEventListener('storage', storageChanged)
+    window.addEventListener('focus', wake)
+    return () => { window.removeEventListener('storage', storageChanged); window.removeEventListener('focus', wake) }
+  }, [])
+
+  // Restore only the active, admitted profile. A prior renderer's active row is
+  // historical/unconfirmed, never a running native job or an implicit cancel.
+  useLayoutEffect(() => {
+    setHistoryUnavailable(false)
+    const retired = tasksRef.current.map(t => t.visibility === 'profile' && t.status === 'running' && !sameOwner(owners.current.get(t.id)) ? retiredTask(t) : t)
+    if (retired.some((t, i) => t !== tasksRef.current[i])) publish(retired)
+    if (!ownerIsCurrent({ profileId, profileCreatedAt: createdAt })) return
+    const storage = safeTaskStorage()
+    if (!storage) { setHistoryUnavailable(true); return }
+    const loaded = readTaskReceipts(storage, profileId, createdAt)
+    setHistoryUnavailable(loaded.unavailable)
+    if (loaded.unavailable) return
+    const existing = new Set(tasksRef.current.map(t => t.id))
+    const additions: BackgroundTask[] = []
+    for (const { receipt, raw } of loaded.rows) {
+      if (existing.has(receipt.id)) continue
+      receipts.current.set(receipt.id, { receipt, raw })
+      additions.push({
+        id: receipt.id, actorId: profileId, actorCreatedAt: createdAt, visibility: 'profile',
+        name: TASK_RECEIPT_LABELS[receipt.kind], stage: '', receiptKind: receipt.kind, receiptSaved: true, restored: true, pendingReceipt: receipt.status === 'running',
+        status: receipt.status === 'running' ? 'unconfirmed' : receipt.status,
+        startedAt: receipt.startedAt, completedAt: receipt.completedAt,
+        warningCount: receipt.warningCount,
+        result: receipt.status === 'running' ? 'Previous request outcome is not confirmed in this window.' : undefined,
+      })
+    }
+    if (additions.length) publish([...tasksRef.current, ...additions].sort((a, b) => b.startedAt - a.startedAt))
+  }, [profileId, createdAt, publish, ownerIsCurrent, sameOwner, viewOwner?.epoch])
+
+  const startTask = useCallback((name: string, initialStage: string, progress?: number, visibility?: 'profile', receiptKind?: TaskReceiptKind): string => {
+    const salt = typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2, 14).padEnd(4, '0')
+    const id = `task-${Date.now()}-${salt}`
+    if (!mounted.current) return id
+    const owner = captureOwner()
+    if (!owner || !viewOwner || !sameOwner(viewOwner) || owner.profileId !== profileId || owner.createdAt !== createdAt) return id
+    owners.current.set(id, owner)
+    const startedAt = Date.now()
+    const newTask: BackgroundTask = {
+      id, actorId: profileId, actorCreatedAt: createdAt, visibility: receiptKind ? 'profile' : visibility, name, stage: initialStage,
+      progress: typeof progress === 'number' && Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : undefined,
+      status: 'running', startedAt, receiptKind,
+    }
+    if (receiptKind) {
+      const storage = safeTaskStorage()
+      const receipt: TaskReceipt = { id, profileId, profileCreatedAt: createdAt, kind: receiptKind, status: 'running', startedAt }
+      const raw = owner.epoch !== null && storage && sameOwner(owner) && ownerIsCurrent(receipt)
+        ? writeTaskReceipt(storage, receipt, null) : null
+      newTask.receiptSaved = raw !== null
+      newTask.pendingReceipt = raw !== null
+      if (raw !== null) receipts.current.set(id, { receipt, raw })
+    }
+    publish([newTask, ...tasksRef.current])
     return id
-  }, [profileId])
+  }, [profileId, createdAt, publish, ownerIsCurrent, captureOwner, sameOwner, viewOwner])
 
   const updateTask = useCallback((id: string, updates: { stage?: string; progress?: number }) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, ...updates } : t)),
-    )
-  }, [])
-
+    if (!mounted.current) return
+    publish(tasksRef.current.map(t => {
+      if (t.id !== id || t.status !== 'running') return t
+      if (t.visibility === 'profile' && !sameOwner(owners.current.get(id))) return retiredTask(t)
+      return { ...t, ...updates, ...('progress' in updates ? {
+        progress: typeof updates.progress === 'number' && Number.isFinite(updates.progress) ? Math.max(0, Math.min(100, updates.progress)) : undefined,
+      } : {}) }
+    }))
+  }, [publish, sameOwner])
+  const settleTask = useCallback((id: string, updates: Partial<BackgroundTask> & { status: Exclude<BackgroundTask['status'], 'running'> }) => {
+    if (!mounted.current) return
+    const previous = tasksRef.current.find(t => t.id === id)
+    if (!previous || previous.status !== 'running') return
+    if (previous.visibility === 'profile' && !sameOwner(owners.current.get(id))) {
+      publish(tasksRef.current.map(t => t.id === id ? retiredTask(t) : t))
+      return
+    }
+    const completedAt = Math.max(previous.startedAt, Date.now())
+    const next = { ...previous, ...updates, completedAt }
+    const known = receipts.current.get(id)
+    if (next.receiptKind && known) {
+      const storage = safeTaskStorage()
+      const receipt: TaskReceipt = { ...known.receipt, status: updates.status, completedAt,
+        ...(updates.status === 'completed' && typeof updates.warningCount === 'number' && Number.isSafeInteger(updates.warningCount) && updates.warningCount >= 0
+          ? { warningCount: updates.warningCount } : {}) }
+      const raw = storage && sameOwner(owners.current.get(id)) && ownerIsCurrent(receipt)
+        ? writeTaskReceipt(storage, receipt, known.raw) : null
+      next.receiptSaved = raw !== null
+      next.pendingReceipt = raw === null
+      if (raw !== null) receipts.current.set(id, { receipt, raw })
+    }
+    publish(tasksRef.current.map(t => t.id === id ? next : t))
+  }, [publish, ownerIsCurrent, sameOwner])
   const completeTask = useCallback((id: string, result?: string, warningCount?: number) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'completed', completedAt: Date.now(), result, warningCount } : t)),
-    )
-  }, [])
-
+    settleTask(id, { status: 'completed', result, warningCount })
+  }, [settleTask])
   const failTask = useCallback((id: string, error: string) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'failed', completedAt: Date.now(), error } : t)),
-    )
-  }, [])
-
+    settleTask(id, { status: 'failed', error })
+  }, [settleTask])
   const cancelTask = useCallback((id: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id && t.status === 'running' ? { ...t, status: 'cancelled', completedAt: Date.now(), error: 'Cancelled' } : t)))
-  }, [])
-
+    settleTask(id, { status: 'cancelled', error: 'Cancelled' })
+  }, [settleTask])
   const unconfirmTask = useCallback((id: string, result: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === id && t.status === 'running'
-      ? { ...t, status: 'unconfirmed', completedAt: Date.now(), result }
-      : t)))
-  }, [])
-
+    settleTask(id, { status: 'unconfirmed', result })
+  }, [settleTask])
   const clearCompleted = useCallback(() => {
-    setTasks((prev) => prev.filter((t) =>
-      t.status === 'running' || (t.visibility === 'profile' && t.actorId !== profileId)))
-  }, [profileId])
+    const active = captureOwner()
+    if (!mounted.current || !active || !viewOwner || !sameOwner(viewOwner) || active.profileId !== profileId || active.createdAt !== createdAt) return false
+    let cleared = true
+    const kept = tasksRef.current.filter(t => {
+      // A stored-running row may still belong to another live renderer.
+      if (t.status === 'running' || t.pendingReceipt || (t.visibility === 'profile' && (t.actorId !== profileId || t.actorCreatedAt !== createdAt))) return true
+      const known = receipts.current.get(t.id)
+      if (!known) { owners.current.delete(t.id); return false }
+      const storage = safeTaskStorage()
+      if (known.receipt.status === 'running' || !ownerIsCurrent(known.receipt) || !storage ||
+          !removeTaskReceipt(storage, known.receipt, known.raw)) { cleared = false; return true }
+      receipts.current.delete(t.id)
+      owners.current.delete(t.id)
+      return false
+    })
+    publish(kept)
+    if (!cleared) setHistoryUnavailable(true)
+    else if (ownerIsCurrent({ profileId, profileCreatedAt: createdAt })) {
+      // A checked retry clears its warning only after the current actor's
+      // remaining history is readable. Do not hide a different storage fault.
+      const storage = safeTaskStorage()
+      setHistoryUnavailable(!storage || readTaskReceipts(storage, profileId, createdAt).unavailable)
+    }
+    return cleared
+  }, [profileId, createdAt, publish, ownerIsCurrent, captureOwner, sameOwner, viewOwner])
 
-  const visibleTasks = tasks.filter((t) => t.visibility !== 'profile' || t.actorId === profileId)
+  const pendingReceiptAction = useCallback((id: string, forget: boolean) => {
+    if (!mounted.current || !viewOwner || !sameOwner(viewOwner)) return false
+    const task = tasksRef.current.find(t => t.id === id)
+    const known = receipts.current.get(id)
+    if (!task || !known || task.status === 'running' || !task.pendingReceipt ||
+        task.actorId !== profileId || task.actorCreatedAt !== createdAt ||
+        known.receipt.status !== 'running' || !ownerIsCurrent(known.receipt)) return false
+    const storage = safeTaskStorage()
+    const notice = (message: string) => publish(tasksRef.current.map(t => t.id === id ? { ...t, receiptNotice: message } : t))
+    if (!storage) { notice('Saved receipt could not be read. Nothing was removed.'); return false }
+    if (forget) {
+      if (!removeTaskReceipt(storage, known.receipt, known.raw)) {
+        notice('Saved receipt changed or removal could not be verified. Recheck it first.')
+        return false
+      }
+      receipts.current.delete(id)
+      owners.current.delete(id)
+      publish(tasksRef.current.filter(t => t.id !== id))
+      return true
+    }
+    try {
+      const raw = storage.getItem(taskReceiptKey(known.receipt))
+      const fresh = raw === null ? null : parseTaskReceipt(raw, profileId, createdAt)
+      if (!fresh || fresh.id !== id || fresh.kind !== known.receipt.kind || fresh.startedAt !== known.receipt.startedAt) {
+        notice('Saved receipt could not be verified. Check the current operation in its own screen.')
+        return false
+      }
+      if (fresh.status === 'running') {
+        notice('Saved receipt still has no confirmed outcome. Check the current operation in its own screen.')
+        return false
+      }
+      receipts.current.set(id, { receipt: fresh, raw: raw! })
+      publish(tasksRef.current.map(t => t.id === id ? {
+        ...t, name: TASK_RECEIPT_LABELS[fresh.kind], stage: '', result: undefined, error: undefined,
+        status: fresh.status, completedAt: fresh.completedAt, warningCount: fresh.warningCount,
+        restored: true, pendingReceipt: false, receiptSaved: true,
+        receiptNotice: 'A terminal request receipt is now saved. Check the current service state separately.',
+      } : t))
+      return true
+    } catch { notice('Saved receipt could not be read. Nothing was removed.'); return false }
+  }, [viewOwner, sameOwner, profileId, createdAt, ownerIsCurrent, publish])
+  const recheckPendingReceipt = useCallback((id: string) => pendingReceiptAction(id, false), [pendingReceiptAction])
+  const forgetPendingReceipt = useCallback((id: string) => pendingReceiptAction(id, true), [pendingReceiptAction])
+  const admittedView = viewOwner !== null && sameOwner(viewOwner)
+
+  const visibleTasks = admittedView ? tasks.filter(t => t.visibility !== 'profile' || (t.actorId === profileId && t.actorCreatedAt === createdAt)) : []
   const activeTasks = visibleTasks.filter((t) => t.status === 'running')
 
   return (
@@ -105,6 +291,9 @@ export function BackgroundTaskProvider({ children }: { children: ReactNode }) {
         cancelTask,
         unconfirmTask,
         clearCompleted,
+        recheckPendingReceipt,
+        forgetPendingReceipt,
+        historyUnavailable: admittedView && historyUnavailable,
       }}
     >
       {children}
@@ -121,7 +310,10 @@ const defaultBackgroundTaskContext: BackgroundTaskContextType = {
   failTask: () => {},
   cancelTask: () => {},
   unconfirmTask: () => {},
-  clearCompleted: () => {},
+  clearCompleted: () => true,
+  recheckPendingReceipt: () => false,
+  forgetPendingReceipt: () => false,
+  historyUnavailable: false,
 }
 
 export function useBackgroundTasks() {
@@ -131,14 +323,16 @@ export function useBackgroundTasks() {
 
 export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }: { detail?: TaskFeedbackDetail } = {}) {
   const { activeProfile: { id: profileId } } = useProfiles()
-  const { tasks, activeTasks, clearCompleted } = useBackgroundTasks()
+  const { tasks, activeTasks, clearCompleted, recheckPendingReceipt, forgetPendingReceipt, historyUnavailable } = useBackgroundTasks()
   const [open, setOpen] = useState(false)
   const [keepTrigger, setKeepTrigger] = useState(false)
+  const [forgetId, setForgetId] = useState<string | null>(null)
+  useEffect(() => { setForgetId(null) }, [profileId, open])
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const panel = useRef<HTMLDivElement>(null)
-  const hasTrigger = tasks.length > 0 || keepTrigger
+  const hasTrigger = tasks.length > 0 || keepTrigger || historyUnavailable
 
   useLayoutEffect(() => {
     if (!open || !hasTrigger) return
@@ -235,21 +429,21 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
         <div ref={panel} id={panelId} className="ds-task-pop material-surface" data-material-surface="task" role="group" aria-label="Background Tasks">
           <div className="ds-task-pop-header">
             <strong>Background Tasks</strong>
-            {tasks.some((t) => t.status !== 'running') && (
+            {tasks.some(t => t.status !== 'running' && !t.pendingReceipt) && (
               <Button variant="ghost" size="small" className="ds-task-clear-btn" onClick={() => {
-                if (activeTasks.length === 0) {
+                if (clearCompleted() && activeTasks.length === 0) {
                   // Preserve the return point without showing a task button before any actual work.
                   setKeepTrigger(true)
                   setOpen(false)
                 }
                 trigger.current?.focus()
-                clearCompleted()
               }}>
                 Clear finished
               </Button>
             )}
           </div>
 
+          {historyUnavailable && <p className="ds-task-history-notice" role="status">Some task history could not be read or cleared. Check storage before trying again.</p>}
           {tasks.length === 0 && <p className="ds-task-list">No background tasks.</p>}
           {tasks.length > 0 && <ul className="ds-task-list">
             {tasks.map((t) => {
@@ -268,6 +462,29 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
                     <span className="ds-task-item-stage">{warningCount} import {warningCount === 1 ? 'warning' : 'warnings'}. See source details.</span>
                   )}
                   {detail !== 'essential' && message && <span className="ds-task-item-stage">{message}</span>}
+                  {t.receiptKind && t.receiptSaved === false && <span className="ds-task-item-stage" role="status">This outcome is session only. Task history could not be saved.</span>}
+                  {t.pendingReceipt && t.status !== 'running' && <>
+                    <span className="ds-task-item-stage">This request is not confirmed finished. Its receipt is kept.</span>
+                    <div className="ds-task-receipt-actions">
+                      <Button size="small" variant="ghost" onClick={() => { setForgetId(null); recheckPendingReceipt(t.id) }}>Check saved receipt</Button>
+                      <Button size="small" variant="ghost" onClick={() => setForgetId(t.id)}>Forget receipt</Button>
+                    </div>
+                    {forgetId === t.id && <div className="ds-task-receipt-confirm">
+                      <p>Only remove this history receipt? This does not stop or cancel any operation.</p>
+                      <div className="ds-task-receipt-actions">
+                        <Button size="small" variant="ghost" onClick={() => setForgetId(null)}>Keep receipt</Button>
+                        <Button size="small" variant="ghost" onClick={() => {
+                          if (forgetPendingReceipt(t.id)) {
+                            setForgetId(null)
+                            if (tasks.length === 1) { setKeepTrigger(true); setOpen(false) }
+                            trigger.current?.focus()
+                          }
+                        }}>Confirm forget receipt</Button>
+                      </div>
+                    </div>}
+                  </>}
+                  {t.receiptNotice && <span className="ds-task-item-stage" role="status">{t.receiptNotice}</span>}
+                  {t.restored && t.receiptKind && <span className="ds-task-item-stage">Prior session receipt. {receiptRecovery(t.receiptKind)}</span>}
                   {detail === 'technical' && t.actorId === profileId && (
                     <span className="ds-task-item-stage">Operation ID: <code>{t.id}</code></span>
                   )}

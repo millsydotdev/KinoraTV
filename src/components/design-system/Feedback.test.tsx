@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ProgressBar, normalizeProgressPercent } from './Feedback'
+import { ProgressBar, SaveIndicator, normalizeProgressPercent } from './Feedback'
 import { ProgressBar as ContentProgressBar } from '../ui'
 
 describe('progress semantics', () => {
@@ -18,5 +18,16 @@ describe('progress semantics', () => {
     expect(designSystem).toContain('width:100%')
     expect(content).toContain('aria-valuenow="100"')
     expect(content).toContain('width:100%')
+  })
+})
+
+describe('save receipt semantics', () => {
+  it('distinguishes an unconfirmed durable write from a failed or saved write and does not offer unsafe retry', () => {
+    const markup = renderToStaticMarkup(<SaveIndicator status="unconfirmed" onRetry={() => { throw new Error('unsafe retry') }} />)
+    expect(markup).toContain('role="status"')
+    expect(markup).toContain('Save not confirmed. Reopen this profile to check.')
+    expect(markup).not.toContain('Save failed')
+    expect(markup).not.toContain('>Saved<')
+    expect(markup).not.toContain('>Retry<')
   })
 })

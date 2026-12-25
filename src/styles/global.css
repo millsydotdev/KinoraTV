@@ -2366,6 +2366,9 @@ html[data-sidebar='collapsed'] { --side-w: 76px; }
 }
 .kinora-startup strong { font-family: var(--font-brand); font-size: 1.5rem; letter-spacing: .12em; }
 .kinora-startup span { color: var(--text-2); }
+.source-recovery-startup { padding-inline: 16px; text-align: center; }
+.source-recovery-startup > span { max-inline-size: min(100%, 64ch); overflow-wrap: anywhere; }
+.source-recovery-startup > .btn { min-block-size: 44px; }
 .kinora-startup svg { animation: kinora-brand-in var(--motion-slow, 320ms) var(--ease) both; }
 @keyframes kinora-brand-in {
   from { opacity: 0; transform: translateY(6px); }

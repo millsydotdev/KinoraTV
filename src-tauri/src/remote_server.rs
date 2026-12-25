@@ -196,6 +196,126 @@ pub struct RemoteChannelSummary {
     pub stream_url: Option<String>,
 }
 
+/// Renderer-to-native publication only. Public paired channel summaries and
+/// stream address sanitization remain unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteChannelOwnerKind {
+    Playlist,
+    Xtream,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteChannelOwner {
+    pub id: String,
+    pub kind: RemoteChannelOwnerKind,
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteBroadcastRole {
+    Channel,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteOwnedChannel {
+    pub owner_id: String,
+    pub member_id: String,
+    pub role: RemoteBroadcastRole,
+    pub channel: RemoteChannelSummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteChannelPublicationReceipt {
+    pub published: usize,
+    pub retained_pending: usize,
+    pub omitted_ready: usize,
+    pub retired_legacy_unowned: usize,
+}
+
+struct RemoteChannelOwnership {
+    atomic_sources: bool,
+    by_member: HashMap<String, String>,
+    pending: HashSet<String>,
+}
+
+const MAX_REMOTE_CHANNELS: usize = 300;
+const MAX_REMOTE_CHANNEL_OWNERS: usize = 200;
+
+fn remote_channel_owner_id_valid(owner: &RemoteChannelOwner) -> bool {
+    let prefix = match owner.kind {
+        RemoteChannelOwnerKind::Playlist => "pl-",
+        RemoteChannelOwnerKind::Xtream => "xt-",
+    };
+    owner.id.len() <= 48
+        && owner.id.strip_prefix(prefix).is_some_and(|tail| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && (!owner.pending || owner.kind == RemoteChannelOwnerKind::Xtream)
+}
+
+fn remote_owned_channel_valid(row: &RemoteOwnedChannel, owner: &RemoteChannelOwner) -> bool {
+    // Exact explicitly declared owner/member identity, not an ownership
+    // inference from an arbitrary id prefix. This equality additionally
+    // prevents a row from using another declared owner's member id.
+    let Some(member) = row.member_id.strip_prefix(&format!("{}~", owner.id)) else {
+        return false;
+    };
+    if owner.pending
+        || !matches!(row.role, RemoteBroadcastRole::Channel)
+        || row.channel.id != row.member_id
+        || member.is_empty()
+        || row.member_id.len() > 4096
+        || row.member_id.chars().any(char::is_control)
+        || row.channel.name.trim().is_empty()
+        || row.channel.name.len() > 1024
+    {
+        return false;
+    }
+    match owner.kind {
+        RemoteChannelOwnerKind::Xtream => {
+            member
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                && row.channel.stream_url.as_deref().is_some_and(|raw| {
+                    crate::xtream_ref::parse_owned_stream_ref(raw).is_some_and(|reference| {
+                        reference.source_id == owner.id
+                            && reference.role == "live"
+                            && reference.item_id == member
+                            && reference.extension.is_none()
+                    })
+                })
+        }
+        RemoteChannelOwnerKind::Playlist => {
+            // Proprietary provider roles cannot be smuggled through a playlist
+            // member. Stalker is local-only until an exact paired owner resolver exists.
+            // Cold metadata may have no address.
+            row.channel.stream_url.as_ref().is_none_or(|url| {
+                let lower = url.to_ascii_lowercase();
+                url.len() <= 4096
+                    && !url.chars().any(char::is_control)
+                    && ![
+                        "xtream:",
+                        "stalker:",
+                        "stalker-vod:",
+                        "stalker-catchup:",
+                        "stalker-owned:",
+                        "stalker-owned-catchup:",
+                    ]
+                    .iter()
+                    .any(|scheme| lower.starts_with(*scheme))
+            })
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSourceSummary {
@@ -339,6 +459,7 @@ struct ServerInner {
     trusted_devices: Vec<TrustedDevice>,
     audit_log: Vec<AuditedAction>,
     channels: Vec<RemoteChannelSummary>,
+    channel_ownership: Option<RemoteChannelOwnership>,
     sources: Vec<RemoteSourceSummary>,
     library: RemoteLibrarySummary,
     epg: Vec<RemoteEpgProgramme>,
@@ -513,6 +634,7 @@ impl RemoteServerManager {
                 trusted_devices: loaded_devices,
                 audit_log: Vec::new(),
                 channels: Vec::new(),
+                channel_ownership: None,
                 sources: Vec::new(),
                 library: loaded_library,
                 epg: Vec::new(),
@@ -827,14 +949,183 @@ impl RemoteServerManager {
         state.audit_log.clone()
     }
 
-    pub async fn update_channels(&self, channels: Vec<RemoteChannelSummary>) {
+    pub async fn update_channels(&self, channels: Vec<RemoteChannelSummary>) -> bool {
         let mut state = self.inner.lock().await;
+        // An older renderer cannot overwrite an already owner-qualified
+        // publication and resurrect an unowned legacy address.
+        if state.channel_ownership.is_some() {
+            return false;
+        }
         state.channels = channels;
+        true
     }
 
-    pub async fn update_sources(&self, sources: Vec<RemoteSourceSummary>) {
+    pub async fn update_owned_channels(
+        &self,
+        owners: Vec<RemoteChannelOwner>,
+        rows: Vec<RemoteOwnedChannel>,
+    ) -> Result<RemoteChannelPublicationReceipt, String> {
+        self.update_owned_broadcast_inner(owners, rows, None).await
+    }
+
+    pub async fn update_owned_broadcast(
+        &self,
+        owners: Vec<RemoteChannelOwner>,
+        rows: Vec<RemoteOwnedChannel>,
+        sources: Vec<RemoteSourceSummary>,
+    ) -> Result<RemoteChannelPublicationReceipt, String> {
+        self.update_owned_broadcast_inner(owners, rows, Some(sources))
+            .await
+    }
+
+    async fn update_owned_broadcast_inner(
+        &self,
+        owners: Vec<RemoteChannelOwner>,
+        rows: Vec<RemoteOwnedChannel>,
+        sources: Option<Vec<RemoteSourceSummary>>,
+    ) -> Result<RemoteChannelPublicationReceipt, String> {
+        let invalid = || "Invalid owner-qualified remote channel publication.".to_owned();
+        if owners.len() > MAX_REMOTE_CHANNEL_OWNERS || rows.len() > MAX_REMOTE_CHANNELS {
+            return Err(invalid());
+        }
+        let mut declared = HashMap::new();
+        for owner in &owners {
+            if !remote_channel_owner_id_valid(owner)
+                || declared.insert(owner.id.as_str(), owner).is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        if let Some(summaries) = sources.as_ref() {
+            let mut seen = HashSet::new();
+            for summary in summaries {
+                let Some(owner) = declared.get(summary.id.as_str()) else {
+                    return Err(invalid());
+                };
+                if owner.kind != RemoteChannelOwnerKind::Playlist
+                    || summary.kind != "playlist"
+                    || owner.pending
+                    || !seen.insert(summary.id.as_str())
+                    || !["url", "file"].contains(&summary.origin.as_str())
+                    || summary.label.is_empty()
+                    || summary.label.len() > 512
+                    || summary.label.chars().any(char::is_control)
+                {
+                    return Err(invalid());
+                }
+            }
+            if declared
+                .values()
+                .filter(|owner| owner.kind == RemoteChannelOwnerKind::Playlist)
+                .count()
+                != seen.len()
+            {
+                return Err(invalid());
+            }
+            let mut counts: HashMap<&str, usize> = HashMap::new();
+            for row in &rows {
+                *counts.entry(row.owner_id.as_str()).or_default() += 1;
+            }
+            if summaries.iter().any(|summary| {
+                counts.get(summary.id.as_str()).copied().unwrap_or(0) > summary.channel_count
+            }) {
+                return Err(invalid());
+            }
+        }
+        let mut input_ids = HashSet::new();
+        for row in &rows {
+            let Some(owner) = declared.get(row.owner_id.as_str()) else {
+                return Err(invalid());
+            };
+            if !remote_owned_channel_valid(row, owner) || !input_ids.insert(row.member_id.as_str())
+            {
+                return Err(invalid());
+            }
+        }
+        let pending: HashSet<String> = owners
+            .iter()
+            .filter(|owner| owner.pending)
+            .map(|owner| owner.id.clone())
+            .collect();
         let mut state = self.inner.lock().await;
+        if sources.is_none()
+            && state
+                .channel_ownership
+                .as_ref()
+                .is_some_and(|previous| previous.atomic_sources)
+        {
+            return Err(invalid());
+        }
+        let mut output = Vec::new();
+        let mut by_member = HashMap::new();
+        let mut retired_legacy_unowned = 0;
+        if let Some(previous) = state.channel_ownership.as_ref() {
+            for channel in &state.channels {
+                if let Some(owner) = previous.by_member.get(&channel.id) {
+                    if pending.contains(owner) {
+                        // A pending owner retains precisely its last admitted
+                        // rows, never a row from an owner that was removed.
+                        if input_ids.contains(channel.id.as_str())
+                            || by_member
+                                .insert(channel.id.clone(), owner.clone())
+                                .is_some()
+                        {
+                            return Err(invalid());
+                        }
+                        output.push(channel.clone());
+                    }
+                } else {
+                    retired_legacy_unowned += 1;
+                }
+            }
+        } else {
+            retired_legacy_unowned = state.channels.len();
+        }
+        if output.len() > MAX_REMOTE_CHANNELS {
+            return Err(invalid());
+        }
+        let retained_pending = output.len();
+        // Never evict a pending peer's admitted snapshot to fit unrelated
+        // ready rows. Keep the original 300-row budget and report the limit.
+        let capacity = MAX_REMOTE_CHANNELS - retained_pending;
+        let omitted_ready = rows.len().saturating_sub(capacity);
+        for row in rows.into_iter().take(capacity) {
+            by_member.insert(row.member_id, row.owner_id);
+            output.push(row.channel);
+        }
+        let published = output.len();
+        state
+            .epg
+            .retain(|programme| by_member.contains_key(&programme.channel_id));
+        state.channels = output;
+        let atomic_sources = sources.is_some();
+        if let Some(summaries) = sources {
+            state.sources = summaries;
+        }
+        state.channel_ownership = Some(RemoteChannelOwnership {
+            by_member,
+            pending,
+            atomic_sources,
+        });
+        Ok(RemoteChannelPublicationReceipt {
+            published,
+            retained_pending,
+            omitted_ready,
+            retired_legacy_unowned,
+        })
+    }
+
+    pub async fn update_sources(&self, sources: Vec<RemoteSourceSummary>) -> bool {
+        let mut state = self.inner.lock().await;
+        if state
+            .channel_ownership
+            .as_ref()
+            .is_some_and(|previous| previous.atomic_sources)
+        {
+            return false;
+        }
         state.sources = sources;
+        true
     }
 
     #[allow(dead_code)]
@@ -862,7 +1153,31 @@ impl RemoteServerManager {
             programmes.truncate(25_000);
         }
         let mut state = self.inner.lock().await;
-        state.epg = programmes;
+        if let Some(ownership) = state.channel_ownership.as_ref() {
+            // Late ready-owner EPG writes cannot resurrect a retired channel.
+            // Keep a still-unresolved peer's last admitted EPG, not a fake empty.
+            let is_pending = |id: &str| {
+                ownership
+                    .by_member
+                    .get(id)
+                    .is_some_and(|owner| ownership.pending.contains(owner))
+            };
+            programmes.retain(|programme| {
+                ownership.by_member.contains_key(&programme.channel_id)
+                    && !is_pending(&programme.channel_id)
+            });
+            let mut retained: Vec<_> = state
+                .epg
+                .iter()
+                .filter(|programme| is_pending(&programme.channel_id))
+                .cloned()
+                .collect();
+            retained.truncate(25_000);
+            retained.extend(programmes.into_iter().take(25_000 - retained.len()));
+            state.epg = retained;
+        } else {
+            state.epg = programmes;
+        }
     }
 
     #[allow(dead_code)]
@@ -3447,6 +3762,93 @@ fn percent_decode_simple(input: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Only an exact current owner-qualified published row may open a paired
+/// provider stream. Hold the remote publication lock while the native
+/// provider's owner + durable source lock admits the opaque proxy session.
+/// No network awaits or renderer-supplied URL resolution occur in this section.
+async fn open_paired_xtream_stream(
+    manager: &RemoteServerManager,
+    caller: &TrustedDevice,
+    target_cid: Option<&str>,
+    target_mid: Option<&str>,
+    expected_url: &str,
+) -> Result<crate::lan_proxy::OpenedLanStream, String> {
+    let refused = || "Provider stream is unavailable; refresh the source and try again.".to_owned();
+    let reference = crate::xtream_ref::parse_owned_stream_ref(expected_url).ok_or_else(refused)?;
+    let state = manager.inner.lock().await;
+    if !state.trusted_devices.iter().any(|d| {
+        d.id == caller.id
+            && d.auth_token == caller.auth_token
+            && !d.revoked
+            && (d.capabilities.contains(&DeviceCapability::ClientSync)
+                || d.capabilities.contains(&DeviceCapability::PlaybackControl))
+    }) {
+        return Err(refused());
+    }
+    // Check the target again after acquiring the lock, including owner and
+    // item identity, the exact requested URL, and role. Pending retained rows
+    // are browse-only until their own source has a current ready publication.
+    match (target_cid, target_mid) {
+        (Some(cid), None) => {
+            let ownership = state.channel_ownership.as_ref().ok_or_else(refused)?;
+            if reference.role != "live"
+                || reference.extension.is_some()
+                || cid != format!("{}~{}", reference.source_id, reference.item_id)
+                || ownership.by_member.get(cid).map(String::as_str) != Some(reference.source_id)
+                || ownership.pending.contains(reference.source_id)
+                || state.channels.iter().filter(|c| c.id == cid).count() != 1
+                || !state
+                    .channels
+                    .iter()
+                    .any(|c| c.id == cid && c.stream_url.as_deref() == Some(expected_url))
+            {
+                return Err(refused());
+            }
+        }
+        (None, Some(mid)) => {
+            // A series catalogue title is not an episode. Current paired
+            // media publication has title IDs, not verified episode IDs.
+            // Allow only exact movie rows; no live/series masquerading.
+            if reference.role != "movie"
+                || mid != format!("{}:{}", reference.source_id, reference.item_id)
+                || state.media.iter().filter(|m| m.id == mid).count() != 1
+                || !state.media.iter().any(|m| {
+                    m.id == mid
+                        && m.kind == "movie"
+                        && m.source_id.as_deref() == Some(reference.source_id)
+                        && m.stream_url.as_deref() == Some(expected_url)
+                })
+            {
+                return Err(refused());
+            }
+        }
+        _ => return Err(refused()),
+    }
+    #[cfg(any(feature = "desktop", test))]
+    {
+        let providers = manager.xtream_providers.as_ref().ok_or_else(refused)?;
+        // Map every failure to a fixed message: upstream URL paths may
+        // contain credentials and must not appear in a paired response.
+        providers
+            .with_paired_stream_url(reference, |url| {
+                manager
+                    .stream_proxy
+                    .open(&caller.id, url.as_str())
+                    .map_err(|_| {
+                        crate::ingest::IngestError::new(
+                            crate::ingest::ErrorCode::Storage,
+                            "Paired provider stream admission failed.",
+                        )
+                    })
+            })
+            .map_err(|_| refused())
+    }
+    #[cfg(not(any(feature = "desktop", test)))]
+    {
+        Err(refused())
+    }
+}
+
 async fn handle_open_proxy_stream<S: tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     manager: &RemoteServerManager,
@@ -3497,7 +3899,18 @@ async fn handle_open_proxy_stream<S: tokio::io::AsyncWrite + Unpin>(
             .stream_proxy
             .open_local_file(&caller.id, local_path, &local_roots)
     } else if let Some(upstream_url) = found_stream {
-        manager.stream_proxy.open(&caller.id, &upstream_url)
+        if upstream_url.to_ascii_lowercase().starts_with("xtream:") {
+            open_paired_xtream_stream(
+                manager,
+                caller,
+                target_cid.as_deref(),
+                target_mid.as_deref(),
+                &upstream_url,
+            )
+            .await
+        } else {
+            manager.stream_proxy.open(&caller.id, &upstream_url)
+        }
     } else {
         let err_body = r#"{"ok":false,"error":"Channel or media stream not found"}"#;
         let resp = format!(
@@ -5754,6 +6167,176 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paired_proxy_requires_current_enabled_owner_publication_and_exact_role() {
+        let folder = PairedArtTempDir::new();
+        let store = crate::sources::Store::new(Some(folder.path().to_path_buf()));
+        let provider = crate::xtream::Providers::new(Some(folder.path().to_path_buf()))
+            .with_source_authority(store.xtream_authority());
+        let source = "xt-paired-owner";
+        let (_, old) = crate::xtream::tests::paired_playback_fixture(
+            &provider,
+            &store,
+            source,
+            "authored-old-secret",
+        );
+        let mgr = paired_fixture_manager().with_xtream_providers(provider.clone());
+        let caller = TrustedDevice {
+            id: "fixture-device".into(),
+            name: "Fixture".into(),
+            device_type: DeviceType::DesktopClient,
+            capabilities: vec![DeviceCapability::ClientSync],
+            auth_token: "fixture-pair".into(),
+            paired_at: 0,
+            last_seen_at: 0,
+            ip_address: None,
+            user_agent: None,
+            revoked: false,
+        };
+        mgr.inner.lock().await.trusted_devices.push(caller.clone());
+        let owner = RemoteChannelOwner {
+            id: source.into(),
+            kind: RemoteChannelOwnerKind::Xtream,
+            pending: false,
+        };
+        let cid = format!("{source}~25");
+        let row = |publication: &str| RemoteOwnedChannel {
+            owner_id: source.into(),
+            member_id: cid.clone(),
+            role: RemoteBroadcastRole::Channel,
+            channel: RemoteChannelSummary {
+                id: cid.clone(),
+                name: "Authored Live".into(),
+                number: Some(1),
+                group: None,
+                logo: None,
+                current_programme: None,
+                stream_url: Some(format!(
+                    "xtream://{source}/live/25?publication={publication}"
+                )),
+            },
+        };
+        let url =
+            |publication: &str| format!("xtream://{source}/live/25?publication={publication}");
+        let old_url = url(&old);
+        mgr.update_owned_channels(vec![owner.clone()], vec![row(&old)])
+            .await
+            .unwrap();
+
+        // Run the actual HTTP-handler admission, not a mock resolver. The
+        // resulting response/session is opaque and bound to this device.
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        handle_open_proxy_stream(&mut writer, &mgr, &caller, Some(cid.clone()), None, None).await;
+        drop(writer);
+        let mut response = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut reader, &mut response)
+            .await
+            .unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(!response.contains("authored-old-secret") && !response.contains("fixture.example"));
+        let json: serde_json::Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let key = json["sessionKey"].as_str().unwrap();
+        assert_eq!(
+            mgr.stream_proxy.session_owner(key).as_deref(),
+            Some(caller.id.as_str())
+        );
+        assert!(mgr.stream_proxy.close(key, &caller.id));
+
+        let mid = format!("{source}:25");
+        let movie_url = format!("xtream://{source}/movie/25?ext=mp4&publication={old}");
+        let mut movie = paired_fixture_item(&mid, Some(source), "", None);
+        movie.stream_url = Some(movie_url.clone());
+        mgr.update_media(vec![movie.clone()]).await;
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, None, Some(&mid), &movie_url)
+                .await
+                .is_ok()
+        );
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &movie_url)
+                .await
+                .is_err()
+        );
+        movie.kind = "series".to_owned();
+        mgr.update_media(vec![movie]).await;
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, None, Some(&mid), &movie_url)
+                .await
+                .is_err()
+        );
+        let missing_url = format!("xtream://{source}/live/99?publication={old}");
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &missing_url)
+                .await
+                .is_err()
+        );
+
+        let (current_source, current) = crate::xtream::tests::paired_playback_fixture(
+            &provider,
+            &store,
+            source,
+            "authored-current-secret",
+        );
+        assert_ne!(old, current);
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &old_url)
+                .await
+                .is_err()
+        );
+        mgr.update_owned_channels(vec![owner.clone()], vec![row(&current)])
+            .await
+            .unwrap();
+        let current_url = url(&current);
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &current_url)
+                .await
+                .is_ok()
+        );
+        // A published row can remain while the durable source is disabled.
+        let mut disabled = current_source.clone();
+        disabled.enabled = false;
+        store
+            .xtream_row_transaction(source, Some(&current_source), Some(&disabled), || Ok(()))
+            .unwrap();
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &current_url)
+                .await
+                .is_err()
+        );
+        store
+            .xtream_row_transaction(source, Some(&disabled), Some(&current_source), || Ok(()))
+            .unwrap();
+        let mut pending = owner.clone();
+        pending.pending = true;
+        mgr.update_owned_channels(vec![pending], vec![])
+            .await
+            .unwrap();
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &current_url)
+                .await
+                .is_err()
+        );
+        mgr.update_owned_channels(vec![owner.clone()], vec![row(&current)])
+            .await
+            .unwrap();
+        mgr.inner.lock().await.trusted_devices[0].revoked = true;
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &current_url)
+                .await
+                .is_err()
+        );
+        mgr.inner.lock().await.trusted_devices[0].revoked = false;
+        store
+            .xtream_row_transaction(source, Some(&current_source), None, || Ok(()))
+            .unwrap();
+        assert!(
+            open_paired_xtream_stream(&mgr, &caller, Some(&cid), None, &current_url)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn paired_artwork_checks_exact_native_revision_and_retires_stale_receipts() {
         let folder = PairedArtTempDir::new();
         let provider = crate::xtream::Providers::new(Some(folder.path().to_path_buf()));
@@ -6562,6 +7145,541 @@ mod tests {
             inner.channels[0].current_programme.as_deref(),
             Some("News at Six")
         );
+    }
+
+    #[tokio::test]
+    async fn remote_broadcast_empty_replacements_retire_previous_source_stream() {
+        let mgr = RemoteServerManager::new(None);
+        mgr.update_channels(vec![RemoteChannelSummary {
+            id: "owner~tv".into(),
+            name: "Old TV".into(),
+            number: Some(1),
+            group: None,
+            logo: None,
+            current_programme: None,
+            stream_url: Some("https://owned.example.test/tv?token=authored-only".into()),
+        }])
+        .await;
+        let source = RemoteSourceSummary {
+            id: "owner".into(),
+            label: "Owned source".into(),
+            origin: "url".into(),
+            channel_count: 1,
+            kind: "playlist".into(),
+        };
+        mgr.update_sources(vec![source.clone()]).await;
+        assert_eq!(mgr.inner.lock().await.channels.len(), 1);
+        mgr.update_channels(vec![]).await;
+        mgr.update_sources(vec![RemoteSourceSummary {
+            channel_count: 0,
+            ..source
+        }])
+        .await;
+        assert!(mgr.inner.lock().await.channels.is_empty());
+        assert_eq!(mgr.get_sources().await[0].channel_count, 0);
+        mgr.update_sources(vec![]).await;
+        assert!(mgr.get_sources().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn owner_qualified_remote_channels_retain_pending_peer_and_retire_ready_owner() {
+        let mgr = RemoteServerManager::new(None);
+        let m3u = RemoteChannelOwner {
+            id: "pl-owned".into(),
+            kind: RemoteChannelOwnerKind::Playlist,
+            pending: false,
+        };
+        let xt = RemoteChannelOwner {
+            id: "xt-peer".into(),
+            kind: RemoteChannelOwnerKind::Xtream,
+            pending: false,
+        };
+        let channel =
+            |owner: &RemoteChannelOwner, raw_id: &str, name: &str, url: &str| RemoteOwnedChannel {
+                owner_id: owner.id.clone(),
+                member_id: format!("{}~{raw_id}", owner.id),
+                role: RemoteBroadcastRole::Channel,
+                channel: RemoteChannelSummary {
+                    id: format!("{}~{raw_id}", owner.id),
+                    name: name.into(),
+                    number: Some(1),
+                    group: None,
+                    logo: None,
+                    current_programme: None,
+                    stream_url: Some(url.into()),
+                },
+            };
+        let a = channel(
+            &m3u,
+            "101",
+            "Owned old TV",
+            "https://owned.example.test/tv?token=authored-only",
+        );
+        let b = channel(
+            &xt,
+            "101",
+            "Independent pending provider",
+            "xtream://xt-peer/live/101?publication=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        );
+        let result = mgr
+            .update_owned_channels(vec![m3u.clone(), xt.clone()], vec![a.clone(), b.clone()])
+            .await
+            .unwrap();
+        assert_eq!(result.published, 2);
+        let epg = |id: &str, title: &str| RemoteEpgProgramme {
+            channel_id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            description: None,
+            start: 1,
+            stop: 2,
+            category: None,
+            episode: None,
+        };
+        mgr.update_epg(vec![
+            epg(&a.member_id, "Old programme"),
+            epg(&b.member_id, "Peer programme"),
+        ])
+        .await;
+        let mut pending = xt.clone();
+        pending.pending = true;
+        // Renderer has confirmed the M3U now contains only explicit radio.
+        let result = mgr
+            .update_owned_channels(vec![m3u.clone(), pending.clone()], vec![])
+            .await
+            .unwrap();
+        assert_eq!((result.published, result.retained_pending), (1, 1));
+        {
+            let state = mgr.inner.lock().await;
+            assert_eq!(state.channels[0].id, b.member_id);
+            assert_eq!(state.channels[0].stream_url, b.channel.stream_url);
+            assert!(!state.channels.iter().any(|c| c.id == a.member_id));
+            assert_eq!(
+                state
+                    .epg
+                    .iter()
+                    .map(|p| p.title.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["Peer programme"]
+            );
+        }
+        // An older EPG publication and older unqualified channel publication
+        // cannot recreate the retired M3U row or overwrite the pending peer.
+        mgr.update_epg(vec![epg(&a.member_id, "Late old programme")])
+            .await;
+        assert!(!mgr.update_channels(vec![a.channel.clone()]).await);
+        assert_eq!(mgr.get_epg().await[0].title, "Peer programme");
+        let result = mgr
+            .update_owned_channels(vec![pending.clone()], vec![])
+            .await
+            .unwrap();
+        assert_eq!(result.retained_pending, 1);
+        // A pending peer cannot provide new rows or alias another owner.
+        assert!(mgr
+            .update_owned_channels(vec![pending.clone()], vec![b.clone()])
+            .await
+            .is_err());
+        let mut wrong = a.clone();
+        wrong.owner_id = xt.id.clone();
+        assert!(mgr
+            .update_owned_channels(vec![m3u.clone(), xt.clone()], vec![wrong])
+            .await
+            .is_err());
+        assert!(mgr
+            .update_owned_channels(vec![m3u.clone(), m3u.clone()], vec![])
+            .await
+            .is_err());
+        assert!(mgr
+            .update_owned_channels(vec![m3u.clone()], vec![a.clone(), a.clone()])
+            .await
+            .is_err());
+        let mut alias = a.clone();
+        alias.channel.stream_url =
+            Some("xtream://xt-peer/live/101?publication=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+        assert!(mgr
+            .update_owned_channels(vec![m3u.clone()], vec![alias])
+            .await
+            .is_err());
+        for url in [
+            "stalker://legacy",
+            "Stalker-VOD://legacy",
+            "stalker-catchup://legacy",
+            "stalker-owned://pl-owned/live/101",
+            "stalker-owned-catchup://pl-owned/live/101?start=1&duration=2",
+        ] {
+            let mut alias = a.clone();
+            alias.channel.stream_url = Some(url.into());
+            assert!(mgr
+                .update_owned_channels(vec![m3u.clone()], vec![alias])
+                .await
+                .is_err());
+        }
+        assert_eq!(mgr.inner.lock().await.channels[0].id, b.member_id);
+        let result = mgr
+            .update_owned_channels(vec![xt.clone()], vec![b.clone()])
+            .await
+            .unwrap();
+        assert_eq!((result.published, result.retained_pending), (1, 0));
+        assert_eq!(mgr.inner.lock().await.channels[0].id, b.member_id);
+        mgr.update_owned_channels(vec![], vec![]).await.unwrap();
+        assert!(mgr.inner.lock().await.channels.is_empty());
+        assert!(mgr.get_epg().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn owner_qualified_remote_channels_do_not_infer_legacy_owner_or_truncate_pending_peer() {
+        let mgr = RemoteServerManager::new(None);
+        let xt = RemoteChannelOwner {
+            id: "xt-peer".into(),
+            kind: RemoteChannelOwnerKind::Xtream,
+            pending: false,
+        };
+        let pl = RemoteChannelOwner {
+            id: "pl-ready".into(),
+            kind: RemoteChannelOwnerKind::Playlist,
+            pending: false,
+        };
+        let row = |owner: &RemoteChannelOwner, i: usize| RemoteOwnedChannel {
+            owner_id: owner.id.clone(),
+            member_id: format!("{}~{i}", owner.id),
+            role: RemoteBroadcastRole::Channel,
+            channel: RemoteChannelSummary {
+                id: format!("{}~{i}", owner.id),
+                name: format!("Owned {i}"),
+                number: None,
+                group: None,
+                logo: None,
+                current_programme: None,
+                stream_url: if owner.kind == RemoteChannelOwnerKind::Xtream {
+                    Some(format!(
+                        "xtream://{}/live/{i}?publication=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        owner.id
+                    ))
+                } else {
+                    None
+                },
+            },
+        };
+        assert!(mgr.update_channels(vec![row(&xt, 0).channel]).await);
+        let mut pending = xt.clone();
+        pending.pending = true;
+        let receipt = mgr
+            .update_owned_channels(vec![pending.clone()], vec![])
+            .await
+            .unwrap();
+        assert_eq!((receipt.published, receipt.retired_legacy_unowned), (0, 1));
+        mgr.update_owned_channels(vec![xt.clone()], (0..299).map(|i| row(&xt, i)).collect())
+            .await
+            .unwrap();
+        let receipt = mgr
+            .update_owned_channels(vec![pending, pl.clone()], vec![row(&pl, 0), row(&pl, 1)])
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                receipt.published,
+                receipt.retained_pending,
+                receipt.omitted_ready
+            ),
+            (300, 299, 1)
+        );
+        let state = mgr.inner.lock().await;
+        assert_eq!(
+            state
+                .channels
+                .iter()
+                .filter(|c| state
+                    .channel_ownership
+                    .as_ref()
+                    .unwrap()
+                    .by_member
+                    .get(&c.id)
+                    == Some(&xt.id))
+                .count(),
+            299
+        );
+    }
+
+    #[tokio::test]
+    async fn atomic_remote_broadcast_refusal_retains_channels_sources_epg_and_fences_old_writes() {
+        let mgr = RemoteServerManager::new(None);
+        let owner = RemoteChannelOwner {
+            id: "pl-atomic".into(),
+            kind: RemoteChannelOwnerKind::Playlist,
+            pending: false,
+        };
+        let row = RemoteOwnedChannel {
+            owner_id: owner.id.clone(),
+            member_id: "pl-atomic~tv".into(),
+            role: RemoteBroadcastRole::Channel,
+            channel: RemoteChannelSummary {
+                id: "pl-atomic~tv".into(),
+                name: "Owned TV".into(),
+                number: None,
+                group: None,
+                logo: None,
+                current_programme: None,
+                stream_url: None,
+            },
+        };
+        let source = RemoteSourceSummary {
+            id: owner.id.clone(),
+            label: "Authored file".into(),
+            origin: "file".into(),
+            channel_count: 1,
+            kind: "playlist".into(),
+        };
+        let receipt = mgr
+            .update_owned_broadcast(vec![owner.clone()], vec![row.clone()], vec![source.clone()])
+            .await
+            .unwrap();
+        assert_eq!(receipt.published, 1);
+        mgr.update_epg(vec![RemoteEpgProgramme {
+            channel_id: row.member_id.clone(),
+            title: "Owned programme".into(),
+            subtitle: None,
+            description: None,
+            start: 1,
+            stop: 2,
+            category: None,
+            episode: None,
+        }])
+        .await;
+        assert_eq!(mgr.get_epg().await.len(), 1);
+        let before = {
+            let state = mgr.inner.lock().await;
+            serde_json::to_value((&state.channels, &state.sources, &state.epg)).unwrap()
+        };
+        assert!(mgr
+            .update_owned_broadcast(vec![owner.clone()], vec![row.clone()], vec![])
+            .await
+            .is_err());
+        assert!(mgr
+            .update_owned_broadcast(
+                vec![owner.clone()],
+                vec![row.clone()],
+                vec![RemoteSourceSummary {
+                    channel_count: 0,
+                    ..source.clone()
+                }]
+            )
+            .await
+            .is_err());
+        assert!(mgr
+            .update_owned_broadcast(
+                vec![owner.clone()],
+                vec![],
+                vec![source.clone(), source.clone()]
+            )
+            .await
+            .is_err());
+        assert!(mgr.update_owned_channels(vec![], vec![]).await.is_err());
+        assert!(!mgr.update_sources(vec![]).await);
+        assert!(!mgr.update_channels(vec![]).await);
+        let after = {
+            let state = mgr.inner.lock().await;
+            serde_json::to_value((&state.channels, &state.sources, &state.epg)).unwrap()
+        };
+        assert_eq!(before, after);
+        let receipt = mgr
+            .update_owned_broadcast(
+                vec![owner],
+                vec![],
+                vec![RemoteSourceSummary {
+                    channel_count: 0,
+                    ..source
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(receipt.published, 0);
+        assert_eq!(mgr.get_sources().await[0].channel_count, 0);
+        assert!(mgr.get_epg().await.is_empty());
+        mgr.update_owned_broadcast(vec![], vec![], vec![])
+            .await
+            .unwrap();
+        assert!(mgr.get_sources().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn atomic_remote_broadcast_public_authenticated_read_retains_exact_peer_and_redacts_stream(
+    ) {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let temp = std::env::temp_dir().join(format!(
+            "kinora_atomic_public_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temp).unwrap();
+        let mgr = RemoteServerManager::new(Some(temp.clone()));
+        let pl = RemoteChannelOwner {
+            id: "pl-api-test".into(),
+            kind: RemoteChannelOwnerKind::Playlist,
+            pending: false,
+        };
+        let xt = RemoteChannelOwner {
+            id: "xt-api-test".into(),
+            kind: RemoteChannelOwnerKind::Xtream,
+            pending: false,
+        };
+        let row = |owner: &RemoteChannelOwner, name: &str, url: &str| RemoteOwnedChannel {
+            owner_id: owner.id.clone(),
+            member_id: format!("{}~101", owner.id),
+            role: RemoteBroadcastRole::Channel,
+            channel: RemoteChannelSummary {
+                id: format!("{}~101", owner.id),
+                name: name.into(),
+                number: None,
+                group: None,
+                logo: None,
+                current_programme: None,
+                stream_url: Some(url.into()),
+            },
+        };
+        let a = row(
+            &pl,
+            "Exact source TV",
+            "https://owned.example.test/live?token=AUTHORED_INTERNAL_ONLY",
+        );
+        let b = row(
+            &xt,
+            "Exact independent peer",
+            "xtream://xt-api-test/live/101?publication=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        );
+        let summary = RemoteSourceSummary {
+            id: pl.id.clone(),
+            label: "Authored playlist".into(),
+            origin: "file".into(),
+            channel_count: 1,
+            kind: "playlist".into(),
+        };
+        mgr.update_owned_broadcast(
+            vec![pl.clone(), xt.clone()],
+            vec![a.clone(), b.clone()],
+            vec![summary.clone()],
+        )
+        .await
+        .unwrap();
+        let current = (now_unix_secs() as i64) * 1000;
+        let epg = |id: &str, title: &str| RemoteEpgProgramme {
+            channel_id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            description: None,
+            start: current - 60_000,
+            stop: current + 60_000,
+            category: None,
+            episode: None,
+        };
+        mgr.update_epg(vec![
+            epg(&a.member_id, "First programme"),
+            epg(&b.member_id, "Peer programme"),
+        ])
+        .await;
+        mgr.start(Some(port), Some("619283".to_owned()), |_| {})
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        let base = format!("https://127.0.0.1:{port}");
+        for route in ["/api/channels", "/api/sources", "/api/epg"] {
+            assert_eq!(
+                client
+                    .get(format!("{base}{route}"))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16(),
+                401
+            );
+        }
+        let pair:serde_json::Value=client.post(format!("{base}/pair")).header("Content-Type","application/json")
+            .body(r#"{"pin":"619283","deviceName":"Disposable atomic reader","deviceType":"desktopClient"}"#)
+            .send().await.unwrap().json().await.unwrap();
+        let token = pair["token"].as_str().unwrap();
+        async fn read(
+            client: &reqwest::Client,
+            base: &str,
+            token: &str,
+            route: &str,
+        ) -> serde_json::Value {
+            let response = client
+                .get(format!("{base}{route}"))
+                .header("Authorization", format!("Bearer {token}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let text = response.text().await.unwrap();
+            assert!(
+                !text.contains("AUTHORED_INTERNAL_ONLY")
+                    && !text.contains("xtream://")
+                    && !text.contains("owned.example.test")
+            );
+            serde_json::from_str(&text).unwrap()
+        }
+        let channels = read(&client, &base, token, "/api/channels").await;
+        let sources = read(&client, &base, token, "/api/sources").await;
+        let programmes = read(&client, &base, token, "/api/epg").await;
+        assert_eq!(channels.as_array().unwrap().len(), 2);
+        assert_eq!(channels[0]["id"], a.member_id);
+        assert_eq!(channels[1]["id"], b.member_id);
+        assert_eq!(channels[1]["currentProgramme"], "Peer programme");
+        assert_eq!(sources[0]["channelCount"], 1);
+        assert_eq!(programmes.as_array().unwrap().len(), 2);
+        let mut pending = xt.clone();
+        pending.pending = true;
+        assert!(mgr
+            .update_owned_broadcast(vec![pl.clone(), pending.clone()], vec![], vec![])
+            .await
+            .is_err());
+        assert_eq!(read(&client, &base, token, "/api/channels").await, channels);
+        assert_eq!(read(&client, &base, token, "/api/sources").await, sources);
+        assert_eq!(read(&client, &base, token, "/api/epg").await, programmes);
+        let receipt = mgr
+            .update_owned_broadcast(
+                vec![pl, pending],
+                vec![],
+                vec![RemoteSourceSummary {
+                    channel_count: 0,
+                    ..summary
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!((receipt.published, receipt.retained_pending), (1, 1));
+        assert_eq!(
+            read(&client, &base, token, "/api/channels").await,
+            serde_json::json!([channels[1].clone()])
+        );
+        assert_eq!(
+            read(&client, &base, token, "/api/sources").await[0]["channelCount"],
+            0
+        );
+        let epg = read(&client, &base, token, "/api/epg").await;
+        assert_eq!(epg.as_array().unwrap().len(), 1);
+        assert_eq!(epg[0]["channelId"], b.member_id);
+        mgr.update_owned_broadcast(vec![xt], vec![b], vec![])
+            .await
+            .unwrap();
+        assert_eq!(
+            read(&client, &base, token, "/api/channels").await,
+            serde_json::json!([channels[1].clone()])
+        );
+        assert_eq!(
+            read(&client, &base, token, "/api/sources").await,
+            serde_json::json!([])
+        );
+        mgr.stop().await;
+        fs::remove_dir_all(temp).unwrap();
     }
 
     #[tokio::test]

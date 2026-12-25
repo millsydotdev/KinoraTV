@@ -68,6 +68,10 @@ describe('Source and Media Compatibility Matrix', () => {
 
     expect(doesSourceSupportMedia('rss-feed', 'podcast')).toBe(true)
     expect(doesSourceSupportMedia('opds-library', 'book')).toBe(true)
+    expect(doesSourceSupportMedia('opds-library', 'audiobook')).toBe(false)
+    expect(doesSourceSupportMedia('opds-library', 'audiobook-chapter')).toBe(false)
+    expect(doesSourceSupportMedia('rss-feed', 'audiobook')).toBe(true)
+    expect(doesSourceSupportMedia('rss-feed', 'audiobook-chapter')).toBe(true)
   })
 
   it('correctly reports supported artwork roles per source type', () => {
@@ -75,6 +79,8 @@ describe('Source and Media Compatibility Matrix', () => {
     expect(doesSourceProvideArtworkRole('xmltv', 'epg-programme-artwork')).toBe(true)
     expect(doesSourceProvideArtworkRole('metadata-service', 'cinematic-backdrop')).toBe(true)
     expect(doesSourceProvideArtworkRole('opds-library', 'book-cover')).toBe(true)
+    expect(doesSourceProvideArtworkRole('opds-library', 'audiobook-cover')).toBe(false)
+    expect(doesSourceProvideArtworkRole('rss-feed', 'audiobook-cover')).toBe(true)
   })
 })
 

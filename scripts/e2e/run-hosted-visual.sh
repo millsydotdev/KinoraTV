@@ -11,10 +11,10 @@ test -z "$(ip route show default)"
 test -z "$(ip -6 route show default)"
 cd "$KINORA_VISUAL_ROOT"
 test "$(git rev-parse HEAD)" = "$KINORA_EXPECTED_SHA"
-mkdir -p "$KINORA_VISUAL_EVIDENCE/settings" "$KINORA_VISUAL_EVIDENCE/setup"
+mkdir -p "$KINORA_VISUAL_EVIDENCE/settings" "$KINORA_VISUAL_EVIDENCE/setup" "$KINORA_VISUAL_EVIDENCE/task-083" "$KINORA_VISUAL_EVIDENCE/reader-258" "$KINORA_VISUAL_EVIDENCE/tour-179"
 status=0
-# Both checkers run even if the first detects a real visual failure. Nothing
-# is accepted unless BOTH complete successfully, with the original CI intact.
+# All checkers run even if an earlier checker detects a real failure. The
+# required job succeeds only when every checker passes, with original CI intact.
 KINORA_202_ROOT="$KINORA_VISUAL_ROOT" KINORA_202_EVIDENCE="$KINORA_VISUAL_EVIDENCE/settings" \
   timeout 240 "$VISUAL_NODE" scripts/e2e/settings-search-visual.cdp.mjs || status=1
 "$VISUAL_NODE" node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4213 --strictPort &
@@ -31,8 +31,26 @@ if [[ "$ready" == 1 ]]; then
     KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/setup" \
     KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
     timeout 300 "$VISUAL_NODE" scripts/e2e/setup-ink-191.browser.mjs || status=1
+  for width in 1440 390; do
+    mkdir -p "$KINORA_VISUAL_EVIDENCE/task-083/$width"
+    KINORA_ORIGIN=http://127.0.0.1:4213/ KINORA_083_WIDTH="$width" \
+      KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/task-083/$width" \
+      KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+      timeout 120 "$VISUAL_NODE" scripts/e2e/task-feedback-083.browser.mjs || status=1
+  done
+  for width in 1440 390 844; do
+    mkdir -p "$KINORA_VISUAL_EVIDENCE/reader-258/$width"
+    KINORA_ORIGIN=http://127.0.0.1:4213/ KINORA_258_WIDTH="$width" \
+      KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/reader-258/$width" \
+      KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+      timeout 120 "$VISUAL_NODE" scripts/e2e/reader-258.browser.mjs || status=1
+  done
+  REPO="$KINORA_VISUAL_ROOT" KINORA_ORIGIN=http://127.0.0.1:4213/ \
+    KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/tour-179" \
+    KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    timeout 300 "$VISUAL_NODE" scripts/e2e/tour-measured-179.browser.mjs || status=1
 else
-  echo 'Setup visual server unavailable' >&2
+  echo 'Setup, task-feedback, reader and measured tour visual server unavailable' >&2
   status=1
 fi
 exit "$status"

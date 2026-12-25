@@ -1,10 +1,11 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { canProbeResourceEndpoint, hasDirectResourcePlayback } from '../data/provenance'
 import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isTauri, testSourceConnection } from '../lib/native'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import type { MediaResource, PersonalMediaLibraryState, PersonalResourceItem, ResourceEndpointCheck } from '../data/personalLibrary'
-import { initialPersonalLibraryState, isSportsPublisherFeedRecord } from '../data/personalLibrary'
+import { initialPersonalLibraryState, isNewsPublisherFeedRecord, isSportsPublisherFeedRecord } from '../data/personalLibrary'
 import { canSavePodcastQueue, hasConfirmedRetiredPodcastLegacy, getPodcastQueue, getPodcastQueueRevision, reloadPodcastProfile, savePodcastQueue } from './podcastSubscriptions'
 import {
   hasConfirmedAudioQueueOrder, moveAudioQueueOccurrence, newAudioQueueRevision, parseAudioQueueOrder, prepareAudioQueueOrder,
@@ -12,9 +13,10 @@ import {
 } from '../lib/audioQueueOrder'
 
 import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
-import { isSportsPublisherFeed, publisherFeedUrl } from '../lib/publisherFeeds'
+import { isPublisherFeed, publisherFeedUrl, readPublisherSourceReceipt } from '../lib/publisherFeeds'
 import { canBindRadioSchedule, importedRadioScheduleEndpoint, radioScheduleEndpoint } from '../lib/radioSchedule'
 import { mergePortablePersonalMediaItems, portablePersonalMediaItems } from '../lib/portablePersonalMedia'
+import { PLAYLIST_RADIO_ID_PREFIX } from './playlists'
 import { presentResourceArtwork } from '../lib/resourceArtwork'
 
 const STORAGE_KEY = 'kinora.personalMediaLibrary.v1'
@@ -66,6 +68,12 @@ export interface QueuedMusicReplay {
   streamUrl: string
 }
 
+// Imported source URLs may carry credentials. Never serialize, admit legacy
+// bytes into playback, or infer their current owner from a bare ID.
+const isImportedRadio = (track: unknown): boolean => Boolean(track && typeof track === 'object' &&
+  'id' in track && typeof track.id === 'string' && track.id.startsWith(PLAYLIST_RADIO_ID_PREFIX))
+const refuseImportedRadio = (_track: AudioTrackState) => false
+
 function getQueueStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.audio_queue.v1' : `kinora.audio_queue.v1.${profileId}`
 }
@@ -98,6 +106,12 @@ function loadAudioQueue(profileId: string): { tracks: AudioTrackState[]; availab
   try {
     const parsed = readOrdinaryQueue(profileId)
     if (!parsed) return unavailable
+    // Preserve legacy bytes and unrelated tracks for inspection, but do not
+    // admit a mixed snapshot whose private owner/order cannot be established.
+    if (parsed.tracks.some(isImportedRadio)) return {
+      ...unavailable, tracks: parsed.tracks.filter(track => !isImportedRadio(track))
+        .map(({_kinoraQueueRevision: _revision, ...track}) => track),
+    }
     const layoutRaw=localStorage.getItem(getQueueOrderStorageKey(profileId))
     const authority:QueueAuthority={ordinaryRaw:parsed.raw,layoutRaw,native:null,attempted:null,retiredLegacy:false,reviewedLegacy:false}
     // Preview reads existing legacy queue without new private plaintext.
@@ -112,6 +126,7 @@ function loadAudioQueue(profileId: string): { tracks: AudioTrackState[]; availab
     const ordinary = parsed.tracks.filter(track => track.mediaType !== 'podcast')
     const layout = parseAudioQueueOrder(layoutRaw)
     const podcast = getPodcastQueue(profileId), revision = getPodcastQueueRevision(profileId)
+    if (podcast.some(isImportedRadio)) return unavailable
     authority.native=nativeQueueIdentity(profileId)
     const mixed = ordinary.length > 0 && podcast.length > 0
     const initialStatus = legacy ? 'retired-legacy' : mixed && !hasConfirmedAudioQueueOrder(ordinary, podcast, revision, layout) ? 'order-unavailable' : 'idle'
@@ -126,10 +141,10 @@ const unadmittedQueueState=(profileId:string,owner:object):ReturnType<typeof new
 
 async function persistAudioQueue(tracks: AudioTrackState[], profileId: string, authority:QueueAuthority, current: () => boolean): Promise<AudioQueueSaveStatus> {
   try {
-    if (!current()) return 'unconfirmed'
+    if (!current() || tracks.some(isImportedRadio)) return 'unconfirmed'
     const admitted=readOrdinaryQueue(profileId)
     const ordinaryKey=getQueueStorageKey(profileId),orderKey=getQueueOrderStorageKey(profileId)
-    if(!admitted || admitted.raw!==authority.ordinaryRaw || localStorage.getItem(orderKey)!==authority.layoutRaw)return 'conflict'
+    if(!admitted || admitted.tracks.some(isImportedRadio) || admitted.raw!==authority.ordinaryRaw || localStorage.getItem(orderKey)!==authority.layoutRaw)return 'conflict'
     const native = isTauri()
     const hasPodcast = tracks.some(track => track.mediaType === 'podcast')
     if (!native && hasPodcast) return 'session-only'
@@ -171,7 +186,7 @@ function loadRecentStations(profileId: string): AudioTrackState[] {
     if (raw) {
       const parsed: unknown = JSON.parse(raw)
       if (Array.isArray(parsed)) {
-        return parsed.filter((track): track is AudioTrackState => Boolean(track && typeof track === 'object' && track.provider !== 'Custom Radio Stream' && (track.mediaType === 'radio' || track.mediaType === undefined)))
+        return parsed.filter((track): track is AudioTrackState => Boolean(track && typeof track === 'object' && track.provider !== 'Custom Radio Stream' && !isImportedRadio(track) && (track.mediaType === 'radio' || track.mediaType === undefined)))
       }
     }
   } catch {}
@@ -180,7 +195,7 @@ function loadRecentStations(profileId: string): AudioTrackState[] {
 
 const standaloneOwnerCurrent = () => true
 
-export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () => boolean = standaloneOwnerCurrent, admittedOwner?:object) {
+export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () => boolean = standaloneOwnerCurrent, admittedOwner?:object, importedRadioCurrent: (track: AudioTrackState) => boolean = refuseImportedRadio) {
   const localOwner=useMemo(()=>({profileId}),[profileId])
   const queueOwner=admittedOwner??localOwner
   const [libraryRecord, setLibraryRecord] = useState(() => ({ profileId, value: loadPersonalLibrary(profileId) }))
@@ -244,13 +259,20 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   // Audio playback state
   const [audioStateProfileId, setAudioStateProfileId] = useState(profileId)
   const [currentAudio, setCurrentAudio] = useState<{ track: AudioTrackState; occurrence: object } | null>(null)
+  // Synchronous occurrence fence for late decoder callbacks, including a
+  // same-source/same-address selection before React's next commit.
+  const importedAudioOccurrence = useRef<AudioTrackState | null>(null)
+  const selectedImportedGrants = useRef(new WeakSet<AudioTrackState>())
   const [isAudioPlayingState, setIsAudioPlaying] = useState(false)
-  const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState
   const [audioVolume, setAudioVolume] = useState(0.8)
   const [heardStation, setHeardStation] = useState<{ profileId: string; station: AudioTrackState; analyser: AnalyserNode | null } | null>(null)
   const [audioErrorState, setAudioError] = useState<string | null>(null)
   const audioError = audioStateProfileId === profileId ? audioErrorState : null
-  const activeSelection = audioStateProfileId === profileId ? currentAudio : null
+  const mayPlay = useCallback((track: AudioTrackState) =>
+    !isImportedRadio(track) || (ownerCurrent() && importedRadioCurrent(track)),
+    [ownerCurrent, importedRadioCurrent])
+  const activeSelection = audioStateProfileId === profileId && (!currentAudio || mayPlay(currentAudio.track)) ? currentAudio : null
+  const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState && (!currentAudio || activeSelection !== null)
   const activeAudio = activeSelection?.track ?? null
   const musicHistoryOccurrence = activeAudio?.mediaType === 'music' ? activeSelection?.occurrence ?? null : null
   const currentMusicHistoryOccurrence = useRef<object | null>(null)
@@ -280,11 +302,15 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       const next = state.owner===queueOwner ? state : isTauri()?unadmittedQueueState(profileId,queueOwner):newQueueState(profileId,queueOwner)
       if (!next.available || (next.authority?.retiredLegacy && !explicit)) return next
       const tracks = update(next.tracks)
+      if (tracks.some(isImportedRadio)) return next
       return tracks === next.tracks ? next : { ...next, tracks, request: {} }
     })
   }, [profileId, ownerCurrent,queueOwner])
   const retryAudioQueue = useCallback(() => {
     if (!ownerCurrent()) return
+    // Legacy imported-radio bytes require explicit recovery; Retry cannot
+    // re-admit them or write through a quarantined authority.
+    try { if(readOrdinaryQueue(profileId)?.tracks.some(isImportedRadio)) return } catch { return }
     const expected=currentQueueView.current
     if(expected.owner!==queueOwner)return
     const reloadOnly=!expected.available || audioQueueStatus==='order-unavailable' || audioQueueStatus==='conflict'
@@ -329,7 +355,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   const [audioRepeatMode, setAudioRepeatMode] = useState<'off' | 'all' | 'one'>('off')
   const [queuedMusicReplay, setQueuedMusicReplay] = useState<QueuedMusicReplay | null>(null)
   const [recentlyPlayedState, setRecentlyPlayedState] = useState(() => ({ profileId, tracks: loadRecentStations(profileId) }))
-  const recentlyPlayedStations = recentlyPlayedState.profileId === profileId ? recentlyPlayedState.tracks : loadRecentStations(profileId)
+  const recentlyPlayedStations = (recentlyPlayedState.profileId === profileId ? recentlyPlayedState.tracks : loadRecentStations(profileId)).filter(mayPlay)
   const updateRecentlyPlayedStations = useCallback((update: (tracks: AudioTrackState[]) => AudioTrackState[]) => {
     if (!ownerCurrent()) return
     setRecentlyPlayedState((state) => ownerCurrent() ? ({
@@ -368,6 +394,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   },[profileId,queueOwner])
 
   useEffect(() => {
+    importedAudioOccurrence.current = null
     setQueuedMusicReplay(null)
     setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
     setCurrentAudio(null)
@@ -377,7 +404,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setAudioHistory([])
     setSleepTimerState({ profileId, remaining: null })
     setAudioStateProfileId(profileId)
-  }, [profileId])
+  }, [profileId, queueOwner])
 
   useEffect(() => {
     if (!ownerCurrent() || audioQueueState.owner!==queueOwner || !audioQueueState.available || !audioQueueState.request || !audioQueueState.authority) return
@@ -393,11 +420,18 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   useEffect(() => {
     if (!ownerCurrent() || recentlyPlayedState.profileId !== profileId) return
     try {
-      localStorage.setItem(getRecentStationsStorageKey(profileId), JSON.stringify(recentlyPlayedState.tracks.filter((track) => track.provider !== 'Custom Radio Stream' && (track.mediaType === 'radio' || track.mediaType === undefined))))
+      const key = getRecentStationsStorageKey(profileId)
+      const raw = localStorage.getItem(key)
+      if (raw !== null) {
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed) || parsed.some(isImportedRadio)) return
+      }
+      localStorage.setItem(key, JSON.stringify(recentlyPlayedState.tracks.filter((track) => track.provider !== 'Custom Radio Stream' && !isImportedRadio(track) && (track.mediaType === 'radio' || track.mediaType === undefined))))
     } catch {}
   }, [recentlyPlayedState, profileId, ownerCurrent])
 
   const stopAudio = useCallback(() => {
+    importedAudioOccurrence.current = null
     const stoppedDeadline = sleepDeadline.current
     if (stoppedDeadline) {
       sleepDeadline.current = null
@@ -410,6 +444,10 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setCurrentAudio(null)
     setAudioError(null)
   }, [])
+
+  useEffect(() => {
+    if (currentAudio && isImportedRadio(currentAudio.track) && !mayPlay(currentAudio.track)) stopAudio()
+  }, [currentAudio, mayPlay, stopAudio])
 
   const sleepTimerActive = sleepTimerRemaining !== null
   useEffect(() => {
@@ -450,7 +488,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [profileId])
 
   const addToQueue = useCallback((track: AudioTrackState): boolean => {
-    if (!ownerCurrent() || currentQueueView.current.owner!==queueOwner || !queueView.available || currentQueueStatus.current==='conflict' || currentQueueStatus.current==='retired-legacy') return false
+    if (isImportedRadio(track) || !ownerCurrent() || currentQueueView.current.owner!==queueOwner || !queueView.available || currentQueueStatus.current==='conflict' || currentQueueStatus.current==='retired-legacy') return false
     updateAudioQueue((prev) => [...prev, track],true)
     return true
   }, [updateAudioQueue, ownerCurrent, queueView.available,queueOwner,audioQueueStatus])
@@ -472,15 +510,25 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [updateAudioQueue])
 
   const updateAudioLyrics = useCallback((lyrics: string) => {
-    setCurrentAudio((prev) => (prev ? { ...prev, track: { ...prev.track, lyrics } } : null))
+    setCurrentAudio((prev) => (prev && !isImportedRadio(prev.track) ? { ...prev, track: { ...prev.track, lyrics } } : prev))
   }, [])
 
   const selectAudio = useCallback((track: AudioTrackState, queuedReplay = false) => {
+    if (!mayPlay(track)) return
+    const imported = isImportedRadio(track)
+    if (imported) {
+      // Each exact grant is single-use. The source UI mints a new track for
+      // replay, so an older callback cannot become current again.
+      if (selectedImportedGrants.current.has(track)) return
+      selectedImportedGrants.current.add(track)
+    }
+    importedAudioOccurrence.current = imported ? track : null
     const occurrence = {}
     setQueuedMusicReplay(queuedReplay ? { profileId, trackId: track.id, streamUrl: track.streamUrl } : null)
     setCurrentAudio((prev) => {
+      if (!mayPlay(track) || (imported && importedAudioOccurrence.current !== track)) return prev
       const previous = prev?.track
-      if (prev && previous && previous.id !== track.id &&
+      if (prev && previous && !isImportedRadio(previous) && previous.id !== track.id &&
           (previous.mediaType !== 'music' || heardMusicOccurrences.current.has(prev.occurrence))) {
         setAudioHistory((hist) => [previous, ...hist.filter((h) => h.id !== previous.id)].slice(0, 25))
       }
@@ -491,15 +539,17 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       }
       return { track, occurrence }
     })
-    setHeardStation((previous) => previous?.station.id === track.id && previous.station.streamUrl === track.streamUrl ? previous : null)
+    setHeardStation((previous) => previous?.station.id === track.id && previous.station.streamUrl === track.streamUrl &&
+      (!imported || previous.station === track) ? previous : null)
     setIsAudioPlaying(true)
     setAudioError(null)
-  }, [profileId])
+  }, [profileId, mayPlay])
 
   const playAudio = useCallback((track: AudioTrackState) => selectAudio(track), [selectAudio])
 
   // Promote the selected object, not every queued entry with the same ID.
   const promoteQueuedAudio = useCallback((track: AudioTrackState) => {
+    if (isImportedRadio(track)) return
     updateAudioQueue((previous) => {
       const selected = previous.indexOf(track)
       if (selected < 0) return previous
@@ -509,9 +559,13 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [playAudio, updateAudioQueue])
 
   const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean, analyser?: AnalyserNode) => {
-    if (!activeAudio || activeAudio.id !== station.id || activeAudio.streamUrl !== station.streamUrl ||
+    const imported = isImportedRadio(station)
+    const stillOwnsImportedOccurrence = () => !imported ||
+      importedAudioOccurrence.current === station && activeAudio === station && mayPlay(station)
+    if (!stillOwnsImportedOccurrence() || !mayPlay(station) || !activeAudio || activeAudio.id !== station.id || activeAudio.streamUrl !== station.streamUrl ||
       (station.mediaType !== 'radio' && station.mediaType !== undefined)) return
     setHeardStation((previous) => {
+      if (!stillOwnsImportedOccurrence()) return previous
       if (!playbackStarted) return previous ? null : previous
       const liveAnalyser = analyser ?? null
       if (previous?.station === station && previous.profileId === profileId && previous.analyser === liveAnalyser) return previous
@@ -519,17 +573,18 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     })
     if (playbackStarted) {
       updateRecentlyPlayedStations((prev) => {
-        if (prev[0] === station) return prev
+        if (!stillOwnsImportedOccurrence() || prev[0] === station) return prev
         return [station, ...prev.filter((t) => t.id !== station.id && t.streamUrl !== station.streamUrl)].slice(0, 10)
       })
     }
-  }, [activeAudio, profileId, updateRecentlyPlayedStations])
+  }, [activeAudio, profileId, updateRecentlyPlayedStations, mayPlay])
   const radioPlaybackConfirmed = Boolean(isAudioPlaying && heardStation?.profileId === profileId &&
-    heardStation.station.id === activeAudio?.id && heardStation.station.streamUrl === activeAudio?.streamUrl)
+    heardStation.station.id === activeAudio?.id && heardStation.station.streamUrl === activeAudio?.streamUrl &&
+    (!isImportedRadio(heardStation.station) || heardStation.station === activeAudio && importedAudioOccurrence.current === activeAudio))
 
   const playAudioSequence = useCallback((sequence: readonly AudioTrackState[]) => {
     const [first, ...remaining] = sequence
-    if (!first) return
+    if (!first || sequence.some(isImportedRadio)) return
     // Put the selected album first without discarding unrelated upcoming media.
     const sequenceIds = new Set(sequence.map((track) => track.id))
     updateAudioQueue((queue) => [...remaining, ...queue.filter((track) => !sequenceIds.has(track.id))],true)
@@ -542,8 +597,8 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       const pickIdx = audioShuffle && prev.length > 1 ? Math.floor(Math.random() * prev.length) : 0
       const nextTrack = prev[pickIdx]
       const rest = prev.filter((_, i) => i !== pickIdx)
-      if (nextTrack) {
-        if (audioRepeatMode === 'all' && activeAudio) {
+      if (nextTrack && !isImportedRadio(nextTrack)) {
+        if (audioRepeatMode === 'all' && activeAudio && !isImportedRadio(activeAudio)) {
           rest.push(activeAudio)
         }
         // Identical source identity is not the same as this selected queue occurrence.
@@ -559,12 +614,13 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setAudioHistory((hist) => {
       if (hist.length === 0) return hist
       const [prevTrack, ...rest] = hist
-      if (prevTrack) {
+      if (prevTrack && !isImportedRadio(prevTrack)) {
+        importedAudioOccurrence.current = null
         setQueuedMusicReplay(null)
         const occurrence = {}
         setCurrentAudio((selection) => {
           const cur = selection?.track
-          if (cur && cur.id !== prevTrack.id) {
+          if (cur && !isImportedRadio(cur) && cur.id !== prevTrack.id) {
             updateAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
           }
           return { track: prevTrack, occurrence }
@@ -589,7 +645,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [])
 
   const toggleResourcePlayback = useCallback((resource: MediaResource) => {
-    if (isSportsPublisherFeedRecord(resource)) return
+    if (isSportsPublisherFeedRecord(resource) || isNewsPublisherFeedRecord(resource)) return
     const owner = committedLibrary.current
     if (owner.profileId !== profileId || owner.value.items[resource.id]?.enabled === false) return
     if (resource.category === 'radio') {
@@ -611,7 +667,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     playAudio({
       id: resource.id,
       name: resource.name,
-      provider: resource.provider,
+      provider: cataloguePublisherLabel(resource),
       streamUrl,
       artworkUrl: resource.artworkUrl,
       accentHue: resource.accentHue,
@@ -852,15 +908,19 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     return saved ? id : null
   }, [profileId, commitPersonalResourceChange])
 
-  const saveSportsPublisherFeed = useCallback((resource: Omit<MediaResource, 'id'>, notes?: string): 'saved' | 'exists' | 'failed' => {
+  const savePublisherFeed = useCallback((resource: Omit<MediaResource, 'id'>, notes?: string): 'saved' | 'exists' | 'failed' => {
     const url = publisherFeedUrl(resource.url)
-    if (!ownerCurrent() || !url || !isSportsPublisherFeed(resource) || committedLibrary.current.profileId !== profileId) return 'failed'
+    if (!ownerCurrent() || !url || !isPublisherFeed(resource) || committedLibrary.current.profileId !== profileId) return 'failed'
     const previous = committedLibrary.current.value
-    const duplicate = Object.values(previous.items).some((item) => {
-      const saved = previous.customResources[item.resourceId] ?? item.customResource
-      return saved && isSportsPublisherFeed(saved) && publisherFeedUrl(saved.url) === url
-    })
-    if (duplicate) return 'exists'
+    const receipt=readPublisherSourceReceipt(profileId)
+    if(receipt.status!=='ready')return 'failed'
+    if(receipt.sources.some(source=>source.url===url))return 'exists'
+    // A stale profile snapshot must not overwrite unrelated current rows.
+    try{
+      const raw=localStorage.getItem(getPersonalLibraryStorageKey(profileId))
+      if(raw===null){if(Object.keys(previous.items).length||Object.keys(previous.customResources).length)return 'failed'}
+      else if(JSON.stringify(JSON.parse(raw))!==JSON.stringify(previous))return 'failed'
+    }catch{return 'failed'}
     const timestamp = Date.now()
     const id = `custom-res-${timestamp.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const saved = { ...resource, id, url, discoveryUrl: url }
@@ -939,15 +999,16 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     if (!ownerCurrent() || committedLibrary.current.profileId !== profileId) return false
     const current = committedLibrary.current.value
     const previousResource = current.customResources[resourceId] ?? current.items[resourceId]?.customResource
-    if (previousResource && isSportsPublisherFeedRecord(previousResource)) {
+    if (previousResource && (isSportsPublisherFeedRecord(previousResource) || isNewsPublisherFeedRecord(previousResource))) {
+      try { const raw=localStorage.getItem(getPersonalLibraryStorageKey(profileId)); if(raw===null||JSON.stringify(JSON.parse(raw))!==JSON.stringify(current))return false } catch {return false}
       const item = current.items[resourceId]
       if (!item) return false
-      const replacement = updates.url?.trim() ? publisherFeedUrl(updates.url) : previousResource.url
+      const replacement = publisherFeedUrl(updates.url?.trim() || previousResource.url)
       if (!replacement) return false
       const changedEndpoint = replacement !== previousResource.url
       if (changedEndpoint && Object.values(current.items).some((other) => {
         const resource = current.customResources[other.resourceId] ?? other.customResource
-        return other.resourceId !== resourceId && resource && isSportsPublisherFeedRecord(resource) &&
+        return other.resourceId !== resourceId && resource && (isSportsPublisherFeedRecord(resource) || isNewsPublisherFeedRecord(resource)) &&
           publisherFeedUrl(resource.url) === replacement
       })) return false
       const nextResource: MediaResource = {
@@ -1157,7 +1218,8 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     updateSourceConfig,
     setRadioScheduleBinding,
     addCustomResource,
-    saveSportsPublisherFeed,
+    savePublisherFeed,
+    saveSportsPublisherFeed: savePublisherFeed,
     verifyResourceNow,
     getEndpointCheck,
     exportPersonalLibrary,

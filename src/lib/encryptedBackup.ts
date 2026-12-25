@@ -625,6 +625,8 @@ export interface TransactionalRestoreAdapters<TPrefs, TLibrary, TPersonalMedia, 
   storage?: TransactionalRestoreStorage | null
   getPrefs: () => TPrefs
   readPrefsReceipt?: () => unknown
+  /** Current profile-owned canonical preference receipt, held through recovery. */
+  userPreferenceRestore?: { apply: () => boolean; verifyAndPublish: () => boolean; recover: () => boolean }
   importPrefs: (prefs: TPrefs) => void | boolean
   getLibrary: () => TLibrary
   readLibraryReceipt?: () => unknown
@@ -692,6 +694,7 @@ export async function executeTransactionalRestore<
     throw new Error(`Unsupported backup schema version (v${payload.version}). Update Kinora before restoring.`)
   }
 
+  if (options.restorePrefs && payload.userPreferences && !adapters.userPreferenceRestore) throw Error('User preference authority unavailable. No changes were made.')
   const restoreCalibration = options.restorePrefs && payload.playbackCalibration !== undefined
   const restoredCalibration = restoreCalibration ? parseCalibrationDocument(payload.playbackCalibration) : null
   if (restoreCalibration && (!restoredCalibration || !storage))
@@ -729,8 +732,6 @@ export async function executeTransactionalRestore<
     ...(mergedPlaylists ? [localMusicPlaylistStorageKey(profileId)] : []),
     ...(restoreCalibration ? [calibrationKey] : []),
     ...(restoreSubtitleAppearance ? [subtitleKey] : []),
-    'kinora.userPreferences.v1',
-    `kinora.userPreferences.v1.${profileId}`,
     getBouquetStorageKey(profileId),
     ...(willTouchXtreamFallback ? [fallbackKey] : []),
     getSmartCollectionStorageKey(profileId),
@@ -872,6 +873,7 @@ export async function executeTransactionalRestore<
   let localFolderMutationAttempted=false
   let dvrConfigMutated = false
   const mutatedDvrRuleIds = new Set<string>()
+  let userPreferencesAttempted = false
   let prefsMutated = false
   let prefsWrittenReceipt:unknown=undefined
   let libraryMutated = false
@@ -912,11 +914,10 @@ export async function executeTransactionalRestore<
       }
     }
 
-    if (options.restorePrefs && payload.userPreferences && storage) {
-      trackedStorage!.setItem(`kinora.userPreferences.v1.${profileId}`, JSON.stringify(payload.userPreferences))
-      if (profileId === 'default') {
-        trackedStorage!.setItem('kinora.userPreferences.v1', JSON.stringify(payload.userPreferences))
-      }
+    if (options.restorePrefs && payload.userPreferences) {
+      assertMutationOwner()
+      userPreferencesAttempted = true
+      if (!adapters.userPreferenceRestore!.apply()) throw Error('User preference restoration could not be confirmed.')
     }
 
     if (restoredCalibration && storage) {
@@ -1103,6 +1104,7 @@ export async function executeTransactionalRestore<
       throw new Error('Restored playback calibrations changed before completion.')
     if(restoredSubtitleAppearance&&storage?.getItem(subtitleKey)!==JSON.stringify(restoredSubtitleAppearance))
       throw new Error('Restored subtitle appearance changed before completion.')
+    if (userPreferencesAttempted && !adapters.userPreferenceRestore!.verifyAndPublish()) throw Error('User preference restoration could not be verified.')
     if (options.restorePersonalMedia && payload.personalMedia) {
       if (!adapters.importPersonalMedia || adapters.importPersonalMedia(payload.personalMedia as TPersonalMedia) === false) {
         throw new Error('Could not restore the selected personal media library.')
@@ -1245,6 +1247,7 @@ export async function executeTransactionalRestore<
       return sameRestoreValue(readLibraryReceipt(),prevLibraryReceipt)
     })
 
+    if (userPreferencesAttempted) await recover(() => adapters.userPreferenceRestore!.recover())
     if (storage) {
       for (const [k, attempted] of [...attemptedStorage.entries()].reverse()) {
         await recover(() => {

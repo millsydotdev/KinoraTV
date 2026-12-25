@@ -501,6 +501,13 @@ export function EncryptedBackupModal({
     let calibrationCommitted=false,subtitleAppearanceCommitted=false
     let sourceRestoreStatus='Source restoration was interrupted; verify current settings.'
     try {
+      // Canonical user preference writes must use the current store's receipt;
+      // historical versionless backup sections are admitted as version 1 only.
+      const preferencePayload = selectedOptions.restorePrefs ? decryptedPayload.userPreferences : undefined
+      const preferenceValue = preferencePayload && typeof preferencePayload==='object' && !Array.isArray(preferencePayload) && !Object.hasOwn(preferencePayload,'version')
+        ? {...preferencePayload,version:1} : preferencePayload
+      const preferenceReceipt = preferencePayload ? store.userPreferences.preparePreferenceRestore(preferenceValue,lease.preferenceWriteLease) : null
+      if(preferencePayload&&!preferenceReceipt) throw Error('Current user preferences could not be admitted. No backup changes were made.')
       if(touchesNativeSources){
         if(typeof store.beginBackupSourceRestore!=='function')throw Error('Saved source restoration is unavailable. No changes were made.')
         sourceWriterOwned=await store.beginBackupSourceRestore(lease)
@@ -517,6 +524,11 @@ export function EncryptedBackupModal({
         profileId,
         isCurrentOwner:()=>operation.current()&&mutationOwnerCurrent(),
         isMutationLeaseCurrent:mutationOwnerCurrent,
+        ...(preferenceReceipt?{userPreferenceRestore:{
+          apply:()=>store.userPreferences.applyPreparedPreferenceRestore(preferenceReceipt),
+          verifyAndPublish:()=>store.userPreferences.publishPreparedPreferenceRestore(preferenceReceipt),
+          recover:()=>store.userPreferences.recoverPreparedPreferenceRestore(preferenceReceipt),
+        }}:{}),
         progressStorageKey: progressKey,
         aiVoiceStorageKey: AI_VOICE_CONFIG_STORAGE_KEY,
         storage: typeof localStorage !== 'undefined' ? localStorage : null,

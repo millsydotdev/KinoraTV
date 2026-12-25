@@ -33,6 +33,32 @@ export const MEDIA_SERVER_ITEMS_STORAGE_KEY = 'kinora.media_server_items.v1'
 const usableToken = (token: unknown): token is string => typeof token === 'string' && Boolean(token.trim()) && token.trim() !== '[PROTECTED]'
 const sameTokenMap = (actual: Record<string, string> | null, expected: Record<string, string>) => actual !== null && Object.keys(actual).length === Object.keys(expected).length && Object.entries(expected).every(([id, token]) => actual[id] === token)
 const accessKey = (id: string) => 'kinora.media_server_catalogue_access.v1.' + encodeURIComponent(id)
+const catalogueFenceKey = (id: string) => 'kinora.media_server_catalogue_fence.v1.' + encodeURIComponent(id)
+const validGeneration = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+type CatalogueFence = { generation: string; cache: string | null }
+type CatalogueAdmission = { status: 'legacy' } | { status: 'bound'; fence: CatalogueFence } | { status: 'blocked' }
+function readCatalogueAdmission(owner: MediaServerConfig): CatalogueAdmission {
+  try {
+    const raw=localStorage.getItem(catalogueFenceKey(owner.id))
+    if (raw === null) return owner.catalogueGeneration === undefined ? {status:'legacy'} : {status:'blocked'}
+    const value: unknown=JSON.parse(raw)
+    if (!value || typeof value !== 'object' || !('generation' in value) || !('cache' in value) ||
+        !validGeneration(value.generation) || value.generation !== owner.catalogueGeneration ||
+        !(value.cache === null || value.cache === value.generation)) return {status:'blocked'}
+    return {status:'bound',fence:{generation:value.generation,cache:value.cache===null?null:value.generation}}
+  } catch { return {status:'blocked'} }
+}
+function saveCatalogueFence(id: string, fence: CatalogueFence): void {
+  const key=catalogueFenceKey(id),raw=JSON.stringify(fence)
+  try {
+    localStorage.setItem(key,raw)
+    if(localStorage.getItem(key)!==raw)throw new Error('Unconfirmed catalogue ownership')
+  }catch{throw new Error('Could not save media-server catalogue ownership. Reconnect the server before syncing.')}
+}
+function hasAdmittedCatalogue(owner: MediaServerConfig): boolean {
+  const admission=readCatalogueAdmission(owner)
+  return admission.status==='legacy'||(admission.status==='bound'&&admission.fence.cache===admission.fence.generation)
+}
 export type MediaServerCatalogueAccessIssue = 401 | 403
 
 export function describeMediaServerCatalogueAccess(status: MediaServerCatalogueAccessIssue): string {
@@ -59,10 +85,42 @@ export function classifyMediaServerLibraries(libraries: readonly MediaServerLibr
 
 function sameCatalogueSource(a: MediaServerConfig, b: MediaServerConfig) {
   return a.id === b.id && a.serverType === b.serverType && a.url === b.url &&
-    a.userId === b.userId && a.clientIdentifier === b.clientIdentifier
+    a.userId === b.userId && a.clientIdentifier === b.clientIdentifier && a.catalogueGeneration === b.catalogueGeneration
+}
+
+// Only fields that affect catalogue admission; display name and playback quality
+// are deliberately excluded so unrelated edits survive an in-flight sync.
+function sameCatalogueScope(a: MediaServerConfig, b: MediaServerConfig) {
+  const libraries = (row: MediaServerConfig) => row.libraries?.map(({id, kind, enabled}) => [id, kind, enabled !== false])
+  return sameCatalogueSource(a,b) && JSON.stringify(libraries(a)) === JSON.stringify(libraries(b))
 }
 
 class CatalogueSourceChanged extends Error {}
+// The public route/ref contains source, kind and raw ID, but not library ID.
+// A tuple avoids separator aliases while keeping movie and series distinct.
+function typedCatalogueIdentity(item: MediaServerItem): string | null {
+  if (!item || (item.kind !== 'movie' && item.kind !== 'series') ||
+      typeof item.id !== 'string' || !item.id.trim()) return null
+  return JSON.stringify([item.kind,item.id])
+}
+function ambiguousCatalogueIdentities(items: readonly MediaServerItem[]): Set<string> {
+  const seen=new Set<string>(),duplicates=new Set<string>()
+  for(const item of items){
+    const key=typedCatalogueIdentity(item)
+    if(key===null)continue
+    if(seen.has(key))duplicates.add(key)
+    else seen.add(key)
+  }
+  return duplicates
+}
+function unambiguousCatalogueItems(items: readonly MediaServerItem[]): MediaServerItem[] {
+  const duplicates=ambiguousCatalogueIdentities(items)
+  return items.filter(item=>{
+    const key=typedCatalogueIdentity(item)
+    return key!==null&&!duplicates.has(key)
+  })
+}
+const ambiguousCatalogueMessage='The media server returned ambiguous title identities. Previous cached items were kept. Check the overlapping libraries, then sync again.'
 
 export class MediaServerManager {
   private static instance: MediaServerManager
@@ -71,6 +129,31 @@ export class MediaServerManager {
   private credentialsReady: Promise<void> | null = null
   private sessionOnlyCredentials = false
   private mutationQueue: Promise<void> = Promise.resolve()
+  private catalogueOperations = new Map<string, symbol>()
+  private catalogueMutations = new Set<string>()
+
+  private beginCatalogueOperation(id: string): symbol {
+    const operation = Symbol()
+    this.catalogueOperations.set(id, operation)
+    return operation
+  }
+
+  private retireCatalogueOperation(id: string): void {
+    this.catalogueOperations.delete(id)
+  }
+
+  private finishCatalogueOperation(id: string, operation: symbol): void {
+    if (this.catalogueOperations.get(id) === operation) this.catalogueOperations.delete(id)
+  }
+
+  private ownsCatalogueOperation(owner: MediaServerConfig, token: string, operation: symbol): boolean {
+    if (this.catalogueMutations.has(owner.id) || this.catalogueOperations.get(owner.id) !== operation ||
+        (this.credentialTokens.get(owner.id) || '') !== token) return false
+    try {
+      const current = this.readServersStrict().find(saved => saved.id === owner.id)
+      return Boolean(current && !this.isGuarded(current) && sameCatalogueScope(current, owner))
+    } catch { return false }
+  }
 
   private mutateServers<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.mutationQueue.then(operation)
@@ -79,7 +162,7 @@ export class MediaServerManager {
   }
 
   private isGuarded(row: MediaServerConfig): boolean {
-    return Boolean(row.requiresReauthentication || (row.sessionOnlyConnection && !this.credentialTokens.has(row.id)))
+    return Boolean(readCatalogueAdmission(row).status==='blocked' || row.requiresReauthentication || (row.sessionOnlyConnection && !this.credentialTokens.has(row.id)))
   }
 
   private readServersStrict(): MediaServerConfig[] {
@@ -111,11 +194,16 @@ export class MediaServerManager {
       if (!raw) return []
       const parsed = JSON.parse(raw)
       if (!Array.isArray(parsed)) return []
-      const configs = parsed.filter((value): value is MediaServerConfig => Boolean(value && typeof value.id === 'string'))
+      const configs = parsed.filter((value): value is MediaServerConfig => Boolean(value && typeof value.id === 'string' && value.id.trim()))
+      const idCounts=new Map<string,number>()
+      for(const config of configs)idCounts.set(config.id,(idCounts.get(config.id)??0)+1)
+      // Do not select a winner for duplicate saved source IDs. Independent
+      // uniquely identified sources remain readable; writes still fail strict.
+      const unique=configs.filter(config=>idCounts.get(config.id)===1)
       if (configs.some((config) => typeof config.authToken === 'string' && config.authToken)) {
         void this.ensureCredentials().catch(() => undefined)
       }
-      return configs.map((row) => {
+      return unique.map((row) => {
         const { authToken: _authToken, ...config } = row
         return { ...config, authToken: '', ...(this.isGuarded(row) ? { requiresReauthentication: true } : {}) }
       })
@@ -165,20 +253,73 @@ export class MediaServerManager {
     const servers = this.loadServers()
     const idx = servers.findIndex((s) => s.id === config.id)
     const guarded = config.requiresReauthentication || (idx >= 0 && servers[idx]?.requiresReauthentication)
-    const { authToken: _authToken, ...safeConfig } = config
-    if (!guarded) {
-      const token = usableToken(config.authToken) ? config.authToken : this.credentialTokens.get(config.id) || ''
-      const nextTokens = new Map(this.credentialTokens)
-      if (usableToken(token)) nextTokens.set(config.id, token)
-      await this.persistTokens(nextTokens)
+    // Callers cannot supply a catalogue generation. Preserve only the manager's
+    // current exact generation, or create a checked new one before changing credentials.
+    const { authToken: _authToken, catalogueGeneration: _incomingGeneration, ...safeConfig } = config
+    const previous = idx >= 0 ? servers[idx] : undefined
+    const previousToken = previous ? this.credentialTokens.get(config.id) || '' : ''
+    const token = usableToken(config.authToken) ? config.authToken : previousToken
+    let toSave: MediaServerConfig = { ...safeConfig, authToken: '', catalogueGeneration:previous?.catalogueGeneration,
+      ...(guarded ? { requiresReauthentication: true } : {}) }
+    const changesConnection = Boolean(previous && (!sameCatalogueSource(previous,toSave) ||
+      Boolean(previous.requiresReauthentication)!==Boolean(toSave.requiresReauthentication) ||
+      Boolean(previous.sessionOnlyConnection)!==Boolean(toSave.sessionOnlyConnection) || (!guarded&&token!==previousToken)))
+    // Legacy rows for an absent ID must not become attached through re-add.
+    // A new direct API ID with no prior state remains compatible with legacy
+    // callers; the production saveNewServer path always writes a bound owner.
+    const rawCache=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+    const cache:unknown=rawCache===null?{}:JSON.parse(rawCache)
+    if(!cache||typeof cache!=='object'||Array.isArray(cache))throw new Error('Media-server cache identities could not be read safely.')
+    const orphan = !previous&&(Object.hasOwn(cache,config.id)||localStorage.getItem(catalogueFenceKey(config.id))!==null)
+    const requiresFence = changesConnection||orphan
+    const changesCatalogue = !previous || !sameCatalogueScope(previous, toSave) || changesConnection
+    if (changesCatalogue) {
+      this.catalogueMutations.add(config.id)
+      this.retireCatalogueOperation(config.id)
     }
-    const toSave = { ...safeConfig, authToken: '', ...(guarded ? { requiresReauthentication: true } : {}) }
-    if (idx >= 0) servers[idx] = toSave
-    else servers.push(toSave)
     try {
-      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
-    } catch {
-      throw new Error('Could not save media server configuration. Check available device storage and try again.')
+      if (requiresFence) {
+        const generation=crypto.randomUUID()
+        saveCatalogueFence(config.id,{generation,cache:null})
+        toSave={...toSave,catalogueGeneration:generation,lastConnected:undefined,libraries:undefined}
+      }
+      if (!guarded) {
+        const nextTokens = new Map(this.credentialTokens)
+        if (usableToken(token)) nextTokens.set(config.id, token)
+        else nextTokens.delete(config.id)
+        await this.persistTokens(nextTokens)
+        if(requiresFence&&inNativeShell()){
+          const actual=await loadMediaServerTokensVault()
+          if(this.sessionOnlyCredentials||!sameTokenMap(actual,Object.fromEntries(nextTokens)))
+            throw new Error('Changed media-server credentials were not securely confirmed. Reconnect before syncing.')
+        }else if(requiresFence&&!inNativeShell()&&usableToken(token)){
+          // Changed browser credentials have no durable vault. A cold
+          // process must not attach its catalogue to a missing/other token.
+          toSave={...toSave,sessionOnlyConnection:true}
+        }
+      }
+      // Catalogue operations on unrelated sources may finish during the vault
+      // await. Re-read instead of overwriting their checked metadata.
+      const latest = this.readServersStrict()
+      const currentIndex = latest.findIndex(saved => saved.id === config.id)
+      if ((idx >= 0) !== (currentIndex >= 0)) throw new CatalogueSourceChanged()
+      if (currentIndex >= 0) {
+        const current = latest[currentIndex]!
+        if (previous && !sameCatalogueSource(current, previous)) throw new CatalogueSourceChanged()
+        latest[currentIndex] = changesCatalogue ? toSave : {
+          ...toSave, libraries: current.libraries, lastConnected: current.lastConnected,
+        }
+      } else latest.push(toSave)
+      try {
+        const raw=JSON.stringify(latest)
+        localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,raw)
+        if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw new Error('Unconfirmed server configuration')
+        if(requiresFence)this.setCatalogueAccessIssue(config.id,null)
+      } catch {
+        throw new Error('Could not save media server configuration. Check available device storage and try again.')
+      }
+    } finally {
+      if (changesCatalogue) this.catalogueMutations.delete(config.id)
     }
   }
 
@@ -213,7 +354,7 @@ export class MediaServerManager {
         if (!cache || typeof cache !== 'object' || Array.isArray(cache)) throw new Error('Media-server cache identities could not be read safely.')
         return !rows.some(row => row.id === id) && !this.credentialTokens.has(id) &&
           !Object.hasOwn(previousVault ?? {}, id) && !Object.hasOwn(cache, id) &&
-          !this.catalogueAccess.has(id) && localStorage.getItem(accessKey(id)) === null
+          !this.catalogueAccess.has(id) && localStorage.getItem(accessKey(id)) === null && localStorage.getItem(catalogueFenceKey(id)) === null
       }
       let id: string | undefined
       for (let attempt = 0; attempt < 8; attempt++) {
@@ -234,14 +375,20 @@ export class MediaServerManager {
         if (!available(id)) throw new Error('Media-server identity changed during saving.')
         const latest = this.readServersStrict()
         checkRestored(latest)
+        const generation=id.slice(`srv-${input.serverType}-`.length)
+        if(!validGeneration(generation))throw new Error('Invalid media-server generation')
+        saveCatalogueFence(id,{generation,cache:null})
         const row: MediaServerConfig = {
-          id, serverType: input.serverType, name: input.name, url: input.url,
+          id, catalogueGeneration:generation, serverType: input.serverType, name: input.name, url: input.url,
           authToken: '', userId: input.userId, username: input.username, transcodeQuality: input.transcodeQuality,
           ...(!secure ? { sessionOnlyConnection: true } : {}),
         }
         const retiredRestoredAddress = secure && Boolean(restored)
         const next = retiredRestoredAddress ? latest.map(saved => matchesRestored(saved) ? row : saved) : [...latest, row]
-        localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(next))
+        if (retiredRestoredAddress && restored) this.retireCatalogueOperation(restored.id)
+        const raw=JSON.stringify(next)
+        localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,raw)
+        if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw new Error('Unconfirmed server configuration')
         this.credentialTokens = new Map(this.credentialTokens).set(id, input.authToken)
         this.sessionOnlyCredentials = this.sessionOnlyCredentials || !secure
         return { id, credentialPersistence: secure ? 'secure' : 'session-only', retiredRestoredAddress }
@@ -265,20 +412,27 @@ export class MediaServerManager {
 
   private async removeServerUnlocked(serverId: string): Promise<void> {
     await this.ensureCredentials()
-    const current = this.loadServers()
-    const guarded = current.find(s => s.id === serverId)?.requiresReauthentication
-    const servers = current.filter((s) => s.id !== serverId)
-    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
-    // A restored address never owned a token or catalogue, including orphaned ID state.
-    if (guarded) return
-    const nextTokens = new Map(this.credentialTokens)
-    nextTokens.delete(serverId)
-    await this.persistTokens(nextTokens)
-    this.setCatalogueAccessIssue(serverId, null)
+    this.catalogueMutations.add(serverId)
+    this.retireCatalogueOperation(serverId)
     try {
+      const current = this.loadServers()
+      const existing=current.find(s=>s.id===serverId)
+      if(!existing)return
+      const guarded=existing.requiresReauthentication
+      saveCatalogueFence(serverId,{generation:crypto.randomUUID(),cache:null})
+      const servers = current.filter((s) => s.id !== serverId)
+      const raw=JSON.stringify(servers)
+      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,raw)
+      if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw new Error('Unconfirmed server removal')
+      // A restored address never owned a token or catalogue, including orphaned ID state.
+      if (guarded) return
+      const nextTokens = new Map(this.credentialTokens)
+      nextTokens.delete(serverId)
+      await this.persistTokens(nextTokens)
+      this.setCatalogueAccessIssue(serverId, null)
       this.clearServerItemsCache(serverId)
-    } catch {
-      // Storage safety
+    } finally {
+      this.catalogueMutations.delete(serverId)
     }
   }
 
@@ -361,11 +515,18 @@ export class MediaServerManager {
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
 
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    const libs = await adapter.getLibraries()
-
-    if (!this.writeCatalogueMetadata(server, { libraries: libs })) throw new CatalogueSourceChanged()
-    return libs
+    const token = this.credentialTokens.get(serverId) || ''
+    const adapter = this.getAdapter({ ...server, authToken: token })
+    const operation = this.beginCatalogueOperation(serverId)
+    const owns = () => this.ownsCatalogueOperation(server, token, operation)
+    try {
+      if (!owns()) throw new CatalogueSourceChanged()
+      const libs = await adapter.getLibraries()
+      if (!owns() || !this.writeCatalogueMetadata(server, { libraries: libs })) throw new CatalogueSourceChanged()
+      return libs
+    } finally {
+      this.finishCatalogueOperation(serverId, operation)
+    }
   }
 
   /**
@@ -373,73 +534,91 @@ export class MediaServerManager {
    */
   async syncServer(serverId: string): Promise<MediaServerSyncResult> {
     await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) throw new Error(`Server ${serverId} not found.`)
-
-    const knownScope = server.libraries && classifyMediaServerLibraries(server.libraries)
-    // Allow retrying library discovery after the user adds their first video library.
-    const retired = (): MediaServerSyncResult => ({
-      status: 'skipped', reason: 'source-changed', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
-    })
-    const ownsCatalogue = () => this.loadServers().some((saved) => sameCatalogueSource(saved, server))
-    let scope
+    const initial = this.loadServers().find((s) => s.id === serverId)
+    if (!initial) throw new Error(`Server ${serverId} not found.`)
+    let server = initial
+    const token = this.credentialTokens.get(serverId) || ''
+    const adapter = this.getAdapter({ ...server, authToken: token })
+    const operation = this.beginCatalogueOperation(serverId)
     try {
-      scope = !knownScope || knownScope.skipReason === 'no-libraries' || knownScope.skipReason === 'unsupported'
-        ? classifyMediaServerLibraries(await this.discoverLibraries(serverId))
-        : knownScope
-    } catch (error) {
-      if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
-      if (error instanceof MediaServerCatalogueAccessError) this.setCatalogueAccessIssue(serverId, error.status)
-      throw error
-    }
-    if (!ownsCatalogue()) return retired()
-    const { eligibleLibraries, skipReason, unsupportedLibraryCount, disabledVideoLibraryCount } = scope
-    const counts = { unsupportedLibraryCount, disabledVideoLibraryCount }
-    if (skipReason) {
-      // Explicitly disabled libraries must no longer contribute to the cache.
-      if (skipReason === 'disabled') this.cacheServerItems(serverId, [])
-      return { status: 'skipped', reason: skipReason, ...counts }
-    }
-
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    const allItems: MediaServerItem[] = []
-    const failedLibraryIds = new Set<string>()
-    let accessError: MediaServerCatalogueAccessError | undefined
-    let rejectedLibraries = 0
-    for (const lib of eligibleLibraries) {
-      if (!ownsCatalogue()) return retired()
-      try {
-        const items = adapter instanceof PlexAdapter
-          ? await adapter.getItems(lib.id, server.id)
-          : await adapter.getItems(lib.id, server.id, ownsCatalogue)
-        allItems.push(...items)
-      } catch (error) {
-        if (error instanceof MediaServerCatalogueAccessError) {
-          accessError ??= error
-          rejectedLibraries++
-        }
-        failedLibraryIds.add(lib.id)
+      if(server.libraries!==undefined&&(!Array.isArray(server.libraries)||new Set(server.libraries.map(library=>library?.id)).size!==server.libraries.length)){
+        throw new Error('Saved media-server library identities are ambiguous. Previous cached items were kept. Reconnect the source.')
       }
-    }
+      const knownScope = server.libraries && classifyMediaServerLibraries(server.libraries)
+      // Allow retrying library discovery after the user adds their first video library.
+      const retired = (): MediaServerSyncResult => ({
+        status: 'skipped', reason: 'source-changed', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
+      })
+      const ownsCatalogue = () => this.ownsCatalogueOperation(server, token, operation)
+      let scope
+      try {
+        if (!ownsCatalogue()) return retired()
+        if (!knownScope || knownScope.skipReason === 'no-libraries' || knownScope.skipReason === 'unsupported') {
+          const libraries = await adapter.getLibraries()
+          if (!ownsCatalogue() || !this.writeCatalogueMetadata(server, { libraries })) return retired()
+          server = { ...server, libraries }
+          scope = classifyMediaServerLibraries(libraries)
+        } else scope = knownScope
+      } catch (error) {
+        if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
+        if (error instanceof MediaServerCatalogueAccessError) this.setCatalogueAccessIssue(serverId, error.status)
+        throw error
+      }
+      if (!ownsCatalogue()) return retired()
+      const { eligibleLibraries, skipReason, unsupportedLibraryCount, disabledVideoLibraryCount } = scope
+      const counts = { unsupportedLibraryCount, disabledVideoLibraryCount }
+      if (skipReason) {
+        // Current membership already withholds disabled/removed/unsupported
+        // rows. A skipped operation is not authority to erase prior bytes.
+        return { status: 'skipped', reason: skipReason, ...counts }
+      }
 
-    // Removal or replacing the connection retires outstanding item results, even on a successful response.
-    if (!ownsCatalogue()) return retired()
-    if (failedLibraryIds.size === eligibleLibraries.length) {
-      if (accessError && rejectedLibraries === eligibleLibraries.length) this.setCatalogueAccessIssue(serverId, accessError.status)
-      throw accessError ?? new Error('Could not sync any media libraries. Cached items were kept.')
-    }
+      const allItems: MediaServerItem[] = []
+      const failedLibraryIds = new Set<string>()
+      let accessError: MediaServerCatalogueAccessError | undefined
+      let rejectedLibraries = 0
+      for (const lib of eligibleLibraries) {
+        if (!ownsCatalogue()) return retired()
+        try {
+          const items = await adapter.getItems(lib.id, server.id, ownsCatalogue)
+          if(items.some(item=>item.serverId!==server.id||item.libraryId!==lib.id||typedCatalogueIdentity(item)===null)){
+            throw new Error('Media server returned an unowned catalogue item.')
+          }
+          allItems.push(...items)
+        } catch (error) {
+          if (error instanceof MediaServerCatalogueAccessError) {
+            accessError ??= error
+            rejectedLibraries++
+          }
+          failedLibraryIds.add(lib.id)
+        }
+      }
 
-    const retainedItems = this.getCachedItems(serverId).filter((item) => failedLibraryIds.has(item.libraryId))
-    const syncedItems = [...allItems, ...retainedItems]
-    this.cacheServerItems(serverId, syncedItems)
-    if (failedLibraryIds.size > 0) {
-      const recovery = accessError ? accessError.status === 401 ? ' Sign in again on your media server.' : ' Check permissions on your media server.' : ''
-      throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.${recovery}`)
-    }
-    if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
-    this.setCatalogueAccessIssue(serverId, null)
+      // Removal or replacing the connection retires outstanding item results, even on a successful response.
+      if (!ownsCatalogue()) return retired()
+      if (failedLibraryIds.size === eligibleLibraries.length) {
+        if (accessError && rejectedLibraries === eligibleLibraries.length) this.setCatalogueAccessIssue(serverId, accessError.status)
+        throw accessError ?? new Error('Could not sync any media libraries. Cached items were kept.')
+      }
 
-    return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
+      // Do not use the public filtered projection here: quarantined legacy
+      // duplicates in unavailable libraries must not disappear on partial sync.
+      const retainedItems = failedLibraryIds.size>0
+        ? this.readOwnedCachedRows(server).filter(item=>failedLibraryIds.has(item.libraryId)) : []
+      const syncedItems = [...allItems, ...retainedItems]
+      if(ambiguousCatalogueIdentities(syncedItems).size>0)throw new Error(ambiguousCatalogueMessage)
+      this.cacheServerItems(server, syncedItems)
+      if (failedLibraryIds.size > 0) {
+        const recovery = accessError ? accessError.status === 401 ? ' Sign in again on your media server.' : ' Check permissions on your media server.' : ''
+        throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.${recovery}`)
+      }
+      if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
+      this.setCatalogueAccessIssue(serverId, null)
+
+      return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
+    } finally {
+      this.finishCatalogueOperation(serverId, operation)
+    }
   }
 
   /**
@@ -448,20 +627,48 @@ export class MediaServerManager {
   getCachedItems(serverId?: string): MediaServerItem[] {
     void this.ensureCredentials().catch(() => undefined)
     try {
-      const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
-      if (!raw) return []
-      const map: Record<string, MediaServerItem[]> = JSON.parse(raw)
+      const map=this.readCachedMap()
       const active = this.loadServers()
-      return active.filter((server) => !server.requiresReauthentication && (serverId === undefined || server.id === serverId))
-        .flatMap((server) => {
-          // A disabled library stops contributing immediately, even when a previous sync's cache remains.
-          const disabledLibraries = new Set(Array.isArray(server.libraries) ? server.libraries.flatMap((library) =>
-            library?.enabled === false && typeof library.id === 'string' ? [library.id] : []) : [])
-          return (map[server.id] || []).filter((item) => item.serverId === server.id && !disabledLibraries.has(item.libraryId))
-        })
+      return active.filter((server) => !server.requiresReauthentication && hasAdmittedCatalogue(server) && (serverId === undefined || server.id === serverId))
+        .flatMap(server=>unambiguousCatalogueItems(this.readOwnedCachedRows(server,map)))
         .map((item) => this.restoreItemCredentials(item))
     } catch {
       return []
+    }
+  }
+
+  private readCachedMap():Record<string,unknown>{
+    const raw=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+    if(!raw)return {}
+    const map:unknown=JSON.parse(raw)
+    if(!map||typeof map!=='object'||Array.isArray(map))throw new Error('Unreadable media catalogue cache. Previous items were kept.')
+    return map as Record<string,unknown>
+  }
+
+  /** Raw owner rows for retained failed-library reconciliation, not for rendering. */
+  private readOwnedCachedRows(server:MediaServerConfig,map?:Record<string,unknown>):MediaServerItem[] {
+    if(!hasAdmittedCatalogue(server)||server.requiresReauthentication)return []
+    const rows=(map??this.readCachedMap())[server.id]
+    if(rows===undefined)return []
+    if(!Array.isArray(rows)||rows.some(item=>!item||typeof item!=='object'))throw new Error('Unreadable media catalogue cache. Previous items were kept.')
+    // An absent legacy list is unknown, not a checked empty set. Once
+    // discovery establishes a list, only exact current enabled video library
+    // members may contribute. Removed/unsupported/ambiguous rows stay on disk.
+    if(server.libraries!==undefined&&!Array.isArray(server.libraries))return []
+    const libraryCounts=new Map<string,number>()
+    for(const library of server.libraries??[]){
+      if(typeof library?.id==='string'&&library.id.trim())libraryCounts.set(library.id,(libraryCounts.get(library.id)??0)+1)
+    }
+    const eligible=server.libraries===undefined?null:new Set(server.libraries.filter(library=>
+      library&&libraryCounts.get(library.id)===1&&library.enabled!==false&&(library.kind==='movies'||library.kind==='series')).map(library=>library.id))
+    return (rows as MediaServerItem[]).filter(item=>item.serverId===server.id&&(eligible===null||eligible.has(item.libraryId)))
+  }
+
+  /** Refuse raw calls for a quarantined typed identity as well as hiding its cards. */
+  private requireUnambiguousCatalogueIdentity(server:MediaServerConfig,id:string,kind?:'movie'|'series'):void {
+    const duplicate=ambiguousCatalogueIdentities(this.readOwnedCachedRows(server))
+    if((kind?[kind]:['movie','series']).some(type=>duplicate.has(JSON.stringify([type,id])))){
+      throw new Error('This media title has an ambiguous source identity. Check the overlapping libraries and sync again in Sources.')
     }
   }
 
@@ -470,6 +677,9 @@ export class MediaServerManager {
     owner: MediaServerConfig,
     patch: Pick<Partial<MediaServerConfig>, 'libraries' | 'lastConnected'>,
   ): boolean {
+    if(patch.libraries&&new Set(patch.libraries.map(library=>library.id)).size!==patch.libraries.length){
+      throw new Error('The media server returned ambiguous library identities. Previous cached items were kept.')
+    }
     const servers = this.readServersStrict()
     const idx = servers.findIndex((saved) => !this.isGuarded(saved) && sameCatalogueSource(saved, owner))
     if (idx < 0) return false
@@ -482,19 +692,46 @@ export class MediaServerManager {
     return true
   }
 
-  private cacheServerItems(serverId: string, items: MediaServerItem[]): void {
+  private cacheServerItems(owner: MediaServerConfig, items: MediaServerItem[]): void {
+    const admission=readCatalogueAdmission(owner)
+    if(admission.status==='blocked')throw new CatalogueSourceChanged()
+    if(items.some(item=>typedCatalogueIdentity(item)===null)||ambiguousCatalogueIdentities(items).size>0)throw new Error(ambiguousCatalogueMessage)
+    const before=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+    let written:string|undefined
     try {
-      const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
-      const map: Record<string, MediaServerItem[]> = raw ? JSON.parse(raw) : {}
-      map[serverId] = items.map((item) => this.scrubItemCredentials(item))
-      localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(map))
+      const existing:unknown=before===null?{}:JSON.parse(before)
+      if(!existing||typeof existing!=='object'||Array.isArray(existing))throw new Error('Unreadable cache')
+      const map=existing as Record<string,MediaServerItem[]>
+      map[owner.id]=items.map(item=>this.scrubItemCredentials(item))
+      written=JSON.stringify(map)
+      localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,written)
+      if(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)!==written)throw new Error('Unconfirmed catalogue')
+      if(admission.status==='bound'&&admission.fence.cache!==admission.fence.generation){
+        saveCatalogueFence(owner.id,{generation:admission.fence.generation,cache:admission.fence.generation})
+      }
     } catch {
-      // Callers must not stamp a new successful sync before the catalogue is durable.
-      throw new Error('Could not save the refreshed media catalogue. The previous catalogue was not changed. Check storage and try again.')
+      // The prior exact bytes are restored only if our attempted cache write
+      // is still current. If restoration fails, the unadmitted fence remains
+      // closed; never reinterpret the orphan as this connection's catalogue.
+      try{
+        if(written!==undefined&&localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)===written){
+          // A fence write can have taken effect before its readback failed.
+          // Reclose the new owner's cache admission *before* restoring bytes
+          // that may still belong to the old owner. If that cannot be proven,
+          // leave only the newly checked rows, never resurrect old bytes.
+          if(admission.status==='bound'&&admission.fence.cache===null){
+            saveCatalogueFence(owner.id,{generation:admission.fence.generation,cache:null})
+          }
+          if(before===null)localStorage.removeItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+          else localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,before)
+        }
+      }catch{}
+      throw new Error('Could not save the refreshed media catalogue. Its storage receipt was not confirmed. Check storage and try again.')
     }
   }
 
   private clearServerItemsCache(serverId: string): void {
+    this.retireCatalogueOperation(serverId)
     try {
       const raw = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
       if (!raw) return
@@ -513,8 +750,10 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
     const accessIssue = this.getCatalogueAccessIssue(serverId)
     if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
+    this.requireUnambiguousCatalogueIdentity(server,seriesId,'series')
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getSeasons(seriesId)
   }
@@ -526,8 +765,10 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
     const accessIssue = this.getCatalogueAccessIssue(serverId)
     if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
+    this.requireUnambiguousCatalogueIdentity(server,seriesId,'series')
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     return adapter.getEpisodes(seriesId, seasonId)
   }
@@ -560,8 +801,10 @@ export class MediaServerManager {
     await this.ensureCredentials()
     const server = this.loadServers().find((s) => s.id === serverId)
     if (!server) throw new Error(`Server ${serverId} not found.`)
+    if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
     const accessIssue = this.getCatalogueAccessIssue(serverId)
     if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
+    this.requireUnambiguousCatalogueIdentity(server,itemId)
 
     const effectiveOpts: PlaybackSessionOptions = {
       ...opts,
@@ -573,7 +816,7 @@ export class MediaServerManager {
 
     const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
     if (server.serverType === 'plex') {
-      const cached = this.getCachedItems(serverId).find((it) => it.id === itemId)
+      const cached = this.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'movie')
       return (adapter as PlexAdapter).startPlaybackSession(
         serverId,
         itemId,
@@ -629,6 +872,12 @@ export class MediaServerManager {
       const servers = Array.isArray(parsed) ? parsed : []
       const legacyTokens = new Map<string, string>()
       const guardedIds = new Set(servers.filter(server => server?.requiresReauthentication && typeof server.id === 'string').map(server => server.id))
+      const seenIds=new Set<string>()
+      for(const server of servers){
+        if(typeof server?.id!=='string')continue
+        if(seenIds.has(server.id))guardedIds.add(server.id)
+        seenIds.add(server.id)
+      }
       for (const server of servers) {
         if (server && typeof server.id === 'string' && !guardedIds.has(server.id) && usableToken(server.authToken)) {
           legacyTokens.set(server.id, server.authToken)
@@ -657,7 +906,9 @@ export class MediaServerManager {
       if (rawItems) {
         const itemMap = JSON.parse(rawItems) as Record<string, MediaServerItem[]>
         const scrubbed = Object.fromEntries(Object.entries(itemMap).map(([id, items]) => [id, items.map((item) => this.scrubItemCredentials(item))]))
-        localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(scrubbed))
+        // Do not rewrite unchanged legacy bytes merely because a cold read
+        // quarantines ambiguous identities. Credential scrubbing is unchanged.
+        if(JSON.stringify(scrubbed)!==JSON.stringify(itemMap))localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(scrubbed))
       }
     })().catch((error) => {
       this.credentialsReady = null

@@ -3,14 +3,15 @@ import { Link } from 'react-router-dom'
 import { Dialog } from '../components/Dialog'
 import { Button } from '../components/design-system/Button'
 import { Icon } from '../components/Icon'
-import { refreshPodcastSubscription, getPodcastSubscriptions, removePodcastSubscription, savePodcastSubscription } from '../state/podcastSubscriptions'
+import { refreshPodcastSubscription, getPodcastSubscriptions, removePodcastSubscription, savePodcastSubscription, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
 import { fetchPodcastFeed, type PodcastSubscription } from '../lib/podcast'
 import { exportOpmlFeeds, parseOpmlFeeds } from '../lib/opml'
 import { inNativeShell } from '../lib/native'
 
 /** An RSS connection is a source, while its cached audio enclosures are catalogue items. */
 export function PodcastSources({ profileId, onboarding = false, onConnected }: { profileId: string; onboarding?: boolean; onConnected?: () => void }) {
-  const [subscriptions, setSubscriptions] = useState(() => getPodcastSubscriptions(profileId))
+  const receipt=usePodcastSourceReceipt(profileId)
+  const subscriptions=receipt.subscriptions
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ id: string; text: string; error?: boolean } | null>(null)
   const [toRemove, setToRemove] = useState<PodcastSubscription | null>(null)
@@ -49,12 +50,11 @@ export function PodcastSources({ profileId, onboarding = false, onConnected }: {
           const result = await fetchPodcastFeed(entry.feedUrl)
           if (!mounted.current) return
           if (getPodcastSubscriptions(profileId).some(subscription => subscription.id === result.podcast.id)) skipped++
-          else if (await savePodcastSubscription(result.podcast, result.episodes, profileId)) added++
+          else if (await savePodcastSubscription(result.podcast, result.episodes, profileId,()=>mounted.current)) added++
           else failed++
         } catch { failed++ }
       }
       if (!mounted.current) return
-      setSubscriptions(getPodcastSubscriptions(profileId))
       if (added) onConnectedRef.current?.()
       setNotice({ id: '', text: [
         `Imported ${added} podcast ${added === 1 ? 'feed' : 'feeds'} from OPML`,
@@ -94,10 +94,9 @@ export function PodcastSources({ profileId, onboarding = false, onConnected }: {
         setToRemove(null)
         setNotice({ id: '', text: `Removed ${subscription.title} from this profile.` })
       } else {
-        const episodes = await refreshPodcastSubscription(subscription.feedUrl, profileId)
+        const episodes = await refreshPodcastSubscription(subscription.feedUrl, profileId,()=>mounted.current)
         setNotice({ id: subscription.id, text: `Feed refreshed. ${episodes.length} episodes indexed.` })
       }
-      setSubscriptions(getPodcastSubscriptions(profileId))
     } catch (error) {
       const text = error instanceof Error ? error.message : 'The source could not be updated.'
       setNotice({ id: subscription.id, text: action === 'refresh' ? `${text} Previously indexed episodes are still available.` : text, error: true })
@@ -123,7 +122,8 @@ export function PodcastSources({ profileId, onboarding = false, onConnected }: {
       </div>
       {!canReadFeed && <p className="muted" role="note">The desktop app can read external podcast feeds and import OPML.</p>}
       {subscriptions.length > 0 && <p className="muted">OPML exports include feed addresses. Keep the file private if your feeds are private.</p>}
-      {subscriptions.length === 0 && <p className="muted">Connect an RSS or Atom podcast feed to browse its episodes in Podcasts and Search.</p>}
+      {receipt.status==='unavailable' && <p className="muted" role="status">Saved podcast feeds could not be verified. No feed count or availability is assumed.</p>}
+      {receipt.status==='ready' && subscriptions.length === 0 && <p className="muted">Connect an RSS or Atom podcast feed to browse its episodes in Podcasts and Search.</p>}
       {subscriptions.length > 0 && (
         <ul className="podcast-sources-list">
           {subscriptions.map((subscription) => (

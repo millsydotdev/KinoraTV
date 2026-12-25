@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { displayClassificationForTitle, displayClassificationForMediaServer } from '../lib/titleClassification'
 import { mediaServerDownloadNotice } from '../lib/downloadAdmission'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -12,6 +13,7 @@ import { Tabs } from '../components/design-system/Tabs'
 import { TitleActions } from '../components/TitleActions'
 import { matchesCreditTitleOwner, PersonCreditList } from '../components/PersonCreditList'
 import { PageHeader } from '../components/PageHeader'
+import { MediaServerTitleBackdrop } from '../components/MediaServerTitleBackdrop'
 import { PosterCard, Section, XtreamArt } from '../components/Tiles'
 import { useToast } from '../components/Toast'
 import { useSavedMembershipAction } from '../components/useSavedMembershipAction'
@@ -71,7 +73,7 @@ export function MovieDetail() {
         )
       }
       const serverName = mediaServerManager.loadServers().find((s) => s.id === serverId)?.name ?? msItem.serverType.toUpperCase()
-      return <MediaServerMovieDetail item={msItem} serverName={serverName} />
+      return <MediaServerMovieDetail key={mediaServerMovieRef(serverId,itemId)} item={msItem} serverName={serverName} />
     }
   }
 
@@ -938,7 +940,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
             Public Discovery Cinema · {resource.subcategory.replace(/-/g, ' ').toUpperCase()}
           </p>
           <h1 className="title-xl">{resource.name}</h1>
-          <p className="detail-tagline">{resource.provider}</p>
+          <p className="detail-tagline">{cataloguePublisherLabel(resource)}</p>
 
           <div className="meta detail-hero-meta">
             <span className={`res-provenance-pill ${inLibrary ? 'res-prov-personal' : 'res-prov-public'}`}>
@@ -1025,7 +1027,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
           <div className="detail-body-specs" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Provider / Institution</span>
-              <strong>{resource.provider}</strong>
+              <strong>{cataloguePublisherLabel(resource)}</strong>
             </div>
             <div className="panel" style={{ padding: 14 }}>
               <span className="faint" style={{ fontSize: '0.75rem', textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>Licence & Distribution</span>
@@ -1054,7 +1056,7 @@ function PublicDiscoveryFilmDetail({ resource }: { resource: MediaResource }) {
                 to={`/movies/${encodeURIComponent(sim.id)}`}
                 title={sim.name}
                 art={sim.artworkUrl}
-                line={[sim.provider, sim.country].filter(Boolean).join(' · ')}
+                line={[cataloguePublisherLabel(sim), sim.country].filter(Boolean).join(' · ')}
               />
             ))}
           </Section>
@@ -1079,6 +1081,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   const store = useStore()
   const membership = useSavedMembershipAction()
   const [collecting, setCollecting] = useState(false)
+  const [heroArtworkRole,setHeroArtworkRole]=useState<string>()
   const ref = mediaServerMovieRef(item.serverId, item.id)
   const accessIssue = mediaServerManager.getCatalogueAccessIssue(item.serverId)
   const runtimeMins = item.durationMs ? Math.max(1, Math.round(item.durationMs / 60_000)) : null
@@ -1093,17 +1096,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
   return (
     <article className="detail">
       <header className="detail-hero">
-        <Art
-          src={item.backdropUrl || ''}
-          candidateSrcs={item.posterUrl ? [item.posterUrl] : []}
-          alt={item.title}
-          contentId={ref}
-          fitMode="backdrop"
-          eager
-          className="detail-backdrop"
-          fallbackIcon="film"
-          fallbackYear={item.year ?? undefined}
-        />
+        <MediaServerTitleBackdrop item={item} contentId={ref} onArtworkRole={setHeroArtworkRole} />
         <PageHeader overlay />
         <div className="detail-hero-content">
           <div className="detail-hero-layout">
@@ -1124,6 +1117,7 @@ function MediaServerMovieDetail({ item, serverName }: { item: MediaServerItem; s
               <Breadcrumbs crumbs={[{ label: 'Home', to: '/' }, { label: 'Movies', to: '/movies' }, { label: item.title }]} />
               <p className="kicker"><Icon name="server" size={16} />{item.serverType.toUpperCase()} · {serverName}</p>
               <h1 className="title-xl">{item.title}</h1>
+              <TitleArtworkStatus role={heroArtworkRole} />
               <div className="detail-meta-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 8 }}>
                 {item.year && <span className="pill">{item.year}</span>}
                 {runtimeMins && <span className="pill">{runtimeLabel(runtimeMins)}</span>}

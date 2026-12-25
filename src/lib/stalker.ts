@@ -1,7 +1,8 @@
 // stalker.ts - Frontend portal management, MAC formatting, channel mapping, and storage for MAG / Stalker portals.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import type { PlaylistChannel, PlaylistReport, StalkerCatalogue, StalkerChannel, StalkerVodItem } from './native'
+import { ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, loadOwnedStalkerArtwork, type OwnedStalkerSourceReceipt, type PlaylistChannel, type PlaylistReport, type StalkerCatalogue, type StalkerChannel, type StalkerVodItem } from './native'
+import { playlistChannelId } from '../state/playlists'
 import type { Channel, Programme } from '../data/types'
 
 export interface StalkerCapabilities {
@@ -48,57 +49,131 @@ export interface StalkerVodEntry {
   streamUrl: string
 }
 
+// Current native receipt projections are memory-only. Old localStorage
+// rows contained global raw IDs and commands, so never admit them as playback
+// authority or guess a source when migrating historical references.
+const ownedVod = new Map<string,{publication:number;rows:StalkerVodEntry[]}>()
+const ownerWatermark = new Map<string,number>()
+// Stable route-safe reference: UTF-8 hex avoids a second router decode of raw %2F or %25.
+const referenceRaw=(value:string)=>Array.from(new TextEncoder().encode(value),byte=>byte.toString(16).padStart(2,'0')).join('')
+type StalkerChannelAuthority = {ownerId:string;publication:number;itemId:string;channelId:string;tvgId:string|null;logo:string|null;streamUrl:string}
+const ownedChannels = new Map<string,Map<string,StalkerChannelAuthority>>()
+export function isStalkerChannel(channel:Channel):boolean {
+  return Boolean((channel.id.startsWith('stalker-')||channel.id.includes('~stalker-')) || channel.streamUrl && ['stalker://','stalker-owned://','stalker-vod://','stalker-catchup://','stalker-owned-catchup://'].some(prefix=>channel.streamUrl?.startsWith(prefix)) || channel.sourceId && ownedChannels.has(channel.sourceId))
+}
+export function currentStalkerChannelAuthority(channel:Channel):StalkerChannelAuthority|null {
+  if(!channel.sourceId)return null
+  const receipt=ownedChannels.get(channel.sourceId)?.get(channel.id)
+  return receipt&&receipt.streamUrl===channel.streamUrl&&currentOwnedStalkerPublication(receipt.ownerId)===receipt.publication?receipt:null
+}
+const artHandles=new Map<string,Set<string>>()
+const artHandle=(owner:string,publication:number,role:'logo'|'poster',item:string)=>'stalker-art://'+owner+'/'+publication+'/'+role+'/'+encodeURIComponent(item)
+export const isOwnedStalkerArtwork=(url?:string|null):boolean=>Boolean(url?.startsWith('stalker-art://'))
+export function isCurrentStalkerArtwork(url:string):boolean {
+  const owner=url.split('/')[2]
+  return Boolean(owner && artHandles.get(owner)?.has(url))
+}
+export function isExactStalkerPoster(contentId:string|undefined,url:string):boolean {
+  return Boolean(contentId&&loadStalkerVodItems().some(row=>contentId==='movie:stalker:'+row.id&&row.poster===url&&isCurrentStalkerArtwork(url)))
+}
+export function isExactStalkerLogo(channel:Channel):boolean {
+  const receipt=currentStalkerChannelAuthority(channel)
+  return Boolean(receipt?.logo&&channel.logoUrl===receipt.logo&&isCurrentStalkerArtwork(receipt.logo))
+}
+export function currentStalkerVodEntry(row:StalkerVodEntry):StalkerVodEntry|null {
+  const ref=parseOwnedStalkerStreamUrl(row.streamUrl)
+  const current=findStalkerVodItem(row.id)
+  return ref&&ref.role==='vod'&&current&&current.streamUrl===row.streamUrl&&currentOwnedStalkerPublication(ref.ownerId)===ref.publication ? current : null
+}
+export function isCurrentStalkerVodEntry(row:StalkerVodEntry):boolean {
+  return Boolean(currentStalkerVodEntry(row))
+}
+const pendingArtwork=new Map<string,Promise<string|null>>()
+export async function resolveOwnedStalkerArtwork(url:string):Promise<string|null> {
+  if(!isCurrentStalkerArtwork(url))return null
+  let pending=pendingArtwork.get(url)
+  if(!pending){
+    const match=/^stalker-art:\/\/([^/]+)\/(\d+)\/(logo|poster)\/([^/]+)$/.exec(url)
+    if(!match)return null
+    const [,owner,publication,role,item]=match
+    try { pending=loadOwnedStalkerArtwork(owner!,Number(publication),role as 'logo'|'poster',decodeURIComponent(item!)) }
+    catch{return null}
+    pendingArtwork.set(url,pending)
+    void pending.finally(()=>{if(pendingArtwork.get(url)===pending)pendingArtwork.delete(url)})
+  }
+  const result=await pending
+  return isCurrentStalkerArtwork(url)?result:null
+}
+let stalkerRevision=0
+export const getStalkerRevision=()=>stalkerRevision
+export function subscribeStalkerRevision(listener:()=>void):()=>void {
+  if(typeof window==='undefined')return ()=>{}
+  window.addEventListener('kinora:stalker-vod-updated',listener)
+  return ()=>window.removeEventListener('kinora:stalker-vod-updated',listener)
+}
+const notifyVod=()=>{ stalkerRevision++; if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('kinora:stalker-vod-updated')) }
+
 export function loadStalkerVodItems(): StalkerVodEntry[] {
-  if (typeof localStorage === 'undefined') return []
-  try {
-    const raw = localStorage.getItem(STALKER_VOD_STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((item): item is StalkerVodEntry =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof item.id === 'string' &&
-      typeof item.name === 'string' &&
-      typeof item.streamUrl === 'string'
-    )
-  } catch {
-    return []
+  return [...ownedVod.values()].flatMap(entry=>entry.rows)
+}
+export function publishOwnedStalkerVod(receipt:OwnedStalkerSourceReceipt):boolean {
+  const {source,catalogue}=receipt
+  if(source.id!==catalogue.ownerId || catalogue.publication<=(ownerWatermark.get(source.id)??0))return false
+  const rows=catalogue.vod.map((row):StalkerVodEntry=>{
+    const year=row.year===null?null:Number(row.year)
+    return {id:`stalker-vod-${source.id}.${referenceRaw(row.id)}`,portalUrl:'',portalName:source.name,name:row.name,
+      cmd:'',poster:row.hasPoster?artHandle(source.id,catalogue.publication,'poster',row.id):null,year:year!==null&&Number.isInteger(year)&&year>=1800&&year<=2500?year:null,categoryId:row.categoryId,
+      streamUrl:ownedStalkerStreamUrl({ownerId:source.id,role:'vod',itemId:row.id,publication:catalogue.publication})}
+  })
+  artHandles.set(source.id,new Set([
+    ...rows.flatMap(row=>row.poster?[row.poster]:[]),
+    ...catalogue.channels.flatMap(row=>row.hasLogo?[artHandle(source.id,catalogue.publication,'logo',row.id)]:[]),
+  ]))
+  const channels=new Map<string,StalkerChannelAuthority>()
+  for(const [i,row] of catalogue.channels.entries()){
+    const saved=source.channels[i]!
+    const channelId=playlistChannelId(source.id,saved.key)
+    channels.set(channelId,Object.freeze({ownerId:source.id,publication:catalogue.publication,itemId:row.id,channelId,tvgId:saved.tvgId,
+      logo:row.hasLogo?artHandle(source.id,catalogue.publication,'logo',row.id):null,
+      streamUrl:ownedStalkerStreamUrl({ownerId:source.id,role:'live',itemId:row.id,publication:catalogue.publication})}))
+  }
+  ownedChannels.set(source.id,channels)
+  rows.forEach(row=>Object.freeze(row))
+  ownerWatermark.set(source.id,catalogue.publication)
+  ownedVod.set(source.id,{publication:catalogue.publication,rows})
+  notifyVod()
+  return true
+}
+export function retireOwnedStalkerVod(ownerId:string):void {
+  artHandles.delete(ownerId)
+  ownedChannels.delete(ownerId)
+  if(ownedVod.delete(ownerId))notifyVod()
+}
+export function retainOwnedStalkerSources(owners:readonly string[]):void {
+  const current=new Set(owners)
+  let changed=false
+  for(const owner of ownedVod.keys())if(!current.has(owner)){ownedVod.delete(owner);artHandles.delete(owner);ownedChannels.delete(owner);changed=true}
+  if(changed)notifyVod()
+}
+export function currentOwnedStalkerPublication(ownerId:string):number|null {
+  return ownedVod.get(ownerId)?.publication??null
+}
+export function ownedStalkerReport(receipt:OwnedStalkerSourceReceipt):PlaylistReport {
+  const {source,catalogue}=receipt
+  return {
+    channels:catalogue.channels.map((row,i)=>{
+      const saved=source.channels[i]!
+      return {key:saved.key,tvgId:saved.tvgId,name:saved.name,group:saved.group,logo:row.hasLogo?artHandle(source.id,catalogue.publication,'logo',row.id):null,language:null,country:null,chno:saved.chno,
+        broadcastRole:'channel',streamUrl:ownedStalkerStreamUrl({ownerId:source.id,role:'live',itemId:row.id,publication:catalogue.publication}),streamDisplay:'stalker-owned://stream'}
+    }),
+    skipped:source.skipped,duplicates:source.duplicates,warnings:[],host:null,
   }
 }
 
-export function saveStalkerVodItems(portalUrl: string, portalName: string, catalogue: StalkerCatalogue): StalkerVodEntry[] {
-  const mapped = mapStalkerVodToItems(catalogue).map((it): StalkerVodEntry => ({
-    ...it,
-    portalUrl,
-    portalName: portalName || catalogue.profile.name || 'Stalker Portal',
-  }))
-  if (typeof localStorage !== 'undefined') {
-    try {
-      const existing = loadStalkerVodItems().filter((it) => it.portalUrl !== portalUrl)
-      const next = [...existing, ...mapped]
-      localStorage.setItem(STALKER_VOD_STORAGE_KEY, JSON.stringify(next))
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kinora:stalker-vod-updated'))
-      }
-    } catch {
-      // Storage quota safety
-    }
-  }
-  return mapped
-}
-
-export function removeStalkerVodForPortal(portalUrl: string): void {
-  if (typeof localStorage === 'undefined') return
-  try {
-    const next = loadStalkerVodItems().filter((it) => it.portalUrl !== portalUrl)
-    localStorage.setItem(STALKER_VOD_STORAGE_KEY, JSON.stringify(next))
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('kinora:stalker-vod-updated'))
-    }
-  } catch {
-    // Storage safety
-  }
+/** Historical raw VOD rows remain quarantined; no new write to that store. */
+export function saveStalkerVodItems(_portalUrl:string,_portalName:string,_catalogue:StalkerCatalogue):StalkerVodEntry[] { return [] }
+export function removeStalkerVodForPortal(_portalUrl:string):void {
+  // Legacy URL cannot identify an exact owner; leave historical bytes untouched.
 }
 
 export function findStalkerVodItem(id: string): StalkerVodEntry | undefined {

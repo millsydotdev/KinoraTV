@@ -64,7 +64,7 @@ try {
     prevented.push('egress')
     return r.abort()
    })
-   await ctx.addInitScript(({fixtures,version,names,identity})=>{
+   await ctx.addInitScript(({fixtures,version,names,identity,mode})=>{
     if(location.hostname!=='127.0.0.1')return
     const {sourceId,seriesId}=identity
     const put=(key,value)=>localStorage.setItem(key,JSON.stringify(value))
@@ -72,13 +72,13 @@ try {
     put('kinora.prefs.v2',{demoMode:false,refreshSchedule:'manual',soundFeedback:false,layoutMode:'standard'})
     put('kinora.onboarding.v2',{version:2,status:'completed',path:'easy',step:'done',interests:['series'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false})
     put('kinora.whats_new_seen.v2.default',{versions:[version],features:[],pendingVersions:[],deferredVersions:[]})
-    const prefix='authored:c16:image:'
-    const keys={series:prefix+'series',a:prefix+'a',b:prefix+'b',c:prefix+'c'}
+    const publication='1'.repeat(32),detailPublication='2'.repeat(32)
+    const keys=mode==='red'?Object.fromEntries(['series','a','b','c'].map(key=>[key,'authored:c16:image:'+key])):{series:`${sourceId}:series:${seriesId}:poster:${'1'.repeat(24)}`,a:`${sourceId}:episode:a:poster:${'2'.repeat(24)}`,b:`${sourceId}:episode:b:poster:${'3'.repeat(24)}`,c:`${sourceId}:episode:c:poster:${'4'.repeat(24)}`}
     const now=Math.floor(Date.now()/1000)
     const source={id:sourceId,name:names.source,addedAt:now,lastSuccess:now,movies:0,series:1,enabled:true}
-    const catalogue={movies:[],series:[{id:seriesId,name:names.series,categoryId:'drama',year:2024,plot:'Authored source-shaped preview only.',extension:'webm',artworkKey:keys.series}]}
+    const catalogue={playbackPublication:publication,movies:[],series:[{id:seriesId,name:names.series,categoryId:'drama',year:2024,plot:'Authored source-shaped preview only.',extension:'webm',artworkKey:keys.series}]}
     const episode=(id,index)=>({id,title:names[id],number:index,plot:'One distinct authored episode.',runtimeSeconds:1200,releaseDate:'2024-08-09',extension:'webm',artworkKey:keys[id]})
-    const details={plot:'A preview under one configured source.',genre:'Drama',cast:'Authored Field',seasons:[{number:1,episodes:[episode('a',1),episode('b',2),episode('c',3)]}]}
+    const details={sourceId,seriesId,playbackPublication:publication,detailPublication,plot:'A preview under one configured source.',genre:'Drama',cast:'Authored Field',seasons:[{number:1,episodes:[episode('a',1),episode('b',2),episode('c',3)]}]}
     const gates={}
     const release={}
     for(const key of ['b','c']) gates[key]=new Promise(resolve=>{release[key]=resolve})
@@ -99,16 +99,18 @@ try {
         if(args?.sourceId!==sourceId||args?.seriesId!==seriesId){
          receipts.unexpected.push(cmd);throw new Error('Wrong series owner')
         }
-        receipts.seriesDetails.push([args.sourceId,args.seriesId]);return details
-       case 'xtream_artwork': {
+        receipts.seriesDetails.push([args.sourceId,args.seriesId]);return mode==='green'&&receipts.seriesDetails.length===1?{...details,seriesId:'wrong-parent'}:details
+       case 'xtream_artwork':case 'xtream_artwork_receipt': {
+        if((mode==='red')!==(cmd==='xtream_artwork')){receipts.unexpected.push(cmd);return null}
         const key=Object.keys(keys).find(key=>keys[key]===args?.artworkKey)
         if(!key){receipts.unexpected.push(cmd);return null}
         receipts.requests.push(key)
         if(gates[key])await gates[key]
         receipts.completions.push(key)
-        if(key==='c')return null
-        const bytes=Array.from(atob(fixtures[key].base64),char=>char.charCodeAt(0))
-        return {mimeType:'image/jpeg',bytes}
+        if(key==='c'&&mode==='red')return null
+        const returned=key==='c'?'a':key
+        const bytes=Array.from(atob(fixtures[returned].base64),char=>char.charCodeAt(0))
+        return {artworkKey:keys[returned],sha256:fixtures[returned].sha,mimeType:'image/jpeg',bytes}
        }
        case 'get_local_libraries':return []
        case 'get_local_media_catalogue':return {movies:[],series:[],music:[],totalMediaBytes:0}
@@ -120,7 +122,7 @@ try {
       }
      }
     }
-   },{fixtures,version,names,identity})
+   },{fixtures,version,names,identity,mode})
    const page=await ctx.newPage()
    const errors=[]
    page.on('pageerror',e=>errors.push(e.message))
@@ -154,6 +156,13 @@ try {
    await page.goto(base+uri,{waitUntil:'domcontentloaded'})
    await page.getByRole('heading',{name:names.series,exact:true}).waitFor()
    await page.getByText('TV Show · '+names.source,{exact:true}).waitFor()
+   if(mode==='green'){
+    await page.getByRole('heading',{name:'Could not load episodes',exact:true}).waitFor()
+    assert.equal(await page.locator('.episode-item').count(),0)
+    assert.equal(await page.locator('a[href^="/watch/"]').count(),0)
+    await shot('wrong-series-parent-refused')
+    await act(button(page,'Try again'))
+   }
    const hero=page.locator('.detail-backdrop').getByRole('img',{name:names.series,exact:true})
    const ownedSeries=await exactFixture(hero,'series')
    const opener=button(page,'View details for '+names.a)

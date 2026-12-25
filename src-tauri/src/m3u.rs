@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use reqwest::Url;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ingest::{ErrorCode, IngestError};
 
@@ -19,6 +19,45 @@ const MAX_WARNINGS: usize = 20;
 const STREAM_SCHEMES: &[&str] = &[
     "http", "https", "rtmp", "rtmps", "rtsp", "rtp", "udp", "mms", "mmsh", "srt",
 ];
+
+/// Explicit broadcast metadata only. Missing means the historical channel-list
+/// interpretation; never infer a radio station, film or episode from a URL/group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BroadcastRole {
+    Channel,
+    Radio,
+    Unknown,
+}
+
+fn declared_broadcast_role(attrs: &HashMap<String, String>) -> Option<BroadcastRole> {
+    let values: Vec<_> = ["radio", "tvg-radio", "media-type"]
+        .iter()
+        .filter_map(|key| attrs.get(*key).map(|value| (*key, value)))
+        .map(|(key, value)| {
+            let normalized = value.trim().to_ascii_lowercase();
+            if key == "media-type" {
+                return match normalized.as_str() {
+                    "radio" => BroadcastRole::Radio,
+                    "tv" | "channel" => BroadcastRole::Channel,
+                    // Explicit unsupported VOD/series declarations stay unclassified.
+                    _ => BroadcastRole::Unknown,
+                };
+            }
+            match normalized.as_str() {
+                "true" | "1" => BroadcastRole::Radio,
+                "false" | "0" => BroadcastRole::Channel,
+                _ => BroadcastRole::Unknown,
+            }
+        })
+        .collect();
+    let first = *values.first()?;
+    Some(if values.iter().all(|role| *role == first) {
+        first
+    } else {
+        BroadcastRole::Unknown
+    })
+}
 
 /// One channel entry. Mirrored by `PlaylistChannel` in `src/lib/native.ts`.
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +75,8 @@ pub struct Channel {
     pub language: Option<String>,
     pub country: Option<String>,
     pub chno: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadcast_role: Option<BroadcastRole>,
     pub catchup: Option<String>,
     pub catchup_days: Option<u32>,
     pub catchup_source: Option<String>,
@@ -65,6 +106,7 @@ impl fmt::Debug for Channel {
             .field("language", &self.language)
             .field("country", &self.country)
             .field("chno", &self.chno)
+            .field("broadcast_role", &self.broadcast_role)
             .field("catchup", &self.catchup)
             .field("catchup_days", &self.catchup_days)
             .field(
@@ -172,7 +214,7 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
     let mut out = Playlist::default();
     let mut pending: Option<Pending> = None;
     let mut seen_extinf = false;
-    let mut exact: HashSet<(Option<String>, String)> = HashSet::new();
+    let mut exact: HashSet<(Option<String>, String, BroadcastRole)> = HashSet::new();
     let mut keys: HashMap<String, u32> = HashMap::new();
 
     for (i, raw) in text.lines().enumerate() {
@@ -330,7 +372,12 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
             out.skip(p.line, "entry has no channel name.");
             continue;
         };
-        if !exact.insert((tvg_id.clone(), final_stream_url.clone())) {
+        let broadcast_role = declared_broadcast_role(&p.attrs);
+        let effective_role = broadcast_role.unwrap_or(BroadcastRole::Channel);
+        if effective_role == BroadcastRole::Unknown && out.warnings.len() < MAX_WARNINGS {
+            out.warnings.push(format!("Line {}: unsupported or conflicting media declaration; entry remains unclassified.", p.line));
+        }
+        if !exact.insert((tvg_id.clone(), final_stream_url.clone(), effective_role)) {
             out.duplicates += 1;
             continue;
         }
@@ -348,6 +395,13 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
                 fnv1a(&format!("{name}\n{}", group.as_deref().unwrap_or_default()))
             ),
         };
+        // Explicit radio/unknown roles must not alias the historical television
+        // owner even when a provider reuses its raw guide id.
+        let base = match effective_role {
+            BroadcastRole::Radio => format!("radio:{base}"),
+            BroadcastRole::Unknown => format!("unknown:{base}"),
+            BroadcastRole::Channel => base,
+        };
         // Same guide id with a different stream address: keep both as alternates, never merge.
         let uses = keys.entry(base.clone()).or_insert(0);
         *uses += 1;
@@ -358,6 +412,7 @@ pub fn parse(text: &str) -> Result<Playlist, IngestError> {
         };
         out.channels.push(Channel {
             key,
+            broadcast_role,
             name,
             group,
             logo: attr("tvg-logo")
@@ -531,7 +586,7 @@ fn split_extinf(rest: &str) -> (&str, Option<&str>) {
 
 /// `key="value"` or `key=value` pairs after the duration. First occurrence of a key wins.
 fn attributes(head: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+    let mut out: HashMap<String, String> = HashMap::new();
     let mut rest = head.trim_start();
     // Skip the duration (`-1`, `0`...) unless the line went straight into attributes.
     if let Some((first, after)) = rest.split_once(char::is_whitespace) {
@@ -563,7 +618,14 @@ fn attributes(head: &str) -> HashMap<String, String> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            out.entry(key).or_insert_with(|| value.to_owned());
+            let role = matches!(key.as_str(), "radio" | "tvg-radio" | "media-type");
+            out.entry(key)
+                .and_modify(|previous| {
+                    if role && !previous.trim().eq_ignore_ascii_case(value.trim()) {
+                        *previous = "__conflicting_radio_declaration__".into();
+                    }
+                })
+                .or_insert_with(|| value.to_owned());
         }
         rest = next;
     }
@@ -655,6 +717,44 @@ mod tests {
     }
 
     #[test]
+    fn explicit_broadcast_roles_are_serialized_without_guessing_media_families() {
+        let playlist = ok(concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"r1\" radio=\"true\",Explicit Radio\nhttps://streams.example/one\n",
+            "#EXTINF:-1 tvg-id=\"r2\" tvg-radio=\"1\",Explicit Radio Alias\nhttps://streams.example/two\n",
+            "#EXTINF:-1 tvg-id=\"r3\" media-type=\"radio\",Explicit Radio Type\nhttps://streams.example/three\n",
+            "#EXTINF:-1 tvg-id=\"t1\" media-type=\"tv\",Explicit TV\nhttps://streams.example/four\n",
+            "#EXTINF:-1 radio=\"false\",Explicit Channel\nhttps://streams.example/five\n",
+            "#EXTINF:-1 group-title=\"Radio\",Legacy Channel\nhttps://streams.example/six\n",
+            "#EXTINF:-1 media-type=\"movie\",Unsupported Movie\nhttps://streams.example/seven\n",
+            "#EXTINF:-1 radio=\"true\" media-type=\"tv\",Conflicting Role\nhttps://streams.example/eight\n",
+        ));
+        assert_eq!(playlist.channels.len(), 8);
+        let role = |index: usize| {
+            serde_json::to_value(&playlist.channels[index])
+                .expect("existing Channel serialization succeeds")
+                .get("broadcastRole")
+                .cloned()
+        };
+        assert_eq!(
+            role(0),
+            Some(serde_json::json!("radio")),
+            "explicit radio must survive parse across the native JSON boundary"
+        );
+        assert_eq!(role(1), Some(serde_json::json!("radio")));
+        assert_eq!(role(2), Some(serde_json::json!("radio")));
+        assert_eq!(role(3), Some(serde_json::json!("channel")));
+        assert_eq!(role(4), Some(serde_json::json!("channel")));
+        assert_eq!(
+            role(5),
+            None,
+            "a group name must not infer a different family"
+        );
+        assert_eq!(role(6), Some(serde_json::json!("unknown")));
+        assert_eq!(role(7), Some(serde_json::json!("unknown")));
+    }
+
+    #[test]
     fn reads_a_typical_playlist_with_metadata() {
         let p = ok(concat!(
             "#EXTM3U x-tvg-url=\"https://guide.example/epg.xml\"\n",
@@ -676,6 +776,7 @@ mod tests {
                 language: Some("English".into()),
                 country: Some("GB".into()),
                 chno: Some(101),
+                broadcast_role: None,
                 catchup: None,
                 catchup_days: None,
                 catchup_source: None,
@@ -701,6 +802,56 @@ mod tests {
             "{}",
             plain.key
         );
+    }
+
+    #[test]
+    fn explicitly_declared_broadcast_roles_are_owner_bound_and_unknown_is_not_guessed() {
+        let playlist = parse(concat!(
+            "#EXTM3U\n",
+            "#EXTINF:-1 tvg-id=\"shared\" radio=\"false\",Owned TV\nhttps://fixture.invalid/live\n",
+            "#EXTINF:-1 tvg-id=\"shared\" radio=\"true\",Owned Radio\nhttps://fixture.invalid/audio\n",
+            "#EXTINF:-1 tvg-id=\"shared\" media-type=\"movie\",Unsupported Movie\nhttps://fixture.invalid/vod\n",
+            "#EXTINF:-1 tvg-id=\"conflict\" radio=\"true\" tvg-radio=\"false\",Conflict\nhttps://fixture.invalid/conflict\n",
+            "#EXTINF:-1 tvg-id=\"duplicate\" radio=\"true\" radio=\"false\",Duplicate conflict\nhttps://fixture.invalid/dup\n",
+            "#EXTINF:-1 group-title=\"Radio Movies\",Legacy metadata\nhttps://fixture.invalid/track.mp3\n",
+            "#EXTINF:-1 tvg-id=\"shared\" radio=\"true\",Owned Radio duplicate\nhttps://fixture.invalid/audio\n",
+        )).unwrap();
+        assert_eq!(playlist.channels.len(), 6);
+        assert_eq!(playlist.duplicates, 1);
+        assert_eq!(
+            playlist.channels[0].broadcast_role,
+            Some(BroadcastRole::Channel)
+        );
+        assert_eq!(playlist.channels[0].key, "tvg:shared");
+        assert_eq!(
+            playlist.channels[1].broadcast_role,
+            Some(BroadcastRole::Radio)
+        );
+        assert_eq!(playlist.channels[1].key, "radio:tvg:shared");
+        assert_eq!(
+            playlist.channels[2].broadcast_role,
+            Some(BroadcastRole::Unknown)
+        );
+        assert_eq!(playlist.channels[2].key, "unknown:tvg:shared");
+        assert_eq!(
+            playlist.channels[3].broadcast_role,
+            Some(BroadcastRole::Unknown)
+        );
+        assert_eq!(
+            playlist.channels[4].broadcast_role,
+            Some(BroadcastRole::Unknown)
+        );
+        assert_eq!(playlist.channels[5].broadcast_role, None);
+        assert!(playlist
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains("fixture.invalid")));
+        let json = serde_json::to_value(&playlist.channels[1]).unwrap();
+        assert_eq!(json["broadcastRole"], "radio");
+        assert!(serde_json::to_value(&playlist.channels[5])
+            .unwrap()
+            .get("broadcastRole")
+            .is_none());
     }
 
     #[test]

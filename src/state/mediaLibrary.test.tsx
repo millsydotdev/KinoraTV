@@ -16,9 +16,10 @@ describe('usePersonalMediaLibrary', () => {
   let currentLib!: PersonalMediaLibrary
 let currentProfileId = 'default'
 let currentOwner:object|undefined
+let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
 
   function TestHookComponent() {
-  currentLib = usePersonalMediaLibrary(currentProfileId,undefined,currentOwner)
+  currentLib = usePersonalMediaLibrary(currentProfileId,undefined,currentOwner,currentRadioOwner)
     return null
   }
 
@@ -26,6 +27,7 @@ let currentOwner:object|undefined
     localStorage.clear()
     currentProfileId = 'default'
     currentOwner=undefined
+    currentRadioOwner=undefined
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
@@ -818,6 +820,90 @@ let currentOwner:object|undefined
 
     expect(currentLib.recentlyPlayedStations.map((station) => station.id)).toEqual(['public-station'])
     expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('legacy-secret')
+  })
+
+  it('admits only current imported radio and keeps its credential-bearing address out of every persistent queue/history path', async () => {
+    const station: AudioTrackState = { id: 'playlist-radio:pl-a~radio', name: 'Imported radio', provider: 'Owned list', streamUrl: 'https://private.example/live?token=PLAYLIST_SECRET', mediaType: 'radio' }
+    const song: AudioTrackState = { id: 'song', name: 'Song', provider: 'Media', streamUrl: 'https://fixture.invalid/song', mediaType: 'music' }
+    await act(async () => currentLib.playAudio(station))
+    expect(currentLib.currentAudio).toBeNull()
+    currentRadioOwner = track => track === station
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.playAudio({...station}))
+    expect(currentLib.currentAudio).toBeNull()
+    await act(async () => currentLib.playAudio(station))
+    await act(async () => currentLib.reportRadioPlayback(station, true))
+    expect(currentLib.recentlyPlayedStations.some(track => track.id === station.id)).toBe(true)
+    expect(localStorage.getItem('kinora.recently_played_stations.v1')).not.toContain('PLAYLIST_SECRET')
+    await act(async () => { expect(currentLib.addToQueue(station)).toBe(false); currentLib.playAudioSequence([song,station]) })
+    expect(currentLib.audioQueue).toEqual([])
+    await act(async () => currentLib.addToQueue(song))
+    await act(async () => { currentLib.cycleAudioRepeatMode(); currentLib.cycleAudioRepeatMode() })
+    await act(async () => currentLib.playNextInQueue())
+    expect(currentLib.currentAudio?.id).toBe(song.id)
+    expect(currentLib.audioHistory.some(track => track.id === station.id)).toBe(false)
+    expect(currentLib.audioQueue.some(track => track.id === station.id)).toBe(false)
+    expect(localStorage.getItem('kinora.audio_queue.v1') ?? '').not.toContain('PLAYLIST_SECRET')
+    const nextGrant = {...station}
+    currentRadioOwner = track => track === station || track === nextGrant
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.playAudio(nextGrant))
+    expect(currentLib.currentAudio).toBe(nextGrant)
+    currentRadioOwner = () => false
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.currentAudio).toBeNull()
+    expect(currentLib.recentlyPlayedStations.some(track => track.id === station.id)).toBe(false)
+    await act(async () => currentLib.playAudio(station))
+    expect(currentLib.currentAudio).toBeNull()
+  })
+
+  it('rejects late decoder receipts for the same imported station after a new exact grant is selected', async () => {
+    const first: AudioTrackState = { id:'playlist-radio:pl-a~radio',name:'Imported',provider:'Owned',streamUrl:'https://fixture.invalid/private?token=secret',mediaType:'radio' }
+    const second = {...first}
+    currentRadioOwner = track => track === first || track === second
+    await act(async () => root.render(<TestHookComponent />))
+    await act(async () => currentLib.playAudio(first))
+    const staleReceipt = currentLib.reportRadioPlayback
+    await act(async () => staleReceipt(first,true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    await act(async () => {
+      currentLib.playAudio(second)
+      staleReceipt(first,true)
+    })
+    expect(currentLib.currentAudio).toBe(second)
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    await act(async () => currentLib.reportRadioPlayback(first,true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+    await act(async () => currentLib.reportRadioPlayback(second,true))
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    expect(currentLib.recentlyPlayedStations[0]).toBe(second)
+    await act(async () => { staleReceipt(first,false); currentLib.reportRadioPlayback(first,false); currentLib.updateAudioLyrics('not applicable') })
+    expect(currentLib.currentAudio).toBe(second)
+    expect(currentLib.radioPlaybackConfirmed).toBe(true)
+    await act(async () => currentLib.playAudio(first))
+    expect(currentLib.currentAudio).toBe(second)
+    await act(async () => { currentLib.stopAudio(); staleReceipt(first,true) })
+    expect(currentLib.currentAudio).toBeNull()
+    expect(currentLib.radioPlaybackConfirmed).toBe(false)
+  })
+
+  it('quarantines legacy imported radio queue/recents without rewriting the private raw snapshot or losing unrelated rows', async () => {
+    await act(async () => root.unmount())
+    const station: AudioTrackState = { id:'playlist-radio:pl-a~radio', name:'Private', provider:'Owned', streamUrl:'https://fixture.invalid/secret?token=PRIVATE',mediaType:'radio' }
+    const song: AudioTrackState = { id:'song', name:'Song', provider:'Media', streamUrl:'https://fixture.invalid/song',mediaType:'music' }
+    const publicRadio: AudioTrackState = { ...song, id:'radio',mediaType:'radio' }
+    const queue = JSON.stringify([station,song]), recents = JSON.stringify([station,publicRadio])
+    localStorage.setItem('kinora.audio_queue.v1',queue)
+    localStorage.setItem('kinora.recently_played_stations.v1',recents)
+    root = createRoot(host)
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.audioQueue.map(track=>track.id)).toEqual([song.id])
+    expect(currentLib.audioQueueStatus).toBe('unavailable')
+    expect(currentLib.recentlyPlayedStations.map(track=>track.id)).toEqual([publicRadio.id])
+    await act(async () => { currentLib.clearQueue(); currentLib.playAudio(station) })
+    expect(currentLib.currentAudio).toBeNull()
+    expect(localStorage.getItem('kinora.audio_queue.v1')).toBe(queue)
+    expect(localStorage.getItem('kinora.recently_played_stations.v1')).toBe(recents)
   })
 
   it('keeps only radio tracks in recently played stations', async () => {
