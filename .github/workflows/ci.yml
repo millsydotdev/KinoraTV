@@ -74,9 +74,9 @@ jobs:
   browser-visual-acceptance:
     name: Application visual acceptance (real Chromium)
     runs-on: ubuntu-24.04
-    # The full visual matrix has bounded stages totalling up to 34 minutes;
-    # allow setup/build and exact evidence binding/upload without truncation.
-    timeout-minutes: 45
+    # Additional authored receiver and recording checks are sequential;
+    # preserve every per-check deadline and allow exact evidence upload.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -97,6 +97,8 @@ jobs:
           mkdir "$RUNNER_TEMP/kinora-visual-evidence"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/kinora-visual-evidence/revision.txt"
           command -v google-chrome
+          command -v ffmpeg
+          command -v ffprobe
           google-chrome --version > "$RUNNER_TEMP/kinora-visual-evidence/browser.txt"
       - name: Install locked dependencies and build the actual app
         shell: bash
@@ -119,7 +121,7 @@ jobs:
           tar -xzf "$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$tool/node_modules/playwright-core"
           printf '%s\n' '{"private":true}' > "$tool/package.json"
           node -e 'if(require(process.argv[1]).version!=="1.55.0")process.exit(1)' "$tool/node_modules/playwright-core/package.json"
-      - name: Required Settings, Setup, task feedback and reader acceptance in isolated loopback network
+      - name: Required application visual acceptance in isolated loopback network
         shell: bash
         run: |
           set -euo pipefail

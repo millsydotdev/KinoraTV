@@ -82,7 +82,7 @@ assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=b=>createHash('sha256').update(b).digest('hex')
-const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
+const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/lib/readerPreferences.ts','src/state/useReaderAppearance.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
 const source={}
 for(const name of srcs) {
  source[name]=sha(await readFile(name));assert.equal(source[name],sha(execFileSync('git',['show',head+':'+name])))
@@ -174,6 +174,24 @@ try{
    localStorage.setItem(id==='default'?'kinora.onboarding.v2':'kinora.onboarding.v2.'+id,JSON.stringify(setup))
    localStorage.setItem('kinora.whats_new_seen.v2.'+id,JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
   }
+  const ownerKey='kinora.reader_prefs.v1.default', guestKey='kinora.reader_prefs.v1.qa-reader-guest'
+  localStorage.setItem(ownerKey,'{"theme":"dark","fontSize":18,"retained":"owner-fixture"}')
+  localStorage.setItem(guestKey,'{"theme":"light","fontSize":24,"retained":"guest-fixture"}')
+  // One exact owner-key write throws after its actual browser write.
+  // A failed receipt must not roll it back or claim the new theme prematurely.
+  const set=Storage.prototype.setItem
+  window.reader099Write={armed:false,calls:0,uncertain:0}
+  Storage.prototype.setItem=function(k,v){
+   if(this!==localStorage||k!==ownerKey)return set.call(this,k,v)
+   window.reader099Write.calls++
+   if(window.reader099Write.armed){
+    window.reader099Write.armed=false
+    set.call(this,k,v)
+    window.reader099Write.uncertain++
+    throw new DOMException('Authored uncertain reader appearance write','QuotaExceededError')
+   }
+   return set.call(this,k,v)
+  }
   // Fault injection only for one local file read: retain real browser File bytes and UI selection.
   const actual=File.prototype.arrayBuffer
   window.reader258Hold={armed:false,waiting:false,completed:false,digestCompleted:false,release:null}
@@ -244,6 +262,35 @@ try{
  assert.doesNotMatch(await htmlReader.innerText(),/Hidden (frame|object|form|SVG|audio|video)/)
  assert.equal(await page.evaluate(()=>window.reader258Executed===true),false)
  const htmlKey=await saved('default','html',html)
+ const appearanceRaw=async(id='default')=>page.evaluate(id=>localStorage.getItem('kinora.reader_prefs.v1.'+id),id)
+ const originalOwner='{"theme":"dark","fontSize":18,"retained":"owner-fixture"}'
+ const originalGuest='{"theme":"light","fontSize":24,"retained":"guest-fixture"}'
+ assert.equal(await appearanceRaw(),originalOwner)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.equal(await page.evaluate(()=>window.reader099Write.calls),0)
+ await hit(button(htmlReader,'Appearance'))
+ await hit(button(htmlReader,'sepia theme'))
+ await page.waitForFunction(()=>document.querySelector('dialog[open]')?.classList.contains('theme-sepia'))
+ const sepiaBytes=await appearanceRaw()
+ assert.equal(JSON.parse(sepiaBytes).theme,'sepia')
+ assert.equal(JSON.parse(sepiaBytes).retained,'owner-fixture')
+ await shot('reader-099-confirmed-sepia')
+ await page.evaluate(()=>{window.reader099Write.armed=true})
+ await hit(button(htmlReader,'black theme'))
+ await htmlReader.getByRole('status').filter({hasText:'Reader appearance could not be saved or confirmed'}).waitFor()
+ assert.equal(await htmlReader.evaluate(el=>el.classList.contains('theme-sepia')),true)
+ assert.equal(await button(htmlReader,'black theme').isDisabled(),true)
+ const uncertainBytes=await appearanceRaw()
+ assert.equal(JSON.parse(uncertainBytes).theme,'black')
+ assert.equal(await page.evaluate(()=>window.reader099Write.uncertain),1)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ await shot('reader-099-uncertain-last-confirmed')
+ await hit(button(htmlReader,'Reload appearance'))
+ await page.waitForFunction(()=>document.querySelector('dialog[open]')?.classList.contains('theme-black'))
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await page.evaluate(()=>window.reader099Write.calls),2)
+ await shot('reader-099-recovered-exact')
+ check('Reader appearance checked write, uncertain no destructive rollback, explicit reload',{ownerTheme:'black',guestTheme:'light',writes:2})
  await shot('html-sanitized');await close(htmlReader)
  const beforeBad=await shelf();await choose(opener,'Duplicate.epub','application/epub+zip',duplicate)
  await page.getByRole('status').filter({hasText:'duplicate or unsafe entry path'}).waitFor()
@@ -259,6 +306,9 @@ try{
  await shot('payload-checksum-refused');check('Malformed declared spine and altered ZIP checksum refused without unrelated section fallback')
  await choose(opener,'Authored EPUB.epub','application/epub+zip',epub)
  const e=dialog(epubTitle);await modal(e)
+ assert.equal(await e.evaluate(el=>el.classList.contains('theme-black')),true)
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await page.evaluate(()=>window.reader099Write.calls),2)
  await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
  const illustration=await pixel(e.getByRole('img',{name:'Authored blue plate',exact:true}),[47,104,153])
  assert.equal(await e.getByRole('img',{name:'Hidden embedded plate',exact:true}).count(),0)
@@ -328,9 +378,16 @@ try{
  assert.equal(await page.getByText(epubTitle,{exact:true}).count(),0)
  await choose(opener,'Authored EPUB.epub','application/epub+zip',epub)
  const guest=dialog(epubTitle);await guest.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+ assert.equal(await guest.evaluate(el=>el.classList.contains('theme-light')),true)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.equal(await appearanceRaw(),uncertainBytes)
  await saved('qa-reader-guest','epub',epub)
  assert.deepEqual(await shelf(),ownerShelf);assert.deepEqual(await progress(),ownerProgress)
  await shot('guest-own-edition');await close(guest);await switchProfile('Guest','Owner')
+ assert.equal(await appearanceRaw(),uncertainBytes)
+ assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
+ assert.equal(await page.evaluate(()=>window.reader099Write.calls),2)
+ check('Reader appearance persists across close/reopen and an actual owner/guest/owner transition, no incidental writes')
  assert.deepEqual(await shelf(),ownerShelf);assert.deepEqual(await progress(),ownerProgress)
  assert.equal(await notice.isVisible(),true);assert.equal(await page.evaluate(()=>navigator.onLine),false)
  await hit(button(notice,'Dismiss offline notice'));await notice.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>navigator.onLine),false)

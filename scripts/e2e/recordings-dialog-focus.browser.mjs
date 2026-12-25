@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const modules = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
-const require = existsSync(modules) ? createRequire(path.join(modules, '..', 'package.json')) : createRequire(import.meta.url)
+const hosted = Boolean(process.env.PW_REQUIRE)
+if (hosted) assert.ok(process.env.KINORA_CHROMIUM && process.env.KINORA_E2E_EXPECTED_SHA)
+const require = hosted ? createRequire(process.env.PW_REQUIRE) : existsSync(modules) ? createRequire(path.join(modules, '..', 'package.json')) : createRequire(import.meta.url)
 const { chromium } = require('playwright-core')
 const module = process.env.KINORA_CHROMIUM ? undefined : require('@sparticuz/chromium')
 const browserBin = module?.default ?? module
@@ -29,6 +31,8 @@ const out = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, 
 await mkdir(out, { recursive: true })
 const head = execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
 if (process.env.KINORA_E2E_EXPECTED_SHA) assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
+const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version
+if (hosted) assert.equal(execFileSync('git',['-C',root,'status','--porcelain','--untracked-files=no'],{encoding:'utf8'}).trim(),'')
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const receipt = {
   head, red, taskMode, consentMode, builtIndexSha256: digest(await readFile(path.join(root, 'dist', 'index.html'))),
@@ -46,17 +50,17 @@ const times = {
   evening: '2026-10-25T18:45:00.000Z',
 }
 
-function seed({ times, taskMode, consentMode }) {
+function seed({ times, taskMode, consentMode, version }) {
   if (localStorage.getItem('kinora.test.092.clock') !== 'yes') {
     localStorage.setItem('kinora.test.092.clock','yes')
-    localStorage.setItem('kinora.version.v1','0.6.2')
+    localStorage.setItem('kinora.version.v1',version)
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'desktop', demoMode: false, timeFormat: '24h' }))
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
       version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv'],
       completedSteps: ['channels'], unresolvedRequirements: [], pendingOperations: [],
       startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false,
     }))
-    localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:['0.6.2'], features:[], pendingVersions:[], deferredVersions:[] }))
+    localStorage.setItem('kinora.whats_new_seen.v2.default', JSON.stringify({ versions:[version], features:[], pendingVersions:[], deferredVersions:[] }))
     if (taskMode) {
       localStorage.setItem('kinora.profiles.v1', JSON.stringify([
         { id: 'default', name: 'Owned Recorder Tester', avatarColor: '#b9182b', avatarIcon: 'user', isKids: false, createdAt: 1 },
@@ -96,7 +100,7 @@ function seed({ times, taskMode, consentMode }) {
     metadata: { currentWindow:{label:'main'}, currentWebview:{label:'main',windowLabel:'main'} },
     transformCallback:()=>0, convertFileSrc:(value)=>value,
     async invoke(command, args = {}) {
-      if (command === 'app_info') return { version:'0.6.2', os:'linux', arch:'x86_64', tauriVersion:'2.0.0' }
+      if (command === 'app_info') return { version, os:'linux', arch:'x86_64', tauriVersion:'2.0.0' }
       if (command === 'load_sources') return { sources:[], guides:[], mappings:[], xtreamSources:[], notice:null }
       if (command === 'get_local_libraries') return []
       if (command === 'dvr_get_rules') return [{
@@ -149,16 +153,21 @@ function seed({ times, taskMode, consentMode }) {
 
 let browser
 try {
-  browser = await chromium.launch({ executablePath:process.env.KINORA_CHROMIUM ?? await browserBin.executablePath(), args:browserBin?.args, headless:true })
+  browser = await chromium.launch({ executablePath:process.env.KINORA_CHROMIUM ?? await browserBin.executablePath(), args:browserBin?.args, headless:true, ...(hosted ? {chromiumSandbox:true} : {}) })
   for (const [w,h] of sizes) {
     const touch = w < 600
     const context = await browser.newContext({ viewport:{width:w,height:h}, hasTouch:touch, locale:'en-US', timezoneId:'Europe/London', reducedMotion:'reduce', serviceWorkers:'block' })
     const p = await context.newPage()
     p.setDefaultTimeout(9000)
-    const errors=[]
+    const errors=[], outside=[]
     p.on('pageerror', e => errors.push(e.message))
-    await context.route('**/*', r => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort())
-    await context.addInitScript(seed,{times,taskMode,consentMode})
+    await context.route('**/*', r => {
+      const url = new URL(r.request().url())
+      if (url.origin === origin || url.protocol === 'data:' || url.href.startsWith('blob:' + origin + '/')) return r.continue()
+      outside.push(url.origin)
+      return r.abort()
+    })
+    await context.addInitScript(seed,{times,taskMode,consentMode,version})
     const clock = new Date('2026-10-24T12:00:00Z')
     if (consentMode) await p.clock.install({time:clock})
     else await p.clock.setFixedTime(clock)
@@ -195,6 +204,16 @@ try {
     try {
       await open('/recordings')
       await card('later').waitFor()
+      if (hosted) {
+        const fonts = await p.evaluate(async () => {
+          await document.fonts.ready
+          const c = document.createElement('canvas').getContext('2d')
+          c.font = '16px sans-serif'
+          return { width:c.measureText('Kinora').width, loaded:[...document.fonts].filter(f=>f.status==='loaded').length }
+        })
+        assert.ok(fonts.width > 10 && fonts.loaded > 0, JSON.stringify(fonts))
+        observe.fonts = fonts
+      }
       if (taskMode) {
         const trigger = p.getByRole('button', { name: /^Background tasks, \d+ running$/ })
         const tasks = p.getByRole('group', { name: 'Background Tasks', exact: true })
@@ -304,6 +323,7 @@ try {
           assert.equal(trace.deletedStatus, 'recording', 'Verify the exact recorder status when the command was admitted')
           assert.deepEqual(trace.unexpected,[])
           assert.deepEqual(errors,[])
+          if (hosted) assert.deepEqual(outside,[])
           receipt.runs.push({...observe, calls:trace.calls, statusRead:trace.reads})
           continue
         }
@@ -325,6 +345,7 @@ try {
         assert.equal(trace.refused, 1)
         assert.deepEqual(trace.unexpected, [])
         assert.deepEqual(errors, [])
+        if (hosted) assert.deepEqual(outside,[])
         observe.phases.push('Refused deletion readback remains unknown; explicit refresh verifies the list without repeating mutation')
         receipt.runs.push({ ...observe, calls: trace.calls })
         continue
@@ -365,9 +386,10 @@ try {
       assert.ok(trace.reads>0)
       assert.deepEqual(trace.unexpected,[])
       assert.deepEqual(errors,[])
+          if (hosted) assert.deepEqual(outside,[])
       receipt.runs.push(observe)
     } catch(error) {
-      receipt.failures.push({w,h,error:String(error),errors,observed:observe.phases})
+      receipt.failures.push({w,h,error:String(error),errors,outside,observed:observe.phases})
       await capture('failure').catch(() => {})
     } finally { await context.close() }
   }

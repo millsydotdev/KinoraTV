@@ -47,12 +47,41 @@ if [[ "$ready" == 1 ]]; then
       KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
       timeout 120 "$VISUAL_NODE" scripts/e2e/reader-258.browser.mjs || status=1
   done
+  mkdir -p "$KINORA_VISUAL_EVIDENCE/cast-203" "$KINORA_VISUAL_EVIDENCE/recording-089/tasks" "$KINORA_VISUAL_EVIDENCE/recording-089/consent"
+  # Authored local media only. No URL ingestion or provider access. Fixture failure
+  # is a required-check failure, but unrelated browser checks still run.
+  hls_dir="$HOME/kinora-cast-203-hls"
+  if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null &&
+    test ! -e "$hls_dir" &&
+    timeout 120 bash scripts/e2e/fixtures/author-playback-track-attempt.sh "$hls_dir" > "$KINORA_VISUAL_EVIDENCE/cast-203/fixture-probe.txt" 2>&1; then
+    (cd "$hls_dir" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$KINORA_VISUAL_EVIDENCE/cast-203/fixture-SHA256SUMS.txt"
+    KINORA_ORIGIN=http://127.0.0.1:4213/ KINORA_203_HLS_DIR="$hls_dir" \
+      KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/cast-203" \
+      KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+      timeout 240 "$VISUAL_NODE" scripts/e2e/cast-receiver-203.browser.mjs || status=1
+  else
+    echo 'Required authored receiver fixture not available' >&2
+    status=1
+  fi
+  KINORA_E2E_ORIGIN=http://127.0.0.1:4213/ KINORA_089_RECORDING_EVIDENCE=1 \
+    KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/recording-089/tasks" \
+    KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    timeout 180 "$VISUAL_NODE" scripts/e2e/recordings-dialog-focus.browser.mjs || status=1
+  KINORA_E2E_ORIGIN=http://127.0.0.1:4213/ KINORA_RECORDING_CONSENT=green \
+    KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/recording-089/consent" \
+    KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    timeout 180 "$VISUAL_NODE" scripts/e2e/recordings-dialog-focus.browser.mjs || status=1
+  mkdir -p "$KINORA_VISUAL_EVIDENCE/icon-157"
+  KINORA_ORIGIN=http://127.0.0.1:4213/ \
+    KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/icon-157" \
+    KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    timeout 180 "$VISUAL_NODE" scripts/e2e/icon-157.browser.mjs || status=1
   REPO="$KINORA_VISUAL_ROOT" KINORA_ORIGIN=http://127.0.0.1:4213/ \
     KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/tour-179" \
     KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
     timeout 300 "$VISUAL_NODE" scripts/e2e/tour-measured-179.browser.mjs || status=1
 else
-  echo 'Setup, task-feedback, reader and measured tour visual server unavailable' >&2
+  echo 'Required compiled application visual server unavailable' >&2
   status=1
 fi
 exit "$status"
