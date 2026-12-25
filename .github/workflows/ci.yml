@@ -175,13 +175,17 @@ jobs:
       - name: Install native runtime smoke prerequisites
         run: |
           sudo apt-get install -y webkit2gtk-driver xvfb xauth dbus-x11 ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
-          cargo install --locked --version 2.2.0 tauri-driver
+          node --test scripts/native-smoke/install-driver.test.mjs
+          bash scripts/native-smoke/install-driver.sh
 
       - name: Build exact native fixture-only development binary
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features loopback-fixtures --bin kinora
 
       - name: Run required native startup, playback and Guide smoke
         run: |
+          test -x "$KINORA_NATIVE_DRIVER_BIN"
+          export PATH="${KINORA_NATIVE_DRIVER_BIN%/*}:$PATH"
+          test "$(command -v tauri-driver)" = "$KINORA_NATIVE_DRIVER_BIN"
           dbus-run-session -- xvfb-run -a -s '-screen 0 1600x960x24' bash scripts/native-smoke/ci.sh
 
       - name: Retain native runtime evidence
