@@ -5,3 +5,8 @@ f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/lib/bouquetManager.test.ts:generic-
 f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/PlaylistScreens.test.tsx:generic-api-key:63
 f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/Setup.test.tsx:generic-api-key:1242
 f398e52c1a7a02d20fa49d5bde2470c9d6a01ab3:src/screens/Setup.test.tsx:generic-api-key:1477
+003d3aaba8b11051f6e881c164cd8f23531ce347:scripts/e2e/setup-legacy-appearance.browser.mjs:generic-api-key:96
+3313734198d9469195337c46a5d3903d5ae36951:scripts/e2e/setup-legacy-appearance.browser.mjs:generic-api-key:102
+3313734198d9469195337c46a5d3903d5ae36951:scripts/e2e/setup-legacy-appearance.browser.mjs:generic-api-key:120
+3313734198d9469195337c46a5d3903d5ae36951:scripts/e2e/setup-legacy-appearance.browser.mjs:generic-api-key:94
+3313734198d9469195337c46a5d3903d5ae36951:scripts/e2e/setup-legacy-appearance.browser.mjs:generic-api-key:96
