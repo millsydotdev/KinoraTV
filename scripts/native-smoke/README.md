@@ -20,6 +20,36 @@ phase. They were used for the Gate D8 release-readiness report (`docs/RELEASE-RE
 `tauri-driver` (`cargo install tauri-driver`), `WebKitWebDriver`, Node, Python 3, `ffmpeg` with
 libx264 and AAC, `unshare`, and a Wayland or X session.
 
+## Podcast publisher and sleep/readability native product checks
+
+Hosted native CI now also requires `podcast-credit-251` and `sleep-night-091` on
+the same exact fixture-only development binary and disposable profile after
+`fresh`, `playback` and `guide`. It generates a new 30-second AAC/M4A test tone
+with the checked-in ffmpeg recipe, probes it with ffprobe, verifies its
+fast-start layout and records its exact SHA-256, tool versions and source
+recipe hash. The encoded file is local to the disposable runner and is not
+published. The run retains the proof manifest, native driver logs, independent
+per-phase terminal status and relevant screenshots.
+
+For a separate retained-media replay, use an authorized local copy of the
+historical M4A or MP3 as `KINORA_250_AUTHORED_MEDIA` with
+`KINORA_251_FIXTURE_MODE=retained`; the operator requires exact SHA-256
+`15acbd5a7874d049c36c57a45e780ab76d5969cc853fe4d461f7aeafdaefc646`.
+Do not copy retained media into Git, public CI, or a release. The generated CI
+fixture is intentionally distinct and never reported as the retained one.
+Run the two phases only with a fresh disposable initialized profile and the
+qualified WebKitGTK/native driver, fixture service and Vite. Existing
+`host` CI uses the fixture-only dev feature and local fixture addresses;
+`ns` is available for a separately qualified loopback-only run if its host
+permits user/network namespaces. No general network-isolation assertion is
+made for the host-mode job.
+
+These checks observe real native app source admission, owner vault, encoded
+playback and publisher credit, and actual app quiet-mode graph, captions,
+timer cancellation, programme expiry and playback resume. They are not
+physical TV/remote, speakers, OS suspend, installed-package or platform
+certification. A failed or unavailable prerequisite is not a pass.
+
 ## Run
 
 ```bash

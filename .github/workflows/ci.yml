@@ -293,7 +293,7 @@ jobs:
       - name: Build exact native fixture-only development binary
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features loopback-fixtures --bin kinora
 
-      - name: Run required native startup, playback and Guide smoke
+      - name: Run required native startup, playback, Guide, podcast credit and sleep/readability smoke
         run: |
           test -x "$KINORA_NATIVE_DRIVER_BIN"
           export PATH="${KINORA_NATIVE_DRIVER_BIN%/*}:$PATH"

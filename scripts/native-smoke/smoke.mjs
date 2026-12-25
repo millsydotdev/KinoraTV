@@ -19,7 +19,7 @@ const phases = new Set([
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr',
+  'dvr', 'sleep-night-091', 'podcast-credit-251',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -508,6 +508,208 @@ try {
     ok('Live TV marks the newly tuned channel as Watching', tunedWatch)
     await clickSel('[aria-label="Close player"]'); await wait(800)
     ok('closing it clears Watching', !(await js(`return document.querySelector('.watching')`)) && !(await text()).includes('Now Playing'))
+  }
+
+  if (phase === 'sleep-night-091') {
+    ok('formats playlist added', /Playlist read: 7 channels/.test(await addUrl(S1+'/formats.m3u','091 Formats')??''))
+    // Observe real WebKit audio nodes; do not replace their behavior, values or media events.
+    await js(`const C=window.AudioContext||window.webkitAudioContext;
+      if(!C)throw Error('Web Audio unavailable on native runtime');
+      const originalSource=C.prototype.createMediaElementSource;
+      const originalCompressor=C.prototype.createDynamicsCompressor;
+      const states=new WeakMap(), byVideo=new WeakMap();
+      const state=ctx=>{if(!states.has(ctx))states.set(ctx,{inputs:[],compressors:[]});return states.get(ctx)};
+      C.prototype.createMediaElementSource=function(video){const n=originalSource.call(this,video);
+        state(this).inputs.push(n);byVideo.set(video,state(this));return n};
+      C.prototype.createDynamicsCompressor=function(){const n=originalCompressor.call(this);state(this).compressors.push(n);return n};
+      window.__091Graph=video=>{const s=byVideo.get(video),n=s?.compressors[0];
+        return {inputs:s?.inputs.length??0,compressors:s?.compressors.length??0,ratio:n?.ratio.value??null,threshold:n?.threshold.value??null,state:n?.context.state??null}}`)
+    await watch('Format Live')
+    assert.ok(await playing(30000,1),'Actual rolling HLS decoder failed before sleep tests')
+    const options=()=>pointerClickSel('[aria-label="Playback options"]')
+    const choose=label=>pointerClickText('button',label)
+    await options();await choose('Night Mode (Off)')
+    const compressed=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===12&&g.threshold===-24?g:null})()`,10000)
+    assert.ok(compressed,'Night Mode did not apply to a real running Web Audio graph')
+    await capture('091-native-night-on.png')
+    await options();await choose('Night Mode (Active)')
+    const neutral=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===1&&g.threshold===-24?g:null})()`,10000)
+    assert.ok(neutral,'Night Mode Off did not restore neutral real graph')
+    ok('actual native Web Audio night compression on/off',true,JSON.stringify({compressed,neutral}))
+    // Exact local selected-file bytes and actual WebKit visible cue; file injection is a source-input
+    // fixture, not physical file chooser proof. Keyboard values are trusted WebDriver keys.
+    await pointerClickSel('[data-testid="player-control-hub-btn"]')
+    await pointerClickSel('[data-testid="pch-cat-subtitles"]')
+    await fileInput('owned-091.vtt','WEBVTT\n\n00:00:00.000 --> 00:10:00.000\nOwned native readability cue.\n')
+    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v&&!v.paused&&[...v.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text==='Owned native readability cue.'))})()`,10000),'Actual subtitle cue not active')
+    const font=await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input'); if(!s)return null;s.focus();return Number(s.value)")
+    assert.ok(Number.isInteger(font)&&font>=75&&font<=175)
+    await pressKey('\uE010') // End
+    assert(await until("document.querySelector('video.player-video')?.style.getPropertyValue('--cue-font-size')==='175%'"))
+    await capture('091-native-readability.png')
+    await pressKey('\uE011') // Home
+    for(let n=75;n<font;n+=5)await pressKey('\uE014') // ArrowRight
+    assert(await until(`document.querySelector('video.player-video')?.style.getPropertyValue('--cue-font-size')===${JSON.stringify(font+'%')}`))
+    await choose('Remove loaded file')
+    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v&&![...v.textTracks].some(t=>t.mode==='showing'&&[...(t.activeCues??[])].some(c=>c.text==='Owned native readability cue.'))})()`))
+    await pointerClickSel('[aria-label="Close Playback Control Hub"]')
+    ok('actual native cue enlarge, restore and remove without stopping playback',!!(await playing(10000,1)))
+    // Genuine regular preset cancellation; no time fast-forward or fake pause.
+    await options();await choose('15 minutes')
+    assert(await until("document.querySelector('[data-testid=player-sleep-timer-badge]')"))
+    await pointerClickSel('[data-testid="player-sleep-timer-badge"]')
+    assert(await until("!document.querySelector('[data-testid=player-sleep-timer-badge]')"))
+    ok('ordinary native timer cancelled without stopping exact decoder',!!(await playing(10000,1)))
+    // Generate a real owned XMLTV programme with a short deadline for a real rolling stream.
+    // All timing is observed wall/monotonic elapsed, not clock injection or a short product preset.
+    const stop=Math.floor(Date.now()/1000)*1000+65000
+    const xmlTime=t=>new Date(t).toISOString().replace(/[-:T]/g,'').slice(0,14)+' +0000'
+    fs.writeFileSync(FX+'/sleep-091.xml',`<tv><channel id="fm.live"><display-name>Format Live</display-name></channel>
+      <programme channel="fm.live" start="${xmlTime(stop-600000)}" stop="${xmlTime(stop)}"><title>Owned native timer programme</title></programme>
+      <programme channel="fm.live" start="${xmlTime(stop)}" stop="${xmlTime(stop+600000)}"><title>Following native programme</title></programme></tv>`)
+    const guide=await addUrl(S1+'/sleep-091.xml','091 Guide',{guide:true})
+    assert.ok(/Guide read: 1 channels?/.test(guide??''),'Actual authored guide not admitted')
+    await watch('Format Live')
+    assert.ok(await playing(30000,1),'Live decoder not running after Guide admission')
+    const owner=await js("const v=document.querySelector('video.player-video');window.__091Owner=v;window.__091Pause=[];v.addEventListener('pause',e=>{if(e.isTrusted)window.__091Pause.push({at:Date.now(),time:v.currentTime,src:v.currentSrc})});return {src:v.currentSrc,time:v.currentTime}")
+    assert.ok(owner.src)
+    await options()
+    assert(await until("[...document.querySelectorAll('.menu-item')].some(b=>b.textContent.includes('End of show (Owned native timer programme)'))",10000),'Confirmed actual live-edge programme unavailable')
+    assert.ok(stop-Date.now()>8000,'Fixture admitted too late to test the deadline')
+    await choose('End of show (Owned native timer programme)')
+    assert(await until("document.querySelector('[data-testid=player-sleep-timer-badge]')"))
+    await capture('091-native-programme-armed.png')
+    await wait(Math.max(0,stop-Date.now()-1500))
+    const early=await js("const v=document.querySelector('video.player-video');return {same:v===window.__091Owner,src:v.currentSrc,paused:v.paused,time:v.currentTime,pauses:window.__091Pause.length,at:Date.now()}")
+    assert.ok(early.same&&early.src===owner.src&&!early.paused&&early.pauses===0&&early.at<stop,'Decoder paused before actual programme end')
+    const expiry=await until(`(()=>{const v=document.querySelector('video.player-video');return v===window.__091Owner&&v.paused&&window.__091Pause.length?window.__091Pause[0]:null})()`,5000)
+    assert.ok(expiry&&expiry.src===owner.src&&expiry.at>=stop&&expiry.at<=stop+3500,'No exact owner pause at real programme deadline')
+    await wait(1000)
+    assert.equal(await js("return window.__091Pause.length"),1)
+    assert(await until("!document.querySelector('[data-testid=player-sleep-timer-badge]')"))
+    await capture('091-native-expired.png')
+    ok('actual native confirmed programme timer waits then pauses exactly once',true,JSON.stringify({stop,early,expiry}))
+    // Observe app resume only; this operator does not monitor host power-state APIs.
+    await pointerClickSel('[aria-label="Play"]')
+    assert(await until(`(()=>{const v=document.querySelector('video.player-video');return v===window.__091Owner&&!v.paused&&v.currentTime>${expiry.time+.2}})()`,10000))
+    ok('same native player resumes after timer; no OS power-state assertion',true)
+  }
+
+  if (phase === 'podcast-credit-251') {
+    // Two explicitly separate provenance arms: retained exact authorized audio
+    // or a newly generated, qualified synthetic CI tone. Neither is browser-shaped IPC.
+    const {createHash}=await import('node:crypto')
+    const {resolve}=await import('node:path')
+    const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
+    const mode=process.env.KINORA_251_FIXTURE_MODE??'retained'
+    assert.ok(['retained','generated-ci'].includes(mode),'Unsupported #251 fixture provenance')
+    const mediaPath=process.env.KINORA_250_AUTHORED_MEDIA
+    assert.ok(mediaPath,'Provide authorized retained audio or qualified generated CI audio')
+    const fixtureRoot=resolve(process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke')
+    const retainedSha='15acbd5a7874d049c36c57a45e780ab76d5969cc853fe4d461f7aeafdaefc646'
+    let qualifiedPath=mediaPath
+    if(mode==='generated-ci'){
+      const canonicalRoot=fs.realpathSync(fixtureRoot)
+      const expected=resolve(canonicalRoot,'fx','podcast-251-ci.m4a')
+      qualifiedPath=fs.realpathSync(mediaPath)
+      // Check the actual canonical location before reading any encoded bytes.
+      // No symlinked destination outside the owned fixture tree is accepted.
+      assert.equal(qualifiedPath,expected,'Generated CI media must be the owned fixture')
+    }
+    const media=fs.readFileSync(qualifiedPath),mediaSha=sha(media)
+    if(mode==='retained'){
+      assert.equal(mediaSha,retainedSha,'Retained exact historical encoded media receipt differs')
+    }else{
+      assert.notEqual(mediaSha,retainedSha,'Generated fixture must remain distinct from the retained historical media')
+      const proof=JSON.parse(fs.readFileSync(resolve(fixtureRoot,'evidence','podcast-251-fixture.json'),'utf8'))
+      const probeBytes=fs.readFileSync(resolve(fixtureRoot,'evidence','podcast-251-fixture-ffprobe.json'))
+      const probe=JSON.parse(probeBytes.toString('utf8'))
+      assert.equal(proof.mode,'generated-ci')
+      assert.equal(proof.file,'podcast-251-ci.m4a')
+      assert.equal(proof.sha256,mediaSha);assert.equal(proof.size,media.length)
+      assert.equal(proof.probeSha256,sha(probeBytes))
+      assert.equal(proof.generatorSha256,sha(fs.readFileSync('scripts/native-smoke/make-podcast-251-fixture.sh')))
+      assert.equal(probe.streams.length,1)
+      assert.deepEqual([probe.streams[0].codec_type,probe.streams[0].codec_name,probe.streams[0].profile,probe.streams[0].sample_rate,probe.streams[0].channels],
+        ['audio','aac','LC','48000',1])
+      assert.ok(Number(probe.format.duration)>=29.9&&Number(probe.format.duration)<=30.1)
+      assert.ok(Array.isArray(proof.boxes)&&proof.boxes.filter(box=>box==='moov').length===1&&proof.boxes.filter(box=>box==='mdat').length===1&&proof.boxes.indexOf('moov')<proof.boxes.indexOf('mdat'))
+    }
+    note('exact encoded media provenance',JSON.stringify({mode,sha256:mediaSha,size:media.length}))
+    const ext=mediaPath.toLowerCase().endsWith('.m4a')?'.m4a':mediaPath.toLowerCase().endsWith('.mp3')?'.mp3':null
+    assert.ok(ext,'Native direct classifier requires M4A or MP3')
+    const mime=ext==='.m4a'?'audio/mp4':'audio/mpeg'
+    const owner=await js("return localStorage.getItem('kinora.active_profile.v1')")
+    assert.ok(typeof owner==='string'&&owner.trim().length>0,'Expected committed active profile marker')
+    assert(await js("const id=arguments[0];return JSON.parse(localStorage.getItem('kinora.profiles.v1')??'[]').some(p=>p.id===id)",owner),'Expected admitted active profile')
+    const readVault=async()=>await jsAsync(`const done=arguments[arguments.length-1];
+      window.__TAURI_INTERNALS__.invoke('load_podcast_profile',{profileId:arguments[0]})
+        .then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,owner)
+    const sourceFile=kind=>`podcast-251-${kind}.xml`
+    const mediaFile=kind=>`podcast-251-${kind}${ext}`
+    for(const [kind,known] of [['rss-known',true],['atom-known',true],['rss-unknown',false],['atom-unknown',false]]){
+      const rss=kind.startsWith('rss'),show='Owned #251 '+kind,episode='Episode '+kind
+      const publisher=known?'Actual Publisher '+kind:undefined
+      const guest='Episode Guest '+kind,description='Description is not publisher '+kind
+      const url=S1+'/'+sourceFile(kind),audioUrl=S1+'/'+mediaFile(kind)
+      fs.writeFileSync(FX+'/'+mediaFile(kind),media)
+      const xml=rss?`<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
+        <title>${show}</title><description>${description}</description>${known?`<itunes:author>${publisher}</itunes:author>`:''}
+        <item><title>${episode}</title><itunes:author>${guest}</itunes:author><guid isPermaLink="false">owner-${kind}</guid>
+        <description>${description}</description><enclosure url="${audioUrl}" type="${mime}" length="${media.length}"/></item></channel></rss>`
+        :`<feed xmlns="http://www.w3.org/2005/Atom"><title>${show}</title><subtitle>${description}</subtitle>
+        ${known?`<author><name>${publisher}</name></author>`:''}
+        <entry><title>${episode}</title><author><name>${guest}</name></author><id>urn:owner:${kind}</id>
+        <summary>${description}</summary><link rel="enclosure" href="${audioUrl}" type="${mime}" length="${media.length}"/></entry></feed>`
+      fs.writeFileSync(FX+'/'+sourceFile(kind),xml)
+      await go('/sources/add?kind=podcast')
+      assert(await until("document.querySelector('input[type=url]')"))
+      await setValue('input[type=url]',url)
+      await pointerClickText('button','Validate & Review')
+      assert(await until("document.querySelector('.validate-status.is-ok')?.textContent.includes('Feed read successfully')",30000),'Actual guarded feed fetch failed')
+      const preview=await js("return document.querySelector('.validate-box')?.innerText")
+      assert.ok(preview.includes(show)&&preview.includes(episode)&&!preview.includes(guest),preview)
+      if(known)assert.ok(preview.includes(publisher),preview)
+      await pointerClickText('button','Continue')
+      await pointerClickText('button','Add Source')
+      assert(await until("location.pathname==='/sources'"),'Actual durable Add Source did not finish')
+      const receipt=await readVault()
+      assert.equal(receipt.error,undefined)
+      const persisted=JSON.parse(receipt.value)
+      const sub=persisted.subscriptions.find(s=>s.feedUrl===url)
+      assert.ok(sub);assert.equal(sub.title,show);assert.equal(sub.author??undefined,publisher)
+      // Subscription schema deliberately retains identity but not the show synopsis.
+      // The exact episode synopsis must remain description metadata, never publisher.
+      assert.ok(persisted.episodes[sub.id].some(e=>e.title===episode&&e.audioUrl===audioUrl&&e.description===description))
+      assert.equal(await js("return localStorage.getItem('kinora.active_profile.v1')"),owner)
+      await go('/podcasts')
+      const playSelector=`button[aria-label="Play ${episode}"]`
+      assert(await until("document.querySelector("+JSON.stringify(playSelector)+")"))
+      await js(`window.__251Media=[]; for(const type of ['playing','timeupdate'])document.addEventListener(type,e=>{
+        if(e.isTrusted&&e.target instanceof HTMLAudioElement)window.__251Media.push({type,src:e.target.currentSrc,time:e.target.currentTime})
+      },true)`)
+      await pointerClickSel(playSelector)
+      const playingExact=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');
+        return a&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&(a.currentSrc.startsWith('kstream://localhost/')||a.currentSrc.startsWith('http://kstream.localhost/'))&&
+          window.__251Media.some(e=>e.type==='playing'&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
+      assert.ok(playingExact,'Native opaque source must really decode and advance')
+      const before=playingExact.time
+      assert(await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a?.currentSrc===${JSON.stringify(playingExact.src)}&&!a.paused&&a.currentTime>${before+.25}})()`,8000))
+      assert.ok(fs.readFileSync((process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke')+'/fixture.log','utf8').includes('GET /'+mediaFile(kind)+' '),'Actual native media endpoint not requested')
+      await pointerClickSel('.audio-player-info')
+      const overlay=await until("document.querySelector('.audio-now-playing-overlay[open],.audio-phone-sheet[open],.audio-now-playing-overlay,.audio-phone-sheet')?.innerText")
+      assert.ok(overlay.includes(episode)&&overlay.includes(show),overlay)
+      assert.ok(!overlay.includes(guest)&&!overlay.includes(description),overlay)
+      const credit=await js("return document.querySelector('.anp-publisher,.audio-phone-publisher')?.textContent??null")
+      assert.equal(credit,publisher??null)
+      await capture('251-'+kind+'-native-credit.png')
+      ok(kind+' native source, vault, actual encoded decode and independent publisher credit',true)
+      await pressEscape()
+      // Closing the overlay may preserve active audio; stop the old owner before the next feed.
+      const close=await js("return !!document.querySelector('.audio-player-btn-close')")
+      if(close)await pointerClickSel('.audio-player-btn-close')
+      assert(await until("!document.querySelector('.audio-player-bar audio')||document.querySelector('.audio-player-bar audio').paused"),'Old native decoder did not retire')
+    }
   }
 
   if (phase === 'playback') {

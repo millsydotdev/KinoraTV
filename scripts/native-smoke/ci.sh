@@ -41,4 +41,36 @@ for phase in fresh playback guide; do
   awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log"
   cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
 done
-printf 'PASS: fresh, playback and Guide checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"
+# Both product-specific phases are mandatory. Preserve each independent
+# terminal evidence even if the other fails; any failure fails the native job.
+new_status=0
+# Run existing required phases first; a fixture-generation problem is a new
+# explicit failed prerequisite, not a reason to suppress their prior receipts.
+fixture_251_status=0
+bash scripts/native-smoke/make-podcast-251-fixture.sh > "$E/podcast-251-fixture-build.log" 2>&1 || fixture_251_status=$?
+export KINORA_251_FIXTURE_MODE=generated-ci
+export KINORA_250_AUTHORED_MEDIA="$KINORA_SMOKE_DIR/fx/podcast-251-ci.m4a"
+for phase in podcast-credit-251 sleep-night-091; do
+  if [ "$phase" = podcast-credit-251 ] && [ "$fixture_251_status" -ne 0 ]; then
+    printf '%s NOT RUN (encoded fixture prerequisite failed: exit=%s)\n' "$phase" "$fixture_251_status" | tee -a "$E/product-phase-status.txt"
+    new_status=1
+    continue
+  fi
+  kill -0 "$fixture_pid"
+  kill -0 "$vite_pid"
+  # This is this run's disposable log only; never attribute a prior launch to this phase.
+  rm -f -- "$KINORA_SMOKE_DIR/tauri-driver.log"
+  phase_status=0
+  bash scripts/native-smoke/run.sh ci dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
+    cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
+  else
+    printf 'FAIL: no fresh native driver log for %s\n' "$phase" >&2
+    phase_status=1
+  fi
+  awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log" || phase_status=1
+  printf '%s exit=%s\n' "$phase" "$phase_status" | tee -a "$E/product-phase-status.txt"
+  if [ "$phase_status" -ne 0 ]; then new_status=1; fi
+done
+test "$new_status" -eq 0
+printf 'PASS: fresh, playback, Guide, podcast-credit-251 and sleep-night-091 checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"
