@@ -1,6 +1,11 @@
 {
   "name": "kinora",
   "private": true,
+  "homepage": "https://kinoratv.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/millsydotdev/KinoraTV.git"
+  },
   "version": "0.7.0",
   "type": "module",
   "engines": {

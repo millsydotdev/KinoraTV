@@ -1,15 +1,10 @@
-# Security Policy (v0.6.0)
+# Security Policy
 
 Kinora is designed with a defense-in-depth security model to safeguard user privacy, network boundaries, and playback integrity.
 
 ## 1. Supported Versions
 
-Only the active stable release and release candidates receive security patches.
-
-| Version | Supported | Notes |
-| :--- | :--- | :--- |
-| 0.6.x (Current) | Yes | Active maintenance milestone |
-| < 0.6.0 | No | Legacy baseline releases |
+The project prioritizes the current stable release and the active development/release-candidate branch. The [Releases page](https://github.com/millsydotdev/KinoraTV/releases) identifies published versions; a development branch is not a published release. Older releases are not guaranteed security backports. If a vulnerability affects an older build, report the exact version and platform.
 
 ---
 
@@ -29,8 +24,7 @@ Use GitHub's Private Vulnerability Reporting:
 
 ### Alternative Reporting Method
 
-If GitHub Private Vulnerability Reporting is unavailable, email security details to:
-`security@millsy.dev`
+If GitHub Private Vulnerability Reporting is unavailable, the existing published contact is `security@millsy.dev`. Mailbox ownership/delivery has not been independently verified. Do not transmit sensitive exploit details until a private channel with the maintainer is confirmed.
 
 Please include:
 
@@ -41,8 +35,7 @@ Please include:
 
 ### Response Timeline
 
-- **Initial Acknowledgement:** Within 48 hours.
-- **Assessment and Triage:** Within 5 business days.
+- **Initial acknowledgement and triage:** The maintainer aims to respond promptly; response times depend on availability and are not guaranteed.
 - **Remediation and Release:** Prioritized according to severity. We request that reporters maintain coordinated disclosure until an official patch is published.
 
 ---
@@ -72,8 +65,9 @@ When evaluating potential vulnerabilities, keep Kinora's core security invariant
    - DRM streams and unsupported encryption schemes are refused at the protocol layer.
 
 5. **Parental PIN Cryptographic Protection:**
-   - Parental PINs are hashed using salted SHA-256 (`kinora:<salt>:<pin>`). Plaintext PINs are never persisted.
-   - Lockout mechanisms throttle consecutive failed attempts.
+   - New PIN records use PBKDF2-HMAC-SHA256 with a cryptographically random salt and 100,000 iterations in the native PIN implementation (`src-tauri/src/pin.rs`).
+   - Guarded legacy verification can return an upgraded record after a valid legacy PIN; older stored records may still exist until migrated. New PIN records do not store plaintext PINs.
+   - Lockout mechanisms throttle consecutive failed attempts; complete platform-specific persistence and recovery require their own verification.
 
 ---
 
@@ -84,7 +78,7 @@ Kinora enforces automated supply chain controls across development and CI/CD:
 1. **Automated Vulnerability Audits:**
    - Rust dependencies: Verified via `cargo audit` against the RustSec Advisory Database.
    - Dependency bans and licensing: Enforced via `cargo deny` (`advisories`, `licenses`, `bans`, `sources`).
-   - Node dependencies: Verified via `npm audit` on every build.
+   - Node dependencies: Audited by the applicable security and release workflows using `npm audit`.
 
 2. **Software Bill of Materials (SBOM):**
    - Every staging and production release generates a standard CycloneDX 1.5 JSON SBOM (`node scripts/generate-sbom.cjs`).

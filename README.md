@@ -7,11 +7,11 @@
 **A native desktop TV, cinema, audio, and local media platform built with Rust, Tauri 2, React 19, and TypeScript.**
 
 [![Latest Release](https://img.shields.io/github/v/release/millsydotdev/KinoraTV?style=flat-square&color=e50d24&label=release)](https://github.com/millsydotdev/KinoraTV/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/docker.yml?branch=main&style=flat-square&label=docker&logo=docker&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/docker.yml)
+[![Development CI](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/ci.yml?branch=v0.7.0&style=flat-square&label=dev%20CI&logo=githubactions&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/ci.yml)
+[![Development Docker](https://img.shields.io/github/actions/workflow/status/millsydotdev/KinoraTV/docker.yml?branch=v0.7.0&style=flat-square&label=dev%20Docker&logo=docker&logoColor=white)](https://github.com/millsydotdev/KinoraTV/actions/workflows/docker.yml)
 [![Downloads](https://img.shields.io/github/downloads/millsydotdev/KinoraTV/total?style=flat-square&color=1b2332)](https://github.com/millsydotdev/KinoraTV/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1b2332?style=flat-square)](#installation)
-[![Licence](https://img.shields.io/badge/licence-Source--Available-1b2332?style=flat-square)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-MIT-1b2332?style=flat-square)](LICENSE)
 
 <br />
 
@@ -322,7 +322,8 @@ npm run tauri:build          # Build native release binary and platform packages
 - **Support &amp; Bug Reports:** Check [docs/SUPPORT.md](docs/SUPPORT.md) and always scrub private URLs, tokens, or credentials before sharing logs.
 - **Security Vulnerabilities:** Report privately via [SECURITY.md](SECURITY.md) (never open public issues for security bugs).
 - **Community Standards:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **Accessibility:** See [ACCESSIBILITY.md](ACCESSIBILITY.md) for the project’s accessibility goals, testing and reporting guidance.
 
-Kinora is published under the **Kinora Proprietary Source-Available Licence - All Rights Reserved** ([LICENSE](LICENSE)). This is **not** an OSI-approved open-source licence; commercial use, public redistribution, unauthorised forks, and AI/ML training ingestion are prohibited without prior written permission (see [docs/legal/kinora-licensing-and-ip-protection.md](docs/legal/kinora-licensing-and-ip-protection.md)).
+The **v0.7.0 development branch** is licensed under the [MIT License](LICENSE). Historical releases, including [v0.6.1](https://github.com/millsydotdev/KinoraTV/blob/v0.6.1/LICENSE), were distributed under their own proprietary source-available terms. This branch does not retroactively change any tagged release's licence, and development code is not a published stable release. See [licensing and third-party notices](docs/legal/kinora-licensing-and-ip-protection.md).
 
 Third-party runtime libraries and bundled fonts are documented in [public/THIRD-PARTY-NOTICES.txt](public/THIRD-PARTY-NOTICES.txt). Kinora ships with no built-in TV providers, playlists, or third-party channel catalogues.

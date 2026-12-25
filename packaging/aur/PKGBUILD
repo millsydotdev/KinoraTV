@@ -6,7 +6,11 @@ pkgrel=1
 pkgdesc="Desktop media and IPTV platform for live TV, XMLTV guides, movies, series, and local libraries"
 arch=('x86_64')
 url="https://github.com/millsydotdev/KinoraTV"
-license=('MIT')
+# Historical v0.6.1 binary and its exact tagged LICENSE are source-available.
+# This metadata does not grant redistribution permission. Do not publish this
+# recipe as an MIT package; update version, artefact, licence and checksums
+# together only after independent release approval.
+license=('LicenseRef-Kinora-Proprietary-Source-Available')
 depends=(
   'gtk3'
   'webkit2gtk-4.1'

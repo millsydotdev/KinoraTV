@@ -2,7 +2,7 @@
 
 ## 1. Open-Source License (MIT)
 
-Kinora is open-source software released under the **MIT License** (see [LICENSE](../../LICENSE)).
+The `v0.7.0` development source is open source under the **MIT License** (see [LICENSE](../../LICENSE)). Historical published releases, including [v0.6.1](https://github.com/millsydotdev/KinoraTV/blob/v0.6.1/LICENSE), were distributed under the licence included in their respective tags. The development branch does not retroactively relicense those releases or certify a new stable build.
 
 Under the MIT License, anyone may use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software, provided the original copyright notice and permission notice are included in all copies or substantial portions of the software. The software is provided "as is", without warranty of any kind.
 
