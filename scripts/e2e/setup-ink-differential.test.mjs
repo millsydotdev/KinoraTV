@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {sampleInkPair} from './setup-ink-differential.mjs'
+import {pairedInkCrop,sampleInkPair} from './setup-ink-differential.mjs'
 function fixture(backing=[23,25,28],ink=[245,245,245]){
  const width=8,height=8,inner={x:1,y:1,w:6,h:6}
  const hidden=Array.from({length:width*height},()=>[...backing,255]).flat()
@@ -43,4 +43,28 @@ test('the third restored normal crop must be byte-identical through glyphs and g
  data.write(data.restored,2,2,[244,245,245])
  const result=sampleInkPair(data)
  assert.equal(result.restoredDrift,1);assert.equal(result.valid,false)
+})
+
+
+test('fractional DOM box includes the intersecting unit cells and keeps two full outer guard cells',()=>{
+ const rect={x:132.421875,y:100.65625,w:17.640625,h:12.234375}
+ assert.deepEqual(pairedInkCrop(rect,320,640,true),{x:130,y:98,w:23,h:17,inner:{x:2,y:2,w:19,h:13}})
+ assert.deepEqual(pairedInkCrop(rect,320,640,false),{x:131,y:99,w:21,h:15,inner:{x:2,y:2,w:17,h:11}})
+ // The two hosted outliers occupied the left partially covered cell, not
+ // an actual wholly external guard cell. They remain subject to ink blend.
+ const data=fixture();data.inner=pairedInkCrop({x:1.4,y:1.6,w:5,h:5},8,8,true).inner
+ data.write(data.normal,1,1,[106,100,95]);data.write(data.hidden,1,1,[27,18,10]);data.restored=data.normal.slice()
+ const result=sampleInkPair(data);assert.equal(result.guardChanged,0);assert.equal(result.invalidBlend,0);assert.equal(result.valid,true)
+ // A matching-colour change wholly outside is STILL illegal. The guard
+ // was moved outward around the entire measured cell mask, not discarded.
+ data.write(data.normal,0,1,data.ink);data.restored=data.normal.slice()
+ assert.equal(sampleInkPair(data).guardChanged,1);assert.equal(sampleInkPair(data).valid,false)
+ data.write(data.normal,0,1,[23,25,28]);data.write(data.normal,1,1,[255,0,0]);data.restored=data.normal.slice()
+ assert.equal(sampleInkPair(data).invalidBlend,1);assert.equal(sampleInkPair(data).valid,false)
+})
+
+test('integral boxes and viewport clipping retain precise geometry without extra padding',()=>{
+ assert.deepEqual(pairedInkCrop({x:2,y:2,w:3,h:4},8,8,true),pairedInkCrop({x:2,y:2,w:3,h:4},8,8,false))
+ assert.deepEqual(pairedInkCrop({x:-.5,y:1.5,w:3,h:2},8,8,true),{x:0,y:0,w:5,h:6,inner:{x:0,y:1,w:3,h:3}})
+ assert.throws(()=>pairedInkCrop({x:9,y:1,w:2,h:2},8,8,true),/Empty/)
 })

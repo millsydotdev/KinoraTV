@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {createRequire,stripTypeScriptTypes} from 'node:module'
 import path from 'node:path'
-import {sampleInkPair} from './setup-ink-differential.mjs'
+import {pairedInkCrop,sampleInkPair} from './setup-ink-differential.mjs'
 
 const root=path.resolve(process.env.REPO||'.'), origin=new URL(process.env.KINORA_ORIGIN), out=process.env.KINORA_E2E_EVIDENCE_DIR
 assert.ok(out&&origin.origin==='http://127.0.0.1:'+origin.port&&origin.pathname==='/'&&!origin.search&&!origin.hash)
@@ -121,21 +121,20 @@ try{
    await writeFile(path.join(out,hiddenFile),diagnostic)
    const restoredFile=label+'-'+name+'-ink-restored.png'
    await writeFile(path.join(out,restoredFile),restoredBytes)
-   const pair=await page.evaluate(async({normal,hidden,restored,rect})=>{
+   const crop=pairedInkCrop(rect,width,height,mask.kind==='text'&&!circle)
+   const pair=await page.evaluate(async({normal,hidden,restored,rect,crop})=>{
     const images=await Promise.all([normal,hidden,restored].map(async source=>{const image=new Image();image.src=source;await image.decode();return image}))
     if(images.some(image=>image.naturalWidth!==innerWidth||image.naturalHeight!==innerHeight))throw Error('Paired screenshot dimensions differ from actual viewport')
-    const left=Math.ceil(rect.x),top=Math.ceil(rect.y),right=Math.floor(rect.x+rect.w),bottom=Math.floor(rect.y+rect.h)
-    const x=Math.max(0,left-2),y=Math.max(0,top-2),w=Math.min(innerWidth,right+2)-x,h=Math.min(innerHeight,bottom+2)-y
-    if(right<=left||bottom<=top||w<=0||h<=0)throw Error('Empty ink sample')
+    const {x,y,w,h,inner}=crop
     const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h
     const ctx=canvas.getContext('2d',{willReadFrequently:true}),pixels=images.map(image=>{ctx.clearRect(0,0,w,h);ctx.drawImage(image,x,y,w,h,0,0,w,h);return Array.from(ctx.getImageData(0,0,w,h).data)})
     const color=document.createElement('canvas');color.width=color.height=1;const colorCtx=color.getContext('2d')
     colorCtx.fillStyle=rect.ink;colorCtx.fillRect(0,0,1,1)
     const ink=Array.from(colorCtx.getImageData(0,0,1,1).data).slice(0,3)
-    return {normal:pixels[0],hidden:pixels[1],restored:pixels[2],width:w,height:h,inner:{x:left-x,y:top-y,w:right-left,h:bottom-top},ink}
-   },{normal:'data:image/png;base64,'+bytes.toString('base64'),hidden:'data:image/png;base64,'+diagnostic.toString('base64'),restored:'data:image/png;base64,'+restoredBytes.toString('base64'),rect})
+    return {normal:pixels[0],hidden:pixels[1],restored:pixels[2],width:w,height:h,inner,ink}
+   },{normal:'data:image/png;base64,'+bytes.toString('base64'),hidden:'data:image/png;base64,'+diagnostic.toString('base64'),restored:'data:image/png;base64,'+restoredBytes.toString('base64'),rect,crop})
    const pixels=sampleInkPair({...pair,circle})
-   const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,rect,pixels};shots.push(evidence)
+   const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,rect,crop,pixels};shots.push(evidence)
    assert.ok(pixels.valid,JSON.stringify(evidence))
    assert.ok(pixels.contrast>=4.5,JSON.stringify(evidence))
   }

@@ -3,6 +3,18 @@
 const dist=(a,b)=>Math.hypot(...a.map((value,i)=>value-b[i]))
 const luminance=rgb=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0)
 const contrast=(a,b)=>{const [lo,hi]=[luminance(a),luminance(b)].sort((x,y)=>x-y);return (hi+.05)/(lo+.05)}
+// Integer screenshot pixels are unit cells, not point samples. Text ink
+// can occupy a cell that intersects a fractional DOM box. Include precisely
+// those cells, not cells wholly outside the target; preserve the full guard.
+// SVG/circular markers keep their existing contained-pixel mask.
+export function pairedInkCrop(rect,width,height,includePartialTextCells=false){
+ if(![rect.x,rect.y,rect.w,rect.h,width,height].every(Number.isFinite)||!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||rect.w<=0||rect.h<=0)throw Error('Invalid paired ink geometry')
+ const left=Math.max(0,(includePartialTextCells?Math.floor:Math.ceil)(rect.x)),top=Math.max(0,(includePartialTextCells?Math.floor:Math.ceil)(rect.y))
+ const right=Math.min(width,(includePartialTextCells?Math.ceil:Math.floor)(rect.x+rect.w)),bottom=Math.min(height,(includePartialTextCells?Math.ceil:Math.floor)(rect.y+rect.h))
+ const x=Math.max(0,left-2),y=Math.max(0,top-2),w=Math.min(width,right+2)-x,h=Math.min(height,bottom+2)-y
+ if(right<=left||bottom<=top||w<=0||h<=0)throw Error('Empty ink sample')
+ return{x,y,w,h,inner:{x:left-x,y:top-y,w:right-left,h:bottom-top}}
+}
 export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,circle=false}){
  if(normal.length!==width*height*4||hidden.length!==normal.length||restored.length!==normal.length||ink.length!==3)throw Error('Paired screenshot dimensions differ')
  let total=0,changed=0,guardChanged=0,invalidBlend=0,core=0,minimum=Infinity,nearest=Infinity,worst=null,restoredDrift=0
