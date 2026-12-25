@@ -61,7 +61,19 @@ for phase in podcast-credit-251 sleep-night-091; do
   # This is this run's disposable log only; never attribute a prior launch to this phase.
   rm -f -- "$KINORA_SMOKE_DIR/tauri-driver.log"
   phase_status=0
-  bash scripts/native-smoke/run.sh ci dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  phase_env=ci
+  if [ "$phase" = sleep-night-091 ]; then
+    # The preceding native Guide stress test intentionally imported 10,000
+    # channels. The #091 acceptance owns a separate fresh playback profile.
+    phase_env=ci-sleep-night-091
+    if [ -e "$KINORA_SMOKE_DIR/env-$phase_env" ] || [ -L "$KINORA_SMOKE_DIR/env-$phase_env" ]; then
+      printf '%s NOT RUN (fresh disposable profile unavailable)\n' "$phase" | tee "$E/$phase.log"
+      printf '%s exit=1\n' "$phase" | tee -a "$E/product-phase-status.txt"
+      new_status=1
+      continue
+    fi
+  fi
+  bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
   if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
     cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
   else

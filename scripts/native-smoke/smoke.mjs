@@ -526,7 +526,87 @@ try {
   }
 
   if (phase === 'sleep-night-091') {
-    ok('formats playlist added', /Playlist read: 7 channels/.test(await addUrl(S1+'/formats.m3u','091 Formats')??''))
+    assert.equal(kind,'dev')
+    const formatUrl=S1+'/formats.m3u'
+    assert.match(await addUrl(formatUrl,'091 Formats')??'',/Playlist read: 7 channels/)
+    assert.ok(await until(`location.pathname==='/sources'`,15000),'Formats preview never received durable Add Source acknowledgement')
+    // Query only the exact disposable native source and channel metadata. A
+    // preview, another same-name source, or a stale card is not admission.
+    const readFormatOwner=async()=>await jsAsync(`const done=arguments[arguments.length-1],url=arguments[0];
+      window.__TAURI_INTERNALS__.invoke('read_saved_sources_receipt',{}).then(receipt=>{
+        const rows=receipt?.sources?.filter(s=>s.url===url&&s.name==='091 Formats')??[];
+        if(receipt?.notice||rows.length!==1||rows[0].channels.length!==7)return done(null);
+        const row=rows[0],channels=row.channels.filter(c=>c.tvgId==='fm.live'&&c.name==='Format Live');
+        if(channels.length!==1)return done(null);
+        done({source:row.id,key:channels[0].key,tvgId:channels[0].tvgId})
+      }).catch(()=>done(null))`,formatUrl)
+    const formatOwner=await readFormatOwner()
+    assert.ok(formatOwner?.source&&formatOwner.key&&formatOwner.tvgId==='fm.live','Exact native saved Format Live source owner unavailable')
+    const formatId=formatOwner.source+'~'+[...formatOwner.key].map(ch=>/[A-Za-z0-9.-]/.test(ch)?ch:'_'+ch.codePointAt(0).toString(16)+'_').join('')
+    const formatPath='/watch/'+encodeURIComponent('channel:'+formatId)
+    const fixtureLog=(process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke')+'/fixture.log'
+    ok('formats playlist added',true,JSON.stringify({source:formatOwner.source,channel:formatId}))
+    // A real UI filter is required even if a large previous profile was
+    // used manually: the Channels page renders its first 120 rows only.
+    // Never construct a route from a missing card or select a substring.
+    const open091=async stage=>{
+      const before=fs.statSync(fixtureLog).size
+      let witness=null,selected=null
+      const diagnostic=async()=>{
+        const state=await js(`const v=document.querySelector('video.player-video');return {
+          path:location.pathname,filter:document.querySelector('[aria-label="Filter channels or programmes"]')?.value??null,
+          exactCards:[...document.querySelectorAll('a.channel-card-primary')].filter(a=>a.querySelector('.channel-wordmark')?.textContent.trim()==='Format Live').length,
+          hasVideo:!!v,ready:v?.readyState??null,paused:v?.paused??null,time:v?.currentTime??null,width:v?.videoWidth??null,height:v?.videoHeight??null,
+          errorCode:v?.error?.code??null,status:document.querySelector('.player-status')?.textContent??null}`)
+        const trace=fs.readFileSync(fixtureLog).subarray(before).toString('utf8')
+        return {stage,selected,expected:formatId,state,manifestHits:trace.split('\n').filter(l=>/ GET \/live\/index\.m3u8(?:[? ]|$)/.test(l)).length,segmentHits:trace.split('\n').filter(l=>/ GET \/long\/seg\d+\.ts(?:[? ]|$)/.test(l)).length}
+      }
+      try {
+        assert.deepEqual(await readFormatOwner(),formatOwner,'Saved native Format Live owner changed')
+        await go('/live?view=channels')
+        assert.ok(await until(`!!document.querySelector('input[aria-label="Filter channels or programmes"]')`,15000),'Actual channel filter missing')
+        await setValue('input[aria-label="Filter channels or programmes"]','Format Live')
+        selected=await until(`(()=>{const a=[...document.querySelectorAll('a.channel-card-primary')].filter(a=>a.querySelector('.channel-wordmark')?.textContent.trim()==='Format Live');if(a.length!==1)return null;return new URL(a[0].href).searchParams.get('channel')})()`,15000)
+        assert.equal(selected,formatId,'Exact filtered card does not identify admitted native owner')
+        // Observe actual trusted media events and real WebKit presented-frame
+        // counters. This only records the real decoder; it never stubs it.
+        await js(`window.__091MediaEvents=[];window.__091Presented=new WeakMap();
+          if(window.__091MediaObserver)window.__091MediaObserver.abort();
+          window.__091MediaObserver=new AbortController();
+          const generation=window.__091MediaObserver;
+          for(const type of ['playing','timeupdate'])document.addEventListener(type,e=>{
+            const v=e.target;if(!e.isTrusted||!(v instanceof HTMLVideoElement))return;
+            if(!window.__091Presented.has(v)){
+              window.__091Presented.set(v,0);
+              if(typeof v.requestVideoFrameCallback==='function'){
+                const next=(_at,m)=>{if(generation.signal.aborted)return;window.__091Presented.set(v,m.presentedFrames);if(v.isConnected)v.requestVideoFrameCallback(next)};
+                v.requestVideoFrameCallback(next)
+              }
+            }
+            if(window.__091MediaEvents.length<500)window.__091MediaEvents.push({type,video:v,src:v.currentSrc,time:v.currentTime})
+          },{capture:true,signal:generation.signal})`)
+        // Open the actual selected channel via its existing application
+        // player route, now bound to a verified present card/native owner.
+        await go(formatPath)
+        const untilAt=Date.now()+30000
+        while(Date.now()<untilAt){
+          const sample=await js(`const v=document.querySelector('video.player-video');if(!v)return null;
+            return {decodeRoute:decodeURIComponent(location.pathname),src:v.currentSrc,time:v.currentTime,paused:v.paused,ready:v.readyState,width:v.videoWidth,height:v.videoHeight,
+              frames:Math.max(v.getVideoPlaybackQuality?.().totalVideoFrames??0,v.webkitDecodedFrameCount??0,window.__091Presented.get(v)??0),
+              trusted:window.__091MediaEvents.some(e=>e.video===v&&e.src===v.currentSrc&&(e.type==='playing'||e.type==='timeupdate'))}`)
+          const receipt=await diagnostic()
+          const nativeMedia=sample?.src&&(sample.src.startsWith('blob:')||sample.src.startsWith('kstream://localhost/')||sample.src.startsWith('http://kstream.localhost/'))
+          if(sample&&sample.decodeRoute==='/watch/channel:'+formatId&&nativeMedia&&!sample.paused&&sample.ready>=2&&sample.time>1&&sample.width>0&&sample.height>0&&sample.frames>0&&sample.trusted&&receipt.manifestHits>0&&receipt.segmentHits>0){witness=sample;break}
+          await wait(200)
+        }
+        assert.ok(witness,'Actual exact rolling HLS decoder failed before '+stage)
+        note('091 actual selected rolling media',JSON.stringify({stage,channel:formatId,time:witness.time,width:witness.width,height:witness.height,frames:witness.frames,sourceKind:witness.src.startsWith('blob:')?'MSE':witness.src.startsWith('kstream:')||witness.src.startsWith('http://kstream.localhost/')?'native':'other'}))
+        return witness
+      }catch(error){
+        try{note('091 playback admission failure',JSON.stringify(await diagnostic()));await capture('091-'+stage+'-failure.png')}catch{}
+        throw error
+      }
+    }
     // Observe real WebKit audio nodes; do not replace their behavior, values or media events.
     await js(`const C=window.AudioContext||window.webkitAudioContext;
       if(!C)throw Error('Web Audio unavailable on native runtime');
@@ -539,8 +619,7 @@ try {
       C.prototype.createDynamicsCompressor=function(){const n=originalCompressor.call(this);state(this).compressors.push(n);return n};
       window.__091Graph=video=>{const s=byVideo.get(video),n=s?.compressors[0];
         return {inputs:s?.inputs.length??0,compressors:s?.compressors.length??0,ratio:n?.ratio.value??null,threshold:n?.threshold.value??null,state:n?.context.state??null}}`)
-    await watch('Format Live')
-    assert.ok(await playing(30000,1),'Actual rolling HLS decoder failed before sleep tests')
+    await open091('night-mode')
     const options=()=>pointerClickSel('[aria-label="Playback options"]')
     const choose=label=>pointerClickText('button',label)
     await options();await choose('Night Mode (Off)')
@@ -584,8 +663,8 @@ try {
       <programme channel="fm.live" start="${xmlTime(stop)}" stop="${xmlTime(stop+600000)}"><title>Following native programme</title></programme></tv>`)
     const guide=await addUrl(S1+'/sleep-091.xml','091 Guide',{guide:true})
     assert.ok(/Guide read: 1 channels?/.test(guide??''),'Actual authored guide not admitted')
-    await watch('Format Live')
-    assert.ok(await playing(30000,1),'Live decoder not running after Guide admission')
+    assert.ok(await until(`location.pathname==='/sources'`,15000),'Guide preview never received durable Add Source acknowledgement')
+    await open091('programme-timer')
     const owner=await js("const v=document.querySelector('video.player-video');window.__091Owner=v;window.__091Pause=[];v.addEventListener('pause',e=>{if(e.isTrusted)window.__091Pause.push({at:Date.now(),time:v.currentTime,src:v.currentSrc})});return {src:v.currentSrc,time:v.currentTime}")
     assert.ok(owner.src)
     await options()
