@@ -12,6 +12,8 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   startIcon?: IconName
   endIcon?: IconName
   clearable?: boolean
+  /** Caller-localized accessible name for the icon-only Clear action. */
+  clearLabel?: string
   onClear?: () => void
   startAdornment?: ReactNode
   endAdornment?: ReactNode
@@ -26,11 +28,13 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     startIcon,
     endIcon,
     clearable = false,
+    clearLabel,
     onClear,
     startAdornment,
     endAdornment,
     className = '',
     id: externalId,
+    'aria-describedby': describedBy,
     disabled = false,
     readOnly = false,
     type = 'text',
@@ -45,6 +49,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const inputId = externalId || `input-${generatedId}`
   const errorId = `${inputId}-error`
   const helperId = `${inputId}-helper`
+  const messageId = error ? errorId : helperText ? helperId : undefined
   const [showPassword, setShowPassword] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const clearAuthority = useRef<object | null>(null)
@@ -144,7 +149,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
             syncNativeValue(node)
           }}
           aria-invalid={Boolean(error)}
-          aria-describedby={[error ? errorId : null, helperText ? helperId : null].filter(Boolean).join(' ') || undefined}
+          aria-describedby={[messageId, describedBy].filter(Boolean).join(' ') || undefined}
           className="ds-input"
           {...rest}
         />
@@ -153,7 +158,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           <button
             type="button"
             className="ds-input-btn ds-input-clear-target"
-            aria-label="Clear input"
+            aria-label={clearLabel?.trim() || 'Clear input'}
             onClick={(e) => {
               e.preventDefault()
               const node = inputRef.current

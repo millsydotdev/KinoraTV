@@ -200,6 +200,10 @@ def main():
         try:
             page.goto(ORIGINS[side]+("/light-lab" if side=="official" else "/prism-controls-lab.html"),wait_until="domcontentloaded",timeout=60000)
             if side=="official":
+                # The pinned Light Lab Tuner writes this only in its mount effect.
+                # A fresh context has no saved tuning. SSR controls are visible before
+                # that point and route hydration can reset scroll after pointer-down.
+                page.wait_for_function("()=>localStorage.getItem('glass-light-tuning-2')!==null",timeout=45000)
                 stage=page.locator("section").filter(has=page.get_by_role("heading",name="Tabs",exact=True))
                 group=stage.get_by_role("radiogroup",name="Range",exact=True);role="radio"
             else:
@@ -210,6 +214,10 @@ def main():
                 stage=page.locator('[data-sample="segmented-tabs"]')
                 group=stage.get_by_role("tablist",name="Programme range",exact=True);role="tab"
             group.wait_for(state="visible",timeout=45000);assert group.count()==1
+            if side=="official":
+                group.evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+                if not forced:
+                    page.wait_for_function("e=>e.isConnected&&e.hasAttribute('data-glass-ready')",arg=group.element_handle(),timeout=45000)
             group.scroll_into_view_if_needed();page.evaluate("()=>document.fonts.ready")
             rec["theme"]=page.evaluate("""()=>({theme:document.documentElement.dataset.theme,choice:document.documentElement.dataset.prismAppearanceChoice,forced:matchMedia('(forced-colors:active)').matches,scheme:getComputedStyle(document.documentElement).colorScheme,mediaScheme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light',fonts:[...document.fonts].map(f=>({family:f.family,status:f.status}))})""")
             assert rec["theme"]["forced"] is forced and rec["theme"]["mediaScheme"]==scheme
@@ -280,6 +288,12 @@ def main():
                 if month.evaluate("e=>e===document.activeElement"):break
                 page.keyboard.press("Tab")
             assert month.evaluate("e=>e===document.activeElement&&e.matches(':focus-visible')")
+            # Native Tab may reveal only the item, clipping the focus ring.
+            # Restore the same viewport framing after the real focus event.
+            if side=="official":
+                rec["focusBeforeCenter"]=group.evaluate("e=>({y:scrollY,rect:e.getBoundingClientRect().toJSON()})")
+                group.evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+                assert month.evaluate("e=>e===document.activeElement&&e.matches(':focus-visible')")
             group.scroll_into_view_if_needed()
             focus=capture(page,group,side,"focus","Month",False,forced,report,out,viewport,checkpoint)["actual"]["focus"]
             assert focus and focus["visible"] and ((focus["outline"] not in ("none","hidden") and focus["width"]>=2) or focus["shadow"]!="none")

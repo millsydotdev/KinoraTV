@@ -155,8 +155,18 @@ SNAP=r"""(button,p)=>{
      // eight pixels. Admit only the pinned source's intersected two gradients,
      // then require every actual text range within their fully opaque centre.
      const expected='linear-gradient(to right,transparent,#000 8px,#000 calc(100% - 8px),transparent),linear-gradient(to bottom,transparent,#000 8px,#000 calc(100% - 8px),transparent)';
-     const probe=document.createElement('span');probe.style.maskImage=expected;const canon=probe.style.maskImage;probe.style.maskImage=s.maskImage;
-     if(lab||a!==label.parentElement||a.style.maskImage!==canon||probe.style.maskImage!==canon||!s.maskComposite.split(',').every(v=>v.trim()==='intersect')||!a.offsetWidth||!a.offsetHeight)throw Error('unqualified actual ancestor mask');
+     // Chromium resolves transparent stops to transparent black. The
+     // pinned WebKit declaration serializes intersect as source-in.
+     // Compare both complete gradients, including every stop and offset.
+     const probe=document.createElement('span');probe.style.maskImage=expected;
+     const authored=probe.style.maskImage;
+     probe.style.maskImage=expected.replaceAll('transparent','rgba(0,0,0,0)');
+     const computed=probe.style.maskImage;
+     const mode=s.maskComposite.split(',').map(x=>x.trim());
+     const intersect=mode.length===2&&(mode.every(x=>x==='intersect')||
+       (a.style.webkitMaskComposite==='source-in'&&mode.every(x=>x==='source-in')));
+     if(lab||a!==label.parentElement||!authored||!computed||a.style.maskImage!==authored||
+        s.maskImage!==computed||!intersect||!a.offsetWidth||!a.offsetHeight)throw Error('unqualified actual ancestor mask');
      const sx=q.width/a.offsetWidth,sy=q.height/a.offsetHeight;
      out.push({x:true,y:true,rect:{left:q.left+8*sx,top:q.top+8*sy,right:q.right-8*sx,bottom:q.bottom-8*sy}});
    }
@@ -421,6 +431,10 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
     try:
         page.goto(ORIGINS[side]+SOURCE[side]["route"],wait_until="domcontentloaded",timeout=60000)
         if side=="official":
+            # The pinned Light Lab Tuner writes this only in its mount effect.
+            # A fresh context has no saved tuning. SSR controls are visible before
+            # that point and route hydration can reset scroll after pointer-down.
+            page.wait_for_function("()=>localStorage.getItem('glass-light-tuning-2')!==null",timeout=45000)
             stage_locator=page.locator("section").filter(has=page.get_by_role("heading",name="Action Button",exact=True))
             target=stage_locator.locator("button[data-glass-host]")
         else:

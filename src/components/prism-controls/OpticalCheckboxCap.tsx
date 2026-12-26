@@ -8,7 +8,7 @@ const DESIGN_BOX=100, CAP=1.2, REST_BEND=.64, SWELL=1.24
 const width=48, height=56, centerX=width/2, centerY=height/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
 /** The face stays 22 CSS pixels; the optical press lifts vertically like a
  * curved cap rather than spreading sideways into its associated label. */
-export const checkboxCapDimensions={rest:{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},held:{w:DESIGN_BOX*CAP*1.075,h:DESIGN_BOX*CAP*SWELL}}
+export const checkboxCapDimensions={rest:{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},held:{w:DESIGN_BOX*CAP*1.14,h:DESIGN_BOX*CAP*SWELL}}
 const markScale=box/26
 type Palette={well:string;fill:string;ink:string;edge:string;surface:string}
 function mixTone(from:string,to:string,amount:number){
@@ -166,7 +166,7 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
         bg.restore()
       }
       if(palette&&on){
-        fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
+        fg.strokeStyle=palette.ink;fg.lineWidth=3*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
         if(mixed){fg.moveTo(centerX-6*markScale,centerY);fg.lineTo(centerX+6*markScale,centerY)}
         else{fg.moveTo(centerX-7*markScale,centerY);fg.lineTo(centerX-2*markScale,centerY+5*markScale);fg.lineTo(centerX+7*markScale,centerY-5*markScale)}
         fg.stroke()

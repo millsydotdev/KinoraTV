@@ -1,13 +1,13 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { PrismButton } from './PrismControls'
-import { Icon } from '../Icon'
+import type { IconName } from '../Icon'
 import './PrismPopover.css'
 
 type Rect = { left: number; top: number; width: number; height: number }
 type Side = 'top' | 'bottom'
 type Align = 'start' | 'center' | 'end'
 type Over = 'center' | 'edge'
-interface Placement { left: number; top: number; maxWidth: number; maxHeight: number; side: 'center' | Side; originX: number; originY: number }
+interface Placement { left: number; top: number; maxWidth: number; maxHeight: number; side: 'center' | Side; originX: number; originY: number; shadowBlurLimit: number; shadowOffsetLimit: number }
 const clamp = (value: number, lower: number, upper: number) => Math.round(Math.max(lower, Math.min(upper, value)))
 
 /** Compute only from the actual anchor, viewport and panel, with logical RTL alignment. */
@@ -31,12 +31,19 @@ export function placePrismPopover(anchor: Rect, size: { width: number; height: n
   const centerX = anchor.left + anchor.width / 2, centerY = anchor.top + anchor.height / 2
   const left = clamp(align === 'start' ? logicalStart : align === 'end' ? logicalEnd : centerX - width / 2, minX, Math.max(minX, maxX - width))
   const top = clamp(side === 'center' ? centerY - height / 2 : side === 'top' ? anchor.top - height - 8 : anchor.top + anchor.height + 8, minY, Math.max(minY, maxY - height))
-  return { left, top, maxWidth, maxHeight, side, originX: clamp(centerX - left, 0, width), originY: clamp(centerY - top, 0, height) }
+  // Reserve room for the downward cast and its 1.5 blur-radius paint
+  // envelope without moving the trigger or shrinking action targets.
+  const below = Math.max(0, viewport.top + viewport.height - top - height)
+  const shadowOffsetLimit = Math.floor(below / 4)
+  const shadowRoom = Math.min(left - viewport.left, viewport.left + viewport.width - left - width,
+    top - viewport.top, below - shadowOffsetLimit)
+  const shadowBlurLimit = Math.floor(Math.max(0, shadowRoom) / 1.5)
+  return { left, top, maxWidth, maxHeight, side, shadowBlurLimit, shadowOffsetLimit, originX: clamp(centerX - left, 0, width), originY: clamp(centerY - top, 0, height) }
 }
 
-export interface PrismPopoverAction { id: string; label: string; onSelect?: () => void; disabled?: boolean; variant?: 'quiet' | 'solid' }
+export interface PrismPopoverAction { id: string; label: string; icon?: IconName; onSelect?: () => void; disabled?: boolean; variant?: 'quiet' | 'solid' }
 interface PrismPopoverProps {
-  triggerLabel: string; title: string; description?: string
+  triggerLabel: string; triggerIcon?: IconName; title: string; description?: string
   actions?: readonly PrismPopoverAction[]
   children?: ReactNode
   over?: Over; side?: Side; align?: Align
@@ -108,7 +115,7 @@ const visibleViewport = ():Rect => {
 }
 
 /** Nonmodal, local-only popover. Native manual top-layer where available; no dependency or global keyboard traps. */
-export function PrismPopover({ triggerLabel, title, description, actions = [], children, over = 'center', side = 'bottom', align = 'center',
+export function PrismPopover({ triggerLabel, triggerIcon, title, description, actions = [], children, over = 'center', side = 'bottom', align = 'center',
   open, defaultOpen = false, onOpenChange, disabled = false }: PrismPopoverProps) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null)
@@ -248,9 +255,10 @@ export function PrismPopover({ triggerLabel, title, description, actions = [], c
   }, [expanded, request])
 
   const style = placement ? { left: placement.left, top: placement.top, maxWidth: placement.maxWidth, maxHeight: placement.maxHeight,
+    '--kp-popover-shadow-blur-limit': `${placement.shadowBlurLimit}px`, '--kp-popover-shadow-offset-limit': `${placement.shadowOffsetLimit}px`,
     '--kp-popover-origin-x': `${placement.originX}px`, '--kp-popover-origin-y': `${placement.originY}px` } as CSSProperties : undefined
   return <div className="kp-popover-anchor">
-    <PrismButton ref={trigger} className="kp-popover-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={expanded}
+    <PrismButton ref={trigger} icon={triggerIcon} className="kp-popover-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={expanded}
       aria-controls={mounted ? id : undefined} onClick={() => request(!expanded, expanded ? 'immediate' : undefined)}>{triggerLabel}</PrismButton>
     {mounted && <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined}
       tabIndex={-1} popover="manual" aria-modal={false} aria-hidden={!expanded || undefined} inert={!expanded || undefined}
@@ -258,11 +266,11 @@ export function PrismPopover({ triggerLabel, title, description, actions = [], c
       data-placement={placement?.side} data-positioned={Boolean(placement) || undefined} style={style}
       onAnimationEnd={event => { if (event.target === event.currentTarget && !expanded) setRetained(false) }}>
       <div ref={content} className="kp-popover-content">
-        <header><h2 id={`${id}-title`}>{title}</h2><button className="kp-popover-close" type="button" aria-label="Close popover" onClick={() => request(false,'immediate')}><Icon name="close" size={18}/></button></header>
+        <header><h2 id={`${id}-title`}>{title}</h2><button className="kp-popover-close" type="button" aria-label="Close popover" onClick={() => request(false,'immediate')}>Close</button></header>
         {description && <p id={`${id}-description`}>{description}</p>}
         {children}
         {actions.length > 0 && <div className="kp-popover-actions">{actions.map(action => <PrismButton key={action.id}
-          className="kp-popover-action" variant={action.variant === 'solid' ? 'primary' : 'secondary'} disabled={action.disabled}
+          className="kp-popover-action" icon={action.icon} variant={action.variant === 'solid' ? 'primary' : 'secondary'} disabled={action.disabled}
           onClick={() => { action.onSelect?.(); request(false,'immediate') }}>{action.label}</PrismButton>)}</div>}
       </div>
     </div>}

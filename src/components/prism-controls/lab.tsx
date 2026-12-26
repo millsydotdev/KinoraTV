@@ -183,7 +183,7 @@ function Lab() {
           />
         </div>
         <div className="kp-lab-stage kp-lab-floating-tabbar-stage" dir={floatingDirection} data-sample="floating-tab-bar" data-optical-stage={opticalStage}>
-          {mediaStage && <LabMediaScene kind={opticalStage} syncPresented refract={false} motion={artMoves && allowMediaOptics && !window.matchMedia('(prefers-reduced-motion: reduce)').matches} />}
+          {mediaStage && <div className="kp-lab-floating-tabbar-scene" aria-hidden="true"><LabMediaScene kind={opticalStage} syncPresented refract={false} motion={artMoves && allowMediaOptics && !window.matchMedia('(prefers-reduced-motion: reduce)').matches} /></div>}
           <PrismFloatingTabBar
             aria-label="Sample sections"
             value={floatingTab}
@@ -218,10 +218,10 @@ function Lab() {
         </PrismButtonGroup>
         <p role="status" aria-label="Playback status">{action}</p>
         {playPull && <p aria-label="Play activations">{playCount}</p>}
-        <LabAsyncActionStudy />
         <PrismCheckbox optical label="Match original language" checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
       </PrismCard>
+      <LabAsyncActionStudy />
       <LabInputStudy />
       <PrismCard>
         <h2>Selection controls</h2>
@@ -257,10 +257,10 @@ function Lab() {
           Only our real PrismPopover and Appearance-controlled styling. */}
       <PrismCard data-sample="popover-reminder-comparison"><h2>Reminder popover comparison</h2>
         <div className="kp-popover-comparison-scene">
-          <PrismPopover triggerLabel={reminderChoice??'Remind me'} title="Remind me" description="We will send one notification, then leave you alone." actions={[
-            {id:'hour',label:'In an hour',onSelect:()=>setReminderChoice('In an hour')},
-            {id:'tonight',label:'Tonight at 8',onSelect:()=>setReminderChoice('Tonight at 8')},
-            {id:'tomorrow',label:'Tomorrow morning',onSelect:()=>setReminderChoice('Tomorrow morning')},
+          <PrismPopover triggerIcon="bell" triggerLabel={reminderChoice??'Remind me'} title="Remind me" description="We will send one notification, then leave you alone." actions={[
+            {id:'hour',label:'In an hour',icon:'clock',onSelect:()=>setReminderChoice('In an hour')},
+            {id:'tonight',label:'Tonight at 8',icon:'moon',onSelect:()=>setReminderChoice('Tonight at 8')},
+            {id:'tomorrow',label:'Tomorrow morning',icon:'sun',onSelect:()=>setReminderChoice('Tomorrow morning')},
           ]} />
         </div>
         <output aria-label="Local reminder selection">{reminderChoice??'Not selected'}</output>

@@ -181,6 +181,10 @@ describe('unified toast and notification provider', () => {
     const standard = host.querySelector<HTMLElement>('.ds-toast')!
     const action = standard.querySelector<HTMLButtonElement>('.ds-toast-action-btn')!
     const dismiss = standard.querySelector<HTMLButtonElement>('.ds-toast-close-btn')!
+    expect(dismiss.getAttribute('aria-label')).toBe('Dismiss toast')
+    const closeIcon = dismiss.querySelector('svg')!
+    expect(closeIcon.getAttribute('aria-hidden')).toBe('true')
+    expect(Number(closeIcon.getAttribute('width'))).toBeGreaterThanOrEqual(16)
     expect([...standard.querySelectorAll('[data-glass-pick]')]).toEqual([action, dismiss])
     for (const choice of [action, dismiss]) {
       expect(choice.hasAttribute('data-glass-skip')).toBe(true)

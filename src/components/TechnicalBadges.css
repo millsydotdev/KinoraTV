@@ -28,12 +28,6 @@
   color: var(--text-2);
   border: 1px solid var(--line-strong);
   box-shadow: var(--elevation-1);
-  transition: transform 120ms var(--ease), border-color 120ms var(--ease);
-}
-
-.tech-badge:hover {
-  transform: translateY(-1px);
-  border-color: var(--text-3);
 }
 
 /* These are Kinora labels, not manufacturer certification logos. */
@@ -42,14 +36,6 @@
   color: var(--text);
   border-color: var(--text-3);
   font-weight: 800;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tech-badge,
-  .tech-badge:hover {
-    transition: none;
-    transform: none;
-  }
 }
 
 /* Resolution Tiers */
@@ -72,19 +58,13 @@
   border-color: var(--line);
 }
 
-/* HDR Tiers: high-contrast amber gold with dark ink (>9:1 contrast) */
-.tech-badge-hdr {
-  background: var(--warn);
-  color: var(--bg);
-  font-weight: 800;
-  border-color: var(--warn);
-  box-shadow: var(--elevation-1);
-}
-
+/* Dynamic range is descriptive metadata. Use the surface and ink from
+   the nearest Appearance scope, including cinema artwork overlays. */
+.tech-badge-hdr,
 .tech-badge-dolby-vision {
-  background: var(--surface-3);
-  color: var(--text);
-  border-color: color-mix(in oklab, var(--warn) 65%, var(--line));
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-standard);
   font-weight: 800;
 }
 
@@ -159,4 +139,11 @@
   border-radius: 3px;
 }
 
-/* Poster and player artwork keeps the dark badge palette in every theme. */
+@media (forced-colors: active) {
+  .tech-badge {
+    background: Canvas;
+    color: CanvasText;
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+}

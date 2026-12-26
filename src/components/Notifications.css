@@ -531,7 +531,7 @@
 
 .kinora-notice-message { min-width: 0; overflow-wrap: anywhere; }
 
-:root[data-material-tier='full'][data-material-style='optical']:not([data-mode='tv']):not([data-motion='reduce']):not([data-transparency='reduced']) .ds-toast-stack .kinora-glass-notice {
+:root[data-material-tier='full'][data-material-style='optical']:not([data-mode='tv']):not([data-motion='reduce']):not([data-transparency='reduced']) .ds-toast-stack .toast.kinora-glass-notice {
   animation: kinora-glass-notice-in 270ms cubic-bezier(.22, .82, .24, 1) both;
 }
 
@@ -586,7 +586,6 @@
   flex: none;
 }
 
-/* V8 Lab-only Toast material/action candidate; source remains unapproved pending capped runtime. */
 /*
  * V7 removes Lab material overlays and leaves GlassLayer's pinned optical
  * surface in control. V8 keeps the optical action surface inside the real
@@ -605,119 +604,154 @@
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+  .ds-toast-stack .ds-toast.kinora-glass-notice[data-glass-host][data-glass-ready] {
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow-tint) 65%, transparent) !important;
+  }
   .ds-toast-stack .kinora-glass-notice[data-glass-ready] > canvas {
     opacity: 1 !important;
   }
-:root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
-    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn) {
-    /* The real button owns the hit area; its optical inset stays inside that box. */
-    box-sizing: border-box;
-    min-inline-size: 60px !important;
-    min-block-size: 44px !important;
-    max-inline-size: 100%;
-    padding-inline: 4px;
-    border: 0 !important;
-    border-radius: var(--r-full, 9999px);
-    color: var(--text);
-    background: transparent !important;
-    box-shadow: none !important;
-    font-size: 12px;
-    font-weight: 600;
-    isolation: isolate;
-    position: relative;
-    text-decoration: none !important;
-    white-space: nowrap;
+}
+
+.ds-toast-stack .toast.kinora-glass-notice { width: min(360px, calc(100vw - 32px)); }
+
+/* Keep the notification stationary while it becomes readable. A translating
+   host moves both native targets under a pointer during the entrance. */
+.ds-toast-stack .ds-toast.kinora-glass-notice.material-surface {
+  --material-state-fill: var(--material-local-tint);
+  --material-edge-state-effective: var(--material-edge-effective);
+  --material-highlight-state-effective: var(--material-highlight-effective);
+  width: min(360px, calc(100vw - 32px));
+  padding-inline: 16px 10px;
+  column-gap: 8px;
+  border-radius: calc(var(--geometry-radius-floating, 16px) + 4px);
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root:not([data-motion='reduce']) .ds-toast-stack .ds-toast.kinora-glass-notice {
+    animation: notice-fade-in 160ms var(--ease);
   }
-  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
-    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn)::before {
+}
+@keyframes notice-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.ds-toast-stack .ds-toast > .ds-toast-content {
+  overflow-wrap: anywhere;
+}
+.ds-toast-stack .ds-toast .ds-toast-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 650;
+}
+.ds-toast-stack .ds-toast .ds-toast-msg {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+.ds-toast-stack .ds-toast > .kinora-notice-icon {
+  align-self: flex-start;
+  margin-block-start: 2px;
+  flex-basis: 18px;
+}
+.ds-toast-stack .ds-toast > .ds-toast-close-btn {
+  color: var(--text-secondary);
+  border-radius: var(--r-full, 9999px);
+}
+.ds-toast-stack .ds-toast > .ds-toast-close-btn:hover {
+  color: var(--text-primary);
+}
+
+/* Standard actions keep one hit box and one focus outline across all
+   materials. Only the inset pill and the real optical light respond. */
+.ds-toast-stack .ds-toast.kinora-glass-notice > button.ds-toast-action-btn {
+  position: relative;
+  isolation: isolate;
+  padding-inline: 8px;
+  max-inline-size: 100%;
+  border-radius: var(--r-full, 9999px);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-primary);
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: transparent;
+}
+
+@media (forced-colors: none) {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-action-btn::before {
     content: '';
     position: absolute;
+    inset: 6px 0;
     z-index: -1;
-    box-sizing: border-box;
-    inset-inline: 2px;
-    min-inline-size: 0;
-    block-size: 30px;
-    top: 50%;
-    transform: translateY(-50%);
-    border: 1px solid color-mix(in srgb, var(--glass-edge) 24%, transparent);
-    border-radius: inherit;
-    background: color-mix(in srgb, var(--glass-interactive) 62%, var(--surface-3) 38%);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight, transparent) 48%, transparent);
     pointer-events: none;
-  }
-  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
-    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn):hover::before {
-    background: color-mix(in srgb, var(--glass-interactive) 66%, var(--accent-soft) 34%);
-  }
-  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
-    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn):active::before {
-    background: color-mix(in srgb, var(--glass-interactive) 72%, var(--accent-soft) 28%);
-  }
-
-  /* A qualified optical standard toast paints the choice's native pointer/
-     key light in its own GlassLayer. Match the pinned upstream action's
-     translucent current-colour pill rather than placing an opaque second
-     material over that real light. The native button and fallback retain
-     the existing geometry, focus ring and Appearance-resolved text colour. */
-  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-mode='tv']):not([data-motion='reduce'])
-    .ds-toast-stack .ds-toast.kinora-glass-notice[data-glass-host][data-glass-ready] > button.ds-toast-action-btn[data-glass-pick]::before {
-    border-color: transparent;
+    border-radius: inherit;
     background: color-mix(in srgb, currentColor 10%, transparent);
-    box-shadow: none;
+    box-shadow: inset 0 1px 0 var(--cool-highlight);
   }
-  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-mode='tv']):not([data-motion='reduce'])
-    .ds-toast-stack .ds-toast.kinora-glass-notice[data-glass-host][data-glass-ready] > button.ds-toast-action-btn[data-glass-pick]:is(:hover,:active)::before {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-action-btn:hover::before {
     background: color-mix(in srgb, currentColor 15%, transparent);
   }
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-action-btn:active::before {
+    background: color-mix(in srgb, currentColor 22%, transparent);
+    box-shadow: inset 0 1px 2px var(--line-strong);
+  }
+  .ds-toast-stack .ds-toast > .ds-toast-close-btn:active {
+    background: var(--accent-soft);
+  }
 }
 
-/* Keep the existing type rhythm while the upstream GlassLayer owns material. */
-.ds-toast-stack .kinora-glass-notice { width: min(360px, calc(100vw - 32px)); }
-.ds-toast-stack .kinora-glass-notice .ds-toast-title { font-size: 14px; font-weight: 650; }
-.ds-toast-stack .kinora-glass-notice .ds-toast-msg { font-size: 13px; }
-.ds-toast-stack .ds-toast-info > .kinora-notice-icon {
-  flex-basis: 14px;
-  width: 14px;
-  color: var(--notice-accent, var(--text-2, var(--icon-fg)));
-  opacity: .64;
-  align-self: flex-start;
-  margin-block-start: 3px;
+@media (forced-colors: active) {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > button[data-glass-pick] {
+    border: 1px solid ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+  .ds-toast-stack .ds-toast.kinora-glass-notice > button:focus-visible {
+    outline-color: CanvasText;
+  }
+  .ds-toast-stack .ds-toast.kinora-glass-notice > button[data-glass-pick]:active {
+    /* Use the user's system palette even when forced backgrounds collapse. */
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
 }
-.ds-toast-stack .ds-toast-info > .kinora-notice-icon svg { width: 14px; height: 14px; }
 
 @media (max-width: 360px) {
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice {
+  .ds-toast-stack .ds-toast.kinora-glass-notice.material-surface {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) minmax(60px, max-content) 44px;
-    grid-template-rows: auto 44px;
+    grid-template-columns: 18px minmax(0, 1fr) minmax(60px, 1fr) 44px;
+    grid-template-rows: auto minmax(44px, auto);
     gap: 0 8px;
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
     padding: 4px 12px;
     align-items: center;
   }
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .kinora-notice-icon {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .kinora-notice-icon {
     grid-column: 1;
     grid-row: 1;
     align-self: start;
     margin-block-start: 3px;
   }
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-content {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-content {
     grid-column: 2 / 5;
     grid-row: 1;
     min-width: 0;
   }
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-content .ds-toast-msg {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-content .ds-toast-msg {
     min-width: 0;
     overflow-wrap: anywhere;
     white-space: normal;
   }
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-action-btn {
-    grid-column: 3;
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-action-btn {
+    grid-column: 2 / 4;
     grid-row: 2;
     justify-self: end;
   }
-  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-close-btn {
+  .ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-close-btn {
     grid-column: 4;
     grid-row: 2;
     min-width: 44px;

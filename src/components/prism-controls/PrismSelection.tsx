@@ -95,7 +95,7 @@ export function PrismTabs({ label, selected, tabs, onSelectionChange, orientatio
   const allowed = tabs.filter(tab => !tab.disabled)
   const tabStop = chosen ?? allowed[0]
   const move = (event: KeyboardEvent<HTMLButtonElement>, key: string) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
     const prior = orientation === 'vertical' ? 'ArrowUp' : rtl ? 'ArrowRight' : 'ArrowLeft'
     const next = orientation === 'vertical' ? 'ArrowDown' : rtl ? 'ArrowLeft' : 'ArrowRight'

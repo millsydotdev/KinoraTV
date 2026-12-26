@@ -9,6 +9,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canDisplaySourceRating } from '../components/AgeRatingBadge'
+import { movies, series } from '../data/catalog'
 import { ToastProvider } from '../components/Toast'
 import { BackgroundTaskProvider, useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import {
@@ -413,6 +415,40 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  async function openGuideRating(title: string, rating: GuideProgramme['rating']) {
+    // Use a different programme identity even when its title collides with a catalogue entry.
+    const slot = show(title, -30, 30, { category: 'News', rating })
+    const channelListings = listings['one.uk']
+    if (!channelListings) throw new Error('Missing guide fixture')
+    channelListings.programmes = [slot]
+    const channel = channelId('tvg:one')
+    const id = `${channel}@${slot.start}`
+    await mount('/live?guideDay=0&group=News&focusChannel=' + encodeURIComponent(channel) + '&programme=' + encodeURIComponent(id))
+    const panel = document.querySelector('dialog.sheet .panel-inner')
+    expect(panel?.querySelector('.panel-title')?.textContent).toBe(title)
+    const badges = panel?.querySelector('.panel-badges')
+    if (!badges) throw new Error('Selected programme did not mount its badge row')
+    return badges.querySelector<HTMLElement>('.age-rating-badge')
+  }
+
+  it.each([
+    { item: movies.find(item => item.id === 'harbour-lights'), rating: null, kind: 'movie' },
+    { item: series.find(item => item.id === 'ninth-ward'), rating: undefined, kind: 'series' },
+  ])('does not borrow the certificate of a same-title $kind when the guide omits its rating', async ({ item, rating }) => {
+    if (!item?.certificate || !canDisplaySourceRating(item.certificate)) throw new Error('Expected a rated catalogue fixture')
+    expect(await openGuideRating(item.title.toLowerCase(), rating)).toBeNull()
+  })
+
+  it('keeps a supplied guide rating accessible without inferring an issuer or region', async () => {
+    const badge = await openGuideRating('Current Show', 'TV-14')
+    expect(badge?.textContent).toBe('TV-14')
+    expect(badge?.getAttribute('role')).toBe('img')
+    expect(badge?.getAttribute('aria-label')).toBe('Source rating: TV-14')
+    expect(badge?.title).toBe('Source rating: TV-14')
+    expect(badge?.tabIndex).toBe(-1)
+    expect(badge?.querySelector('img, svg')).toBeNull()
+  })
+
   it.each(['Back to guide', 'Close'])('drops only a dismissed Guide programme from a direct link via %s', async (label) => {
     const channel = channelId('tvg:one')
     const id = `${channel}@${now - 30 * MIN}`

@@ -1,5 +1,34 @@
 .kp-floating-tabbar-frame { max-inline-size: 100%; }
-.kp-lab-floating-tabbar-stage { display: flex; flex-direction: column; gap: .5rem; }
+/* Let the bar reach its four 86px slots. Keep the 290px media fixture
+   at its authored size and anchor its canvas to this stage. */
+.kp-lab-stage.kp-lab-floating-tabbar-stage {
+  position: relative;
+  isolation: isolate;
+  /* The actual bar and optical canvas may paint beyond the stage. */
+  overflow: visible;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-block-size: 12rem;
+  background-position: center;
+}
+.kp-lab-floating-tabbar-stage:has(> .kp-lab-floating-tabbar-scene) {
+  inline-size: 290px;
+  min-block-size: 130px;
+  margin-inline: auto;
+}
+/* Clip the authored backdrop only, never the control, its native focus or
+   the full painted lens/cast. The live source remains exactly 290x130. */
+.kp-lab-floating-tabbar-scene {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: -1;
+}
+.kp-lab-floating-tabbar-stage .kp-floating-tabbar-frame { inline-size: 100%; }
+.kp-lab-floating-tabbar-stage .kp-floating-tabbar-panel { margin-block-end: 1rem; }
 .kp-floating-tabbar-panel { max-inline-size: 100%; color: var(--text-secondary); font-size: .8125rem; text-align: center; }
 .kp-floating-tabbar {
   box-sizing: border-box;
@@ -25,11 +54,12 @@
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
   touch-action: pan-y;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: 999px;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--surface-elevated) 78%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 18%, transparent), 0 5px 16px rgb(0 0 0 / .22);
+  background: var(--glass-interactive, var(--surface-elevated));
+  /* Inset edge leaves the full 54px slot inside the 62px track. */
+  box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 2px 0 var(--cool-highlight), 0 5px 16px rgb(var(--scrim) / .16);
 }
 .kp-floating-tabbar [role="tablist"]::-webkit-scrollbar { display: none; }
 .kp-floating-tabbar [data-glass-highlight] {
@@ -48,7 +78,7 @@
   border-radius: 999px;
   color: var(--nav-selected-ink);
   background: var(--nav-selected-fill);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cool-highlight) 54%, transparent), 0 2px 5px rgb(0 0 0 / .18);
+  box-shadow: inset 0 1px 0 var(--cool-highlight), 0 1px 3px rgb(var(--scrim) / .12);
   transition: inset-inline-start 220ms cubic-bezier(.2,.75,.2,1), width 220ms cubic-bezier(.2,.75,.2,1), opacity 140ms ease;
 }
 .kp-floating-tabbar [data-glass-highlight][hidden] { display: none; }
@@ -61,12 +91,12 @@
   align-items: center !important;
   justify-content: center !important;
   flex-direction: column !important;
-  gap: 0 !important;
+  gap: 1px !important;
   min-inline-size: var(--kp-tabbar-min) !important;
   max-inline-size: var(--kp-tabbar-max) !important;
   min-block-size: 44px !important;
   margin: 0 !important;
-  padding: 0 2px !important;
+  padding: 1px 2px 0 !important;
   border: 0;
   border-radius: 999px;
   color: var(--text-primary);
@@ -92,11 +122,18 @@
 .kp-floating-tabbar [role="tab"] > span:not([aria-hidden]) { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .kp-floating-tabbar [role="tab"]:focus-visible { outline: 2px solid var(--focus-color, var(--focus)); outline-offset: -3px; }
 .kp-floating-tabbar-frame:dir(rtl) .kp-floating-tabbar [role="tab"] { direction: rtl; }
+/* A moving optical lens already owns the pill frame by frame. */
+.kp-floating-tabbar [data-glass-ready] [data-glass-highlight],
+:root[data-motion="reduce"] .kp-floating-tabbar [data-glass-highlight] { transition: none; }
+:root:is([data-transparency="reduced"], [data-prism-content-tier="solid"], [data-prism-content-tier="lightweight"]) .kp-floating-tabbar [role="tablist"] {
+  background: var(--surface-elevated);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
 @media (prefers-reduced-motion: reduce) {
   .kp-floating-tabbar [data-glass-highlight] { transition: none; }
 }
 @media (forced-colors: active) {
-  .kp-floating-tabbar [role="tablist"] { border-color: CanvasText; color: CanvasText; background: Canvas; box-shadow: none; }
+  .kp-floating-tabbar [role="tablist"] { outline: 1px solid CanvasText; outline-offset: -1px; color: CanvasText; background: Canvas; box-shadow: none; }
   .kp-floating-tabbar [data-glass-highlight] { border-color: Highlight; background: Highlight; box-shadow: none; }
   .kp-floating-tabbar [role="tab"] { color: ButtonText; }
   .kp-floating-tabbar [role="tab"][aria-selected="true"] { color: HighlightText; }

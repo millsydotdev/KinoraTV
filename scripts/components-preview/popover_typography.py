@@ -63,9 +63,24 @@ class FontFixture:
 
 # Derive precise CSS paths of actual visible text parents, not guessed labels
 # or computed CSS family alone. No DOM attributes/classes are added or changed.
-TEXT_NODES=r"""(owner)=>{
+TEXT_NODES=r"""(owner,glassAnchor)=>{
+ // The pinned GlassPopupText renders one sr-only copy followed by
+ // aria-hidden animated letters. Preserve the accessible copy as evidence,
+ // and require the separate painted run before attributing a visible font.
+ let run=null;
+ if(glassAnchor){
+   const copies=owner.querySelectorAll('.sr-only'),copy=copies[0];
+   run=copy?.nextElementSibling;
+   const chars=run?[...run.children]:[];
+   if(copies.length!==1||run?.getAttribute('aria-hidden')!=='true'||!chars.length||
+      copy.textContent!==run.textContent||owner.textContent.trim()!==copy.textContent.repeat(2)||
+      chars.length!==Array.from(copy.textContent).length||
+      chars.some(c=>!c.matches('span[data-glass-char]')||c.children.length||
+        Array.from(c.textContent).length!==1||!c.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})))
+     throw Error('original visible trigger run and accessible label differ');
+ }
  const out=[],walk=document.createTreeWalker(owner,NodeFilter.SHOW_TEXT);
- const visible=n=>{for(let p=n;p;p=p.parentElement){const s=getComputedStyle(p);if(p.hidden||p.inert||p.getAttribute('aria-hidden')==='true'||s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<=0||s.contentVisibility==='hidden')return false}return true};
+ const visible=n=>{for(let p=n;p;p=p.parentElement){const s=getComputedStyle(p);if(p.hidden||p.inert||(p!==run&&p.getAttribute('aria-hidden')==='true')||s.display==='none'||s.visibility!=='visible'||Number(s.opacity)<=0||s.contentVisibility==='hidden')return false}return true};
  const path=n=>{const a=[];for(let p=n;p;p=p.parentElement){const parent=p.parentElement;a.unshift(parent?p.localName+':nth-child('+([...parent.children].indexOf(p)+1)+')':p.localName)}return a.join(' > ')};
  const box=n=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]};
  const ownerReceipt={selector:path(owner),tag:owner.tagName,text:owner.textContent.trim(),ariaLabel:owner.getAttribute('aria-label'),bounds:box(owner)};
@@ -139,7 +154,7 @@ class TypographySession:
         group='kinora-popover-typography'
         try:
             for parent in parents:
-                for item in parent.evaluate(TEXT_NODES):
+                for item in parent.evaluate(TEXT_NODES,self.official and panel is None):
                     node=self.cdp.send('DOM.querySelector',{'nodeId':document,'selector':item['selector']})['nodeId']
                     assert node,'CDP text actor missing'
                     descriptor=self.cdp.send('DOM.describeNode',{'nodeId':node})['node']
@@ -217,5 +232,17 @@ def verify_capture_typography(cap,case,state):
         owner=next(iter(owners.values()))
         assert owner['tag']=='BUTTON' and owner['bounds']==[cap['trigger'][k] for k in ('left','top','right','bottom')]
         expected='Show sample options' if case=='kinora-original' else 'Remind me' if state=='closed' else 'In an hour'
-        assert owner['text']==expected or owner['ariaLabel']==expected,'current closed trigger label differs'
+        if case=='official':
+            # Exact pinned structure, in DOM order. A clipped accessibility
+            # copy cannot stand in for the individually painted glyphs.
+            assert owner['text']==expected*2 and owner['ariaLabel'] in (None,expected)
+            assert labels[0]['text']==expected
+            assert [item['text'] for item in labels[1:]]==[c for c in expected if c.strip()]
+            assert len({item['backendNodeId'] for item in labels})==len(labels)
+            l,t,r,b=owner['bounds']
+            for item in labels[1:]:
+                x,y,right,bottom=item['bounds']
+                assert l<=x<right<=r and t<=y<bottom<=b and bottom-y>1,'visible letter outside current trigger'
+        else:
+            assert owner['text']==expected or owner['ariaLabel']==expected,'current closed trigger label differs'
     assert cap['typographyRaster']=={'viewportSha256':cap['viewportSha256'],'sceneSha256':cap['sceneSha256']}

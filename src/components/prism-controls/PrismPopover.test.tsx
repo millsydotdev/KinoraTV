@@ -30,6 +30,9 @@ test('mounted nonmodal popover returns focus on Escape/action and leaves outside
     act(()=>{trigger.focus();trigger.click()});expect(trigger.getAttribute('aria-expanded')).toBe('true')
     let dialog=host.querySelector<HTMLDivElement>('[role=dialog]')!;const action=dialog.querySelector<HTMLButtonElement>('.kp-popover-action')!
     expect(dialog.getAttribute('aria-modal')).toBe('false');expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Reminder')
+    const close=dialog.querySelector<HTMLButtonElement>('.kp-popover-close')!
+    expect(close.textContent).toBe('Close')
+    expect(close.getAttribute('aria-label')).toBe('Close popover')
     expect(document.activeElement).toBe(action);expect(outside.disabled).toBe(false)
     act(()=>action.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
     expect(trigger.getAttribute('aria-expanded')).toBe('false');expect(document.activeElement).toBe(trigger);expect(choices).toEqual([])
@@ -241,4 +244,47 @@ test.each(['held','release-delay'])('a subsequent outside pointerdown retires th
     act(()=>root.unmount());host.remove();vi.useRealTimers()
     if(previous===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=previous
   }
+})
+
+test('optional reminder icons keep native labels and activation on their buttons', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const choose = vi.fn()
+  try {
+    act(() => root.render(<PrismPopover triggerLabel="Remind me" triggerIcon="bell" title="Reminder"
+      actions={[{ id: 'later', label: 'In an hour', icon: 'clock', onSelect: choose }]} />))
+    const trigger = host.querySelector<HTMLButtonElement>('.kp-popover-trigger')!
+    expect(trigger.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    expect(trigger.textContent).toBe('Remind me')
+    act(() => trigger.click())
+    const action = host.querySelector<HTMLButtonElement>('.kp-popover-action')!
+    expect(action.textContent).toBe('In an hour')
+    expect(document.activeElement).toBe(action)
+    const icon = action.querySelector('svg')!
+    expect(icon.getAttribute('aria-hidden')).toBe('true')
+    act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(choose).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})
+
+test('popover shadow fits the actual space left by centered, offset and edge placements', () => {
+  const size = { width: 288, height: 271 }
+  const viewport = { left: 0, top: 0, width: 390, height: 844 }
+  const center = placePrismPopover({ left: 124, top: 398, width: 142, height: 48 }, size, viewport)
+  expect(center.shadowBlurLimit).toBe(34)
+  const offset = placePrismPopover({ left: 33, top: 398, width: 185, height: 48 }, size, viewport)
+  expect(offset.left).toBe(12)
+  expect(offset.shadowBlurLimit).toBe(8)
+  const small = placePrismPopover({ left: 320, top: 262, width: 80, height: 48 }, size,
+    { left: 40, top: 80, width: 375, height: 340 })
+  expect(small.shadowOffsetLimit + Math.ceil(1.5 * small.shadowBlurLimit)).toBeLessThanOrEqual(420 - small.top - size.height)
+  const wide = placePrismPopover({ left: 660, top: 400, width: 120, height: 48 }, size, { ...viewport, width: 1440 })
+  expect(wide.shadowBlurLimit).toBeGreaterThan(50)
+  expect(wide.shadowOffsetLimit).toBeGreaterThan(18)
 })

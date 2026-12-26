@@ -410,6 +410,10 @@ def case(browser,case_name,group,out,report,font_fixture=None):
             typography=TypographySession(ctx,page,official)
         page.goto(origin+('/docs/popover' if official else '/prism-controls-lab.html'),wait_until='domcontentloaded',timeout=60000)
         if official:
+            # Wait for the real renderer before the initial native scroll.
+            # Forced colours can legitimately present the CSS fallback.
+            if not forced:
+                page.wait_for_selector('[data-glass-host][data-glass-ready]',state='attached',timeout=45000)
             first=page.get_by_role('button',name=initial,exact=True).and_(page.locator('[data-glass-host]'))
             trigger=exact_handle(first,'official basic reminder trigger')
             scene_locator=first.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' h-[30rem] ')][1]")

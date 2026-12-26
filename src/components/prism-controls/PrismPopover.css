@@ -1,19 +1,59 @@
 .kp-popover-anchor { display: inline-flex; min-inline-size: 0; max-inline-size: 100%; }
-.kp-popover-trigger { min-block-size: 48px; max-inline-size: 100%; white-space: normal; }
+.kp-popover-trigger.ds-btn { block-size: auto; min-block-size: 48px; max-inline-size: 100%; font-size: .9375rem; white-space: normal; }
+:is(.kp-popover-trigger, .kp-popover-action) > svg { flex: none; }
+:is(.kp-popover-trigger, .kp-popover-action) .ds-btn-label { min-inline-size: 0; overflow-wrap: anywhere; }
 .kp-popover-panel { box-sizing: border-box; position: fixed; inset: auto; margin: 0; padding: 0; inline-size: min(18rem, calc(100vw - 24px)); max-inline-size: calc(100vw - 24px); max-block-size: calc(100vh - 24px); z-index: 100; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-dialog, 1.5rem); background: var(--surface-popover); color: var(--text-primary); visibility: hidden; }
-.kp-popover-panel[data-positioned=true] { visibility: visible; }
+.kp-popover-panel[data-positioned=true] {
+  visibility: visible;
+  --material-cast-geometry: 0 min(var(--material-cast-offset), var(--kp-popover-shadow-offset-limit))
+    min(var(--material-cast-blur), var(--kp-popover-shadow-blur-limit));
+}
 .kp-popover-panel::backdrop { background: transparent; }
 .kp-popover-panel[data-state=open][data-positioned=true] { animation: kp-popover-unfold var(--motion-panel, 260ms) var(--motion-ease-emphasized, cubic-bezier(.16,1,.3,1)) both; transform-origin: var(--kp-popover-origin-x) var(--kp-popover-origin-y); }
 .kp-popover-panel[data-state=closing] { pointer-events: none; animation: kp-popover-fold var(--motion-fast, 140ms) var(--motion-ease-standard, ease) both; transform-origin: var(--kp-popover-origin-x) var(--kp-popover-origin-y); }
 .kp-popover-panel[data-state=closing] .kp-popover-content { opacity: 0; transition: opacity var(--motion-immediate, 70ms) ease; }
-.kp-popover-content { display: grid; gap: .75rem; min-inline-size: 0; padding: 1rem; overflow-wrap: anywhere; }
-.kp-popover-content > header { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; min-inline-size: 0; }
-.kp-popover-content h2 { font-size: 1rem; line-height: 1.35; margin: .55rem 0 0; color: var(--text-primary); font-weight: 650; min-inline-size: 0; }
-.kp-popover-content p { font-size: .85rem; line-height: 1.45; color: var(--text-secondary); margin: 0; }
-.kp-popover-close { display:inline-grid; place-items:center; padding:0; flex: 0 0 44px; inline-size: 44px; min-block-size: 44px; border-radius: 50%; border: 1px solid var(--line-strong); color: var(--text-primary); background: var(--surface-input); font: inherit; font-size: 1.2rem; cursor: pointer; }
-.kp-popover-actions { display: grid; gap: .375rem; }
-.kp-popover-action.ds-btn { min-block-size: 44px; inline-size: 100%; min-inline-size: 0; justify-content: start; border-radius: var(--r-s, .75rem); white-space: normal; text-align: start; }
-.kp-popover-action .ds-btn-label { min-inline-size: 0; overflow-wrap: anywhere; }
+.kp-popover-content { display: grid; gap: .25rem; min-inline-size: 0; padding: .5rem 1rem 1rem; overflow-wrap: anywhere; }
+/* Keep the first title line centered on Close, including wrapped text.
+   The compact cloud panel and its independent native close remain intact. */
+.kp-popover-content > header {
+  --kp-popover-close-size: 44px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .5rem;
+  min-inline-size: 0;
+}
+.kp-popover-content > header > h2 {
+  --kp-popover-title-line: 1.35em;
+  display: block;
+  min-inline-size: 0;
+  margin: 0;
+  margin-block-start: max(0px, (var(--kp-popover-close-size) - var(--kp-popover-title-line)) / 2);
+  font-size: 1rem;
+  line-height: var(--kp-popover-title-line);
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.kp-popover-content p { font-size: .875rem; line-height: 1.45; color: var(--text-secondary); margin: 0; }
+.kp-popover-close { display:inline-grid; place-items:center; padding:0 .5rem; flex: none; min-inline-size: var(--kp-popover-close-size); min-block-size: var(--kp-popover-close-size); border-radius: 999px; border: 1px solid transparent; color: var(--text-secondary); background: transparent; font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.kp-popover-close:is(:hover, :focus-visible) { background: var(--role-menu-selection); color: var(--text-primary); }
+.kp-popover-actions { display: grid; gap: .375rem; margin-block-start: .5rem; }
+.kp-popover-action.ds-btn { block-size: auto; min-block-size: 44px; inline-size: 100%; min-inline-size: 0; justify-content: start; border-radius: 1.375rem; white-space: normal; text-align: start; }
+/* Quiet choices are flat menu rows inside an already-owned material
+   surface, not independent raised glass buttons. Keep the native target,
+   focus outline, solid action and forced-color rendering unchanged. */
+@media (forced-colors: none) {
+  .kp-popover-panel .kp-popover-action.ds-btn-secondary {
+    background: var(--surface-input);
+    color: var(--text-primary);
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+.kp-popover-panel .kp-popover-action.ds-btn-secondary:enabled:is(:hover, :focus-visible, :active) {
+  background-color: var(--role-menu-selection);
+  color: var(--text-primary);
+}
 .kp-popover-panel:focus-visible, .kp-popover-close:focus-visible { outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus)); outline-offset: -2px; }
 @keyframes kp-popover-unfold { from { opacity: 0; transform: scale(.64); } 75% { opacity: 1; transform: scale(1.015); } to { opacity: 1; transform: scale(1); } }
 @keyframes kp-popover-fold { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.72); } }

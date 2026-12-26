@@ -32,7 +32,7 @@ const TOAST_OPTICS = {
 } satisfies NonNullable<GlassLayerProps['optics']>
 
 /** Isolated candidate layer only. It does not own notification timing or interaction. */
-export function OpticalNotificationLayer() {
+export function OpticalNotificationLayer({ standard = false }: { standard?: boolean }) {
   const glass = useOpticalLayerSettings('notification')
   if (!glass) return null
   return (
@@ -43,6 +43,10 @@ export function OpticalNotificationLayer() {
         tint={glass.tint}
         blur={Math.min(10.25, glass.blur + 3)}
         swell={false}
+        // Cap the wide pointer glow to keep Undo legible on dark glass.
+        // GLOW.stack (3) times this share still admits GLOW.select (0.45)
+        // for a focused choice. A zero share also cancels keyboard light.
+        flash={standard ? 0.15 : 0}
         pull={false}
         live={false}
         optics={TOAST_OPTICS}

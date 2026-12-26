@@ -19,11 +19,13 @@ export function LabAsyncActionStudy(){
     if(accepted)exact.resolve();else exact.reject(new Error('Authored sample acknowledgement refused'))
   }
   return <section data-sample="action-button" aria-label="Async action button">
+    <h2>Playback request</h2>
     <PrismAsyncActionButton ref={target} onAction={request} resetKey={resetKey} icon="play"
       pendingLabel="Waiting for TV" successLabel="Request acknowledged" errorLabel="Retry request"
       pendingMessage="Waiting for acknowledgement" successMessage="Playback acknowledged (Lab sample)" errorMessage="Demo acknowledgement refused; retry is available">Request playback</PrismAsyncActionButton>
     <PrismButtonGroup aria-label="Local sample responder">
       {awaiting?<><PrismButton onClick={event=>settle(true,event.currentTarget)}>Acknowledge demo request</PrismButton><PrismButton onClick={event=>settle(false,event.currentTarget)}>Reject demo request</PrismButton></>:<PrismButton onClick={()=>setResetKey(key=>key+1)}>Reset sample request</PrismButton>}
-    </PrismButtonGroup><output aria-label="Actual action request count">{requests}</output>
+    </PrismButtonGroup>
+    <span className="kp-lab-request-count">Requests sent in this sample <output aria-label="Actual action request count">{requests}</output></span>
   </section>
 }

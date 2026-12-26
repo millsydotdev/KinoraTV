@@ -4,7 +4,6 @@
 .kp-lab-custom .ds-radio-option.is-checked .ds-radio-circle { border-color:var(--role-primary-action); }
 .kp-lab-custom .ds-radio-option.is-checked .ds-radio-dot { background:var(--role-primary-action); }
 .kp-lab-custom .ds-radio-option:focus-within { outline-color:var(--focus); }
-.kp-lab-custom .tech-badge-hdr { background:var(--warn-bg);color:var(--warn);border-color:var(--warn); }
 .kp-lab-custom .tech-badge,.kp-lab-custom .age-rating-badge { max-inline-size:100%; overflow-wrap:anywhere;white-space:normal; }
 .kp-lab-custom .remote-hint-bar { padding-inline:0; }
 .kp-lab-custom .remote-hint-container { background:var(--surface-popover); }
@@ -12,7 +11,7 @@
 @media (forced-colors:active){
  .kp-lab-custom .ds-radio-option.is-checked {color:HighlightText;background:Highlight;}
  .kp-lab-custom .ds-radio-option.is-checked .ds-radio-circle,.kp-lab-custom .ds-radio-option.is-checked .ds-radio-dot {border-color:HighlightText;background:HighlightText;}
- .kp-lab-custom .tech-badge,.kp-lab-custom .age-rating-badge { background:Canvas;color:CanvasText;border:1px solid ButtonText; }
+ .kp-lab-custom .age-rating-badge { background:Canvas;color:CanvasText;border:1px solid ButtonText; }
 }
 
 :root:is([data-prism-content-tier='lightweight'],[data-prism-content-tier='solid']) .kp-lab-custom .remote-hint-container { backdrop-filter:none; -webkit-backdrop-filter:none; }

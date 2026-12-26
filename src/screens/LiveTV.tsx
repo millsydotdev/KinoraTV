@@ -3,7 +3,6 @@ import { useTrackedRecordingChange } from '../components/useTrackedRecordingChan
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
-import { movies, series } from '../data/catalog'
 import { channelRef, recordingRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import { Dialog } from '../components/Dialog'
@@ -3041,15 +3040,6 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     })
   }
 
-  const rating = useMemo(() => {
-    if (p.rating) return p.rating
-    const matchM = movies.find((m) => m.title.toLowerCase() === p.title.toLowerCase())
-    if (matchM?.certificate) return matchM.certificate
-    const matchS = series.find((s) => s.title.toLowerCase() === p.title.toLowerCase())
-    if (matchS?.certificate) return matchS.certificate
-    return null
-  }, [p.rating, p.title])
-
   const panelBadges = deriveChannelBadges(channel, p, { canCatchup })
   const panelFormats = panelBadges.filter((badge) => badge !== 'Catch-up')
   const canTune = Boolean(channel?.streamUrl || channel?.xtreamStreamId)
@@ -3118,7 +3108,8 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
       {p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
       <div className="panel-badges">
-        {rating && <AgeRatingBadge rating={rating} />}
+        {/* A shared title cannot establish the same edit, territory or rating authority. */}
+        {p.rating && <AgeRatingBadge rating={p.rating} />}
         {p.isNew && <span className="pill badge-new">NEW</span>}
         {p.isRepeat && <span className="pill">Repeat</span>}
         {panelFormats.length > 0 && <span className="panel-badge-provenance">Source labels</span>}

@@ -411,7 +411,12 @@
   box-shadow: 0 0 0 2px rgb(var(--accent-rgb, 229 9 20) / 0.25);
 }
 
-.ds-field-wrapper.has-error .ds-input-container,
+/* Keep the focus edge available while the field or its Clear button owns
+   focus. The visible alert carries the error role in both states. */
+.ds-field-wrapper.has-error > .ds-input-container:not(:focus-within) {
+  border-color: var(--state-error);
+}
+
 .ds-field-wrapper.has-error .ds-select-container {
   border-color: #ef4444;
 }
@@ -703,6 +708,10 @@ button.ds-input-clear-target:focus-visible {
 
 .ds-field-error {
   color: #f87171;
+}
+
+.ds-input-container + .ds-field-error {
+  color: var(--state-error);
 }
 
 .ds-field-helper {

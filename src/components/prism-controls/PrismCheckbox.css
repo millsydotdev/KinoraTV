@@ -1,12 +1,22 @@
 /* 26px base face, 22px optical face within 44px real associated native label. CSS fallback is honest,
    role-token driven and retains the same glyph/geometry through optical failure. */
 .kp-checkbox{max-inline-size:100%;min-inline-size:0;}
-.kp-checkbox .ds-checkbox-label{min-block-size:44px;min-inline-size:44px;max-inline-size:100%;align-items:center;gap:12px;padding-block:6px;box-sizing:border-box;}
+.kp-checkbox .ds-checkbox-label{min-block-size:44px;min-inline-size:44px;max-inline-size:100%;align-items:center;gap:12px;padding:6px 8px;box-sizing:border-box;}
 .kp-checkbox .ds-checkbox-input-container{flex:none;margin:0;}
-.kp-checkbox .ds-checkbox-box{position:relative;box-sizing:border-box;inline-size:26px;block-size:26px;border-radius:30%;flex:none;transition:background-color .15s ease,border-color .15s ease;}
+.kp-checkbox .ds-checkbox-box{position:relative;pointer-events:none;box-sizing:border-box;inline-size:26px;block-size:26px;border-radius:30%;flex:none;transition:background-color .15s ease,border-color .15s ease;}
 .kp-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate){border-color:var(--text-secondary)}
-/* Keep the expanding cap and its 3px offset + 2px focus ring inside the native label. */
-.kp-checkbox[data-kp-optical="true"] .ds-checkbox-label{padding-inline-start:5px;}
+/* Keep the native target over the actual face. The associated label
+   supplies the larger hit area without covering links in the description. */
+.kp-checkbox .ds-checkbox-input {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: inherit;
+}
+.kp-checkbox .ds-checkbox-label[data-disabled] { cursor: default; }
+.kp-checkbox .ds-checkbox-title { color: var(--text-primary); }
+.kp-checkbox .ds-checkbox-desc { color: var(--text-secondary); }
 .kp-checkbox[data-kp-optical="true"] .ds-checkbox-box{inline-size:22px;block-size:22px;}
 .kp-checkbox[data-kp-optical="true"] .ds-checkbox-dash{inline-size:12px;block-size:2.5px;}
 .kp-checkbox .ds-checkbox-content{min-inline-size:0;overflow-wrap:anywhere;}
@@ -17,7 +27,32 @@
 .kp-checkbox .ds-checkbox-box[data-glass-ready]{background:transparent!important;border-color:transparent!important;}
 .kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-native-mark{visibility:hidden;}
 .kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-optical-cap[data-glass-ready]{visibility:visible;}
-.kp-checkbox .ds-checkbox-input:focus-visible+.ds-checkbox-box{outline:2px solid var(--focus);outline-offset:3px;}
+/* The native face remains visible through warm-up and on coarse pointers.
+   Keep the central fill paired with its ink and light only the inner rim. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .kp-checkbox .ds-checkbox-box:not([data-glass-ready]) {
+    background-image: linear-gradient(to bottom, var(--cool-highlight), transparent 4px);
+    box-shadow: inset 0 1px 1px var(--cool-highlight), inset 0 -2px 3px var(--line-strong),
+      0 2px 3px var(--line);
+  }
+  .kp-checkbox .ds-checkbox-box:not([data-glass-ready],.is-checked,.is-indeterminate) {
+    background-color: var(--surface-input);
+    border-width: 1.5px;
+  }
+}
+.kp-checkbox .ds-checkbox-input:focus-visible + .ds-checkbox-box {
+  outline: 2px solid var(--focus-color, var(--focus));
+  outline-offset: 4px;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root:not([data-motion='reduce']) .kp-checkbox .ds-checkbox-box:not([data-glass-ready]) {
+    transition: background-color .15s ease, border-color .15s ease, scale .14s var(--ease);
+  }
+  :root:not([data-motion='reduce']) .kp-checkbox [data-kp-press-source] .ds-checkbox-box:not([data-glass-ready]) {
+    scale: 1.08 1.15;
+  }
+}
+:root[data-motion='reduce'] .kp-checkbox .ds-checkbox-box { transition: none; }
 @media (prefers-reduced-motion:reduce){.kp-checkbox .ds-checkbox-box{transition:none}}
 @media (forced-colors:active){
   .kp-checkbox .ds-checkbox-box[data-glass-ready]{background:Canvas!important;border-color:ButtonText!important;}

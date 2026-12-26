@@ -439,7 +439,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               onFocus={() => setToastReadingHold(t.id, 'focus', true)}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastReadingHold(t.id, 'focus', false) }}
             >
-              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
+              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer standard />}
               <NoticeIcon level={t.level} />
               <div className="ds-toast-content" data-glass-skip>
                 <strong className="ds-toast-title">{t.title}</strong>
@@ -464,7 +464,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 aria-label="Dismiss toast"
                 onClick={event => { rememberExit(event, t.id); dismissToast(t.id) }}
               >
-                <Icon name="close" size={14} />
+                <Icon name="close" size={16} stroke={2.2} />
               </button>
             </div>
           ))}

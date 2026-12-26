@@ -77,7 +77,7 @@ jobs:
       - name: Verify independent Card evidence math
         run: |
           cd scripts/components-preview
-          "$RUNNER_TEMP/card-review/bin/python" -m unittest test_card_comparison.py
+          "$RUNNER_TEMP/card-review/bin/python" -B -m unittest test_card_comparison.py
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |

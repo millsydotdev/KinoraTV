@@ -183,3 +183,29 @@ test('satin checkbox quiets excess neutral contrast without sacrificing the boun
     expect(contrast(checkboxSatinBoundaryInk(role,surface),surface)).toBeGreaterThanOrEqual(Math.min(5.5,contrast(boundary,surface)))
   }
 })
+
+test('the native check retains its weight at both sizes and a held lens stays close to square', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    act(() => root.render(<>
+      <PrismCheckbox optical defaultChecked label="Audio" />
+      <PrismCheckbox defaultChecked label="Subtitles" />
+    </>))
+    const marks = Array.from(host.querySelectorAll<SVGElement>('.ds-checkbox-icon'))
+    expect(marks).toHaveLength(2)
+    for (const mark of marks) {
+      const stroke = Number(mark.getAttribute('stroke-width')) * Number(mark.getAttribute('width')) / 24
+      expect(stroke).toBeGreaterThanOrEqual(2.25)
+      expect(stroke).toBeLessThanOrEqual(3)
+    }
+    const { rest, held } = checkboxCapDimensions
+    expect(held.w / rest.w).toBeGreaterThanOrEqual(1.12)
+    expect(held.h / held.w).toBeGreaterThan(1)
+    expect(held.h / held.w).toBeLessThan(1.1)
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})

@@ -76,7 +76,7 @@ jobs:
       - name: Verify independent Accordion evidence math
         run: |
           cd scripts/components-preview
-          "$RUNNER_TEMP/accordion-review/bin/python" -m unittest test_accordion_comparison.py
+          "$RUNNER_TEMP/accordion-review/bin/python" -B -m unittest test_accordion_comparison.py
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |

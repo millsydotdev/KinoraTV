@@ -23,7 +23,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
   const [keyboardHeld,setKeyboardHeld]=useState(false)
   const pointerOwner=useRef<{id:number;controller:AbortController}|null>(null)
   const held=pointerHeld||keyboardHeld
-  // Native mouse down on the visible label can blur the zero-size input
+  // Native mouse down on the visible label can blur the input
   // before click activation returns focus to it. That ends a keyboard press,
   // not the independently held pointer. Never capture or cancel native clicks.
   const releasePointer=useCallback((id?:number)=>{
@@ -90,7 +90,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
           onBlur={event=>{setKeyboardHeld(false);onBlur?.(event)}}/>
         <span className={`ds-checkbox-box ${active?'is-checked':''} ${indeterminate?'is-indeterminate':''}`} aria-hidden="true">
           <span className="kp-checkbox-native-mark">
-            {active&&!indeterminate&&<Icon name="check" size={optical?16:19} className="ds-checkbox-icon"/>}
+            {active&&!indeterminate&&<Icon name="check" size={optical?18:20} stroke={3.2} className="ds-checkbox-icon"/>}
             {indeterminate&&<span className="ds-checkbox-dash"/>}
           </span>
           {enabled&&glass&&<OpticalCheckboxCap checked={active} mixed={indeterminate} held={held} tint={glass.tint} blur={glass.blur}/>}

@@ -55,3 +55,30 @@ test('a non-finite slider bound fails unavailable instead of emitting a change',
     host.remove()
   }
 })
+
+test('horizontal tabs leave composing and already handled keys to their owner', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const change = vi.fn()
+  try {
+    act(() => root.render(<PrismTabs label="Range" selected="day" onSelectionChange={change}
+      tabs={[{ key: 'day', label: 'Day', panel: 'Today' }, { key: 'week', label: 'Week', panel: 'This week' }]} />))
+    const [day, week] = host.querySelectorAll('button')
+    day!.focus()
+    const arrow = (isComposing = false) => new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true, isComposing })
+    const handled = arrow()
+    handled.preventDefault()
+    const composing = arrow(true)
+    act(() => { day!.dispatchEvent(handled); day!.dispatchEvent(composing) })
+    expect(composing.defaultPrevented).toBe(false)
+    expect(change).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(day)
+    act(() => { day!.dispatchEvent(arrow()) })
+    expect(document.activeElement).toBe(week)
+    expect(change).toHaveBeenCalledExactlyOnceWith('week')
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})

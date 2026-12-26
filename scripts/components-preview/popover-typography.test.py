@@ -40,6 +40,26 @@ class FixtureTests(unittest.TestCase):
             with self.assertRaises(AssertionError):self.fixture.fulfill(route,routes)
             self.assertFalse(route.responses)
 class CaptureMembershipTests(unittest.TestCase):
+    def test_official_anchor_needs_each_painted_letter_and_the_accessible_copy(self):
+        rect={'left':1,'top':2,'right':110,'bottom':50}
+        owner={'selector':'button','backendNodeId':1,'tag':'BUTTON','text':'Remind meRemind me','ariaLabel':None,'bounds':list(rect.values())}
+        def actor(text,i):
+            return {'selector':'node'+str(i),'backendNodeId':i+2,'text':text,'family':'Geist, sans-serif',
+                    'bounds':[10+i*8,10,18+i*8,32] if i else [5,10,6,11],'owner':owner,
+                    'fonts':[{'familyName':'Geist','postScriptName':'Geist-Regular','isCustomFont':True,'glyphCount':1}]}
+        cap={'panel':None,'trigger':rect,'contextualCrop':[0,0,120,60],
+             'typography':[actor('Remind me',0)]+[actor(c,i) for i,c in enumerate('Remind me',1) if c.strip()],
+             'viewportSha256':'a','sceneSha256':'b','typographyRaster':{'viewportSha256':'a','sceneSha256':'b'}}
+        verify_capture_typography(cap,'official','closed')
+        for change in ('hidden-only','wrong-letter','clipped','missing','duplicate-owner'):
+            wrong=copy.deepcopy(cap);actors=wrong['typography']
+            if change=='hidden-only':del actors[1:]
+            if change=='wrong-letter':actors[2]['text']='z'
+            if change=='clipped':actors[1]['bounds']=[0,0,1,1]
+            if change=='missing':actors.pop()
+            if change=='duplicate-owner':actors[0]['owner']['text']='Remind me'
+            with self.assertRaises(AssertionError):verify_capture_typography(wrong,'official','closed')
+
     def test_every_current_label_glyph_and_exact_raster(self):
         rect={'left':1,'top':2,'right':10,'bottom':12}
         def actor(tag,text,n):

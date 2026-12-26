@@ -631,7 +631,10 @@
   -webkit-backdrop-filter: var(--material-filter-effective, var(--material-filter-effective-global, none)) !important;
   border: var(--material-border-width, 1px) solid;
   border-color: color-mix(in srgb, var(--text) calc(var(--material-edge-state-effective) * 44%), var(--line-strong)) !important;
-  box-shadow: var(--material-shadow, 0 calc(4px + var(--material-elevation-effective) * 14px) calc(18px + var(--material-depth-effective) * 32px) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
+  --material-cast-offset: calc(4px + var(--material-elevation-effective) * 14px);
+  --material-cast-blur: calc(18px + var(--material-depth-effective) * 32px);
+  --material-cast-geometry: 0 var(--material-cast-offset) var(--material-cast-blur);
+  box-shadow: var(--material-shadow, var(--material-cast-geometry) color-mix(in srgb, var(--shadow-tint) var(--material-shadow-effective), transparent), inset 0 1px 0 color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 38%), var(--material-local-ambient)), inset 0 0 0 1px color-mix(in srgb, var(--text) calc(var(--material-highlight-state-effective) * 10%), transparent), inset 0 -1px 0 color-mix(in srgb, var(--text) var(--material-reflection-effective), transparent)) !important;
   transition: background-color 150ms var(--ease), border-color 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 /* Keep optical accents on functional layers; CSS gradients suggest directional specular reflection. */
