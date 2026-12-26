@@ -3,6 +3,7 @@
 import argparse
 import json
 import subprocess
+import traceback
 from pathlib import Path
 from urllib.parse import urlparse
 from PIL import Image, ImageDraw
@@ -20,7 +21,19 @@ labels={'official':'Remember this device','kinora':'Match original language'}
 report={'classification':'actual hosted Checkbox comparison evidence, not superiority or release acceptance','officialSha':actual_official,'kinoraSha':actual_kinora,'viewport':[1440,900],'deviceScale':1,'cases':{},'failures':[]}
 
 def checked(control):
-    return control.evaluate("e=>e instanceof HTMLInputElement ? e.checked : e.getAttribute('aria-checked')==='true'")
+    return control.evaluate("e=>e instanceof HTMLInputElement ? e.checked : e.getAttribute('aria-checked')==='true' ? true : e.getAttribute('aria-checked')==='false' ? false : null")
+
+def wait_checked(page,control,expected,operation):
+    expression="e=>(e instanceof HTMLInputElement ? e.checked : e.getAttribute('aria-checked')==='true' ? true : e.getAttribute('aria-checked')==='false' ? false : null) === "+("true" if expected else "false")
+    try:page.wait_for_function(expression,arg=control.element_handle(),timeout=2500)
+    except TimeoutError as exc:raise AssertionError(f'{operation}: expected checked={expected}, observed {checked(control)}') from exc
+    assert checked(control) is expected, f'{operation}: expected checked={expected}, observed {checked(control)}'
+
+def theme_receipt(page):
+    return page.evaluate("""()=>{const e=document.documentElement,s=getComputedStyle(e);return {attr:e.getAttribute('data-theme'),scheme:s.colorScheme,forced:matchMedia('(forced-colors:active)').matches,materialStyle:e.dataset.materialStyle??null,contentTier:s.getPropertyValue('--material-content-tier-effective').trim(),contentFilter:s.getPropertyValue('--material-content-filter-effective').trim()}}""")
+
+def typography_receipt(page,wrapper):
+    return wrapper.evaluate("""e=>({fontFamily:getComputedStyle(e).fontFamily,faces:[...document.fonts].map(f=>({family:f.family,status:f.status}))})""")
 
 def crop_actual(page,wrapper,name):
     page.wait_for_timeout(250)
@@ -46,13 +59,21 @@ def optical_receipt(page,which,control,wrapper,forced):
     return control.evaluate("e=>{const c=e.querySelector('canvas'),s=c&&getComputedStyle(c),r=e.getBoundingClientRect();return {canvasVisibility:s?.visibility??null,canvasDisplay:s?.display??null,canvasWidth:c?.width??null,canvasHeight:c?.height??null,face:{width:r.width,height:r.height},fallbackVisible:!!e.querySelector('span[aria-hidden=true]')}}")
 
 def case(browser,scheme,forced,which):
-    name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{}}
+    name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'expectedBlockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{}}
     report['cases'][name]=record
     context=browser.new_context(viewport={'width':1440,'height':900},device_scale_factor=1,color_scheme=scheme,forced_colors='active' if forced else 'none',reduced_motion='no-preference',service_workers='block')
     def route(rt):
         u=urlparse(rt.request.url);origin=f'{u.scheme}://{u.netloc}'
         if origin==origins[which] or u.scheme in ('data','blob','about'):rt.continue_()
-        else:record['blockedExternal'].append(rt.request.url);rt.abort('blockedbyclient')
+        else:
+            # These requests are declared by the immutable upstream root.
+            # Abort every external request, including known font and telemetry.
+            known={
+                'https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap':'upstream font CSS; system fallback, typography limited',
+                'https://v.akalan.dev/_v/s.js':'upstream telemetry; never loaded'}
+            if which=='official' and rt.request.url in known:record['expectedBlockedExternal'].append({'url':rt.request.url,'classification':known[rt.request.url]})
+            else:record['blockedExternal'].append(rt.request.url)
+            rt.abort('blockedbyclient')
     context.route('**/*',route)
     def websocket(ws):
         u=urlparse(ws.url);expected=urlparse(origins[which])
@@ -66,22 +87,47 @@ def case(browser,scheme,forced,which):
         if which=='kinora':
             page.get_by_label('Lab theme').select_option('light' if scheme=='light' else 'kinora-classic')
             page.get_by_label('Material tier').select_option('full')
-        control=page.get_by_role('checkbox',name=labels[which],exact=True);control.wait_for(state='attached',timeout=45000);assert control.count()==1
+        control=page.get_by_role('checkbox',name=labels[which],exact=True);control.wait_for(state='attached',timeout=45000);assert control.count()==1,'exact checkbox target not unique'
         wrapper=control.locator('xpath=ancestor::label[1]') if which=='kinora' else control.locator('xpath=..')
-        assert wrapper.count()==1;wrapper.scroll_into_view_if_needed()
-        record['documentTheme']=page.evaluate("()=>({attr:document.documentElement.getAttribute('data-theme'),scheme:getComputedStyle(document.documentElement).colorScheme,forced:matchMedia('(forced-colors:active)').matches})")
+        assert wrapper.count()==1,'exact checkbox wrapper not unique';wrapper.scroll_into_view_if_needed()
+        record['documentTheme']=theme_receipt(page)
         assert record['documentTheme']['forced']==forced, 'forced-colors environment did not apply'
         record['initialChecked']=checked(control)
+        assert isinstance(record['initialChecked'],bool),'checkbox needs a real native or explicit ARIA state'
+        # Use actual optical readiness before displaying the genuine upstream native view.
+        # Preserve the ordinary Kinora appearance even when Dense content is intentionally fallback.
+        if which=='official':record['initialOptical']=optical_receipt(page,which,control,wrapper,forced)
+        page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.screenshot(path=str(out/(name+'-native-viewport.png')))
+        if not forced and which=='kinora':
+            # Explicitly opt into a Lab-only content study using the actual Appearance resolver.
+            # Classic remains a separate authentic fallback; no production CSS/state is forced.
+            page.get_by_label('Lab theme').select_option('light' if scheme=='light' else 'spatial-glass')
+            page.get_by_label('Material tier').select_option('full')
+            page.get_by_role('checkbox',name='Explicit content optics study (Lab only)',exact=True).check()
+            page.wait_for_function("""()=>{const s=getComputedStyle(document.documentElement);return document.documentElement.dataset.materialStyle==='optical'&&s.getPropertyValue('--material-content-tier-effective').trim()==='full'&&s.getPropertyValue('--material-content-filter-effective').includes('blur(8px)')}""",timeout=5000)
+            record['studyTheme']=theme_receipt(page)
+            wrapper.scroll_into_view_if_needed()
+            record['initialOptical']=optical_receipt(page,which,control,wrapper,False)
+            record['initialChecked']=checked(control)
+            page.screenshot(path=str(out/(name+'-optical-study-native-viewport.png')))
+        record['typography']=typography_receipt(page,wrapper)
+        record['typography']['classification']='system fallback; upstream font CSS intentionally blocked' if which=='official' and any('font CSS' in r['classification'] for r in record['expectedBlockedExternal']) else 'local computed font stack'
         if not forced:
             neutral='#e7e9ee' if scheme=='light' else '#20242a'
             stage=wrapper.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " kp-card " )][1]') if which=='kinora' else wrapper.locator('xpath=ancestor::section[1]')
             assert stage.count()==1, 'actual comparison backdrop not found'
-            record['normalizedBackdrop']=stage.evaluate("(e,color)=>{e.style.setProperty('background',color,'important');e.style.setProperty('--glass-surface',color);window.dispatchEvent(new Event('resize'));const s=getComputedStyle(e);return {requested:color,background:s.backgroundColor,glassSurface:s.getPropertyValue('--glass-surface').trim()}}",neutral)
-            assert record['normalizedBackdrop']['background']==('rgb(231, 233, 238)' if scheme=='light' else 'rgb(32, 36, 42)')
+            stage.evaluate("(e,color)=>{e.style.setProperty('background',color,'important');e.style.setProperty('--glass-surface',color);window.dispatchEvent(new Event('resize'))}",neutral)
+            rgb='rgb(231, 233, 238)' if scheme=='light' else 'rgb(32, 36, 42)'
+            settle=f"e=>{{const s=getComputedStyle(e);return s.backgroundColor==={json.dumps(rgb)}&&s.getPropertyValue('--glass-surface').trim()==={json.dumps(neutral)}}}"
+            observe="e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,glassSurface:s.getPropertyValue('--glass-surface').trim()}}"
+            try:page.wait_for_function(settle,arg=stage.element_handle(),timeout=5000)
+            except TimeoutError as exc:raise AssertionError(f'neutral stage did not settle: {stage.evaluate(observe)}') from exc
+            record['normalizedBackdrop']={'requested':neutral,**stage.evaluate(observe)}
+            assert record['normalizedBackdrop']['background']==rgb and record['normalizedBackdrop']['glassSurface']==neutral, 'normalized stage must actually settle'
         record['backdrop']=wrapper.evaluate("e=>{const a=[];for(let p=e;p&&a.length<5;p=p.parentElement){const s=getComputedStyle(p);a.push({tag:p.tagName,background:s.backgroundColor,backgroundImageKind:s.backgroundImage==='none'?'none':s.backgroundImage.startsWith('url(')?'url':'gradient-or-other'})}return a}")
         if checked(control):
-            (wrapper if which=='kinora' else control).click();assert not checked(control)
+            (wrapper if which=='kinora' else control).click();wait_checked(page,control,False,'initial real click')
         record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['unchecked']=crop_actual(page,wrapper,name+'-unchecked')
         # Reach the genuine keyboard target through the page's actual Tab order.
         if control.evaluate('e=>e===document.activeElement'):
@@ -92,21 +138,22 @@ def case(browser,scheme,forced,which):
             page.keyboard.press('Tab')
         assert control.evaluate('e=>e===document.activeElement'), 'checkbox not reached in native Tab sequence'
         record['captures']['focus']=crop_actual(page,wrapper,name+'-focus')
-        record['focusVisible']=control.evaluate("e=>({matches:e.matches(':focus-visible'),outline:getComputedStyle(e).outlineStyle,shadow:getComputedStyle(e).boxShadow})")
-        page.keyboard.press('Space');assert checked(control), 'Space did not check the real input'
+        record['focusVisible']=control.evaluate("e=>{const face=e instanceof HTMLInputElement?e.parentElement?.querySelector('.ds-checkbox-box'):e;const s=face&&getComputedStyle(face);return {matches:e.matches(':focus-visible'),outline:s?.outlineStyle??null,width:s?.outlineWidth??null,color:s?.outlineColor??null,shadow:s?.boxShadow??null}}")
+        assert record['focusVisible']['matches'] and record['focusVisible']['outline']!='none' and float((record['focusVisible']['width'] or '0px').removesuffix('px'))>=2, 'actual visible focus outline missing'
+        page.keyboard.press('Space');wait_checked(page,control,True,'Space check')
         record['opticalChecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['checked']=crop_actual(page,wrapper,name+'-checked')
-        page.keyboard.press('Space');assert not checked(control),'Space did not uncheck the real input'
+        page.keyboard.press('Space');wait_checked(page,control,False,'Space uncheck')
         click_target=wrapper if which=='kinora' else control
         click_target.scroll_into_view_if_needed();rect=click_target.bounding_box();assert rect
         x=rect['x']+rect['width']/2;y=rect['y']+rect['height']/2
-        page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled';record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed');page.mouse.up();assert checked(control),'actual release did not toggle'
+        page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled';record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed');page.mouse.up();wait_checked(page,control,True,'actual pointer release')
         record['functional']=True
         def optical_ready(receipt):
             visible=receipt.get('canvasVisibility')!='hidden' and receipt.get('canvasDisplay')!='none' and (receipt.get('canvasWidth') or 0)>2 and (receipt.get('canvasHeight') or 0)>2
             return visible and (which=='official' or (receipt.get('faceReady') and receipt.get('capReady')=='true'))
         record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if optical_ready(record['opticalUnchecked']) and optical_ready(record['opticalChecked']) else 'fallback or readiness incomplete')
         if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
-    except Exception as e:report['failures'].append({'case':name,'failure':str(e)});record['functional']=False
+    except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
     finally:
         if record['pageErrors']:report['failures'].append({'case':name,'pageErrors':record['pageErrors']})
         if record['blockedExternal']:report['failures'].append({'case':name,'blockedExternal':record['blockedExternal']})

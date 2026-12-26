@@ -42,6 +42,7 @@ function Lab() {
   const [customRole, setCustomRole] = useState<AccentRole>('navigationSelection')
   const [customSurface,setCustomSurface]=useState<MaterialSurface>('menu')
   const [reduceTransparency, setReduceTransparency] = useState(false)
+  const [contentOpticalStudy,setContentOpticalStudy]=useState(false)
   const [playOptics, setPlayOptics] = useState('trial')
   const [playLongLabel, setPlayLongLabel] = useState(false)
   const [playDisabled, setPlayDisabled] = useState(false)
@@ -86,12 +87,12 @@ function Lab() {
   const sourcePlay = playOptics === 'source-template' && opticalStage === 'preset' && playVisual === 'aligned'
   const playEvents = useLabPlayPull(playPull && !ownedStage, () => { setAction('Playing'); setPlayCount(count => count + 1) })
   useEffect(() => {
-    const update = () => resolveLabAppearance(document.documentElement, theme, tier, reduceTransparency, customAppearance)
+    const update = () => resolveLabAppearance(document.documentElement, theme, tier, reduceTransparency, customAppearance, contentOpticalStudy)
     update()
     const queries = ['(prefers-color-scheme: dark)', '(prefers-reduced-transparency: reduce)', '(forced-colors: active)', '(prefers-contrast: more)', '(prefers-reduced-motion: reduce)'].map(query => window.matchMedia(query))
     for (const media of queries) media.addEventListener('change', update)
     return () => { for (const media of queries) media.removeEventListener('change', update) }
-  }, [theme, tier, reduceTransparency, customAppearance])
+  }, [theme, tier, reduceTransparency, customAppearance, contentOpticalStudy])
   return (
     <main className="kp-lab">
       <header><p>Kinora design system</p><h1>Controls lab</h1><p>First-party component candidates. No release integration.</p></header>
@@ -99,7 +100,7 @@ function Lab() {
         {labAppearanceChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select></label><label>Material tier <select value={tier} onChange={event => setTier(event.currentTarget.value as MaterialTier)}>
         <option value="full">Full (optical diagnostic)</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
-      </select></label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
+      </select></label><label><input type="checkbox" checked={contentOpticalStudy} disabled={tier!=='full'||theme==='kinora-classic'||theme==='custom-roles'} onChange={event=>setContentOpticalStudy(event.currentTarget.checked)} /> Explicit content optics study (Lab only)</label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
         <option value="ltr">Left to right</option><option value="rtl">Right to left</option>
       </select></label><label>Play optics <select value={playOptics} onChange={event => setPlayOptics(event.currentTarget.value)}>
         <option value="standard">V4 standard</option><option value="trial">V5 local optics trial</option><option value="source-template">Upstream source optical study</option>

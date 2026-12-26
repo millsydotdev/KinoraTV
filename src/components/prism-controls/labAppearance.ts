@@ -47,7 +47,7 @@ export const labAppearanceChoices = [
 ]
 
 /** Build the exact effective Lab material input independently of style publication. */
-export function labMaterialForChoice(chosen:AppearanceLookSettings,choice:string,tier:MaterialTier,custom:LabCustomAppearance){
+export function labMaterialForChoice(chosen:AppearanceLookSettings,choice:string,tier:MaterialTier,custom:LabCustomAppearance,contentOpticalStudy=false){
   // The Lab never writes user prefs. Exercise the same current role resolver
   // with an editable authored variant and one optional per-surface tier.
   const surfaces = { ...chosen.material.surfaces }
@@ -65,16 +65,21 @@ export function labMaterialForChoice(chosen:AppearanceLookSettings,choice:string
     }
     return {preset:custom.materialPreset,values:{...materialPresetValues(custom.materialPreset),tier},surfaces}
   }
-  return {...chosen.material,values:{...chosen.material.values,tier}}
+  // An explicit, Lab-only surface study exercises the ordinary resolver;
+  // default Dense content and Classic material remain unchanged.
+  if(contentOpticalStudy&&tier==='full'&&chosen.material.preset!=='matte'){
+    surfaces.content={...surfaces.content,tier:'full',blur:8}
+  }
+  return {...chosen.material,values:{...chosen.material.values,tier},surfaces}
 }
 
-export function resolveLabAppearance(root: HTMLElement, choice: string, tier: MaterialTier, reduceTransparency: boolean, custom:LabCustomAppearance = labCustomDefaults) {
+export function resolveLabAppearance(root: HTMLElement, choice: string, tier: MaterialTier, reduceTransparency: boolean, custom:LabCustomAppearance = labCustomDefaults,contentOpticalStudy=false) {
   const chosen = labAppearanceChoices.find(value => value.id === choice)?.settings ?? fallback
   const setting=choice==='custom-roles'?{...chosen,accent:'custom' as const,customAccent:custom.accent,appearance:{...chosen.appearance,roleOverrides:custom.roleOverrides}}:chosen
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
   applyThemeTokensToElement(root, setting.theme, setting.accent, setting.customAccent, setting.appearance, setting.themeMode, dark ? 'dark' : 'light')
   const environment = readMaterialEnvironment(reduceTransparency)
-  const material = resolveMaterial(labMaterialForChoice(chosen,choice,tier,custom), environment)
+  const material = resolveMaterial(labMaterialForChoice(chosen,choice,tier,custom,contentOpticalStudy), environment)
   const geometry = resolveGeometry(setting.geometry)
   const text = resolveTypography(setting.typography, defaultPrefs.textSize)
   const motion = resolveMotion(setting.motion, {

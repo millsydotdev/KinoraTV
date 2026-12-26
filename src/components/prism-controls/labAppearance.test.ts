@@ -22,3 +22,25 @@ it('explicit Lab content blur affects only the real requested surface; inherited
   expect(resolve({...inherited,contentBlur:8},true).tokens['--material-content-filter-effective']).toBe('none')
   expect(resolve(inherited).tokens['--material-content-filter-effective']).toBe('none')
 })
+
+
+it('Lab-only content optical study respects actual Light and Spatial choices, Classic and accessibility',()=>{
+  for(const id of ['light','spatial-glass','kinora-classic']){
+    const option=labAppearanceChoices.find(choice=>choice.id===id)
+    if(!option)throw Error('Missing actual Lab choice '+id)
+    const material=(optical:boolean,tier:'full'|'solid'='full',reducedTransparency=false)=>
+      resolveMaterial(labMaterialForChoice(option.settings,id,tier,labCustomDefaults,optical),{...defaultMaterialEnvironment,reducedTransparency})
+    const normal=material(false)
+    expect(normal.tokens['--material-content-filter-effective']).toBe('none')
+    const study=material(true)
+    expect(study.tokens['--material-menu-filter-effective']).toBe(normal.tokens['--material-menu-filter-effective'])
+    if(id==='kinora-classic'){
+      expect(study.tokens['--material-content-filter-effective']).toBe('none')
+    }else{
+      expect(study.tokens['--material-content-tier-effective']).toBe('full')
+      expect(study.tokens['--material-content-filter-effective']).toContain('blur(8px)')
+    }
+    expect(material(true,'solid').tokens['--material-content-filter-effective']).toBe('none')
+    expect(material(true,'full',true).tokens['--material-content-filter-effective']).toBe('none')
+  }
+})
