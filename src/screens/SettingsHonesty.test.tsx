@@ -14,6 +14,12 @@ import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import { THEME_PRESETS } from '../lib/theme'
+import { classicMaterial } from '../lib/material'
+import { defaultGeometry } from '../lib/geometry'
+import { defaultTypography } from '../lib/typography'
+import { defaultMotion } from '../lib/motion'
+import { appearanceLookSettings, type AppearanceLookSettings } from '../lib/appearanceLooks'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -1157,10 +1163,18 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem(keyPeer)).toBe(peer)
   }, 15_000)
 
-  it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
-    const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
-    localStorage.setItem('kinora.prefs.v2', JSON.stringify(original))
-    const renderSettings = async () => act(async () => {
+  const expectedClassicLook = (): AppearanceLookSettings => {
+    const preset=THEME_PRESETS.find(item=>item.profile==='classic')!
+    expect(preset).toBeDefined()
+    return {
+      theme:preset.theme,themeMode:preset.theme,accent:preset.accent,customAccent:preset.accentHex,
+      appearance:{accentDistribution:'balanced',accentIntensity:0.55,secondaryAccentMode:'inherited',secondaryAccent:null,environmentTint:null,roleOverrides:{}},
+      material:{...classicMaterial,values:{...classicMaterial.values,tier:defaultPrefs.material.values.tier}},
+      geometry:defaultGeometry,typography:defaultTypography,motion:defaultMotion,
+    }
+  }
+  const mountAppearanceHonesty = async () => {
+    await act(async () => {
       root!.render(
         <MemoryRouter initialEntries={['/settings/appearance']}>
           <ToastProvider>
@@ -1173,8 +1187,54 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         </MemoryRouter>
       )
     })
-    await renderSettings()
     await settle()
+  }
+  const reopenAppearanceHonesty = async () => {
+    await act(async () => { root!.unmount() })
+    root = null
+    host!.remove()
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await mountAppearanceHonesty()
+  }
+  const appearanceButton = async (selector: string, label: string) => {
+    const matches=[...document.querySelectorAll<HTMLButtonElement>(selector)].filter(button=>button.textContent?.trim()===label)
+    expect(matches).toHaveLength(1)
+    expect(matches[0]?.disabled).toBe(false)
+    await act(async () => matches[0]!.click())
+  }
+  const saveAppearanceHonestyLook = async () => {
+    const nameInput = document.querySelector<HTMLInputElement>('#set-save-this-preview input[aria-label="Name this look"]')!
+    expect(nameInput).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Night cinema')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await appearanceButton('#set-save-this-preview button','Save look')
+    await settle()
+    const savedRaw=localStorage.getItem('kinora.appearance.looks.v1')!
+    const savedLooks=JSON.parse(savedRaw)
+    expect(savedLooks.version).toBe(1)
+    expect(savedLooks.looks).toHaveLength(1)
+    expect(savedLooks.looks[0].name).toBe('Night cinema')
+    expect(JSON.stringify(savedLooks)).not.toContain('audioLanguage')
+    expect(JSON.stringify(savedLooks)).not.toContain('streamUrl')
+    return {savedRaw,savedLooks}
+  }
+  const assertReopenedAppearanceLook = (expectedCount: number) => {
+    const groups=document.querySelectorAll<HTMLElement>('[role="region"][aria-label="My Looks"]')
+    expect(groups).toHaveLength(1)
+    const group=groups[0]!
+    expect(group.textContent).toContain('Night cinema')
+    expect(group.querySelectorAll('button[aria-label="Rename Night cinema"]')).toHaveLength(expectedCount)
+    expect(group.querySelectorAll('button[aria-label="Preview Night cinema"]')).toHaveLength(expectedCount)
+  }
+
+  it('previews appearance, applies it atomically, saves a look and reopens it for this profile', async () => {
+    const original = { ...defaultPrefs, reduceTransparency: true, audioLanguage: 'Welsh' }
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify(original))
+    await mountAppearanceHonesty()
     const classic = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
       .find((button) => button.textContent?.includes('Kinora Classic'))
     expect(classic).toBeDefined()
@@ -1182,26 +1242,51 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe(original.theme)
-    expect(document.body.textContent).toContain('Preview has unapplied changes')
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click())
+    expect(document.querySelector('.appearance-draft-bar')?.textContent).toContain('Preview has unapplied changes')
+    await appearanceButton('.appearance-draft-actions button','Apply changes')
     await settle()
-    const applied = JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    const appliedRaw=localStorage.getItem('kinora.prefs.v2')!
+    const applied=JSON.parse(appliedRaw)
     expect(applied.theme).toBe('dark')
     expect(applied.reduceTransparency).toBe(true)
     expect(applied.audioLanguage).toBe('Welsh')
+    expect(appearanceLookSettings(applied)).toEqual(expectedClassicLook())
+    const {savedRaw,savedLooks}=await saveAppearanceHonestyLook()
+    expect(savedLooks.looks[0].settings.theme).toBe(applied.theme)
+    expect(savedLooks.looks[0].settings).toEqual(expectedClassicLook())
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(appliedRaw)
 
-    const nameInput = document.querySelector<HTMLInputElement>('input[aria-label="Name this look"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Night cinema')
-      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Save look')!.click())
-    await settle()
-    const savedLooks = JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!)
-    expect(savedLooks.version).toBe(1)
-    expect(savedLooks.looks[0].name).toBe('Night cinema')
-    expect(JSON.stringify(savedLooks)).not.toContain('audioLanguage')
-    expect(JSON.stringify(savedLooks)).not.toContain('streamUrl')
+    const spatial = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
+      .find((button) => button.textContent?.includes('Spatial Glass'))
+    expect(spatial).toBeDefined()
+    await act(async () => spatial!.click())
+    expect(document.documentElement.dataset.theme).toBe('slate')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
+    await appearanceButton('button[aria-label="Preview Night cinema"]','Preview')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(appliedRaw)
+
+    await reopenAppearanceHonesty()
+    assertReopenedAppearanceLook(1)
+    expect(localStorage.getItem('kinora.appearance.looks.v1')).toBe(savedRaw)
+    expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(1)
+  }, 30_000)
+
+  it('exports and imports an actual saved profile look without private preferences and reopens both looks', async () => {
+    // Independent exact authored Classic starting profile; Journey A verifies
+    // this complete preset against the actual UI apply, not shared test state.
+    const classic=expectedClassicLook()
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({...defaultPrefs,...classic,reduceTransparency:true,audioLanguage:'Welsh'}))
+    await mountAppearanceHonesty()
+    const profileRaw=localStorage.getItem('kinora.prefs.v2')!
+    expect(appearanceLookSettings(JSON.parse(profileRaw))).toEqual(classic)
+    const selectedClassic=document.querySelector<HTMLButtonElement>('.appearance-product-presets button.is-classic')
+    expect(selectedClassic?.textContent).toContain('Kinora Classic')
+    expect(selectedClassic?.getAttribute('aria-pressed')).toBe('true')
+    const {savedLooks}=await saveAppearanceHonestyLook()
+    expect(savedLooks.looks[0].settings.theme).toBe('dark')
+    expect(savedLooks.looks[0].settings).toEqual(classic)
     const exports: Blob[] = []
     vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
       if (!(blob instanceof Blob)) throw new Error('Expected an appearance-only JSON Blob')
@@ -1209,38 +1294,31 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       return 'blob:appearance-looks-test'
     })
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Export JSON')!.click())
+    await appearanceButton('#set-import-or-export-looks button','Export JSON')
     expect(exports).toHaveLength(1)
     const exportedText = await exports[0]!.text()
     expect(exportedText).toContain('appearance-looks')
     expect(exportedText).not.toContain('audioLanguage')
     expect(exportedText).not.toContain('streamUrl')
-    const importInput = document.querySelector<HTMLInputElement>('input[type="file"][accept=".json,application/json"]')!
+    expect(JSON.parse(exportedText).looks).toEqual(savedLooks.looks)
+    const importInput = document.querySelector<HTMLInputElement>('#set-import-or-export-looks input[type="file"][accept=".json,application/json"]')!
+    expect(importInput).not.toBeNull()
     Object.defineProperty(importInput, 'files', { configurable: true, value: [new File([exportedText], 'looks.json', { type: 'application/json' })] })
     await act(async () => importInput.dispatchEvent(new Event('change', { bubbles: true })))
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
-    expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
+    const importedRaw=localStorage.getItem('kinora.appearance.looks.v1')!
+    const imported=JSON.parse(importedRaw)
+    expect(imported.looks).toHaveLength(2)
+    expect(imported.looks[0]).toEqual(savedLooks.looks[0])
+    expect(imported.looks[1].settings).toEqual(savedLooks.looks[0].settings)
+    expect(imported.looks[1].name).toBe(savedLooks.looks[0].name)
+    expect(imported.looks[1].id).not.toBe(savedLooks.looks[0].id)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(profileRaw)
 
-    const spatial = [...document.querySelectorAll<HTMLButtonElement>('.appearance-product-presets button')]
-      .find((button) => button.textContent?.includes('Spatial Glass'))
-    await act(async () => spatial!.click())
-    expect(document.documentElement.dataset.theme).toBe('slate')
-    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Preview')!.click())
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
-
-    await act(async () => { root!.unmount() })
-    root = null
-    host!.remove()
-    host = document.createElement('div')
-    document.body.append(host)
-    root = createRoot(host)
-    await renderSettings()
-    await settle()
-    expect(document.body.textContent).toContain('Night cinema')
-    expect([...document.querySelectorAll<HTMLButtonElement>('button')].some((button) => button.textContent?.trim() === 'Rename')).toBe(true)
+    await reopenAppearanceHonesty()
+    assertReopenedAppearanceLook(2)
     expect(JSON.parse(localStorage.getItem('kinora.appearance.looks.v1')!).looks).toHaveLength(2)
+    expect(localStorage.getItem('kinora.appearance.looks.v1')).toBe(importedRaw)
   }, 30_000)
 
   it('exports saved media choices but not configured source addresses or playback headers', async () => {
