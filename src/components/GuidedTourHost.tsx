@@ -49,7 +49,7 @@ export function GuidedTourHost() {
   const [audioDockRect, setAudioDockRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
   const [viewport, setViewport] = useState(readTourViewport)
-  const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220 })
+  const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220, actionGeometry: '' })
   const [position, setPosition] = useState<TourPosition>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
   const targetRef = useRef<HTMLElement | null>(null)
@@ -297,13 +297,23 @@ export function GuidedTourHost() {
       setViewport((previous) => !targetFlyout && Object.keys(measured).every(key=>measured[key as keyof typeof measured]===previous[key as keyof typeof measured]) ? previous : measured)
       if (calloutRef.current) {
         const callout = calloutRef.current.getBoundingClientRect()
-        setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height
-          ? previous : { width: callout.width, height: callout.height })
+        const actionGeometry = target?.closest('[data-tour-protect="appearance-presets"]')
+          ? [...calloutRef.current.querySelectorAll('button')].map(button => button.getBoundingClientRect().height).join(',')
+          : ''
+        setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height && previous.actionGeometry === actionGeometry
+          ? previous : { width: callout.width, height: callout.height, actionGeometry })
       }
     })
     if (target) observer.observe(target)
     if (targetFlyout) observer.observe(targetFlyout)
-    if (calloutRef.current) observer.observe(calloutRef.current)
+    if (calloutRef.current) {
+      observer.observe(calloutRef.current)
+      // A capped outer scroll body may not resize when an enabled label
+      // wraps. Observe actual protected-step actions as well.
+      if (target?.closest('[data-tour-protect="appearance-presets"]')) {
+        for (const button of calloutRef.current.querySelectorAll('button')) observer.observe(button)
+      }
+    }
     return () => observer.disconnect()
   }, [target, targetFlyout, tourStep, currentStep?.presentation, readerSurface])
 
@@ -403,7 +413,26 @@ export function GuidedTourHost() {
     const activePlayback = viewBottom !== viewportBottom
     const presetGroup = activePlayback ? target?.closest<HTMLElement>('[data-tour-protect="appearance-presets"]') : null
     const protectedRect = targetFlyout ? rectOf(targetFlyout) : presetGroup ? rectOf(presetGroup) : undefined
-    const packed = presetGroup && protectedRect ? placePackedTourDock({ ...bounds, sideWidth }, protectedRect) : undefined
+    let minimumDockHeight: number | null = null
+    if (presetGroup && body) {
+      // A compact dock may scroll its prose, but at least one complete action
+      // must fit the visible body at a time. Measure the largest enabled
+      // actual action, so every action can be scrolled fully into view. This
+      // includes TV geometry, custom text size and labels that wrap.
+      const heights = [...body.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+        .filter(button => {
+          const style = window.getComputedStyle(button)
+          return button.getClientRects().length > 0 && style.display !== 'none' && style.visibility === 'visible'
+        })
+        .map(button => Math.max(button.getBoundingClientRect().height, parseFloat(window.getComputedStyle(button).minHeight) || 0))
+      const bodyStyle = window.getComputedStyle(body)
+      const verticalPadding = (style: CSSStyleDeclaration) => parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      const cssReserve = parseFloat(currentStyle.getPropertyValue('--guided-tour-body-reserve'))
+      const shell = Math.max(calloutRect.height - body.clientHeight, verticalPadding(currentStyle) + cssReserve)
+      const needed = shell + verticalPadding(bodyStyle) + Math.max(...heights)
+      if (heights.length && heights.every(height => Number.isFinite(height) && height > 0) && Number.isFinite(needed) && needed > 0) minimumDockHeight = Math.ceil(needed)
+    }
+    const packed = presetGroup && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
       : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv }))

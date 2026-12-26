@@ -606,10 +606,14 @@ try{
  },{version})
  page=await ctx.newPage();page.setDefaultTimeout(12000)
  page.on('pageerror',e=>errors.push(e.message))
+ // The pinned authored demo movie velvet-hour is titled Velvet Hour in
+ // src/data/catalog.ts. Keep the exact native title and route independent
+ // of the clipboard result; no fuzzy heading match or substitute selection.
  await page.goto(origin+'/movies/velvet-hour',{waitUntil:'domcontentloaded'})
- await page.getByRole('heading',{name:'The Velvet Hour',exact:true}).waitFor()
- const shareOpener=button('Share The Velvet Hour')
- const shareDialog=page.getByRole('dialog',{name:'Share The Velvet Hour',exact:true})
+ await page.getByRole('heading',{name:'Velvet Hour',exact:true}).waitFor()
+ assert.equal(new URL(page.url()).pathname,'/movies/velvet-hour')
+ const shareOpener=button('Share Velvet Hour')
+ const shareDialog=page.getByRole('dialog',{name:'Share Velvet Hour',exact:true})
  const shareCopy=()=>button('Copy Link',shareDialog)
  const shareAddress=()=>shareDialog.getByRole('textbox',{name:'Kinora share URL',exact:true}).inputValue()
  const priorShare=shareDialog.getByText('A previous share or copy operation is still in progress. Wait for it to finish before trying again.',{exact:true})

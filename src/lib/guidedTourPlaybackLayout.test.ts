@@ -12,7 +12,7 @@ describe('tour geometry with an actual playback exclusion', () => {
     const group = box(368, 83, 915, 357)
     const viewBottom = playbackSafeTourBottom(viewport, audio)
     expect(viewBottom).toBe(269)
-    const bounds = { ...viewport, viewBottom, sideWidth: 320, width: 380 }
+    const bounds = { ...viewport, viewBottom, sideWidth: 320, width: 380, minimumDockHeight: 84 }
     expect(placePackedTourDock(bounds, group)).toBeUndefined()
     const placed = placeTourCallout({ ...bounds, safeWidth: 936, safeHeight: viewBottom - 12,
       height: 444, targetRect: anchor, protectedRect: group, tv: false })
@@ -22,7 +22,7 @@ describe('tour geometry with an actual playback exclusion', () => {
   })
 
   it('uses a scrollable top dock for stacked short-screen controls rather than covering audio', () => {
-    const frame = { viewLeft: 12, viewTop: 12, viewRight: 556, viewBottom: 308, width: 544, sideWidth: 320 }
+    const frame = { viewLeft: 12, viewTop: 12, viewRight: 556, viewBottom: 308, width: 544, sideWidth: 320, minimumDockHeight: 84 }
     const audio = box(0, 255, 568, 320)
     const bounds = { ...frame, viewBottom: playbackSafeTourBottom(frame, audio) }
     const card = box(45, -294, 523, 307)
@@ -30,6 +30,38 @@ describe('tour geometry with an actual playback exclusion', () => {
     expect(placed).toMatchObject({ placement: 'dock', top: 12, maxHeight: 112, arrowOffset: 0 })
     expect(placed!.top + placed!.maxHeight!).toBeLessThan(160)
     expect(bounds.viewBottom).toBe(243)
+  })
+
+  it('uses the measured clear strip for short landscape controls instead of the fixed overlapping 112px dock', () => {
+    // Actual 94ab geometry: same safe-area and actual 293px playback
+    // top. The original tall cards left no free lane and the fixed
+    // 112px dock intersected both protected buttons. These compact
+    // dimensions are a solver regression, not a new browser receipt.
+    const frame = { viewLeft: 29, viewTop: 36, viewRight: 709, viewBottom: 346, width: 380, sideWidth: 320, minimumDockHeight: 84 }
+    const audio = box(0, 293, 740, 390)
+    const bounds = { ...frame, viewBottom: playbackSafeTourBottom(frame, audio) }
+    const original = box(62, 67.171875, 676, 323.171875)
+    expect(placePackedTourDock(bounds, original)).toMatchObject({ placement: 'dock', top: 36, maxHeight: 112 })
+    const compact = box(62, 134, 676, 256)
+    const placed = placePackedTourDock(bounds, compact)!
+    expect(placed).toMatchObject({ placement: 'dock', top: 36, maxHeight: 90, arrowOffset: 0 })
+    expect(placed.top + placed.maxHeight!).toBeLessThanOrEqual(compact.top - 8)
+    expect(placed.top + placed.maxHeight!).toBeLessThanOrEqual(audio.top - 12)
+    const compactHigh = box(62, 45, 676, 165)
+    const below = placePackedTourDock(bounds, compactHigh)!
+    expect(below).toMatchObject({ placement: 'dock', top: 173, maxHeight: 108, arrowOffset: 0 })
+    expect(below.top).toBeGreaterThanOrEqual(compactHigh.bottom + 8)
+    expect(below.top + below.maxHeight!).toBeLessThanOrEqual(audio.top - 12)
+    // Same 90px free strip cannot admit a TV action measured at 52px
+    // plus 22px padding on each side and the shared 4px reserve.
+    const tv = { ...bounds, minimumDockHeight: 100 }
+    expect(placePackedTourDock(tv, compact)).toMatchObject({ placement: 'dock', top: 36, maxHeight: 112 })
+    expect(placePackedTourDock(tv, compactHigh)).toMatchObject({ placement: 'dock', top: 173, maxHeight: 108 })
+    // Enlarged wrapped labels can require more than the old 112px cap.
+    const enlarged = { ...bounds, minimumDockHeight: 132 }
+    const largerRoom = { ...enlarged, viewBottom: 307 }
+    expect(placePackedTourDock(largerRoom, compactHigh)).toMatchObject({ placement: 'dock', top: 175, maxHeight: 132 })
+    expect(placePackedTourDock({ ...bounds, minimumDockHeight: null }, compact)).toMatchObject({ placement: 'dock', top: 36, maxHeight: 112 })
   })
 
   it('intersects visual viewport and nested scroll clips without a fake offscreen target', () => {

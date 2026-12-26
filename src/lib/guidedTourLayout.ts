@@ -196,17 +196,39 @@ export function playbackSafeTourBottom(bounds: TourBounds, playback: TargetRect 
   return Math.max(bounds.viewTop + 1, playback.top - 12)
 }
 
-/** When tall stacked targets leave no side or vertical lane, retain a short
- * scrollable top dock. Its inactive arrow cannot misrepresent the real anchor. */
-export function placePackedTourDock(bounds: TourBounds & { width: number; sideWidth: number }, protectedRect: TargetRect): TourPosition | undefined {
+/** When protected controls cannot fit an ordinary callout, prefer a short
+ * measured free lane before the packed fallback. A detached dock has no
+ * misleading pointer arrow. */
+export function placePackedTourDock(bounds: TourBounds & { width: number; sideWidth: number; minimumDockHeight: number | null }, protectedRect: TargetRect): TourPosition | undefined {
   const lateral = Math.max(protectedRect.left - bounds.viewLeft - 16, bounds.viewRight - protectedRect.right - 16)
   const vertical = Math.max(protectedRect.top - bounds.viewTop - 14, bounds.viewBottom - protectedRect.bottom - 14)
   if (lateral >= Math.min(256, bounds.sideWidth) || vertical >= 144) return undefined
+  // A detached dock needs no pointer clearance, but its actual enabled
+  // actions (including enlarged or wrapped labels) must fit the scroll body.
+  // The host measures that requirement; unknown geometry cannot admit a lane.
+  const above = Math.floor(protectedRect.top - bounds.viewTop - 8)
+  const below = Math.floor(bounds.viewBottom - protectedRect.bottom - 8)
+  const free = Math.max(above, below)
+  const safeHeight = bounds.viewBottom - bounds.viewTop
+  const minimum = bounds.minimumDockHeight !== null && Number.isFinite(bounds.minimumDockHeight) &&
+    bounds.minimumDockHeight > 0 ? Math.ceil(bounds.minimumDockHeight) : null
+  const preferredHeight = Math.max(112, minimum ?? 0)
+  if (minimum !== null && Math.min(free, safeHeight) >= minimum) {
+    const maxHeight = Math.min(preferredHeight, free, safeHeight)
+    return {
+      left: bounds.viewLeft,
+      top: above >= below ? bounds.viewTop : bounds.viewBottom - maxHeight,
+      safeWidth: bounds.width,
+      maxHeight,
+      arrowOffset: 0,
+      placement: 'dock',
+    }
+  }
   return {
     left: bounds.viewLeft,
     top: bounds.viewTop,
     safeWidth: bounds.width,
-    maxHeight: Math.min(112, bounds.viewBottom - bounds.viewTop),
+    maxHeight: Math.min(preferredHeight, safeHeight),
     arrowOffset: 0,
     placement: 'dock',
   }

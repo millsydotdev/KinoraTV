@@ -327,12 +327,16 @@ try {
     assert.ok(beforeLook.active.length<=1,'coordinated presets must not both claim selection')
     const opposite=beforeLook.active[0]==='classic'?'spatial':'classic'
     const hit=async locator=>locator[cfg.touch?'tap':'click']()
+    // Require the proposed short landscape layout to fit both native cards
+    // below/above the guidance and above the live dock. Demand no group
+    // intersection in this actual failed viewport, not just center hits.
+    const protectedLayout=g=>safePlayback(g)&&(!(cfg.width===740&&cfg.height===390)||g.protection.intersection===0)
     const visitPreset=async(kind,label)=>{
       // Scope by real semantic class rather than arbitrary card order.
       const exact=page.locator('[data-tour-protect="appearance-presets"] [data-tour="appearance-product-preset"].is-'+kind)
       assert.equal(await exact.count(),1)
       await exact.evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}))
-      await observe(label,g=>safePlayback(g)&&g.targets.some(t=>t.preset===kind&&t.centerHit&&!t.selfBlocked),resumed)
+      await observe(label,g=>protectedLayout(g)&&g.targets.some(t=>t.preset===kind&&t.centerHit&&!t.selfBlocked),resumed)
       await samePlayback()
       return exact
     }
@@ -343,7 +347,7 @@ try {
     await page.waitForFunction(kind=>document.querySelector('[data-tour-protect="appearance-presets"] .is-'+kind)?.getAttribute('aria-pressed')==='true'&&
       (kind!=='classic'||document.documentElement.dataset.materialStyle==='solid'),opposite)
     assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),currentPreferences,'preview must not persist')
-    await observe('protected-preview-changed',g=>safePlayback(g),resumed)
+    await observe('protected-preview-changed',protectedLayout,resumed)
     await samePlayback()
     const discard=page.locator('.appearance-draft-bar').getByRole('button',{name:'Discard preview',exact:true})
     await discard.evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}))
