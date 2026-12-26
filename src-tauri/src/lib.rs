@@ -1986,9 +1986,7 @@ mod desktop {
         guide_preview: Option<GuidePreviewProof>,
         retire_guide: Option<String>,
         replace_guide_definitions: Option<GuideDefinitionReplacement>,
-        store: tauri::State<'_, sources::Store>,
-        guides: tauri::State<'_, guides::GuideStore>,
-        owners: tauri::State<'_, stalker::StalkerOwners>,
+        app: tauri::AppHandle,
     ) -> Result<Option<&'static str>, ingest::IngestError> {
         let refused = || {
             ingest::IngestError::new(
@@ -1996,6 +1994,11 @@ mod desktop {
                 "The exact guide source change could not be verified.",
             )
         };
+        let store = app.try_state::<sources::Store>().ok_or_else(refused)?;
+        let guides = app.try_state::<guides::GuideStore>().ok_or_else(refused)?;
+        let owners = app
+            .try_state::<stalker::StalkerOwners>()
+            .ok_or_else(refused)?;
         sources::validate(&saved).map_err(|_| refused())?;
         let replace_definitions = replace_guide_definitions.is_some();
         if replace_guide_definitions == Some(GuideDefinitionReplacement::Reset)
@@ -2220,8 +2223,18 @@ mod desktop {
         app: tauri::AppHandle,
         guides: tauri::State<'_, guides::GuideStore>,
         store: tauri::State<'_, sources::Store>,
-        requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<guides::Summary, ingest::IngestError> {
+        // Retain a handle for the registry borrow while the original is moved
+        // into the existing checked publication task.
+        let registry_app = app.clone();
+        let requests = registry_app
+            .try_state::<setup_fetch::Registry>()
+            .ok_or_else(|| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "Kinora could not admit that guide request.",
+                )
+            })?;
         requests
             .with_cancellation_admission(operation_id, |fence| async move {
                 let (generation, owner) = guides.begin_owned(&id, || {
