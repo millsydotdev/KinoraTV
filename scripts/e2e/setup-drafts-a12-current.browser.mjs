@@ -39,7 +39,7 @@ for(const width of widths)for(const mode of modes){
   // Deliberately only the native boundary, no profile/onboarding/prefs seeds.
   const stateKey='a12.fixture.native.state',traceKey='a12.fixture.native.trace',guideKey='a12.fixture.native.guidecache'
   const read=()=>JSON.parse(sessionStorage.getItem(stateKey)??'{"sources":[],"guides":[],"mappings":[],"xtreamSources":[]}')
-  const summary={channels:1,programmes:1,first:Date.now()-3600000,last:Date.now()+3600000,fetchedAt:Date.now(),skipped:0,duplicates:0,warnings:[]}
+  const summary={publication:'a'.repeat(32),channels:1,programmes:1,first:Date.now()-3600000,last:Date.now()+3600000,fetchedAt:Date.now(),skipped:0,duplicates:0,warnings:[]}
   const channel={key:'tvg:a12-station',tvgId:'a12-station',name:'Authored A12 Channel',group:'Authored A12',logo:null,language:null,country:null,chno:null,streamUrl:authored.stream,streamDisplay:authored.stream}
   window.isTauri=true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
@@ -53,12 +53,17 @@ for(const width of widths)for(const mode of modes){
        case 'save_sources':
         if(!Array.isArray(args?.saved?.sources)||!Array.isArray(args?.saved?.guides)||!Array.isArray(args?.saved?.mappings))throw Error('Invalid fixture source payload')
         if(args.saved.sources.some(s=>s.url!==authored.playlist)||args.saved.guides.some(g=>g.url!==authored.guide))throw Error('Unsubmitted address attempted to save')
+        {const previous=read(),added=args.saved.guides.filter(row=>!previous.guides.some(old=>old.id===row.id))
+         if(added.length){const cache=JSON.parse(sessionStorage.getItem(guideKey)||'null')
+          if(added.length!==1||!args.checked||args.guidePreview?.id!==added[0].id||args.guidePreview?.publication!==cache?.summary?.publication||cache?.id!==added[0].id)throw Error('Missing exact fixture guide publication proof')}}
         sessionStorage.setItem(stateKey,JSON.stringify(args.saved));return
        case 'fetch_playlist':
         if(args?.url!==authored.playlist)throw Error('Unexpected playlist URL')
         return {channels:[channel],skipped:0,duplicates:0,warnings:[],host:'127.0.0.1'}
        case 'fetch_guide':
         if(args?.url!==authored.guide)throw Error('Unexpected guide URL')
+        {const row=read().guides.find(row=>row.id===args.id)
+         if(row ? args.savedOwnerAddedAt!==row.addedAt : args.savedOwnerAddedAt!==undefined)throw Error('Unexpected fixture guide owner')}
         sessionStorage.setItem(guideKey,JSON.stringify({id:args.id,summary}));return summary
        case 'load_guide':{const cache=JSON.parse(sessionStorage.getItem(guideKey)||'null');return cache?.id===args?.id?cache.summary:null}
        case 'get_downloads':case 'get_local_libraries':case 'dvr_get_recordings':case 'dvr_get_rules':return []

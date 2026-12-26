@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::{fetch, guides, ingest, remote_server, sources};
+use crate::{
+    fetch, guides, ingest, remote_server, source_directory_authority::SourceDirectoryAuthority,
+    sources,
+};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const MIN_REFRESH_INTERVAL_SECS: u64 = 60;
@@ -47,11 +50,13 @@ pub fn default_server_data_dir() -> PathBuf {
 
 /// Loads saved sources metadata synchronously so clients see channels immediately on startup,
 /// before remote playlists finish refreshing.
-pub async fn load_cached_sources_into_server(
-    sources_dir: &Path,
+async fn load_cached_sources_into_server(
+    authority: &std::sync::Arc<SourceDirectoryAuthority>,
     manager: &remote_server::RemoteServerManager,
 ) -> (usize, usize) {
-    let store = sources::Store::new(Some(sources_dir.to_path_buf()));
+    let sources_dir = authority.directory();
+    let store = sources::Store::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
     let loaded = store.load();
     let mut remote_sources = Vec::new();
     let mut remote_channels = Vec::new();
@@ -102,7 +107,22 @@ pub async fn hydrate_headless_sources(
     manager: &remote_server::RemoteServerManager,
     policy: &fetch::Policy,
 ) -> (usize, usize) {
-    let store = sources::Store::new(Some(sources_dir.to_path_buf()));
+    let Ok(authority) = SourceDirectoryAuthority::acquire(sources_dir).map(std::sync::Arc::new)
+    else {
+        eprintln!("[Kinora Server] Source storage is not available to this runtime.");
+        return (0, 0);
+    };
+    hydrate_headless_sources_owned(&authority, manager, policy).await
+}
+
+async fn hydrate_headless_sources_owned(
+    authority: &std::sync::Arc<SourceDirectoryAuthority>,
+    manager: &remote_server::RemoteServerManager,
+    policy: &fetch::Policy,
+) -> (usize, usize) {
+    let sources_dir = authority.directory();
+    let store = sources::Store::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
     let loaded = store.load();
     hydrate_sources_list(loaded.saved.sources, manager, policy).await
 }
@@ -196,14 +216,20 @@ pub async fn hydrate_sources_list(
 /// Refreshes saved URL-based XMLTV guides through `fetch.rs` and updates the on-disk
 /// `guide-<id>.json` caches so headless servers keep EPG data fresh over multi-day runs.
 /// Returns the number of guides refreshed successfully.
-pub async fn refresh_headless_guides(sources_dir: &Path, policy: &fetch::Policy) -> usize {
-    let store = sources::Store::new(Some(sources_dir.to_path_buf()));
+async fn refresh_headless_guides(
+    authority: &std::sync::Arc<SourceDirectoryAuthority>,
+    policy: &fetch::Policy,
+) -> usize {
+    let sources_dir = authority.directory();
+    let store = sources::Store::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
     let loaded = store.load();
     if loaded.saved.guides.is_empty() {
         return 0;
     }
 
-    let guide_store = guides::GuideStore::new(Some(sources_dir.to_path_buf()));
+    let guide_store = guides::GuideStore::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -217,6 +243,18 @@ pub async fn refresh_headless_guides(sources_dir: &Path, policy: &fetch::Policy)
         let Some(ref url) = guide.url else {
             continue;
         };
+        let admission = || {
+            store.guide_import_owner(
+                &guide.id,
+                sources::Origin::Url,
+                Some(url),
+                Some(guide.added_at),
+            )
+        };
+        let Ok((generation, owner)) = guide_store.begin_owned(&guide.id, admission) else {
+            eprintln!("[Kinora Server] Guide refresh skipped: saved owner could not be verified.");
+            continue;
+        };
         match fetch::download_bytes(
             url,
             policy,
@@ -225,9 +263,11 @@ pub async fn refresh_headless_guides(sources_dir: &Path, policy: &fetch::Policy)
         .await
         {
             Ok((bytes, _host)) => {
-                let res = guide_store
-                    .begin(&guide.id)
-                    .and_then(|gen| guide_store.finish(&guide.id, gen, bytes, now_ms));
+                let expected = owner.clone();
+                let res =
+                    guide_store.finish_owned(&guide.id, generation, bytes, now_ms, owner, || {
+                        admission().is_ok_and(|current| current == expected)
+                    });
                 match res {
                     Ok(_) => {
                         refreshed += 1;
@@ -254,22 +294,32 @@ pub async fn refresh_headless_guides(sources_dir: &Path, policy: &fetch::Policy)
 /// Loads cached XMLTV guides (`guide-<id>.json`) from `sources_dir`, matches them against
 /// saved playlist channels and hand mappings, and populates the server's EPG cache for the
 /// current 24-hour window so LAN clients and mobile remotes immediately receive guide data.
-pub async fn hydrate_headless_epg(
-    sources_dir: &Path,
+async fn hydrate_headless_epg(
+    authority: &std::sync::Arc<SourceDirectoryAuthority>,
     manager: &remote_server::RemoteServerManager,
 ) -> usize {
-    let store = sources::Store::new(Some(sources_dir.to_path_buf()));
-    let loaded = store.load();
+    let sources_dir = authority.directory();
+    let store = sources::Store::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
+    let guide_store = guides::GuideStore::new(Some(sources_dir.to_path_buf()))
+        .with_directory_authority(Some(authority.clone()));
+    let (loaded, cleanup_pending) = store.load_with_guide_prune(&guide_store);
+    if cleanup_pending {
+        eprintln!("[Kinora Server] Unowned guide cache cleanup is pending; saved sources remain available.");
+    }
     if loaded.saved.guides.is_empty() || loaded.saved.sources.is_empty() {
         return 0;
     }
-
-    let guide_store = guides::GuideStore::new(Some(sources_dir.to_path_buf()));
     let mut queries = Vec::new();
     let mut lookup: HashMap<(String, String), Vec<String>> = HashMap::new();
 
     for guide in &loaded.saved.guides {
-        if guide_store.load(&guide.id).ok().flatten().is_none() {
+        if guide_store
+            .load_with_admission(&guide.id, || store.admit_saved_guide_cache(&guide.id))
+            .ok()
+            .flatten()
+            .is_none()
+        {
             continue;
         }
         let mut requested_ids = Vec::new();
@@ -566,13 +616,19 @@ pub fn run_headless_server(port: Option<u16>, custom_pin: Option<String>) {
 
     rt.block_on(async {
         let data_dir = default_server_data_dir();
-        let sources_dir = data_dir.join("sources");
+        let source_authority = match SourceDirectoryAuthority::acquire(&data_dir.join("sources")) {
+            Ok(owner) => std::sync::Arc::new(owner),
+            Err(_) => {
+                eprintln!("[Kinora Server] Source storage is not available. Close the other Kinora runtime or select a separate data directory.");
+                std::process::exit(1);
+            }
+        };
         let manager = remote_server::RemoteServerManager::new(Some(data_dir.clone()));
 
         // Load cached metadata, cached XMLTV guides, and local media catalogue immediately.
         let (cached_sources, cached_channels) =
-            load_cached_sources_into_server(&sources_dir, &manager).await;
-        let cached_epg = hydrate_headless_epg(&sources_dir, &manager).await;
+            load_cached_sources_into_server(&source_authority, &manager).await;
+        let cached_epg = hydrate_headless_epg(&source_authority, &manager).await;
         let cached_media = hydrate_headless_local_media(&data_dir, &manager).await;
 
         // Ensure platform mode is persisted as Server.
@@ -613,16 +669,16 @@ pub fn run_headless_server(port: Option<u16>, custom_pin: Option<String>) {
         let refresh_interval = configured_refresh_interval();
         let (refresh_stop_tx, mut refresh_stop_rx) = tokio::sync::oneshot::channel::<()>();
         let hydrate_mgr = manager.clone();
-        let hydrate_dir = sources_dir.clone();
+        let hydrate_authority = source_authority.clone();
         let hydrate_data_dir = data_dir.clone();
         tokio::spawn(async move {
             let policy = fetch::Policy::default();
             let guide_policy = fetch::Policy::guide();
             loop {
                 let (total, playable) =
-                    hydrate_headless_sources(&hydrate_dir, &hydrate_mgr, &policy).await;
-                let refreshed_guides = refresh_headless_guides(&hydrate_dir, &guide_policy).await;
-                let epg_count = hydrate_headless_epg(&hydrate_dir, &hydrate_mgr).await;
+                    hydrate_headless_sources_owned(&hydrate_authority, &hydrate_mgr, &policy).await;
+                let refreshed_guides = refresh_headless_guides(&hydrate_authority, &guide_policy).await;
+                let epg_count = hydrate_headless_epg(&hydrate_authority, &hydrate_mgr).await;
                 #[cfg(feature = "desktop")]
                 {
                     let scan_dir = hydrate_data_dir.clone();
@@ -806,7 +862,10 @@ mod tests {
         )
         .unwrap();
 
-        let (src_count, ch_count) = load_cached_sources_into_server(&sources_dir, &mgr).await;
+        let authority =
+            std::sync::Arc::new(SourceDirectoryAuthority::acquire(&sources_dir).unwrap());
+        let (src_count, ch_count) = load_cached_sources_into_server(&authority, &mgr).await;
+        drop(authority);
         assert_eq!(src_count, 1);
         assert_eq!(ch_count, 1);
 

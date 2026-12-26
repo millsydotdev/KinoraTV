@@ -30,7 +30,7 @@ import { AddSource, Sources } from './Sources'
 const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
-  loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(),
+  loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(), removeSavedGuide: vi.fn(),
   dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
@@ -78,7 +78,7 @@ const show = (title: string, from: number, to: number, extra: Partial<GuideProgr
 /** The guide's channels by normalised id, as Rust would match them. */
 let listings: Record<string, { id: string; programmes: GuideProgramme[] }> = {}
 const summary = (over: Partial<GuideSummary> = {}): GuideSummary =>
-  ({ channels: 2, programmes: 3, first: now - 90 * MIN, last: now + 90 * MIN, fetchedAt: 5000, skipped: 0, duplicates: 0, warnings: [], ...over })
+  ({ publication:'a'.repeat(32), channels: 2, programmes: 3, first: now - 90 * MIN, last: now + 90 * MIN, fetchedAt: 5000, skipped: 0, duplicates: 0, warnings: [], ...over })
 const answerWith = (titleOf: (p: GuideProgramme) => string) => async (queries: GuideQuery[], from: number, to: number): Promise<GuideAnswer[]> => queries.map((q) => ({
   guide: q.guide,
   loaded: true,
@@ -117,7 +117,7 @@ function TaskProbe() {
   const { tasks } = useBackgroundTasks()
   return <output data-recording-tasks hidden>{JSON.stringify(tasks)}</output>
 }
-async function mount(path: string, withProfile = false, withTasks = false) {
+async function mount(path: string, withProfile = false, withTasks = false, initialGuides: guideMatching.GuideSource[] = []) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -126,7 +126,7 @@ async function mount(path: string, withProfile = false, withTasks = false) {
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[path]}><Wrapper>
-        <StoreProvider>
+        <StoreProvider initialGuides={initialGuides}>
           <Tasks><ToastProvider>
             {withTasks && <TaskProbe />}
             {withProfile && <RecordingProfileProbe />}
@@ -189,6 +189,7 @@ beforeEach(() => {
   native.guideProgrammes.mockImplementation(answerWith((p) => p.title))
   native.guideChannels.mockResolvedValue([{ id: 'One.uk', name: 'One' }, { id: 'Gone.Real', name: 'Gone (real id)' }])
   native.removeGuide.mockResolvedValue(undefined)
+  native.removeSavedGuide.mockResolvedValue('removed')
   native.dvrGetRecordings.mockResolvedValue([])
   native.dvrGetRules.mockResolvedValue([])
   native.dvrGetConfig.mockResolvedValue(DVR_CONFIG)
@@ -1685,7 +1686,7 @@ describe('startup', () => {
   it('an unreachable guide keeps its last programmes and says the refresh failed', async () => {
     native.fetchGuide.mockRejectedValue(new IngestError('network', 'Could not connect to guides.example.'))
     await mount('/sources')
-    expect(native.fetchGuide).toHaveBeenCalledWith('gd-g1', GUIDE_URL)
+    expect(native.fetchGuide).toHaveBeenCalledWith('gd-g1', GUIDE_URL, undefined, savedGuide.addedAt)
     expect(text()).toContain('Refresh failed · 3 programmes kept')
     await openSource('UK guide')
     expect(text()).toContain('Could not connect to guides.example. The programmes from the last successful update are still shown.')
@@ -1788,7 +1789,7 @@ describe('adding a guide', () => {
     const saved = lastState()
     expect(saved.guides).toEqual([expect.objectContaining({ id, name: 'My guide', origin: 'url', url: GUIDE_URL, playlists: ['pl-url1'] })])
     expect(JSON.stringify(saved)).not.toMatch(/Current Show|programmes":/)
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     expect(text()).toContain('My guide')
   })
 
@@ -1813,14 +1814,14 @@ describe('adding a guide', () => {
     expect(text()).not.toContain('999 programmes')
     expect(button('Scan & Validate').disabled).toBe(false)
     expect(native.saveSources.mock.calls.every(([saved])=>!saved.guides.some((guide:SavedGuide)=>guide.id===id))).toBe(true)
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     await click(button('Scan & Validate'))
     expect(native.fetchGuide.mock.calls.at(-1)?.[0]).toBe(id)
     expect(text()).toContain('Guide read: 2 channels, 3 programmes')
     await click(button('Continue'))
     await click(button('Add Source'))
     expect(lastState().guides.some(guide=>guide.id===id)).toBe(true)
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     expect(text()).toContain('Added guides.example: 3 programmes.')
   })
 
@@ -1889,10 +1890,10 @@ describe('adding a guide', () => {
     expect(button('Saving…').disabled).toBe(true)
     expect(text()).not.toContain('Added ')
     await navigate('/sources')
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     await act(async()=>pending.resolve())
     await settle()
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     expect(lastState().guides.some(g=>g.id===id)).toBe(true)
     expect(text()).not.toContain('Added ')
   })
@@ -1913,7 +1914,7 @@ describe('adding a guide', () => {
     expect(native.saveSources.mock.calls.every(([saved]) => (saved as SavedState).guides.length === 0)).toBe(true)
     await act(async () => pending.resolve(summary()))
     await settle()
-    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(id)
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(id,'a'.repeat(32))
     expect(native.saveSources.mock.calls.every(([saved]) => (saved as SavedState).guides.length === 0)).toBe(true)
     expect(locationKey).toBe('/sources')
     expect(text()).not.toContain('Guide read:')
@@ -1933,7 +1934,7 @@ describe('adding a guide', () => {
     expect(button('Saving…').disabled).toBe(true)
     const attempted = lastState()
     expect(attempted.guides).toEqual([expect.objectContaining({ id })])
-    expect(native.saveSources).toHaveBeenLastCalledWith(attempted, undefined, true, expect.objectContaining({guides:[]}))
+    expect(native.saveSources).toHaveBeenLastCalledWith(attempted, undefined, true, expect.objectContaining({guides:[]}),{id,publication:'a'.repeat(32)})
     const writes = native.saveSources.mock.calls.length
     const reads = native.loadSources.mock.calls.length
     await navigate('/sources')
@@ -1944,7 +1945,7 @@ describe('adding a guide', () => {
     await act(async () => pending.reject(new Error('Authored checked commit receipt lost')))
     await settle()
     expect(native.loadSources).toHaveBeenCalledTimes(reads + 1)
-    expect(native.loadSources).toHaveBeenLastCalledWith({ receiptOnly: true })
+    expect(native.loadSources).toHaveBeenLastCalledWith({ receiptOnly: true, sourceOperation: true })
     expect(native.saveSources).toHaveBeenCalledTimes(writes)
     expect(native.removeGuide).not.toHaveBeenCalled()
     expect(text()).toContain('The source save could not be verified.')
@@ -1980,15 +1981,39 @@ describe('adding a guide', () => {
     native.loadSources.mockResolvedValueOnce(peer)
     const writes=native.saveSources.mock.calls.length
     await act(async()=>pending.reject(new Error('Authored peer write before checked acknowledgement')));await settle()
-    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true})
+    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true,sourceOperation:true})
     expect(text()).toContain('The source save could not be verified.')
     expect(text()).not.toContain('Added ')
-    expect(native.removeGuide).not.toHaveBeenCalledWith(id)
+    expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     expect(native.saveSources.mock.calls.length).toBe(writes)
     await act(async()=>{
       expect(await activeStore.addCheckedGuide('gd-after-peer',{name:'Another',origin:'url',url:'https://guides.example/other.xml',label:'Other',playlists:[]},summary(),()=>true)).toEqual({status:'failed'})
     })
     expect(native.saveSources.mock.calls.length).toBe(writes)
+  })
+
+  it('retires a stale exact guide preview at conditional Add without publishing success', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    await click(button('Scan & Validate'))
+    const [id]=native.fetchGuide.mock.calls.at(-1)!
+    await click(button('Continue'))
+    native.saveSources.mockRejectedValueOnce(new IngestError('cancelled','Exact native guide generation retired'))
+    await click(button('Add Source'))
+    await settle()
+    expect(native.saveSources.mock.calls.at(-1)?.[4]).toEqual({id,publication:'a'.repeat(32)})
+    expect(activeStore.guides.some(row=>row.id===id)).toBe(false)
+    expect(text()).toContain('This guide preview is no longer current. Read the guide again.')
+    expect(text()).not.toContain('Added ')
+    expect(button('Scan & Validate')).toBeDefined()
+    // A genuinely new publication may be explicitly read again.
+    native.fetchGuide.mockResolvedValueOnce(summary({publication:'b'.repeat(32)}))
+    await click(button('Scan & Validate'))
+    await click(button('Continue'));await click(button('Add Source'));await settle()
+    expect(native.saveSources.mock.calls.at(-1)?.[4]).toEqual({id,publication:'b'.repeat(32)})
+    expect(activeStore.guides.some(row=>row.id===id)).toBe(true)
   })
 
   it('a guide read but not added is forgotten by Rust', async () => {
@@ -1999,7 +2024,7 @@ describe('adding a guide', () => {
     await click(button('Scan & Validate'))
     const [id] = native.fetchGuide.mock.calls[0] ?? []
     await navigate('/sources')
-    expect(native.removeGuide).toHaveBeenCalledWith(id)
+    expect(native.removeGuide).toHaveBeenCalledWith(id,'a'.repeat(32))
     expect(native.saveSources.mock.calls.every(([saved]) => (saved as SavedState).guides.length === 0)).toBe(true)
   })
 
@@ -2145,10 +2170,24 @@ describe('managing a guide', () => {
     await openSource('UK guide')
     await click(button('Remove'))
     expect(text()).toContain('Your channels, favourites and history are not affected.')
+    // Mount refreshed the URL guide and persisted its newer success timestamp.
+    const durableBefore = lastState()
+    expect(durableBefore.guides).toEqual([{ ...savedGuide, lastSuccess: now }])
     await click(button('Remove source'))
-    expect(native.removeGuide).toHaveBeenCalledWith('gd-g1')
-    expect(lastState()).toMatchObject({ guides: [], mappings: [], sources: [expect.objectContaining({ id: 'pl-url1' })] })
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(native.removeSavedGuide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({guides:[],mappings:[],sources:[expect.objectContaining({id:'pl-url1'})]}),durableBefore,'gd-g1')
     expect(JSON.parse(localStorage.getItem('kinora.library.v1') ?? '{}').favourites).toEqual([`channel:${channelId('tvg:one')}`])
+  })
+
+  it('shows pending orphan cleanup without hiding verified saved sources', async () => {
+    native.loadSources.mockResolvedValue({ ...loaded([savedGuide]), guideCleanupPending: true })
+    await mount('/sources')
+    expect(activeStore.guideCleanupPending).toBe(true)
+    expect(activeStore.storageNotice).toBeNull()
+    expect(activeStore.guides.map(guide => guide.id)).toEqual([savedGuide.id])
+    expect(text()).toContain('could not finish removing old unowned guide cache data')
+    await openSource(savedGuide.name)
+    expect(native.removeGuide).not.toHaveBeenCalled()
   })
 
   it('keeps XMLTV cache and hand matches until the shared writer acknowledges a retry', async () => {
@@ -2162,8 +2201,9 @@ describe('managing a guide', () => {
     native.loadSources.mockResolvedValue(loaded([target, sibling], mappings))
     await mount('/sources')
     const libraryBefore = localStorage.getItem('kinora.library.v2')
-    const rejection = deferred<void>()
-    native.saveSources.mockReturnValueOnce(rejection.promise)
+    const durableBefore = lastState()
+    const rejection = deferred<'removed'|'cache-pending'>()
+    native.removeSavedGuide.mockReturnValueOnce(rejection.promise)
     await openSource(target.name)
     await click(button('Remove'))
     await click(button('Remove source'))
@@ -2171,39 +2211,74 @@ describe('managing a guide', () => {
     expect(activeStore.mappings).toEqual(mappings)
     expect(activeStore.guides.some((guide) => guide.id === target.id)).toBe(true)
     expect(native.removeGuide).not.toHaveBeenCalled()
+    // A rejected invocation may have committed. Model an exact independent
+    // durable read of the last acknowledged document, not the stale boot fixture.
+    expect(native.removeSavedGuide.mock.calls[0]?.[1]).toEqual(durableBefore)
+    native.loadSources.mockResolvedValueOnce({ ...durableBefore, notice: null })
     await act(async () => rejection.reject(new Error('Fixture write denied')))
     await settle()
+    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true,sourceOperation:true})
     expect(text()).toContain('The guide and saved listings are unchanged.')
     expect(activeStore.mappings).toEqual(mappings)
     expect(native.removeGuide).not.toHaveBeenCalled()
     expect(localStorage.getItem('kinora.library.v2')).toBe(libraryBefore)
 
-    const accepted = deferred<void>()
-    native.saveSources.mockReturnValueOnce(accepted.promise)
-    native.removeGuide.mockRejectedValueOnce(new Error('Fixture cache cleanup unavailable'))
+    const accepted = deferred<'removed'|'cache-pending'>()
+    native.removeSavedGuide.mockReturnValueOnce(accepted.promise)
     await click(button('Retry removal'))
     await act(async () => activeStore.setGuidePlaylists(sibling.id, []))
     expect(native.removeGuide).not.toHaveBeenCalled()
-    await act(async () => accepted.resolve())
+    await act(async () => accepted.resolve('cache-pending'))
     await settle()
-    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(target.id)
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(native.removeSavedGuide).toHaveBeenCalledTimes(2)
+    expect(native.removeSavedGuide.mock.calls.at(-1)?.[2]).toBe(target.id)
     expect(lastState()).toMatchObject({ guides: [{ id: sibling.id, playlists: [] }], mappings: [mappings[1]] })
     expect(activeStore.mappings).toEqual([mappings[1]])
     expect(localStorage.getItem('kinora.library.v2')).toBe(libraryBefore)
-    expect(text()).toContain('Removed UK guide from Sources')
+    expect(text()).toContain('Removed UK guide from Sources. Saved listings cleanup could not be confirmed.')
     expect(text()).not.toContain('Removed UK guide and its programmes')
+  })
+
+  it('fences removal retries when rejected native removal has no exact durable outcome', async () => {
+    const target = { ...savedGuide, origin: 'file' as const, url: null, label: 'cached.xml' }
+    const mapping = { channel: channelId('tvg:gone'), guide: target.id, xmltvId: 'Gone.Real' }
+    native.loadSources.mockResolvedValue(loaded([target], [mapping]))
+    await mount('/sources')
+    const before = lastState()
+    const pending = deferred<'removed'|'cache-pending'>()
+    native.removeSavedGuide.mockReturnValueOnce(pending.promise)
+    await openSource(target.name)
+    await click(button('Remove'))
+    await click(button('Remove source'))
+    const writes = native.saveSources.mock.calls.length
+    expect(native.removeSavedGuide.mock.calls[0]?.[1]).toEqual(before)
+    // A conflicting durable document is neither the pre-image nor the proposed
+    // removal. It must not be overwritten or presented as unchanged.
+    native.loadSources.mockResolvedValueOnce({ ...before, guides: before.guides.map(guide => ({ ...guide, name: 'Independent change' })), notice: null })
+    await act(async () => pending.reject(new Error('Fixture receipt lost')))
+    await settle()
+    expect(native.loadSources).toHaveBeenLastCalledWith({receiptOnly:true,sourceOperation:true})
+    expect(text()).toContain('Guide removal could not be verified.')
+    expect(text()).not.toContain('The guide and saved listings are unchanged.')
+    expect(button('Restart Kinora')).toBeDefined()
+    expect(button('Retry removal')).toBeUndefined()
+    expect(activeStore.guides.some(guide => guide.id === target.id)).toBe(true)
+    expect(activeStore.mappings).toEqual([mapping])
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(native.saveSources).toHaveBeenCalledTimes(writes)
   })
 
   it('hides a bridge-free session guide without claiming persisted removal or native cache cleanup', async () => {
     native.inNativeShell.mockReturnValue(false)
     native.loadSources.mockResolvedValue(null)
     localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: ['movie:harbour-lights'] }))
-    await mount('/sources')
+    const initialGuides = [
+      guideMatching.createGuide('gd-session', { name: 'Session guide', origin: 'file', url: null, label: 'session.xml', playlists: [] }, summary(), Date.now()),
+      guideMatching.createGuide('gd-other', { name: 'Other guide', origin: 'file', url: null, label: 'other.xml', playlists: [] }, summary(), Date.now()),
+    ]
+    await mount('/sources', false, false, initialGuides)
     const storedLibrary = localStorage.getItem('kinora.library.v2')
-    await act(async () => {
-      activeStore.addGuide('gd-session', { name: 'Session guide', origin: 'file', url: null, label: 'session.xml', playlists: [] }, summary())
-      activeStore.addGuide('gd-other', { name: 'Other guide', origin: 'file', url: null, label: 'other.xml', playlists: [] }, summary())
-    })
     await openSource('Session guide')
     await click(button('Remove'))
     await click(button('Remove source'))

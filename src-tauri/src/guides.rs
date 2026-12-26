@@ -50,10 +50,25 @@ struct CacheRef<'a> {
     guide: &'a Guide,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum GuideImportOwner {
+    Preview {
+        origin: sources::Origin,
+        url: Option<String>,
+    },
+    Saved {
+        origin: sources::Origin,
+        url: Option<String>,
+        added_at: f64,
+    },
+}
+
 struct Held {
     guide: Guide,
     fetched_at: i64,
     artwork_publication: String,
+    import_generation: Option<u64>,
+    import_owner: Option<GuideImportOwner>,
     /// Tier 1: `xmltv::normalize_id(channel id)` → index into `guide.channels`.
     index: HashMap<String, usize>,
     /// Tier 2: `xmltv::loose_keys` & `xmltv::alias_keys` → first channel with programmes.
@@ -114,6 +129,8 @@ impl Held {
             guide,
             fetched_at,
             artwork_publication,
+            import_generation: None,
+            import_owner: None,
             index,
             loose,
             unique_names,
@@ -123,6 +140,7 @@ impl Held {
     fn summary(&self) -> Summary {
         let all = || self.guide.schedules.iter().flatten();
         Summary {
+            publication: self.artwork_publication.clone(),
             channels: self.guide.channels.len() as u32,
             programmes: all().count() as u32,
             first: all().map(|p| p.start).min(),
@@ -136,9 +154,17 @@ impl Held {
 }
 
 /// What the page shows about a guide. Mirrored by `GuideSummary` in `src/lib/native.ts`.
+#[cfg(any(feature = "desktop", test))]
+pub(crate) enum SavedGuideCommitState {
+    Committed,
+    Unchanged,
+    Uncertain,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    pub publication: String,
     pub channels: u32,
     pub programmes: u32,
     /// Earliest start and latest stop kept (UTC ms); `None` when the guide has no programmes.
@@ -338,6 +364,8 @@ struct Inner {
 pub struct GuideStore {
     /// The saved-sources folder; `None` keeps guides in memory only.
     dir: Option<PathBuf>,
+    directory_authority:
+        Option<std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>>,
     inner: Mutex<Inner>,
     cache_commits: Mutex<()>,
 }
@@ -416,9 +444,34 @@ impl GuideStore {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
+            directory_authority: None,
             inner: Mutex::default(),
             cache_commits: Mutex::default(),
         }
+    }
+
+    pub(crate) fn with_directory_authority(
+        mut self,
+        authority: Option<
+            std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>,
+        >,
+    ) -> Self {
+        self.directory_authority = authority;
+        self
+    }
+
+    fn ensure_directory_current(&self) -> Result<(), IngestError> {
+        if self
+            .directory_authority
+            .as_ref()
+            .is_some_and(|owner| owner.verify().is_err())
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Source storage authority changed. Close and reopen Kinora.",
+            ));
+        }
+        Ok(())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -426,16 +479,28 @@ impl GuideStore {
     }
 
     /// Starts an import (or removal): every earlier one for the same guide becomes stale.
+    #[cfg(test)]
     pub fn begin(&self, id: &str) -> Result<u64, IngestError> {
+        self.begin_owned(id, || Ok(()))
+            .map(|(generation, ())| generation)
+    }
+
+    pub(crate) fn begin_owned<T>(
+        &self,
+        id: &str,
+        admit: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<(u64, T), IngestError> {
         if !guide_id_ok(id) {
             return Err(bad_input());
         }
         let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
+        let owner = admit()?;
         let mut inner = self.lock();
         inner.next += 1;
         let generation = inner.next;
         inner.generation.insert(id.to_owned(), generation);
-        Ok(generation)
+        Ok((generation, owner))
     }
 
     /// `begin` then `finish`, for tests.
@@ -447,6 +512,7 @@ impl GuideStore {
 
     /// Decodes, parses and keeps a guide from downloaded or picked bytes, if no newer import or
     /// removal started since `begin`. CPU-bound: run it off the async runtime. `now` is UTC ms.
+    #[cfg(test)]
     pub fn finish(
         &self,
         id: &str,
@@ -454,13 +520,13 @@ impl GuideStore {
         bytes: Vec<u8>,
         now: i64,
     ) -> Result<Summary, IngestError> {
-        self.finish_with_admission(id, generation, bytes, now, || true)
+        self.finish_with_admission(id, generation, bytes, now, None, || true)
     }
 
     /// Setup uses a commit fence shared with its cancellation registry.
     /// Parse outside locks; claim generation and cancellation atomically with
     /// publication. An already admitted commit cannot report cancelled.
-    #[cfg(any(feature = "desktop", test))]
+    #[cfg(test)]
     pub fn finish_setup(
         &self,
         id: &str,
@@ -469,7 +535,19 @@ impl GuideStore {
         now: i64,
         admit: impl FnOnce() -> bool,
     ) -> Result<Summary, IngestError> {
-        self.finish_with_admission(id, generation, bytes, now, admit)
+        self.finish_with_admission(id, generation, bytes, now, None, admit)
+    }
+
+    pub(crate) fn finish_owned(
+        &self,
+        id: &str,
+        generation: u64,
+        bytes: Vec<u8>,
+        now: i64,
+        owner: GuideImportOwner,
+        admit: impl FnOnce() -> bool,
+    ) -> Result<Summary, IngestError> {
+        self.finish_with_admission(id, generation, bytes, now, Some(owner), admit)
     }
 
     fn finish_with_admission(
@@ -478,14 +556,19 @@ impl GuideStore {
         generation: u64,
         bytes: Vec<u8>,
         now: i64,
+        owner: Option<GuideImportOwner>,
         admit: impl FnOnce() -> bool,
     ) -> Result<Summary, IngestError> {
         let text = xmltv::decode(bytes)?;
         let guide = xmltv::parse(&text, now, xmltv::Limits::default())?;
         drop(text);
-        let held = Arc::new(Held::new(guide, now, new_artwork_publication()?));
+        let mut candidate = Held::new(guide, now, new_artwork_publication()?);
+        candidate.import_generation = Some(generation);
+        candidate.import_owner = owner;
+        let held = Arc::new(candidate);
         let summary = held.summary();
         let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
         {
             let mut inner = self.lock();
             if inner.generation.get(id) != Some(&generation) {
@@ -628,11 +711,23 @@ impl GuideStore {
 
     /// The summary of the guide held for `id`, reading its cache from disk if it is not in memory
     /// yet. `None` when there is no usable data.
+    #[cfg(test)]
     pub fn load(&self, id: &str) -> Result<Option<Summary>, IngestError> {
+        self.load_with_admission(id, || Ok(true))
+    }
+
+    /// The desktop cold-cache entry point must be admitted by the exact saved
+    /// source census under the same gate as source edits, before opening bytes.
+    pub(crate) fn load_with_admission(
+        &self,
+        id: &str,
+        admit: impl FnOnce() -> Result<bool, IngestError>,
+    ) -> Result<Option<Summary>, IngestError> {
         if !guide_id_ok(id) {
             return Err(bad_input());
         }
         let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
         let generation = {
             let inner = self.lock();
             if inner.pruned.contains(id) {
@@ -643,6 +738,9 @@ impl GuideStore {
             }
             inner.generation.get(id).copied()
         };
+        if !admit()? {
+            return Ok(None);
+        }
         let Some(held) = self.read_cache(id) else {
             return Ok(None);
         };
@@ -748,6 +846,7 @@ impl GuideStore {
         origin: &ProgrammeArtworkOrigin,
         admit: impl FnOnce(&str) -> T,
     ) -> Option<T> {
+        self.ensure_directory_current().ok()?;
         if !guide_id_ok(&origin.guide)
             || !valid_publication(&origin.publication)
             || origin.role != "programme-icon"
@@ -940,11 +1039,13 @@ impl GuideStore {
 
     /// The guide's channels, for matching a playlist channel by hand.
     pub fn channels(&self, id: &str) -> Option<Vec<GuideChannel>> {
+        self.ensure_directory_current().ok()?;
         self.lock().held.get(id).map(|h| h.guide.channels.clone())
     }
 
     /// Programmes overlapping `[from, to)` for every id that matches a channel of its guide.
     pub fn query(&self, queries: &[Query], from: i64, to: i64) -> Result<Vec<Answer>, IngestError> {
+        self.ensure_directory_current()?;
         let any_too_large = queries.iter().any(|q| q.ids.len() > MAX_IDS);
         if queries.len() > MAX_QUERIES || any_too_large || from >= to || to - from > MAX_WINDOW_MS {
             return Err(bad_input());
@@ -1035,7 +1136,149 @@ impl GuideStore {
             .collect())
     }
 
-    /// Forgets a guide: in-flight imports are dropped and its cache is deleted.
+    /// Source Add owns the exact imported, durable cache throughout the
+    /// conditional configuration commit. A newer begin (even before it
+    /// publishes), a removed generation or foreign disk replacement refuses.
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn with_current_preview<T>(
+        &self,
+        id: &str,
+        publication: &str,
+        commit: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        self.with_preview_owner(id, publication, None, commit)
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn with_bound_preview<T>(
+        &self,
+        source: &sources::SavedGuide,
+        publication: &str,
+        commit: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        let owner = GuideImportOwner::Preview {
+            origin: source.origin,
+            url: source.url.clone(),
+        };
+        self.with_preview_owner(&source.id, publication, Some(&owner), commit)
+    }
+
+    #[cfg(any(feature = "desktop", test))]
+    fn with_preview_owner<T>(
+        &self,
+        id: &str,
+        publication: &str,
+        owner: Option<&GuideImportOwner>,
+        commit: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        if !guide_id_ok(id) || !valid_publication(publication) {
+            return Err(bad_input());
+        }
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
+        let stale = || {
+            IngestError::new(
+                ErrorCode::Cancelled,
+                "The guide preview is no longer current. Read the guide again.",
+            )
+        };
+        let held = {
+            let inner = self.lock();
+            let held = inner.held.get(id).ok_or_else(stale)?;
+            if inner.pruned.contains(id)
+                || held.artwork_publication != publication
+                || held.import_generation.is_none()
+                || !matches!(
+                    held.import_owner.as_ref(),
+                    Some(GuideImportOwner::Preview { .. })
+                )
+                || owner.is_some_and(|owner| held.import_owner.as_ref() != Some(owner))
+                || inner.generation.get(id).copied() != held.import_generation
+            {
+                return Err(stale());
+            }
+            held.clone()
+        };
+        let disk = self.read_cache(id).ok_or_else(stale)?;
+        if disk.artwork_publication != held.artwork_publication
+            || disk.fetched_at != held.fetched_at
+            || disk.guide != held.guide
+        {
+            return Err(stale());
+        }
+        // Lock order: guide cache commit -> source document writer. Startup
+        // census/prune and saved-guide removal follow this same order.
+        commit()
+    }
+
+    /// The definition must be durably removed first. Once acknowledged, fence
+    /// the cache generation even if physical cleanup subsequently refuses.
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn with_saved_guide_retirement(
+        &self,
+        id: &str,
+        commit: impl FnOnce() -> Result<(), IngestError>,
+        reconcile: impl FnOnce() -> SavedGuideCommitState,
+    ) -> Result<bool, IngestError> {
+        if !guide_id_ok(id) {
+            return Err(bad_input());
+        }
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
+        match commit() {
+            Ok(()) => Ok(self.remove_locked(id, true).is_ok()),
+            Err(error) => match reconcile() {
+                SavedGuideCommitState::Committed => Ok(self.remove_locked(id, true).is_ok()),
+                SavedGuideCommitState::Unchanged => Err(error),
+                SavedGuideCommitState::Uncertain => {
+                    self.fence_retired_locked(id);
+                    Err(error)
+                }
+            },
+        }
+    }
+
+    /// Serialize every other source document write with preview admission,
+    /// saved retirement and census. Only explicit restoration/reset may
+    /// replace guide definitions; normal metadata saves preserve owners.
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn with_document_write<T>(
+        &self,
+        write: impl FnOnce() -> Result<T, IngestError>,
+    ) -> Result<T, IngestError> {
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
+        write()
+    }
+
+    // Only while holding cache_commits. Uncertain document publication must
+    // retire in-memory ownership without destroying potentially saved bytes.
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn fence_retired_locked(&self, id: &str) {
+        let mut inner = self.lock();
+        inner.next += 1;
+        let generation = inner.next;
+        inner.generation.insert(id.to_owned(), generation);
+        inner.pruned.insert(id.to_owned());
+        inner.held.remove(id);
+    }
+
+    /// A preview discard is not permission to delete a saved or superseding
+    /// cache. Reuse the same generation/durable proof and cache lock.
+    #[cfg(any(feature = "desktop", test))]
+    pub(crate) fn discard_preview(
+        &self,
+        id: &str,
+        publication: &str,
+        ensure_unowned: impl FnOnce() -> Result<(), IngestError>,
+    ) -> Result<(), IngestError> {
+        self.with_current_preview(id, publication, || {
+            ensure_unowned()?;
+            self.remove_locked(id, true)
+        })
+    }
+
+    #[cfg(test)]
     pub fn remove(&self, id: &str) -> Result<(), IngestError> {
         if !guide_id_ok(id) {
             return Err(bad_input());
@@ -1045,7 +1288,15 @@ impl GuideStore {
     }
     // Caller holds cache_commits. Explicit remove and saved-list orphan
     // retirement use the same generation, intent and directory commit path.
-    fn remove_locked(&self, id: &str, authoritative_orphan: bool) -> Result<(), IngestError> {
+    pub(crate) fn remove_locked(
+        &self,
+        id: &str,
+        authoritative_orphan: bool,
+    ) -> Result<(), IngestError> {
+        self.ensure_directory_current()?;
+        if !guide_id_ok(id) {
+            return Err(bad_input());
+        }
         let mut inner = self.lock();
         inner.next += 1;
         let generation = inner.next;
@@ -1088,6 +1339,13 @@ impl GuideStore {
             }
             #[cfg(not(unix))]
             {
+                // A foreign/nonordinary or unreadable marker cannot prove an
+                // interrupted publication belongs to this cleanup. Preserve
+                // both it and the exact cache bytes, with admission fenced.
+                if !intent_absent(dir, id) {
+                    inner.held.remove(id);
+                    return Err(publication_storage());
+                }
                 match fs::remove_file(dir.join(cache_name(id))) {
                     Ok(()) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1104,8 +1362,28 @@ impl GuideStore {
     /// retirement. Never prune a current saved owner; unowned live/cold rows
     /// go through checked native removal. A cleanup failure is reported and
     /// the now-unowned publication remains inaccessible in this process.
+    #[cfg(test)]
     pub fn prune(&self, keep: &[&str]) -> Result<(), IngestError> {
         let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        self.prune_locked(keep)
+    }
+
+    // Do not release a clean source census between source read and prune.
+    pub(crate) fn prune_after_census<T>(
+        &self,
+        census: impl FnOnce() -> (T, Option<Vec<String>>),
+    ) -> (T, bool) {
+        let _commit = self.cache_commits.lock().unwrap_or_else(|p| p.into_inner());
+        let (loaded, keep) = census();
+        let cleanup_pending = keep.is_some_and(|keep| {
+            self.prune_locked(&keep.iter().map(String::as_str).collect::<Vec<_>>())
+                .is_err()
+        });
+        (loaded, cleanup_pending)
+    }
+
+    fn prune_locked(&self, keep: &[&str]) -> Result<(), IngestError> {
+        self.ensure_directory_current()?;
         let mut orphans: std::collections::HashSet<String> = self
             .lock()
             .held
@@ -2045,6 +2323,341 @@ mod tests {
         }
     }
 
+    fn source_fixture_guide(id: &str) -> sources::SavedGuide {
+        sources::SavedGuide {
+            id: id.into(),
+            name: id.into(),
+            origin: sources::Origin::File,
+            url: None,
+            label: format!("{id}.xml"),
+            added_at: NOW as f64,
+            last_success: Some(NOW as f64),
+            playlists: vec![],
+        }
+    }
+
+    #[test]
+    fn exact_preview_generation_and_disk_owner_gate_real_source_config_commit() {
+        let tmp = TempDir::new("guide-add-receipt");
+        let guides = GuideStore::new(Some(tmp.0.clone()));
+        let sources = sources::Store::new(Some(tmp.0.clone()));
+        let peer = guides.import("gd-peer", xml("Peer"), NOW).unwrap();
+        let initial = sources::Saved {
+            guides: vec![source_fixture_guide("gd-peer")],
+            ..Default::default()
+        };
+        sources
+            .save_owned_with_receipt(initial.clone(), true)
+            .unwrap();
+        let peer_bytes = fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap();
+        let owner = || sources.guide_import_owner("gd-a", sources::Origin::File, None, None);
+        let (old_generation, old_owner) = guides.begin_owned("gd-a", owner).unwrap();
+        let old = guides
+            .finish_owned(
+                "gd-a",
+                old_generation,
+                xml("Old"),
+                NOW,
+                old_owner.clone(),
+                || owner().is_ok_and(|current| current == old_owner),
+            )
+            .unwrap();
+        let mut next = initial.clone();
+        next.guides.push(source_fixture_guide("gd-a"));
+        let (held, held_owner) = guides.begin_owned("gd-a", owner).unwrap();
+        assert_eq!(
+            guides
+                .with_bound_preview::<()>(&next.guides[1], &old.publication, || {
+                    panic!("superseded preview entered source writer")
+                })
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        assert_eq!(sources.read_receipt().unwrap().saved, initial);
+        let fresh = guides
+            .finish_owned("gd-a", held, xml("Fresh"), NOW, held_owner.clone(), || {
+                owner().is_ok_and(|current| current == held_owner)
+            })
+            .unwrap();
+        assert_ne!(fresh.publication, old.publication);
+        assert!(guides
+            .discard_preview("gd-a", &old.publication, || {
+                panic!("superseded owner entered preview discard")
+            })
+            .is_err());
+
+        // External authored replacement with a copied token but different
+        // actual content is not the current in-memory preview.
+        let cache = tmp.0.join(cache_name("gd-a"));
+        let exact = fs::read(&cache).unwrap();
+        let mut foreign: serde_json::Value = serde_json::from_slice(&exact).unwrap();
+        foreign["guide"]["schedules"][0][0]["title"] = serde_json::json!("Foreign");
+        fs::write(&cache, serde_json::to_vec(&foreign).unwrap()).unwrap();
+        assert_eq!(
+            guides
+                .with_bound_preview::<()>(&next.guides[1], &fresh.publication, || {
+                    panic!("foreign cache entered source writer")
+                })
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        assert_eq!(sources.read_receipt().unwrap().saved, initial);
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap(),
+            peer_bytes
+        );
+        let (generation, current_owner) = guides.begin_owned("gd-a", owner).unwrap();
+        let current = guides
+            .finish_owned(
+                "gd-a",
+                generation,
+                xml("Current"),
+                NOW,
+                current_owner.clone(),
+                || owner().is_ok_and(|current| current == current_owner),
+            )
+            .unwrap();
+        let mut wrong = next.guides[1].clone();
+        wrong.origin = sources::Origin::Url;
+        wrong.url = Some("https://example.invalid/another.xml".into());
+        assert_eq!(
+            guides
+                .with_bound_preview::<()>(&wrong, &current.publication, || panic!(
+                    "foreign address admitted"
+                ))
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        guides
+            .with_bound_preview(&next.guides[1], &current.publication, || {
+                sources.save_owned_if_current(next.clone(), &initial)
+            })
+            .unwrap();
+        // Existing saved guide cannot be reimported through provisional Add,
+        // and a stale added-at or wrong address is not refresh authority.
+        assert!(guides.begin_owned("gd-a", owner).is_err());
+        assert!(sources
+            .guide_import_owner("gd-a", sources::Origin::File, None, Some(NOW as f64 + 1.0))
+            .is_err());
+        assert!(sources
+            .guide_import_owner(
+                "gd-a",
+                sources::Origin::Url,
+                Some("https://example.invalid/another.xml"),
+                Some(NOW as f64)
+            )
+            .is_err());
+        assert!(sources
+            .guide_import_owner("gd-a", sources::Origin::File, None, Some(NOW as f64))
+            .is_ok());
+        let cold = GuideStore::new(Some(tmp.0.clone()));
+        assert_eq!(sources.read_receipt().unwrap().saved, next);
+        assert_eq!(
+            cold.load("gd-a").unwrap().unwrap().publication,
+            current.publication
+        );
+        assert_eq!(
+            cold.load("gd-peer").unwrap().unwrap().publication,
+            peer.publication
+        );
+        let stale_discard = guides.discard_preview("gd-a", &current.publication, || {
+            if sources
+                .read_receipt()?
+                .saved
+                .guides
+                .iter()
+                .any(|g| g.id == "gd-a")
+            {
+                return Err(publication_storage());
+            }
+            Ok(())
+        });
+        assert!(
+            stale_discard.is_err(),
+            "a saved source is not an unowned preview"
+        );
+        assert_eq!(sources.read_receipt().unwrap().saved, next);
+        assert_eq!(
+            guides.load("gd-a").unwrap().unwrap().publication,
+            current.publication
+        );
+
+        // A stale saved document must not retire the current guide.
+        assert!(guides
+            .with_saved_guide_retirement(
+                "gd-a",
+                || { sources.save_owned_if_current(initial.clone(), &initial) },
+                || {
+                    assert_eq!(sources.read_receipt().unwrap().saved, next);
+                    SavedGuideCommitState::Unchanged
+                }
+            )
+            .is_err());
+        assert_eq!(
+            guides.load("gd-a").unwrap().unwrap().publication,
+            current.publication
+        );
+        // An actual successful source write followed by a lost receipt must
+        // still fence and retire the cache under the same native guide gate.
+        assert!(guides
+            .with_saved_guide_retirement(
+                "gd-a",
+                || {
+                    sources.save_owned_if_current(initial.clone(), &next)?;
+                    Err(publication_storage())
+                },
+                || {
+                    assert_eq!(sources.read_receipt().unwrap().saved, initial);
+                    SavedGuideCommitState::Committed
+                }
+            )
+            .unwrap());
+        assert!(guides.load("gd-a").unwrap().is_none());
+        assert!(!cache.exists());
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap(),
+            peer_bytes
+        );
+        assert_eq!(sources.read_receipt().unwrap().saved, initial);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_guide_removal_reports_pending_when_cache_cleanup_refuses() {
+        let tmp = TempDir::new("saved-guide-remove-pending");
+        let guides = GuideStore::new(Some(tmp.0.clone()));
+        let sources = sources::Store::new(Some(tmp.0.clone()));
+        guides.import("gd-a", xml("Owner"), NOW).unwrap();
+        guides.import("gd-peer", xml("Peer"), NOW).unwrap();
+        let peer_bytes = fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap();
+        let expected = sources::Saved {
+            guides: vec![
+                source_fixture_guide("gd-a"),
+                source_fixture_guide("gd-peer"),
+            ],
+            ..Default::default()
+        };
+        sources
+            .save_owned_with_receipt(expected.clone(), true)
+            .unwrap();
+        let mut next = expected.clone();
+        next.guides.retain(|row| row.id != "gd-a");
+        let marker = publication_intent(&tmp.0, "gd-a");
+        fs::create_dir(&marker).unwrap();
+        assert!(!guides
+            .with_saved_guide_retirement(
+                "gd-a",
+                || { sources.save_owned_if_current(next.clone(), &expected) },
+                || panic!("successful write does not need reconciliation")
+            )
+            .unwrap());
+        assert_eq!(sources.read_receipt().unwrap().saved, next);
+        assert!(guides.load("gd-a").unwrap().is_none());
+        assert!(GuideStore::new(Some(tmp.0.clone()))
+            .load("gd-a")
+            .unwrap()
+            .is_none());
+        assert!(tmp.0.join(cache_name("gd-a")).exists());
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap(),
+            peer_bytes
+        );
+        fs::remove_dir(marker).unwrap();
+        let (loaded, pending) = sources.load_with_guide_prune(&guides);
+        assert!(loaded.notice.is_none());
+        assert_eq!(loaded.saved, next);
+        assert!(!pending);
+        assert!(!tmp.0.join(cache_name("gd-a")).exists());
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap(),
+            peer_bytes
+        );
+    }
+
+    #[test]
+    fn preview_loses_authority_if_saved_owner_is_admitted_during_io() {
+        let tmp = TempDir::new("guide-preview-collision");
+        let guides = GuideStore::new(Some(tmp.0.clone()));
+        let sources = sources::Store::new(Some(tmp.0.clone()));
+        let peer = source_fixture_guide("gd-peer");
+        let peer_cache = guides.import("gd-peer", xml("Peer"), NOW).unwrap();
+        let initial = sources::Saved {
+            guides: vec![peer],
+            ..Default::default()
+        };
+        sources
+            .save_owned_if_current(initial.clone(), &sources::Saved::default())
+            .unwrap();
+        let owner = || sources.guide_import_owner("gd-a", sources::Origin::File, None, None);
+        let (gen, proof) = guides.begin_owned("gd-a", owner).unwrap();
+        let mut next = initial.clone();
+        next.guides.push(source_fixture_guide("gd-a"));
+        guides
+            .with_document_write(|| sources.save_owned_if_current(next.clone(), &initial))
+            .unwrap();
+        let expected = proof.clone();
+        assert_eq!(
+            guides
+                .finish_owned("gd-a", gen, xml("Stale"), NOW, proof, || owner()
+                    .is_ok_and(|current| current == expected))
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
+        assert_eq!(sources.read_receipt().unwrap().saved, next);
+        assert!(!tmp.0.join(cache_name("gd-a")).exists());
+        assert_eq!(
+            guides.load("gd-peer").unwrap().unwrap().publication,
+            peer_cache.publication
+        );
+    }
+
+    #[test]
+    fn uncertain_saved_guide_write_fences_live_cache_without_deleting_bytes() {
+        let tmp = TempDir::new("guide-retire-uncertain");
+        let guides = GuideStore::new(Some(tmp.0.clone()));
+        let sources = sources::Store::new(Some(tmp.0.clone()));
+        let owner = source_fixture_guide("gd-a");
+        let peer = source_fixture_guide("gd-peer");
+        guides.import("gd-a", xml("Owner"), NOW).unwrap();
+        guides.import("gd-peer", xml("Peer"), NOW).unwrap();
+        let expected = sources::Saved {
+            guides: vec![owner, peer],
+            ..Default::default()
+        };
+        sources
+            .save_owned_with_receipt(expected.clone(), true)
+            .unwrap();
+        let mut next = expected.clone();
+        next.guides.retain(|row| row.id != "gd-a");
+        let cache = tmp.0.join(cache_name("gd-a"));
+        let peer_cache = tmp.0.join(cache_name("gd-peer"));
+        let owner_bytes = fs::read(&cache).unwrap();
+        let peer_bytes = fs::read(&peer_cache).unwrap();
+        assert!(guides
+            .with_saved_guide_retirement(
+                "gd-a",
+                || {
+                    sources.save_owned_if_current(next.clone(), &expected)?;
+                    // Authored actual unreadable receipt after the write; do not
+                    // claim a durable outcome or delete potentially owned cache.
+                    fs::write(tmp.0.join("sources.json"), b"unreadable fixture").unwrap();
+                    Err(publication_storage())
+                },
+                || {
+                    assert!(sources.read_receipt().is_err());
+                    SavedGuideCommitState::Uncertain
+                }
+            )
+            .is_err());
+        assert!(guides.load("gd-a").unwrap().is_none());
+        assert_eq!(fs::read(&cache).unwrap(), owner_bytes);
+        assert_eq!(fs::read(&peer_cache).unwrap(), peer_bytes);
+    }
+
     #[test]
     fn stale_results_never_replace_newer_ones() {
         let store = GuideStore::new(None);
@@ -2171,6 +2784,71 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["guide-gd-keep.json", "sources.json"]);
+    }
+
+    #[test]
+    fn cold_pending_cleanup_preserves_saved_sibling_and_refuses_unowned_cache() {
+        let tmp = TempDir::new("cold-cleanup");
+        let guides = GuideStore::new(Some(tmp.0.clone()));
+        let sources = sources::Store::new(Some(tmp.0.clone()));
+        let saved = sources::Saved {
+            guides: vec![sources::SavedGuide {
+                id: "gd-keep".into(),
+                name: "Owned guide".into(),
+                origin: sources::Origin::File,
+                url: None,
+                label: "owned.xml".into(),
+                added_at: 1.0,
+                last_success: Some(2.0),
+                playlists: vec![],
+            }],
+            ..Default::default()
+        };
+        sources.save(&saved).unwrap();
+        guides.import("gd-keep", xml("owned"), NOW).unwrap();
+        guides.import("gd-gone", xml("orphan"), NOW).unwrap();
+        let own_bytes = fs::read(tmp.0.join(cache_name("gd-keep"))).unwrap();
+        let orphan_bytes = fs::read(tmp.0.join(cache_name("gd-gone"))).unwrap();
+        let saved_bytes = fs::read(tmp.0.join("sources.json")).unwrap();
+        // Foreign path at the exact marker is a checked cleanup obstruction.
+        let obstruction = publication_intent(&tmp.0, "gd-gone");
+        fs::create_dir(&obstruction).unwrap();
+        fs::write(obstruction.join("foreign"), b"keep foreign bytes").unwrap();
+        let cold = GuideStore::new(Some(tmp.0.clone()));
+        let (loaded, pending) = sources.load_with_guide_prune(&cold);
+        assert!(pending);
+        assert_eq!(loaded.saved, saved);
+        assert!(loaded.notice.is_none());
+        assert!(cold
+            .load_with_admission("gd-keep", || sources.admit_saved_guide_cache("gd-keep"))
+            .unwrap()
+            .is_some());
+        // Remove the authored obstruction only in the test. The orphan's
+        // cache still exists and would load in a fresh cache without admission.
+        assert_eq!(
+            fs::read(obstruction.join("foreign")).unwrap(),
+            b"keep foreign bytes"
+        );
+        fs::remove_file(obstruction.join("foreign")).unwrap();
+        fs::remove_dir(&obstruction).unwrap();
+        let before_retry = GuideStore::new(Some(tmp.0.clone()));
+        assert!(before_retry
+            .load_with_admission("gd-gone", || sources.admit_saved_guide_cache("gd-gone"))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-gone"))).unwrap(),
+            orphan_bytes
+        );
+        let (retry, pending) = sources.load_with_guide_prune(&before_retry);
+        assert!(!pending);
+        assert_eq!(retry.saved, saved);
+        assert!(!tmp.0.join(cache_name("gd-gone")).exists());
+        assert_eq!(
+            fs::read(tmp.0.join(cache_name("gd-keep"))).unwrap(),
+            own_bytes
+        );
+        assert_eq!(fs::read(tmp.0.join("sources.json")).unwrap(), saved_bytes);
     }
 
     #[cfg(unix)]

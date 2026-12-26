@@ -175,8 +175,14 @@ export function Sources() {
           reportFailure()
           return
         }
+        if (result === 'uncertain') {
+          setSourceRemoveFailure({id:target.id,message:'Guide removal could not be confirmed. Restart Kinora before retrying.'})
+          return
+        }
         if (result === 'saved') {
           toast(isPlaylist ? `Removed ${target.name} and its channels` : `Removed ${target.name} from Sources`)
+        } else if(result==='saved-cache-pending'){
+          toast(`Removed ${target.name} from Sources. Saved listings cleanup could not be confirmed. Restart Kinora to recover the cache.`,{level:'warning'})
         } else {
           toast(isPlaylist
             ? `Hidden ${target.name} for this session. Saved Library items were not changed.`
@@ -287,6 +293,9 @@ export function Sources() {
         {store.remoteStalkerUnsupported&&<div className="sources-foot" role="status">Stalker portal sources are not shared with paired devices; remote playback is not supported.</div>}
         {store.storageNotice && (
           <div className="sources-foot" role="status"><DemoNote>{STORAGE_NOTICES[store.storageNotice]}</DemoNote></div>
+        )}
+        {store.guideCleanupPending && (
+          <div className="sources-foot" role="status">Saved sources are available, but Kinora could not finish removing old unowned guide cache data. Close and reopen Kinora to retry cleanup. Any unowned cache remains unavailable.</div>
         )}
 
         {tab === 'active' && (configuredCount===null || configuredCount > 0 || sampleCount > 0) && (
@@ -1350,6 +1359,7 @@ export function AddSource() {
   const [guideId] = useState(() => `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
   const guideAdded = useRef(false)
   const guideImportStarted = useRef(false)
+  const guidePreviewPublication = useRef<string|undefined>(undefined)
   const guideReadPending = useRef(false)
   const guideCommitPending=useRef(false)
   const sourcePageActive=useRef(true)
@@ -1357,7 +1367,7 @@ export function AddSource() {
     sourcePageActive.current=true
     return () => {
       sourcePageActive.current=false
-      if (guideImportStarted.current && !guideReadPending.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId).catch(() => undefined)
+      if (guideImportStarted.current && !guideReadPending.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId,guidePreviewPublication.current).catch(() => undefined)
     }
   }, [guideId])
   const [guidePreview, setGuidePreview] = useState<{
@@ -1516,7 +1526,11 @@ export function AddSource() {
     const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
     guideImportStarted.current=true
     guideReadPending.current=true
-    const result = await readGuideForPreview(read, async () => {
+    const result = await readGuideForPreview(async()=>{
+      const summary=await read()
+      if(summary?.publication)guidePreviewPublication.current=summary.publication
+      return summary
+    }, async () => {
       if (!owns() || owner!==sourceOwner.current || !sourcePageActive.current || token!==attempt.current) return null
       if (ids.length === 0) return { matched: 0, wanted: 0 }
       const t = Date.now()
@@ -1524,7 +1538,7 @@ export function AddSource() {
       return answers ? { matched: answers[0]?.matches.filter((m) => m.channel).length ?? 0, wanted: ids.length } : null
     }).finally(()=>{
       guideReadPending.current=false
-      if(!sourcePageActive.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId).catch(()=>undefined)
+      if(!sourcePageActive.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId,guidePreviewPublication.current).catch(()=>undefined)
     })
     reading.current = false
     if (token !== attempt.current || owner!==sourceOwner.current || !owns() || !sourcePageActive.current) { if(sourcePageActive.current&&token===attempt.current)setBusy(false); return }
@@ -1941,14 +1955,19 @@ export function AddSource() {
         // Uncertain means the persisted config may own the cache. Leave
         // it alone until startup can reconcile; never delete on unmount.
         if(receipt.status!=='failed')guideAdded.current=true
-        if(receipt.status!=='saved'){fail(receipt.status==='uncertain');return}
+        if(receipt.status!=='saved'){
+          if(receipt.status==='failed'&&receipt.reason==='guide-preview-stale'&&current()){
+            setGuidePreview(null);setStep(1);setErrors({url:'This guide preview is no longer current. Read the guide again.'})
+          }else fail(receipt.status==='uncertain')
+          return
+        }
         if(current()){
           toast(`Added ${name.trim()}: ${guidePreview.summary.programmes} programmes.`)
           navigate('/sources')
         }
       }).finally(()=>{
         guideCommitPending.current=false
-        if(guideImportStarted.current&&!sourcePageActive.current&&!guideAdded.current)void removeGuide(guideId).catch(()=>undefined)
+        if(guideImportStarted.current&&!sourcePageActive.current&&!guideAdded.current)void removeGuide(guideId,guidePreviewPublication.current).catch(()=>undefined)
         finishSaving()
       })
       return
@@ -1966,8 +1985,10 @@ export function AddSource() {
           const bundledGuideId=`gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`
           const guideName=`${name.trim()} Guide`
           let preserveCache=false
+          let publication:string|undefined
           try{
             const summary=await fetchGuide(bundledGuideId,bundledUrl)
+            publication=summary?.publication
             if(!current())return
             if(!summary)throw new Error('Missing bundled guide summary.')
             const result=await store.addCheckedGuide(bundledGuideId,{name:guideName,origin:'url',url:bundledUrl,label:addressLabel(bundledUrl),playlists:[receipt.id]},summary,current)
@@ -1976,7 +1997,7 @@ export function AddSource() {
           }catch{
             if(current())toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
           }finally{
-            if(!preserveCache)void removeGuide(bundledGuideId).catch(()=>undefined)
+            if(!preserveCache)void removeGuide(bundledGuideId,publication).catch(()=>undefined)
           }
         }
         if(current())navigate('/sources')

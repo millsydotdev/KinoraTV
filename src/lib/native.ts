@@ -2518,16 +2518,22 @@ export function parseSavedMapping(raw: unknown): SavedMapping {
 }
 
 /** Loads saved sources from Rust. `null` outside the native shell (browser dev and tests keep memory-only sources). */
-export async function loadSources(options?: { receiptOnly?: boolean }): Promise<(SavedState & { notice: StorageNotice | null }) | null> {
+export async function loadSources(options?: { receiptOnly?: boolean; sourceOperation?: boolean }): Promise<(SavedState & { notice: StorageNotice | null; guideCleanupPending?: boolean }) | null> {
   if (!isTauri()) return null
-  const raw = await invoke(options?.receiptOnly ? 'read_saved_sources_receipt' : 'load_sources') as Record<string, unknown> | null
+  const raw = await (options?.receiptOnly && options.sourceOperation
+    ? invoke('read_saved_sources_receipt', {sourceOperation:true})
+    : invoke(options?.receiptOnly ? 'read_saved_sources_receipt' : 'load_sources')) as Record<string, unknown> | null
   const notice = raw?.notice ?? null
+  if (raw?.guideCleanupPending !== undefined && typeof raw.guideCleanupPending !== 'boolean') {
+    throw new Error('Saved guide cleanup arrived in an unexpected shape.')
+  }
   if (typeof raw !== 'object' || raw === null || !Array.isArray(raw.sources) || !Array.isArray(raw.guides) || raw.guides.length > MAX_GUIDES ||
       !Array.isArray(raw.mappings) || raw.mappings.length > 50_000 || !(raw.xtreamSources === undefined || (Array.isArray(raw.xtreamSources) && raw.xtreamSources.length <= 100)) || !(notice === null || isNotice(notice))) {
     throw new Error('Saved sources arrived in an unexpected shape.')
   }
   return {
     sources: raw.sources.map(parseSavedSource), guides: raw.guides.map(parseSavedGuide), mappings: raw.mappings.map(parseSavedMapping), notice,
+    ...(typeof raw.guideCleanupPending === 'boolean' ? { guideCleanupPending: raw.guideCleanupPending } : {}),
     ...(Array.isArray(raw.xtreamSources) ? { xtreamSources: raw.xtreamSources.map(parseSavedXtreamSource) } : {}),
   }
 }
@@ -2546,18 +2552,31 @@ export function acquireSavedSourceWriteLease(): SavedSourceWriteLease | null {
 }
 
 /** Replaces the saved sources, guides and matches. Saves run in order. */
-export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease, checked = false, expected?: SavedState): Promise<void> {
+export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLease, checked = false, expected?: SavedState, guidePreview?: { id: string; publication: string }, replaceGuideDefinitions = false): Promise<void> {
   if (sourceWriteLease ? sourceWriteLease !== lease : lease !== undefined) {
     throw new Error('Saved source restoration owns the writer. Wait and reload sources before making changes.')
   }
   if (expected !== undefined && !checked) throw new IngestError('storage', 'A conditional source save must be checked.')
+  if ((lease && replaceGuideDefinitions) || ((lease || replaceGuideDefinitions) && (expected !== undefined || guidePreview !== undefined))) throw new IngestError('storage', 'Source restoration cannot replace an admitted guide preview.')
   if (!isTauri()) return
   await saves(async () => {
     try {
-      await invoke('save_sources', checked ? { saved, checked: true, ...(expected === undefined ? {} : { expected }) } : { saved })
+      await invoke('save_sources', { saved, ...(checked ? {checked:true} : {}), ...(expected === undefined ? {} : { expected }), ...(guidePreview ? { guidePreview } : {}), ...(lease ? { replaceGuideDefinitions: 'restore' } : replaceGuideDefinitions ? { replaceGuideDefinitions: 'reset' } : {}) })
     } catch (e) {
       throw toIngestError(e)
     }
+  })
+}
+
+/** Conditional durable definition removal and exact native cache retirement. */
+export async function removeSavedGuide(saved: SavedState, expected: SavedState, id: string): Promise<'removed' | 'cache-pending'> {
+  if (!isTauri() || sourceWriteLease) throw new IngestError('storage', 'Saved sources are unavailable.')
+  return saves(async () => {
+    try {
+      const result = await invoke('save_sources', { saved, expected, checked: true, retireGuide: id })
+      if (result !== 'removed' && result !== 'cache-pending') throw new Error('Missing guide removal receipt.')
+      return result
+    } catch (error) { throw toIngestError(error, 'Guide removal could not be verified.') }
   })
 }
 
@@ -2566,6 +2585,8 @@ export const MAX_GUIDE_BYTES = 64 * 1024 * 1024
 
 /** Mirrors `Summary` in src-tauri/src/guides.rs: what Rust holds for one guide. */
 export interface GuideSummary {
+  /** Opaque native publication, required to admit a newly read source. */
+  publication?: string
   channels: number
   programmes: number
   /** Earliest start and latest stop kept (UTC ms); null when there are no programmes. */
@@ -2587,7 +2608,8 @@ export function parseGuideSummary(raw: unknown): GuideSummary {
       !Array.isArray(v.warnings) || v.warnings.length > 20 || !v.warnings.every((w): w is string => isText(w, 300))) {
     throw new Error('The native shell returned a guide summary in an unexpected shape.')
   }
-  return { channels: v.channels, programmes: v.programmes, first: v.first, last: v.last, fetchedAt: v.fetchedAt, skipped: v.skipped, duplicates: v.duplicates, warnings: [...v.warnings] }
+  if (v.publication !== undefined && !validXtreamPublication(v.publication)) throw new Error('The native guide publication is invalid.')
+  return { channels: v.channels, programmes: v.programmes, first: v.first, last: v.last, fetchedAt: v.fetchedAt, skipped: v.skipped, duplicates: v.duplicates, warnings: [...v.warnings], ...(typeof v.publication === 'string' ? { publication: v.publication } : {}) }
 }
 
 async function guideCall(command: string, args: Parameters<typeof invoke>[1], options?: Parameters<typeof invoke>[2]): Promise<GuideSummary> {
@@ -2601,16 +2623,18 @@ async function guideCall(command: string, args: Parameters<typeof invoke>[1], op
 }
 
 /** Downloads and parses an XMLTV guide in Rust, under the page's id for it. `null` outside the native shell. */
-export async function fetchGuide(id: string, url: string, operationId?: string): Promise<GuideSummary | null> {
+export async function fetchGuide(id: string, url: string, operationId?: string, savedOwnerAddedAt?: number): Promise<GuideSummary | null> {
   if (!isTauri()) return null
-  return guideCall('fetch_guide', { id, url, ...(operationId ? { operationId } : {}) })
+  if (savedOwnerAddedAt !== undefined && !isTime(savedOwnerAddedAt)) throw new IngestError('storage', 'Select the current saved guide again.')
+  return guideCall('fetch_guide', { id, url, ...(operationId ? { operationId } : {}), ...(savedOwnerAddedAt === undefined ? {} : { savedOwnerAddedAt }) })
 }
 
 /** Sends the bytes of a guide file the user picked (plain or gzip) to Rust; no path is shared. */
-export async function readGuideFile(id: string, file: File): Promise<GuideSummary | null> {
+export async function readGuideFile(id: string, file: File, savedOwnerAddedAt?: number): Promise<GuideSummary | null> {
   if (!isTauri()) return null
+  if (savedOwnerAddedAt !== undefined && !isTime(savedOwnerAddedAt)) throw new IngestError('storage', 'Select the current saved guide again.')
   if (file.size > MAX_GUIDE_BYTES) throw new IngestError('too-large', 'That file is larger than the 64 MB guide limit.')
-  return guideCall('import_guide_file', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-guide-id': id } })
+  return guideCall('import_guide_file', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-guide-id': id, ...(savedOwnerAddedAt === undefined ? {} : { 'x-guide-owner-added-at': String(savedOwnerAddedAt) }) } })
 }
 
 /** What Rust holds for a guide (from this session or its cache); `null` when nothing is held or outside the shell. */
@@ -2739,10 +2763,11 @@ export async function guideProgrammes(queries: GuideQuery[], from: number, to: n
 }
 
 /** Deletes what Rust holds for a guide (programmes and cache); any import still running is dropped. */
-export async function removeGuide(id: string): Promise<void> {
+export async function removeGuide(id: string, publication?: string): Promise<void> {
   if (!isTauri()) return
+  if (!validXtreamPublication(publication)) throw new IngestError('storage', 'The guide preview can no longer be identified.')
   try {
-    await invoke('remove_guide', { id })
+    await invoke('remove_guide', { id, publication })
   } catch (e) {
     throw toIngestError(e)
   }

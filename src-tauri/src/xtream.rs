@@ -987,6 +987,8 @@ pub struct Providers {
     dir: Option<PathBuf>,
     connected: Arc<Mutex<SourceOwners>>,
     source_authority: Option<sources::XtreamAuthority>,
+    directory_authority:
+        Option<std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>>,
     prepared: Arc<Mutex<HashMap<String, PreparedProvider>>>,
     artwork: Arc<Mutex<HashMap<String, Url>>>,
     backdrops: Arc<Mutex<HashMap<String, Url>>>,
@@ -1061,6 +1063,7 @@ impl Providers {
                 ..Default::default()
             })),
             source_authority: None,
+            directory_authority: None,
             prepared: Arc::default(),
             artwork: Arc::default(),
             backdrops: Arc::default(),
@@ -1073,9 +1076,16 @@ impl Providers {
     }
     /// Reconcile the exact provider transaction before publishing either store.
     /// Failure preserves the journal and fences subsequent source operations.
-    pub(crate) fn open_source_runtime(dir: Option<PathBuf>) -> (sources::Store, Self) {
-        let store = sources::Store::new(dir.clone());
-        let providers = Self::new(dir).with_source_authority(store.xtream_authority());
+    pub(crate) fn open_source_runtime(
+        dir: Option<PathBuf>,
+        source_authority: Option<
+            std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>,
+        >,
+    ) -> (sources::Store, Self) {
+        let store =
+            sources::Store::new(dir.clone()).with_directory_authority(source_authority.clone());
+        let mut providers = Self::new(dir).with_source_authority(store.xtream_authority());
+        providers.directory_authority = source_authority;
         if providers.recover_source_transaction(&store).is_ok() {
             // Background scheduled capture must not wait for UI hydration.
             let _ = store.initialize_xtream_authority();
@@ -1084,6 +1094,7 @@ impl Providers {
     }
 
     fn require_configured(&self, id: &str) -> Result<(), IngestError> {
+        self.ensure_directory_current()?;
         if self
             .source_authority
             .as_ref()
@@ -1097,7 +1108,22 @@ impl Providers {
             ))
         }
     }
+    fn ensure_directory_current(&self) -> Result<(), IngestError> {
+        if self
+            .directory_authority
+            .as_ref()
+            .is_some_and(|owner| owner.verify().is_err())
+        {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Source storage authority changed. Close and reopen Kinora.",
+            ));
+        }
+        Ok(())
+    }
+
     fn require_enabled(&self, id: &str) -> Result<Option<Arc<()>>, IngestError> {
+        self.ensure_directory_current()?;
         match &self.source_authority {
             Some(authority) => authority.enabled_epoch(id).map(Some).ok_or_else(|| {
                 IngestError::new(
@@ -1118,6 +1144,7 @@ impl Providers {
         epoch: &Option<Arc<()>>,
         run: impl FnOnce() -> T,
     ) -> Option<T> {
+        self.ensure_directory_current().ok()?;
         match (&self.source_authority, epoch) {
             (Some(authority), Some(epoch)) => authority.with_enabled(id, epoch, run),
             (None, None) if cfg!(test) => Some(run()),
@@ -1160,6 +1187,10 @@ impl Providers {
         dir: &std::path::Path,
         owners: &mut SourceOwners,
     ) -> Result<(), IngestError> {
+        if let Err(error) = self.ensure_directory_current() {
+            self.invalidate_unknown_vault(owners);
+            return Err(error);
+        }
         match load_credentials_vault(dir) {
             Ok(persisted) if persisted == owners.credentials => Ok(()),
             _ => {
@@ -1173,6 +1204,10 @@ impl Providers {
     pub fn restore_credentials(&self) {
         if let Some(ref dir) = self.dir {
             let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+            if self.ensure_directory_current().is_err() {
+                self.invalidate_unknown_vault(&mut owners);
+                return;
+            }
             match load_credentials_vault(dir) {
                 Ok(loaded) => {
                     for source_id in owners.credentials.keys() {
@@ -1196,6 +1231,7 @@ impl Providers {
         binding: &[u8; 16],
         catalogue: &Catalogue,
     ) -> Result<(), IngestError> {
+        self.ensure_directory_current()?;
         let failure = || {
             IngestError::new(
                 ErrorCode::Storage,
@@ -1213,6 +1249,7 @@ impl Providers {
             catalogue,
         };
         let json = serde_json::to_vec(&envelope).map_err(|_| failure())?;
+        self.ensure_directory_current()?;
         sources::write_atomically(dir, &name, &json).map_err(|_| failure())
     }
 
@@ -1716,6 +1753,7 @@ impl Providers {
         }
         let mut cat = envelope.catalogue;
         let members = PlaybackMembers::catalogue(&cat).ok()?;
+        self.ensure_directory_current().ok()?;
         cat.playback_publication = Some(members.publication.clone());
         owners.advance(source_id);
         owners.playback.insert(source_id.into(), members);
@@ -2256,6 +2294,7 @@ impl Providers {
         };
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         let run = (|| {
+            self.ensure_directory_current()?;
             let Some(intent) = read_provider_intent(dir)? else {
                 return Ok(());
             };
@@ -2320,6 +2359,7 @@ impl Providers {
         name: &str,
         now: f64,
     ) -> Result<CommittedProviderReceipt, IngestError> {
+        self.ensure_directory_current()?;
         let dir = self.dir.as_ref().ok_or_else(transaction_error)?;
         if !valid_source_id(source_id)
             || name.trim().is_empty()
@@ -2810,7 +2850,8 @@ impl Providers {
         let dir = self.dir.as_ref().ok_or_else(|| {
             scheduled_provider_error("Recording provider storage is unavailable.")
         })?;
-        let receipt_store = sources::Store::new(Some(dir.clone()));
+        let receipt_store = sources::Store::new(Some(dir.clone()))
+            .with_directory_authority(self.directory_authority.clone());
         let persisted = receipt_store.xtream_row(source).map_err(|_| {
             scheduled_provider_error("Recording source configuration could not be verified.")
         })?;
@@ -5583,7 +5624,7 @@ pub(crate) mod tests {
         for vault_committed in [false, true] {
             let folder = TempDir::new("provider-native-recovery-cut");
             let dir = folder.path();
-            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()), None);
             let source = "xt-recover";
             let old_token =
                 stage_provider_fixture(&provider, &store, source, "old-secret", "Old title");
@@ -5650,16 +5691,12 @@ pub(crate) mod tests {
             )
             .unwrap();
             let bytes = recovery_snapshot(dir);
-            assert_eq!(
-                store.load_with_guide_prune(&guides).unwrap().notice,
-                Some(sources::Notice::Unreadable)
-            );
-            assert!(store
-                .load_with_guide_prune(&guides)
-                .unwrap()
-                .saved
-                .xtream_sources
-                .is_empty());
+            let (loaded, cleanup_pending) = store.load_with_guide_prune(&guides);
+            assert_eq!(loaded.notice, Some(sources::Notice::Unreadable));
+            assert!(!cleanup_pending); // no verified census, no cleanup attempted
+            let (again, cleanup_pending) = store.load_with_guide_prune(&guides);
+            assert!(!cleanup_pending);
+            assert!(again.saved.xtream_sources.is_empty());
             assert!(store.read_receipt().is_err());
             assert!(store
                 .save_owned_with_receipt(sources::Saved::default(), true)
@@ -5675,9 +5712,10 @@ pub(crate) mod tests {
             assert_eq!(recovery_snapshot(dir), bytes);
             drop(provider);
             drop(store);
-            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()), None);
             let cold_guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
-            let loaded = cold_store.load_with_guide_prune(&cold_guides).unwrap();
+            let (loaded, cleanup_pending) = cold_store.load_with_guide_prune(&cold_guides);
+            assert!(!cleanup_pending);
             assert!(loaded.notice.is_none());
             assert_eq!(loaded.saved.sources, peers.sources);
             assert_eq!(loaded.saved.guides, peers.guides);
@@ -5783,7 +5821,7 @@ pub(crate) mod tests {
         for corrupt_cache in [false, true] {
             let folder = TempDir::new("provider-native-recovery-unknown");
             let dir = folder.path();
-            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let (store, provider) = Providers::open_source_runtime(Some(folder.0.clone()), None);
             let source = "xt-recover";
             let old_token =
                 stage_provider_fixture(&provider, &store, source, "old-secret", "Old title");
@@ -5860,10 +5898,11 @@ pub(crate) mod tests {
             let bytes = recovery_snapshot(dir);
             drop(provider);
             drop(store);
-            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()));
+            let (cold_store, cold) = Providers::open_source_runtime(Some(folder.0.clone()), None);
             let guides = crate::guides::GuideStore::new(Some(folder.0.clone()));
             for _ in 0..2 {
-                let loaded = cold_store.load_with_guide_prune(&guides).unwrap();
+                let (loaded, cleanup_pending) = cold_store.load_with_guide_prune(&guides);
+                assert!(!cleanup_pending); // no verified census, no cleanup attempted
                 assert_eq!(loaded.notice, Some(sources::Notice::Unreadable));
                 assert_eq!(loaded.saved, sources::Saved::default());
                 assert!(cold_store.read_receipt().is_err());

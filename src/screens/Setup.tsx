@@ -947,9 +947,10 @@ function GuideStep({
     setError(null)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     let preserveCache=false
+    let publication:string|undefined
     try {
       const result = await readGuideForPreview(
-        () => fetchGuide(guideId, requestedUrl, operationId),
+        async()=>{const summary=await fetchGuide(guideId,requestedUrl,operationId);publication=summary?.publication;return summary},
         async () => ({ matched: 0, wanted: 0 }),
       )
       if (!current()) return
@@ -967,7 +968,7 @@ function GuideStep({
       store.updateSetupDraft({ guideUrl: '' })
       onNext('completed')
     } finally {
-      if(!preserveCache)await removeGuide(guideId).catch(()=>undefined)
+      if(!preserveCache)await removeGuide(guideId,publication).catch(()=>undefined)
       store.finishSetupOperation(operationId)
       setupFetchIds.current.delete(operationId)
       if (lease.finish()&&operationEpoch.current===operation) setBusy(false)

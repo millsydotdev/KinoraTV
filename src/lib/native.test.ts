@@ -916,11 +916,25 @@ describe('saved sources boundary', () => {
     await expect(loadSources()).rejects.toThrow()
   })
 
+  it('keeps startup guide-cleanup status separate from the verified saved source document', async () => {
+    shell.inside = true
+    const receipt = { sources: [saved], guides: [guide], mappings: [mapping], notice: null }
+    shell.invoke.mockResolvedValueOnce({ ...receipt, guideCleanupPending: true })
+    await expect(loadSources()).resolves.toEqual({ ...receipt, guideCleanupPending: true })
+    shell.invoke.mockResolvedValueOnce({ ...receipt, guideCleanupPending: 'false' })
+    await expect(loadSources()).rejects.toThrow(/guide cleanup/)
+    shell.invoke.mockResolvedValueOnce(receipt)
+    await expect(loadSources({ receiptOnly: true })).resolves.toEqual(receipt)
+  })
+
   it('uses the side-effect-free receipt command and serially reserves source writes', async () => {
     shell.inside = true
     shell.invoke.mockResolvedValueOnce({ sources: [saved], guides: [], mappings: [], notice: null })
     await expect(loadSources({receiptOnly:true})).resolves.toMatchObject({sources:[saved]})
     expect(shell.invoke).toHaveBeenLastCalledWith('read_saved_sources_receipt')
+    shell.invoke.mockResolvedValueOnce({ sources: [saved], guides: [], mappings: [], notice: null })
+    await expect(loadSources({receiptOnly:true,sourceOperation:true})).resolves.toMatchObject({sources:[saved]})
+    expect(shell.invoke).toHaveBeenLastCalledWith('read_saved_sources_receipt',{sourceOperation:true})
     const lease=acquireSavedSourceWriteLease()
     expect(lease).not.toBeNull()
     try{
@@ -929,7 +943,7 @@ describe('saved sources boundary', () => {
       expect(acquireSavedSourceWriteLease()).toBeNull()
       shell.invoke.mockResolvedValueOnce(undefined)
       await saveSources(empty,lease!)
-      expect(shell.invoke).toHaveBeenLastCalledWith('save_sources',{saved:empty})
+      expect(shell.invoke).toHaveBeenLastCalledWith('save_sources',{saved:empty,replaceGuideDefinitions:'restore'})
     }finally{lease!.release()}
     shell.invoke.mockResolvedValueOnce(undefined)
     await expect(saveSources(empty)).resolves.toBeUndefined()
@@ -1014,6 +1028,24 @@ describe('guide boundary', () => {
     expect([...(body as Uint8Array)]).toEqual([0x1f, 0x8b, 1, 2])
     expect(options).toEqual({ headers: { 'x-guide-id': 'gd-a' } })
     expect(JSON.stringify(shell.invoke.mock.calls)).not.toContain('alice')
+  })
+
+  it('sends exact saved-owner identity only for refresh and refuses an unidentifiable native discard', async () => {
+    shell.inside = true
+    const publication='a'.repeat(32)
+    shell.invoke.mockResolvedValueOnce({...summary,publication})
+    await expect(fetchGuide('gd-a','https://guides.example/epg.xml',undefined,1000)).resolves.toMatchObject({publication})
+    expect(shell.invoke).toHaveBeenLastCalledWith('fetch_guide',{id:'gd-a',url:'https://guides.example/epg.xml',savedOwnerAddedAt:1000},undefined)
+    shell.invoke.mockResolvedValueOnce({...summary,publication})
+    const file=new File(['<tv/>'],'owned.xml')
+    await readGuideFile('gd-a',file,1000)
+    expect(shell.invoke).toHaveBeenLastCalledWith('import_guide_file',expect.any(Uint8Array),{headers:{'x-guide-id':'gd-a','x-guide-owner-added-at':'1000'}})
+    const before=shell.invoke.mock.calls.length
+    await expect(removeGuide('gd-a')).rejects.toMatchObject({code:'storage'})
+    expect(shell.invoke).toHaveBeenCalledTimes(before)
+    shell.invoke.mockResolvedValueOnce(undefined)
+    await removeGuide('gd-a',publication)
+    expect(shell.invoke).toHaveBeenLastCalledWith('remove_guide',{id:'gd-a',publication})
   })
 
   it('refuses oversized guide files before reading them', async () => {

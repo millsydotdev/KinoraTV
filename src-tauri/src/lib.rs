@@ -44,6 +44,7 @@ mod receiver_relay;
 mod remote_server;
 #[cfg(any(feature = "desktop", test))]
 mod setup_fetch;
+mod source_directory_authority;
 mod source_index;
 mod source_index_store;
 mod sources;
@@ -1880,12 +1881,20 @@ mod desktop {
 
     /// Reads the saved playlist sources (and why, if they could not be used as they were). When the file
     /// was read cleanly, guide caches that no saved guide owns are deleted.
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct StartupSources {
+        #[serde(flatten)]
+        loaded: sources::Loaded,
+        guide_cleanup_pending: bool,
+    }
+
     #[tauri::command]
     async fn load_sources(
         store: tauri::State<'_, sources::Store>,
         guides: tauri::State<'_, guides::GuideStore>,
-    ) -> Result<sources::Loaded, ingest::IngestError> {
-        let loaded = store.load_with_guide_prune(&guides)?;
+    ) -> Result<StartupSources, ingest::IngestError> {
+        let (loaded, guide_cleanup_pending) = store.load_with_guide_prune(&guides);
         if loaded
             .saved
             .sources
@@ -1900,41 +1909,262 @@ mod desktop {
                 libc::malloc_trim(0);
             }
         }
-        Ok(loaded)
+        Ok(StartupSources {
+            loaded,
+            guide_cleanup_pending,
+        })
     }
 
     /// Read-only backup receipt, independent from startup guide-cache pruning.
     #[tauri::command]
     async fn read_saved_sources_receipt(
         store: tauri::State<'_, sources::Store>,
+        source_operation: Option<bool>,
     ) -> Result<sources::Loaded, ingest::IngestError> {
-        store.read_receipt()
+        if source_operation.unwrap_or(false) {
+            store.read_source_operation_receipt()
+        } else {
+            store.read_receipt()
+        }
     }
 
     /// Replaces the saved playlist sources atomically. Validated in Rust; refused while read-only.
+    #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    enum GuideDefinitionReplacement {
+        Reset,
+        Restore,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct GuidePreviewProof {
+        id: String,
+        publication: String,
+    }
+
+    fn guide_document_commit_state(
+        store: &sources::Store,
+        expected: &sources::Saved,
+        next: &sources::Saved,
+    ) -> guides::SavedGuideCommitState {
+        match store.read_source_operation_receipt() {
+            Ok(receipt) if receipt.notice.is_none() && receipt.saved == *next => {
+                guides::SavedGuideCommitState::Committed
+            }
+            Ok(receipt) if receipt.notice.is_none() && receipt.saved == *expected => {
+                guides::SavedGuideCommitState::Unchanged
+            }
+            _ => guides::SavedGuideCommitState::Uncertain,
+        }
+    }
+
+    fn same_guide_owner(old: &sources::SavedGuide, new: &sources::SavedGuide) -> bool {
+        old.id == new.id
+            && old.origin == new.origin
+            && old.url == new.url
+            && old.added_at == new.added_at
+    }
+
+    fn guide_coverage_union(expected: &sources::Saved) -> sources::Saved {
+        let mut next = expected.clone();
+        for guide in &mut next.guides {
+            for source in &expected.sources {
+                if !guide.playlists.contains(&source.id) {
+                    guide.playlists.push(source.id.clone());
+                }
+            }
+        }
+        next
+    }
+
     #[tauri::command]
     async fn save_sources(
         saved: sources::Saved,
         checked: Option<bool>,
         expected: Option<sources::Saved>,
+        guide_preview: Option<GuidePreviewProof>,
+        retire_guide: Option<String>,
+        replace_guide_definitions: Option<GuideDefinitionReplacement>,
         store: tauri::State<'_, sources::Store>,
+        guides: tauri::State<'_, guides::GuideStore>,
         owners: tauri::State<'_, stalker::StalkerOwners>,
-    ) -> Result<(), ingest::IngestError> {
-        if let Some(expected) = expected {
-            if !checked.unwrap_or(false) {
+    ) -> Result<Option<&'static str>, ingest::IngestError> {
+        let refused = || {
+            ingest::IngestError::new(
+                ingest::ErrorCode::Storage,
+                "The exact guide source change could not be verified.",
+            )
+        };
+        sources::validate(&saved).map_err(|_| refused())?;
+        let replace_definitions = replace_guide_definitions.is_some();
+        if replace_guide_definitions == Some(GuideDefinitionReplacement::Reset)
+            && saved != sources::Saved::default()
+        {
+            return Err(refused());
+        }
+        let result = if let Some(expected) = expected {
+            if replace_definitions || !checked.unwrap_or(false) {
                 return Err(ingest::IngestError::new(
                     ingest::ErrorCode::Storage,
                     "A conditional source save must be checked.",
                 ));
             }
-            store.save_owned_if_current(saved, &expected)?;
-        } else if checked.unwrap_or(false) {
-            store.save_owned_with_receipt(saved, true)?;
+            if let Some(id) = retire_guide {
+                if guide_preview.is_some() || !expected.guides.iter().any(|g| g.id == id) {
+                    return Err(refused());
+                }
+                let mut next = expected.clone();
+                next.guides.retain(|g| g.id != id);
+                next.mappings.retain(|m| m.guide != id);
+                if saved != next {
+                    return Err(refused());
+                }
+                let cleared = guides.with_saved_guide_retirement(
+                    &id,
+                    || store.save_owned_if_current(saved, &expected),
+                    || guide_document_commit_state(&store, &expected, &next),
+                )?;
+                Some(if cleared { "removed" } else { "cache-pending" })
+            } else {
+                let added: Vec<_> = saved
+                    .guides
+                    .iter()
+                    .filter(|g| !expected.guides.iter().any(|old| old.id == g.id))
+                    .collect();
+                match (added.as_slice(), guide_preview) {
+                    ([], None)
+                        if expected.guides.len() == saved.guides.len()
+                            && expected.guides.iter().all(|old| {
+                                saved.guides.iter().any(|new| same_guide_owner(old, new))
+                            }) =>
+                    {
+                        guides.with_document_write(|| {
+                            store.save_owned_if_current(saved, &expected)
+                        })?;
+                    }
+                    ([guide], Some(proof)) if guide.id == proof.id => {
+                        let mut exact = expected.clone();
+                        exact.guides.push((**guide).clone());
+                        let mut coverage = guide_coverage_union(&expected);
+                        coverage.guides.push((**guide).clone());
+                        if saved != exact && saved != coverage {
+                            return Err(refused());
+                        }
+                        let bound = (**guide).clone();
+                        guides.with_bound_preview(&bound, &proof.publication, || {
+                            store.save_owned_if_current(saved, &expected)
+                        })?;
+                    }
+                    _ => return Err(refused()),
+                }
+                None
+            }
         } else {
-            store.save_owned(saved)?;
-        }
+            if guide_preview.is_some() || retire_guide.is_some() {
+                return Err(refused());
+            }
+            let mut attempted = false;
+            let written = guides.with_document_write(|| {
+                let current =
+                    if replace_guide_definitions == Some(GuideDefinitionReplacement::Restore) {
+                        store.read_receipt()?
+                    } else {
+                        store.read_source_operation_receipt()?
+                    };
+                if current.notice.is_some() {
+                    return Err(refused());
+                }
+                if current.saved.guides.iter().any(|old| {
+                    saved
+                        .guides
+                        .iter()
+                        .any(|new| old.id == new.id && !same_guide_owner(old, new))
+                }) {
+                    // A replacement with the same ID is not a cache owner
+                    // change we can prove cold after a failed cleanup. Remove
+                    // the old owner explicitly before restoring its new identity.
+                    return Err(refused());
+                }
+                let removed = current
+                    .saved
+                    .guides
+                    .iter()
+                    .filter(|old| !saved.guides.iter().any(|new| same_guide_owner(old, new)))
+                    .map(|old| old.id.clone())
+                    .collect::<Vec<_>>();
+                let added = saved
+                    .guides
+                    .iter()
+                    .filter(|new| {
+                        !current
+                            .saved
+                            .guides
+                            .iter()
+                            .any(|old| same_guide_owner(old, new))
+                    })
+                    .map(|new| new.id.clone())
+                    .collect::<Vec<_>>();
+                if !replace_definitions && (!removed.is_empty() || !added.is_empty()) {
+                    return Err(refused());
+                }
+                // These new definitions have no currently saved owner. Clear
+                // unowned prior caches before any configuration mutation so
+                // a cold reader cannot inherit unrelated bytes after failure.
+                for id in &added {
+                    guides.remove_locked(id, true)?;
+                }
+                // Restores/reset explicitly replace definitions, not an
+                // imported cache.
+                // All writes use current CAS so a concurrent provider change
+                // cannot silently disappear between receipt and document save.
+                let next = saved.clone();
+                attempted = true;
+                let result = store.save_owned_if_current(saved, &current.saved);
+                let state = if result.is_ok() {
+                    guides::SavedGuideCommitState::Committed
+                } else {
+                    guide_document_commit_state(&store, &current.saved, &next)
+                };
+                match state {
+                    guides::SavedGuideCommitState::Committed => {
+                        for id in &removed {
+                            guides.fence_retired_locked(id);
+                        }
+                        let mut cleanup_ok = true;
+                        for id in &removed {
+                            if guides.remove_locked(id, true).is_err() {
+                                cleanup_ok = false;
+                            }
+                        }
+                        if !cleanup_ok {
+                            return Err(refused());
+                        }
+                        result
+                    }
+                    guides::SavedGuideCommitState::Unchanged => result,
+                    guides::SavedGuideCommitState::Uncertain => {
+                        for id in &removed {
+                            guides.fence_retired_locked(id);
+                        }
+                        result
+                    }
+                }
+            });
+            if let Err(error) = written {
+                if attempted {
+                    // A checked source commit can be durable before cleanup
+                    // or its acknowledgement fails. Reconcile native Stalker
+                    // owners after releasing the guide gate, preserving the
+                    // original failure for the renderer.
+                    owners.retire_after_source_save(&store);
+                }
+                return Err(error);
+            }
+            None
+        };
         owners.retire_after_source_save(&store);
-        Ok(())
+        Ok(result)
     }
 
     fn now_ms() -> i64 {
@@ -1951,10 +2181,24 @@ mod desktop {
         id: String,
         generation: u64,
         bytes: Vec<u8>,
+        owner: guides::GuideImportOwner,
+        saved_owner_added_at: Option<f64>,
     ) -> Result<guides::Summary, ingest::IngestError> {
         tauri::async_runtime::spawn_blocking(move || {
-            app.state::<guides::GuideStore>()
-                .finish(&id, generation, bytes, now_ms())
+            let store = app.state::<sources::Store>();
+            let exact = owner.clone();
+            app.state::<guides::GuideStore>().finish_owned(
+                &id,
+                generation,
+                bytes,
+                now_ms(),
+                owner,
+                || {
+                    store
+                        .guide_import_owner(&id, sources::Origin::File, None, saved_owner_added_at)
+                        .is_ok_and(|current| current == exact)
+                },
+            )
         })
         .await
         .map_err(|_| {
@@ -1972,23 +2216,45 @@ mod desktop {
         id: String,
         url: String,
         operation_id: Option<String>,
+        saved_owner_added_at: Option<f64>,
         app: tauri::AppHandle,
         guides: tauri::State<'_, guides::GuideStore>,
+        store: tauri::State<'_, sources::Store>,
         requests: tauri::State<'_, setup_fetch::Registry>,
     ) -> Result<guides::Summary, ingest::IngestError> {
         requests
             .with_cancellation_admission(operation_id, |fence| async move {
-                let generation = guides.begin(&id)?;
+                let (generation, owner) = guides.begin_owned(&id, || {
+                    store.guide_import_owner(
+                        &id,
+                        sources::Origin::Url,
+                        Some(&url),
+                        saved_owner_added_at,
+                    )
+                })?;
                 let accept = "application/xml, text/xml, application/gzip;q=0.9, */*;q=0.1";
                 let (bytes, _host) =
                     fetch::download_bytes(&url, &fetch::Policy::guide(), accept).await?;
                 tauri::async_runtime::spawn_blocking(move || {
-                    app.state::<guides::GuideStore>().finish_setup(
+                    let store = app.state::<sources::Store>();
+                    let exact = owner.clone();
+                    app.state::<guides::GuideStore>().finish_owned(
                         &id,
                         generation,
                         bytes,
                         now_ms(),
-                        || fence.admit(),
+                        owner,
+                        || {
+                            store
+                                .guide_import_owner(
+                                    &id,
+                                    sources::Origin::Url,
+                                    Some(&url),
+                                    saved_owner_added_at,
+                                )
+                                .is_ok_and(|current| current == exact)
+                                && fence.admit()
+                        },
                     )
                 })
                 .await
@@ -2009,6 +2275,7 @@ mod desktop {
         request: tauri::ipc::Request<'_>,
         app: tauri::AppHandle,
         guides: tauri::State<'_, guides::GuideStore>,
+        store: tauri::State<'_, sources::Store>,
     ) -> Result<guides::Summary, ingest::IngestError> {
         let refused = || {
             ingest::IngestError::new(
@@ -2034,8 +2301,30 @@ mod desktop {
             .and_then(|v| v.to_str().ok())
             .ok_or_else(refused)?
             .to_owned();
-        let generation = guides.begin(&id)?;
-        finish_guide(app, id, generation, bytes.clone()).await
+        let saved_owner_added_at = request
+            .headers()
+            .get("x-guide-owner-added-at")
+            .map(|value| {
+                value
+                    .to_str()
+                    .ok()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(refused)
+            })
+            .transpose()?;
+        let (generation, owner) = guides.begin_owned(&id, || {
+            store.guide_import_owner(&id, sources::Origin::File, None, saved_owner_added_at)
+        })?;
+        finish_guide(
+            app,
+            id,
+            generation,
+            bytes.clone(),
+            owner,
+            saved_owner_added_at,
+        )
+        .await
     }
 
     /// The summary of a guide's programmes, read from its cache on first use. `None` when none are held.
@@ -2044,14 +2333,18 @@ mod desktop {
         id: String,
         app: tauri::AppHandle,
     ) -> Result<Option<guides::Summary>, ingest::IngestError> {
-        tauri::async_runtime::spawn_blocking(move || app.state::<guides::GuideStore>().load(&id))
-            .await
-            .map_err(|_| {
-                ingest::IngestError::new(
-                    ingest::ErrorCode::NotGuide,
-                    "Kinora could not read that guide.",
-                )
-            })?
+        tauri::async_runtime::spawn_blocking(move || {
+            let store = app.state::<sources::Store>();
+            app.state::<guides::GuideStore>()
+                .load_with_admission(&id, || store.admit_saved_guide_cache(&id))
+        })
+        .await
+        .map_err(|_| {
+            ingest::IngestError::new(
+                ingest::ErrorCode::NotGuide,
+                "Kinora could not read that guide.",
+            )
+        })?
     }
 
     /// A guide's channel ids and names, for matching a playlist channel by hand.
@@ -2085,9 +2378,20 @@ mod desktop {
     #[tauri::command]
     fn remove_guide(
         id: String,
+        publication: String,
         guides: tauri::State<'_, guides::GuideStore>,
+        store: tauri::State<'_, sources::Store>,
     ) -> Result<(), ingest::IngestError> {
-        guides.remove(&id)
+        guides.discard_preview(&id, &publication, || {
+            let loaded = store.read_source_operation_receipt()?;
+            if loaded.notice.is_some() || loaded.saved.guides.iter().any(|guide| guide.id == id) {
+                return Err(ingest::IngestError::new(
+                    ingest::ErrorCode::Storage,
+                    "This guide is not an unowned preview.",
+                ));
+            }
+            Ok(())
+        })
     }
 
     /// Fetches and parses a user-supplied source index (GitHub repo, Markdown index, or JSON manifest).
@@ -2645,7 +2949,14 @@ end run"#;
                 let origin = app_origin(app.config());
                 // A private folder inside the app's data directory; without one, sources are not saved.
                 let app_data = app.path().app_data_dir().ok();
-                let dir = app_data.as_ref().map(|d| d.join("sources"));
+                let source_authority = app_data.as_ref()
+                    .map(|d| source_directory_authority::SourceDirectoryAuthority::acquire(&d.join("sources")).map(std::sync::Arc::new))
+                    .transpose()
+                    .map_err(|_| std::io::Error::other("Kinora could not admit its source storage. Close the other Kinora runtime or select a separate data directory."))?;
+                let dir = source_authority.as_ref().map(|owner| owner.directory().to_path_buf());
+                if let Some(owner) = source_authority.as_ref() {
+                    app.manage(owner.clone());
+                }
                 let local_engine = local_media::LocalMediaEngine::new(app_data.clone());
                 let local_watcher = local_engine.clone();
                 app.manage(setup_fetch::Registry::default());
@@ -2655,9 +2966,9 @@ end run"#;
                 app.manage(local_engine);
                 app.manage(metadata_vault::MetadataVault::new(app_data.clone()));
                 app.manage(person_artwork::PersonPortraitOwners::default());
-                app.manage(guides::GuideStore::new(dir.clone()));
+                app.manage(guides::GuideStore::new(dir.clone()).with_directory_authority(source_authority.clone()));
                 let (source_store, xtream_providers) =
-                    xtream::Providers::open_source_runtime(dir.clone());
+                    xtream::Providers::open_source_runtime(dir.clone(), source_authority);
                 app.manage(source_index_store::Store::new(dir.clone()));
                 app.manage(artwork::ArtworkStore::new(dir.clone()));
                 app.manage(

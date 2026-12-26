@@ -113,19 +113,26 @@ for(const width of widths){
    window.isTauri=true
    window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
    const now=Date.now()
-   const summary={channels:1,programmes:1,first:now-3600000,last:now+3600000,fetchedAt:now,skipped:0,duplicates:0,warnings:[]}
+   const cacheKey='setup126.fixture.guidecache'
+   const summary={publication:'b'.repeat(32),channels:1,programmes:1,first:now-3600000,last:now+3600000,fetchedAt:now,skipped:0,duplicates:0,warnings:[]}
    window.__TAURI_INTERNALS__={
     metadata:{currentWindow:{label:'main'},currentWebview:{label:'main',windowLabel:'main'}},
     transformCallback:()=>0,convertFileSrc:v=>v,
     async invoke(command,args){
      sessionStorage.setItem(traceKey,JSON.stringify([...JSON.parse(sessionStorage.getItem(traceKey)??'[]'),command]))
      switch(command){
-      case 'load_sources':return {...read(),notice:null}
-      case 'save_sources':sessionStorage.setItem(state,JSON.stringify(args.saved));return
-      case 'fetch_guide':
+      case 'load_sources':case 'read_saved_sources_receipt':return {...read(),notice:null}
+      case 'save_sources':{
+       const previous=read(),added=args.saved.guides.filter(row=>!previous.guides.some(old=>old.id===row.id))
+       if(added.length){const cache=JSON.parse(sessionStorage.getItem(cacheKey)||'null')
+        if(added.length!==1||!args.checked||args.guidePreview?.id!==added[0].id||args.guidePreview?.publication!==cache?.summary?.publication||cache?.id!==added[0].id)throw Error('Missing exact fixture guide publication proof')}
+       sessionStorage.setItem(state,JSON.stringify(args.saved));return}
+      case 'fetch_guide':{
        if(args.url!==guideUrl)throw Error('Unexpected guide input')
-       return summary
-      case 'load_guide':return read().guides.some(g=>g.id===args.id)?summary:null
+       const row=read().guides.find(row=>row.id===args.id)
+       if(row ? args.savedOwnerAddedAt!==row.addedAt : args.savedOwnerAddedAt!==undefined)throw Error('Unexpected fixture guide owner')
+       sessionStorage.setItem(cacheKey,JSON.stringify({id:args.id,summary}));return summary}
+      case 'load_guide':{const cache=JSON.parse(sessionStorage.getItem(cacheKey)||'null');return cache?.id===args.id?cache.summary:null}
       case 'fetch_playlist':
        if(args.url!==playlistUrl)throw Error('Unexpected playlist input')
        return {channels:[{key:'tvg:fixture-channel',tvgId:'fixture-channel',name:'Owned Guide-first Channel',group:'Owned',logo:null,language:null,country:null,chno:null,streamUrl,streamDisplay:streamUrl}],skipped:0,duplicates:0,warnings:[],host:'127.0.0.1'}

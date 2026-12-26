@@ -24,6 +24,7 @@ const phases = new Set([
   'input-ownership',
   'dvr', 'dvr-075', 'sleep-night-091', 'podcast-credit-251',
   'download-090-start', 'download-090-resume', 'download-090-offline',
+  'source-file-239-add', 'source-file-239-remove', 'source-file-239-cold',
 ])
 if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
@@ -31,6 +32,15 @@ if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
   process.exit(2)
 }
 if (app === '--check-phase') process.exit(0)
+if (phase.startsWith('source-file-239-')) {
+  assert.equal(kind,'dev')
+  assert.equal(process.env.KINORA_239_DISPOSABLE,'1')
+  const root=fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  assert.equal(fs.realpathSync(process.env.XDG_DATA_HOME),path.join(root,'env-source-file-239','data'))
+  assert.equal(fs.realpathSync(process.env.XDG_CACHE_HOME),path.join(root,'env-source-file-239','cache'))
+  assert.equal(fs.realpathSync(process.env.XDG_CONFIG_HOME),path.join(root,'env-source-file-239','config'))
+  if(phase==='source-file-239-add')assert.deepEqual(fs.readdirSync(process.env.XDG_DATA_HOME),[],'Fresh disposable source fixture required')
+}
 const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
@@ -1084,6 +1094,19 @@ try {
     }catch(error){try{note('091 native programme resume failure',JSON.stringify({decoder:await timerDiagnostic091(),play:await nativeControlState('.player-bottom button[aria-label="Play"]')}));await capture('091-native-programme-resume-failure.png')}catch{};throw error}
     finally{await js('window.__091ResumeProbe?.controller.abort();delete window.__091ResumeProbe;return true').catch(()=>{})}
     ok('same native player resumes after timer; no OS power-state assertion',true)
+  }
+
+  if (phase.startsWith('source-file-239-')) {
+    const { runSourceFile239 }=await import('./source-file-239.mjs')
+    const sendUserFile=async(selector,file)=>{
+      const found=await wd('POST', `${S}/element`,{using:'css selector',value:selector})
+      const id=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+      assert.ok(id,'Actual file input missing')
+      // Standard WebDriver file selection; no injected File/DataTransfer,
+      // no synthetic change event and no opening a host file chooser.
+      return wd('POST',`${S}/element/${id}/value`,{text:file,value:[...file]})
+    }
+    await runSourceFile239({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,setValue,sendUserFile,capture,wait,ok,note})
   }
 
   if (phase.startsWith('download-090-')) {

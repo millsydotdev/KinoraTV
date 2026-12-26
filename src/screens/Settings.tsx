@@ -4172,7 +4172,7 @@ function DataSection() {
             try {
               outcome=await guardedFactoryLibraryErase(localStorage,lease.isCurrent,
                 ()=>latestBackupStore.current.readRealLibraryForBackup(lease)!==null,
-                ()=>saveSources({sources:[],guides:[],mappings:[]}),
+                ()=>saveSources({sources:[],guides:[],mappings:[]},undefined,false,undefined,undefined,true),
                 ()=>authorizeFactoryResetErase(lease))
               if(outcome==='cleared')restartAuthorized=completeFactoryReset(lease)
             } finally { if(!restartAuthorized)abortFactoryReset(lease) }

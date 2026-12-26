@@ -125,7 +125,7 @@ describe('Settings Factory Reset', () => {
       sources: [],
       guides: [],
       mappings: [],
-    })
+    },undefined,false,undefined,undefined,true)
 
     // Verify localStorage kinora keys were cleared
     expect(localStorage.getItem('kinora.test.key')).toBeNull()
@@ -193,7 +193,7 @@ describe('Settings Factory Reset', () => {
     await act(async () => confirmBtn?.click())
     await settle()
 
-    expect(native.saveSources).toHaveBeenCalledWith({sources:[],guides:[],mappings:[]})
+    expect(native.saveSources).toHaveBeenCalledWith({sources:[],guides:[],mappings:[]},undefined,false,undefined,undefined,true)
     expect(localStorage.getItem('kinora.library.v2')).toBe(originalLibrary)
     expect(localStorage.getItem('kinora.profiles.v1')).toBe(originalRegistry)
     expect(localStorage.getItem('kinora.reset-sentinel')).toBe('keep-me')

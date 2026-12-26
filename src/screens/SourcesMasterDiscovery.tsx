@@ -185,10 +185,11 @@ export function SourcesMasterDiscovery({
     setImportingId(res.id)
     const guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     let preserveCache = false
+    let publication:string|undefined
     try {
       const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
       const result = await readGuideForPreview(
-        () => fetchGuide(guideId, res.url),
+        async()=>{const summary=await fetchGuide(guideId,res.url);publication=summary?.publication;return summary},
         async () => {
           if (!lease.current()) return null
           if (ids.length === 0) return { matched: 0, wanted: 0 }
@@ -212,7 +213,7 @@ export function SourcesMasterDiscovery({
     } catch {
       if (lease.current()) toast('The guide could not be confirmed. Check saved sources before retrying.')
     } finally {
-      if (!preserveCache) await removeGuide(guideId).catch(() => undefined)
+      if (!preserveCache) await removeGuide(guideId,publication).catch(() => undefined)
       if (lease.finish()) setImportingId(null)
     }
   }

@@ -12,7 +12,7 @@ import type { Channel, Collection, Library, Programme, Progress, Ref, Source, St
 import {
   IngestError, disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
-  removeGuide as forgetGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
+  removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
@@ -444,7 +444,7 @@ export function dropSourceRefs(l: Library, sourceId: string, remap: ReadonlyMap<
 /** How long to wait for the saved-sources file before starting without it (and without saving over it). */
 const RESTORE_TIMEOUT_MS = 5000
 
-type SourceRemovalResult = 'saved' | 'session' | 'failed'
+type SourceRemovalResult = 'saved' | 'saved-cache-pending' | 'session' | 'failed' | 'uncertain'
 type SourceRemovalTarget = { kind: 'playlist'; id: string; actorId: string } | { kind: 'guide'; id: string }
 type SourceRemoval = SourceRemovalTarget & { started: boolean; resolve: (result: SourceRemovalResult) => void }
 
@@ -860,8 +860,8 @@ function useStoreValue(
   const [sourceRestartRequired, setSourceRestartRequired] = useState<string | null>(null)
   const sourceWrites = useRef(new Set<Promise<void>>())
   const acknowledgedSources=useRef<SavedState|null>(null)
-  const normalSourceSave = (saved: SavedState, checked = false, expected?:SavedState) => {
-    const write = checked ? saveSources(saved, undefined, true, expected) : saveSources(saved)
+  const normalSourceSave = (saved: SavedState, checked = false, expected?:SavedState, guidePreview?:{id:string;publication:string}) => {
+    const write = checked ? (guidePreview ? saveSources(saved, undefined, true, expected, guidePreview) : saveSources(saved, undefined, true, expected)) : saveSources(saved)
     sourceWrites.current.add(write)
     void write.then(() => {acknowledgedSources.current=sourceDocument(saved);sourceWrites.current.delete(write)}, () => sourceWrites.current.delete(write))
     return write
@@ -900,11 +900,12 @@ function useStoreValue(
   }, [])
   const [restored, setRestored] = useState(() => !inNativeShell())
   const [storageNotice, setStorageNotice] = useState<StorageNotice | 'save-failed' | null>(null)
+  const [guideCleanupPending, setGuideCleanupPending] = useState(false)
   const canSave = useRef(false)
   const lastSaved = useRef('')
   const [sourceRemoval, setSourceRemoval] = useState<SourceRemoval | null>(null)
   const pendingSourceRemoval = useRef<SourceRemoval | null>(null)
-  type CheckedSourceAdd = { status:'saved'; id:string } | { status:'failed' | 'uncertain' }
+  type CheckedSourceAdd = { status:'saved'; id:string } | { status:'failed'; reason?:'guide-preview-stale' } | { status:'uncertain' }
   type SourceAddIntent = (
     { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }
   ) & { started:boolean; isCurrent:()=>boolean; resolve:(result:CheckedSourceAdd)=>void }
@@ -924,8 +925,10 @@ function useStoreValue(
     const id = `pl-${now.toString(36)}-${(++lastOp.current).toString(36)}-${Math.random().toString(36).slice(2,8)}`
     return queueSourceAdd({kind:'playlist',source:createSource(id,input,report,now)},isCurrent)
   }, [queueSourceAdd])
-  const addCheckedGuide=useCallback((id:string,input:Parameters<typeof createGuide>[1],summary:GuideSummary,isCurrent:()=>boolean) =>
-    queueSourceAdd({kind:'guide',source:createGuide(id,input,summary,Date.now())},isCurrent),[queueSourceAdd])
+  const addCheckedGuide=useCallback((id:string,input:Parameters<typeof createGuide>[1],summary:GuideSummary,isCurrent:()=>boolean):Promise<CheckedSourceAdd> =>
+    validXtreamPublication(summary.publication)
+      ? queueSourceAdd({kind:'guide',source:createGuide(id,input,summary,Date.now())},isCurrent)
+      : Promise.resolve({status:'failed',reason:'guide-preview-stale'}),[queueSourceAdd])
   const applyPlaylistRemoval = useRef<(id: string, actor: string | null) => void>(() => {})
   const queueSourceRemoval = useCallback((target: SourceRemovalTarget): Promise<SourceRemovalResult> => {
     if (sourceRestoreGate.current || !restored || !canSave.current || pendingSourceRemoval.current || pendingSetupPlaylistSave.current) return Promise.resolve('failed')
@@ -1214,6 +1217,7 @@ function useStoreValue(
         if (!live || loaded === null) return // browser preview: sources stay in memory
         if (loaded === 'timeout') return setStorageNotice('unreadable') // never save over what could not be read
         setStorageNotice(loaded.notice)
+        setGuideCleanupPending(loaded.guideCleanupPending === true)
         acknowledgedSources.current=sourceDocument(loaded)
         const list = loaded.sources.map(restoreSource)
         const restoredGuides = includePlaylistsInGuides(loaded.guides.map(restoreGuide), list.map((source) => source.id))
@@ -1292,7 +1296,7 @@ function useStoreValue(
             if (!live) return
             await Promise.all(
               staleGuides.slice(i, i + 2).map((g) =>
-                runOwnedGuideImport(g.id, () => fetchGuide(g.id, g.url!), true),
+                runOwnedGuideImport(g.id, () => fetchGuide(g.id, g.url!, undefined, g.addedAt), true),
               ),
             )
           }
@@ -1449,22 +1453,30 @@ function useStoreValue(
           // last known receipt. Admit a fresh native read only when it is
           // exactly equivalent to the entire current renderer document.
           try{
-            const receipt=await loadSources({receiptOnly:true})
+            const receipt=await loadSources({receiptOnly:true,sourceOperation:true})
             if(receipt&&!receipt.notice)expected=sourceAddPreimage(saved,receipt)
           }catch{/* No verified preimage. */}
         }
         if(!intent.isCurrent()){finish({status:'failed'});return}
         if(!expected){fence();return}
         try{
-          await normalSourceSave(next,true,expected)
+          if(intent.kind==='guide'){
+            const publication=intent.source.summary?.publication
+            if(!validXtreamPublication(publication)){finish({status:'failed',reason:'guide-preview-stale'});return}
+            await normalSourceSave(next,true,expected,{id:source.id,publication})
+          }else await normalSourceSave(next,true,expected)
           publish()
-        }catch{
+        }catch(error){
+          if(intent.kind==='guide'&&error instanceof IngestError&&error.code==='cancelled'){
+            // Native cache-generation refusal happens before source admission.
+            finish({status:'failed',reason:'guide-preview-stale'});return
+          }
           setStorageNotice('save-failed')
           // A missing new ID is not a rollback receipt: a peer may have
           // changed unrelated configuration. Require the exact full admitted
           // preimage before allowing any retry or guide-cache cleanup.
           try{
-            const receipt=await loadSources({receiptOnly:true})
+            const receipt=await loadSources({receiptOnly:true,sourceOperation:true})
             if(!receipt||receipt.notice||!sameSourceDocument(receipt,expected)||[...receipt.sources,...receipt.guides,...(receipt.xtreamSources??[])].some(row=>row.id===source.id))
               throw new Error('Uncertain source commit.')
             finish({status:'failed'})
@@ -1494,24 +1506,51 @@ function useStoreValue(
         setSourceRemoval(null)
         resolve(result)
       }
-      void normalSourceSave(withoutSource).then(() => {
-        lastSaved.current = fingerprintJson(JSON.stringify(withoutSource))
-        if (sourceRemoval.kind === 'playlist') {
-          applyPlaylistRemoval.current(id, sourceRemoval.actorId)
-        } else {
-          guideImportOwners.current.delete(id)
-          setGuides((current) => current.filter((guide) => guide.id !== id))
-          setMappings((current) => current.filter((mapping) => mapping.guide !== id))
-          // Only forget programmes once the owning definition is durably gone.
-          // If cleanup fails, the next clean source load prunes the orphan.
-          void forgetGuide(id).catch(() => undefined)
+      if(sourceRemoval.kind==='guide'){
+        const uncertain=()=>{
+          setStorageNotice('save-failed')
+          sourceRestoreGate.current=true
+          setSourceRestartRequired('Guide removal could not be verified. Restart Kinora to reload the exact saved sources before editing.')
+          finish('uncertain')
         }
-        setStorageNotice((notice) => notice === 'save-failed' ? null : notice)
-        finish('saved')
-      }, () => {
-        setStorageNotice('save-failed')
-        finish('failed')
-      })
+        void (async()=>{
+          await Promise.allSettled([...sourceWrites.current])
+          let expected=sourceAddPreimage(saved,acknowledgedSources.current)
+          if(!expected){
+            try{const receipt=await loadSources({receiptOnly:true,sourceOperation:true});if(receipt&&!receipt.notice)expected=sourceAddPreimage(saved,receipt)}catch{/* No verified preimage. */}
+          }
+          if(!expected){uncertain();return}
+          const next:SavedState={...expected,guides:expected.guides.filter(row=>row.id!==id),mappings:expected.mappings.filter(row=>row.guide!==id)}
+          const publish=(result:'saved'|'saved-cache-pending')=>{
+            acknowledgedSources.current=sourceDocument(next)
+            lastSaved.current=fingerprintJson(JSON.stringify(withoutSource))
+            guideImportOwners.current.delete(id)
+            setGuides(current=>current.filter(guide=>guide.id!==id))
+            setMappings(current=>current.filter(mapping=>mapping.guide!==id))
+            setStorageNotice(notice=>notice==='save-failed'?null:notice)
+            finish(result)
+          }
+          try{
+            const receipt=await removeSavedGuide(next,expected,id)
+            publish(receipt==='removed'?'saved':'saved-cache-pending')
+          }catch{
+            try{
+              const receipt=await loadSources({receiptOnly:true,sourceOperation:true})
+              if(!receipt||receipt.notice){uncertain();return}
+              if(sameSourceDocument(receipt,next)){publish('saved-cache-pending');return}
+              if(sameSourceDocument(receipt,expected)){setStorageNotice('save-failed');finish('failed');return}
+            }catch{/* No exact durable readback. */}
+            uncertain()
+          }
+        })()
+      }else{
+        void normalSourceSave(withoutSource).then(()=>{
+          lastSaved.current=fingerprintJson(JSON.stringify(withoutSource))
+          applyPlaylistRemoval.current(id,sourceRemoval.actorId)
+          setStorageNotice(notice=>notice==='save-failed'?null:notice)
+          finish('saved')
+        },()=>{setStorageNotice('save-failed');finish('failed')})
+      }
       // Edits made while this save runs stay in live state. Finishing the
       // intent re-runs this effect with them, rather than replaying a stale draft.
       return
@@ -2845,18 +2884,16 @@ function useStoreValue(
 
   const guideActions = useMemo(() => {
     return {
-      /** `id` is the one the guide was read under in Add Source, so Rust already holds its programmes. */
-      addGuide: (id: string, input: { name: string; origin: GuideSource['origin']; url: string | null; label: string; playlists: string[] }, summary: GuideSummary) => {
-        forbidStaleSourceEdit()
-        guideImportOwners.current.set(id, { op: 0, running: false })
-        setGuides((l) => [...l, createGuide(id, input, summary, Date.now())])
-      },
+      // New guides are admitted only through the checked Add Source receipt.
       /** Ignored while the guide is already updating, so refreshes never pile up. */
       refreshGuide: (g: GuideSource): Promise<GuideImportOutcome> => {
         const url = g.url
-        return !url ? Promise.resolve({ kind: 'ignored' }) : runOwnedGuideImport(g.id, () => fetchGuide(g.id, url))
+        return !url ? Promise.resolve({ kind: 'ignored' }) : runOwnedGuideImport(g.id, () => fetchGuide(g.id, url, undefined, g.addedAt))
       },
-      reimportGuide: (id: string, file: File) => runOwnedGuideImport(id, () => readGuideFile(id, file), false, fileLabel(file.name)),
+      reimportGuide: (id: string, file: File) => {
+        const owner=guides.find(guide=>guide.id===id&&guide.origin==='file')
+        return owner ? runOwnedGuideImport(id, () => readGuideFile(id, file, owner.addedAt), false, fileLabel(file.name)) : Promise.resolve({kind:'ignored'} as GuideImportOutcome)
+      },
       removeGuide: (id: string): Promise<SourceRemovalResult> => {
         if(sourceRestoreGate.current)return Promise.resolve('failed')
         if (!guides.some((guide) => guide.id === id) || pendingSourceRemoval.current) return Promise.resolve('failed')
@@ -3831,7 +3868,7 @@ function useStoreValue(
     retrySetupPersistence,
     continueSetupRecovery: () => { if (canWriteProfileOwner() && setup.status === 'recovery_required') setContinuedRecoveryProfile(profileId) },
     resetSetup,
-    playlists, importedRadioEntries, playPlaylistRadio, playXtreamRadio, remoteBroadcastSync,remoteStalkerUnsupported,retryRemoteBroadcast, ...playlistActions, restored, storageNotice, guides, mappings, ...guideActions, ...guide,
+    playlists, importedRadioEntries, playPlaylistRadio, playXtreamRadio, remoteBroadcastSync,remoteStalkerUnsupported,retryRemoteBroadcast, ...playlistActions, restored, storageNotice, guideCleanupPending, guides, mappings, ...guideActions, ...guide,
     activeProfile,
     sourceEditOwner:renderedWriteOwner,
     canWriteSourceOwner:canWriteProfileOwner,

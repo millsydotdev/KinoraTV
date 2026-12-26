@@ -314,6 +314,8 @@ impl XtreamAuthority {
 
 pub struct Store {
     dir: Option<PathBuf>,
+    directory_authority:
+        Option<std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>>,
     /// Set when the file on disk must not be overwritten this session.
     read_only: Mutex<bool>,
     // A provider transaction with an uncertain outcome requires native recovery.
@@ -564,7 +566,7 @@ pub fn is_credential_safe_logo_url(s: &str) -> bool {
 }
 
 /// Checks everything that crosses into the file: from the page on save, and from disk on load.
-fn validate(saved: &Saved) -> Result<(), &'static str> {
+pub(crate) fn validate(saved: &Saved) -> Result<(), &'static str> {
     let sources = &saved.sources;
     if sources.len() > MAX_SOURCES {
         return Err("too many sources");
@@ -686,6 +688,7 @@ impl Store {
         let read_only = dir.is_none();
         Self {
             dir,
+            directory_authority: None,
             read_only: Mutex::new(read_only),
             provider_recovery_required: AtomicBool::new(false),
             notice: Mutex::new(None),
@@ -693,6 +696,30 @@ impl Store {
             revision: AtomicU64::new(0),
             xtream_authority: XtreamAuthority::default(),
         }
+    }
+
+    pub(crate) fn with_directory_authority(
+        mut self,
+        authority: Option<
+            std::sync::Arc<crate::source_directory_authority::SourceDirectoryAuthority>,
+        >,
+    ) -> Self {
+        self.directory_authority = authority;
+        self
+    }
+
+    fn ensure_directory_current(&self) -> Result<(), IngestError> {
+        if self
+            .directory_authority
+            .as_ref()
+            .is_some_and(|owner| owner.verify().is_err())
+        {
+            self.mark_read_only();
+            return Err(storage_error(
+                "Source storage authority changed. Close and reopen Kinora.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn mark_read_only(&self) {
@@ -717,7 +744,7 @@ impl Store {
     /// Reads the saved sources. Never deletes or overwrites anything it cannot use.
     pub fn load(&self) -> Loaded {
         let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
-        if self.provider_recovery_required() {
+        if self.ensure_directory_current().is_err() || self.provider_recovery_required() {
             self.xtream_authority.replace(&[]);
             return Loaded {
                 saved: Saved::default(),
@@ -740,38 +767,106 @@ impl Store {
     pub(crate) fn load_with_guide_prune(
         &self,
         guides: &crate::guides::GuideStore,
-    ) -> Result<Loaded, IngestError> {
-        let loaded = self.load();
-        if loaded.notice.is_none() {
-            let keep: Vec<&str> = loaded.saved.guides.iter().map(|g| g.id.as_str()).collect();
-            guides.prune(&keep)?;
+    ) -> (Loaded, bool) {
+        guides.prune_after_census(|| {
+            let loaded = self.load();
+            let keep = loaded
+                .notice
+                .is_none()
+                .then(|| loaded.saved.guides.iter().map(|g| g.id.clone()).collect());
+            (loaded, keep)
+        })
+    }
+
+    /// Called only under GuideStore's cache commit gate, before reading any
+    /// cold cache bytes. An absent/unknown owner is not a cache hit.
+    pub(crate) fn admit_saved_guide_cache(&self, id: &str) -> Result<bool, IngestError> {
+        let receipt = self.read_source_operation_receipt()?;
+        Ok(receipt.saved.guides.iter().any(|row| row.id == id)
+            && !receipt.saved.sources.iter().any(|row| row.id == id)
+            && !receipt.saved.xtream_sources.iter().any(|row| row.id == id))
+    }
+
+    pub(crate) fn guide_import_owner(
+        &self,
+        id: &str,
+        origin: Origin,
+        url: Option<&str>,
+        saved_owner_added_at: Option<f64>,
+    ) -> Result<crate::guides::GuideImportOwner, IngestError> {
+        let refused = || {
+            IngestError::new(
+                ErrorCode::Cancelled,
+                "The guide source owner changed. Read the guide again.",
+            )
+        };
+        let receipt = self.read_source_operation_receipt()?;
+        if receipt.notice.is_some() {
+            return Err(refused());
         }
-        Ok(loaded)
+        let row = receipt.saved.guides.iter().find(|row| row.id == id);
+        if receipt.saved.sources.iter().any(|row| row.id == id)
+            || receipt.saved.xtream_sources.iter().any(|row| row.id == id)
+        {
+            return Err(refused());
+        }
+        match (saved_owner_added_at, row) {
+            (None, None) => Ok(crate::guides::GuideImportOwner::Preview {
+                origin,
+                url: url.map(str::to_owned),
+            }),
+            (Some(added_at), Some(row))
+                if row.origin == origin
+                    && row.url.as_deref() == url
+                    && row.added_at == added_at =>
+            {
+                Ok(crate::guides::GuideImportOwner::Saved {
+                    origin,
+                    url: row.url.clone(),
+                    added_at: row.added_at,
+                })
+            }
+            _ => Err(refused()),
+        }
     }
 
     /// A backup receipt never prunes programme caches, migrates schemas,
     /// creates a salt, discards a temp file or moves a damaged file aside.
     pub fn read_receipt(&self) -> Result<Loaded, IngestError> {
+        self.read_receipt_inner(false)
+    }
+
+    /// The historical Recovered notice means the unreadable file was moved
+    /// aside successfully, not that the current document is unreadable.
+    /// Source editing in that same session still requires an exact clean
+    /// current-schema document (or its verified absence); backup stays strict.
+    pub(crate) fn read_source_operation_receipt(&self) -> Result<Loaded, IngestError> {
+        self.read_receipt_inner(true)
+    }
+
+    fn read_receipt_inner(&self, allow_recovered: bool) -> Result<Loaded, IngestError> {
         let failed = || storage_error("Saved source configuration could not be verified.");
+        self.ensure_directory_current()?;
         if self.provider_recovery_required()
             || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
             || self
                 .notice
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .is_some()
+                .is_some_and(|notice| !allow_recovered || notice != Notice::Recovered)
         {
             return Err(failed());
         }
         let dir = self.dir.as_ref().ok_or_else(failed)?;
         let _one_at_a_time = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        self.ensure_directory_current()?;
         if self.provider_recovery_required()
             || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
             || self
                 .notice
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .is_some()
+                .is_some_and(|notice| !allow_recovered || notice != Notice::Recovered)
         {
             return Err(failed());
         }
@@ -937,12 +1032,14 @@ impl Store {
 
     /// Consuming variant. The renderer cannot write credentials; preserving or
     /// retiring native source bindings is part of the same atomic document write.
+    #[cfg(test)]
     pub fn save_owned(&self, saved: Saved) -> Result<(), IngestError> {
         self.save_owned_with_receipt(saved, false)
     }
 
     /// An Add Source acknowledgement requires durable replacement and an
     /// exact sealed-document readback, even with no Stalker bindings.
+    #[cfg(test)]
     pub fn save_owned_with_receipt(
         &self,
         saved: Saved,
@@ -986,6 +1083,7 @@ impl Store {
     fn read_document_locked(
         &self,
     ) -> Result<(Saved, BTreeMap<String, StalkerBinding>), IngestError> {
+        self.ensure_directory_current()?;
         if self.provider_recovery_required()
             || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
         {
@@ -1303,6 +1401,7 @@ impl Store {
         bindings: &BTreeMap<String, StalkerBinding>,
         checked: bool,
     ) -> Result<(), IngestError> {
+        self.ensure_directory_current()?;
         if self.provider_recovery_required()
             || *self.read_only.lock().unwrap_or_else(|p| p.into_inner())
         {
@@ -1838,6 +1937,36 @@ mod tests {
             fs::remove_file(dir.join(FILE_NAME)).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2)); // distinct aside names
         }
+    }
+
+    #[test]
+    fn recovered_source_edit_receipt_is_exact_without_relaxing_backup_or_unreadable() {
+        let tmp = TempDir::new("recover-operation");
+        let dir = tmp.store_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE_NAME), b"{ damaged original").unwrap();
+        let store = Store::new(Some(dir.clone()));
+        assert_eq!(store.load().notice, Some(Notice::Recovered));
+        assert!(store.read_receipt().is_err());
+        let empty = store.read_source_operation_receipt().unwrap().saved;
+        assert_eq!(empty, Saved::default());
+        let next = only(vec![source("pl-new")]);
+        store.save_owned_if_current(next.clone(), &empty).unwrap();
+        assert_eq!(store.read_source_operation_receipt().unwrap().saved, next);
+        assert!(store.read_receipt().is_err());
+        fs::write(dir.join(FILE_NAME), b"unreadable replacement").unwrap();
+        assert!(store.read_source_operation_receipt().is_err());
+        assert!(store.read_receipt().is_err());
+        assert!(fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("sources.json.corrupt-")
+                    && fs::read(entry.path()).unwrap() == b"{ damaged original"
+            }));
     }
 
     #[test]

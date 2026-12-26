@@ -167,6 +167,7 @@ export function SourceIndexDiscovery() {
     setImportingUrl(entry.url)
     let guideId: string | null = null
     let preserveCache = false
+    let publication:string|undefined
     const taken = [...store.playlists, ...store.guides, ...store.sources, ...store.xtreamSources].map(row => row.name)
     const refusal = (uncertain: boolean) => {
       if (lease.current()) toast(uncertain ? 'The source save could not be verified. Restart Kinora before retrying.' : 'The source could not be saved. Try again.')
@@ -181,7 +182,7 @@ export function SourceIndexDiscovery() {
         const name = uniqueImportName(entry.name, activeIndex.title, taken)
         guideId = `gd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
         const id = guideId
-        const result = await readGuideForPreview(() => fetchGuide(id, entry.url), async () => ({ matched: 0, wanted: 0 }))
+        const result = await readGuideForPreview(async()=>{const summary=await fetchGuide(id,entry.url);publication=summary?.publication;return summary}, async () => ({ matched: 0, wanted: 0 }))
         if (!lease.current()) return
         if ('error' in result) { toast(result.error); return }
         // Once native admission starts, an unexpected failure may still own the
@@ -212,7 +213,7 @@ export function SourceIndexDiscovery() {
       if (lease.current()) toast('The source could not be confirmed. Check saved sources before retrying.')
     } finally {
       // A stale/failed preview owns only this unique generated guide ID.
-      if (guideId && !preserveCache) await removeGuide(guideId).catch(() => undefined)
+      if (guideId && !preserveCache) await removeGuide(guideId,publication).catch(() => undefined)
       if (lease.finish()) setImportingUrl(null)
     }
   }
