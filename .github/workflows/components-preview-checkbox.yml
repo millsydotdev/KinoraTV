@@ -1,0 +1,78 @@
+name: Components Preview Checkbox Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-checkbox.yml'
+      - 'scripts/components-preview/checkbox-comparison.py'
+      - 'src/components/prism-controls/**'
+      - 'src/components/OpticalSearchLayer*'
+      - 'src/components/design-system/**'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/index.css'
+      - 'src/App.css'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-checkbox-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-checkbox:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies without install scripts
+        run: |
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install bounded browser review dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/checkbox-review"
+          "$RUNNER_TEMP/checkbox-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0
+          "$RUNNER_TEMP/checkbox-review/bin/playwright" install --with-deps chromium
+      - name: Compare genuine official and first-party controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-checkbox.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-checkbox.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/light-lab >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/checkbox-review/bin/python" scripts/components-preview/checkbox-comparison.py --output "$RUNNER_TEMP/checkbox-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA"
+      - name: Retain actual comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checkbox-comparison-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/checkbox-evidence/
+            ${{ runner.temp }}/kinora-checkbox.log
+            ${{ runner.temp }}/official-checkbox.log
+          retention-days: 7
+          if-no-files-found: error

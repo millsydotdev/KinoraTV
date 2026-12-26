@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Real pinned Checkbox evidence only; never labels visual superiority automatically."""
+import argparse
+import json
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse
+from PIL import Image, ImageDraw
+from playwright.sync_api import sync_playwright, TimeoutError
+
+parser=argparse.ArgumentParser();parser.add_argument('--output',required=True);parser.add_argument('--official-sha',required=True);parser.add_argument('--kinora-sha',required=True);args=parser.parse_args()
+assert args.official_sha=='38ed8b9b2792e80cc6878230f395318a9c1d4d61'
+assert len(args.kinora_sha)==40 and all(c in '0123456789abcdef' for c in args.kinora_sha)
+actual_kinora=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+actual_official=subprocess.check_output(['git','-C','.comparison-reference','rev-parse','HEAD'],text=True).strip()
+assert actual_kinora==args.kinora_sha and actual_official==args.official_sha, 'exact checkout identity mismatch'
+out=Path(args.output);out.mkdir(parents=True,exist_ok=False)
+origins={'official':'http://127.0.0.1:4202','kinora':'http://127.0.0.1:4201'}
+labels={'official':'Remember this device','kinora':'Match original language'}
+report={'classification':'actual hosted Checkbox comparison evidence, not superiority or release acceptance','officialSha':actual_official,'kinoraSha':actual_kinora,'viewport':[1440,900],'deviceScale':1,'cases':{},'failures':[]}
+
+def checked(control):
+    return control.evaluate("e=>e instanceof HTMLInputElement ? e.checked : e.getAttribute('aria-checked')==='true'")
+
+def crop_actual(page,wrapper,name):
+    page.wait_for_timeout(250)
+    wrapper.scroll_into_view_if_needed();rect=wrapper.bounding_box();assert rect and rect['width']>0 and rect['height']>0
+    full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
+    with Image.open(full) as img:
+        x=max(0,int(rect['x'])-12);y=max(0,int(rect['y'])-12);xr=min(img.width,int(rect['x']+rect['width']+.99)+12);yb=min(img.height,int(rect['y']+rect['height']+.99)+12)
+        assert xr>x and yb>y
+        img.crop((x,y,xr,yb)).save(out/(name+'.png'))
+    return rect
+
+def optical_receipt(page,which,control,wrapper,forced):
+    if which=='kinora':
+        if not forced:
+            try:wrapper.locator('.kp-checkbox-optical-cap[data-glass-ready="true"]').wait_for(state='visible',timeout=12000)
+            except TimeoutError:pass
+        page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        return wrapper.evaluate("e=>{const face=e.querySelector('.ds-checkbox-box'), cap=e.querySelector('.kp-checkbox-optical-cap'),canvas=cap?.querySelector('canvas')||cap,mark=e.querySelector('.kp-checkbox-native-mark'); const style=n=>n&&getComputedStyle(n); return {host:e.getAttribute('data-glass-host'),faceReady:face?.hasAttribute('data-glass-ready')??false,capReady:cap?.getAttribute('data-glass-ready')??null,canvasVisibility:style(canvas)?.visibility??null,canvasDisplay:style(canvas)?.display??null,canvasWidth:canvas?.width??null,canvasHeight:canvas?.height??null,markDisplay:style(mark)?.display??null,markVisibility:style(mark)?.visibility??null,face:face&&{width:face.getBoundingClientRect().width,height:face.getBoundingClientRect().height}}}")
+    if not forced:
+        try:page.wait_for_function("e=>{const c=e.querySelector('canvas');return !!c&&c.width>2&&c.height>2&&getComputedStyle(c).visibility!=='hidden'}",arg=control.element_handle(),timeout=12000)
+        except TimeoutError:pass
+    page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    return control.evaluate("e=>{const c=e.querySelector('canvas'),s=c&&getComputedStyle(c),r=e.getBoundingClientRect();return {canvasVisibility:s?.visibility??null,canvasDisplay:s?.display??null,canvasWidth:c?.width??null,canvasHeight:c?.height??null,face:{width:r.width,height:r.height},fallbackVisible:!!e.querySelector('span[aria-hidden=true]')}}")
+
+def case(browser,scheme,forced,which):
+    name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{}}
+    report['cases'][name]=record
+    context=browser.new_context(viewport={'width':1440,'height':900},device_scale_factor=1,color_scheme=scheme,forced_colors='active' if forced else 'none',reduced_motion='no-preference',service_workers='block')
+    def route(rt):
+        u=urlparse(rt.request.url);origin=f'{u.scheme}://{u.netloc}'
+        if origin==origins[which] or u.scheme in ('data','blob','about'):rt.continue_()
+        else:record['blockedExternal'].append(rt.request.url);rt.abort('blockedbyclient')
+    context.route('**/*',route)
+    def websocket(ws):
+        u=urlparse(ws.url);expected=urlparse(origins[which])
+        if u.scheme=='ws' and u.netloc==expected.netloc:ws.connect_to_server()
+        else:record['blockedExternal'].append(ws.url);ws.close(code=1008,reason='External WebSocket forbidden')
+    context.route_web_socket('**/*',websocket)
+    if which=='official':context.add_init_script(f"try{{localStorage.setItem('liquid-glass-theme','{scheme}')}}catch{{}}")
+    page=context.new_page();page.on('pageerror',lambda e:record['pageErrors'].append(str(e)));page.on('console',lambda m:record['consoleErrors'].append(m.text) if m.type=='error' else None)
+    try:
+        page.goto(origins[which]+('/light-lab' if which=='official' else '/prism-controls-lab.html'),wait_until='domcontentloaded',timeout=60000)
+        if which=='kinora':
+            page.get_by_label('Lab theme').select_option('light' if scheme=='light' else 'kinora-classic')
+            page.get_by_label('Material tier').select_option('full')
+        control=page.get_by_role('checkbox',name=labels[which],exact=True);control.wait_for(state='attached',timeout=45000);assert control.count()==1
+        wrapper=control.locator('xpath=ancestor::label[1]') if which=='kinora' else control.locator('xpath=..')
+        assert wrapper.count()==1;wrapper.scroll_into_view_if_needed()
+        record['documentTheme']=page.evaluate("()=>({attr:document.documentElement.getAttribute('data-theme'),scheme:getComputedStyle(document.documentElement).colorScheme,forced:matchMedia('(forced-colors:active)').matches})")
+        assert record['documentTheme']['forced']==forced, 'forced-colors environment did not apply'
+        record['initialChecked']=checked(control)
+        page.screenshot(path=str(out/(name+'-native-viewport.png')))
+        if not forced:
+            neutral='#e7e9ee' if scheme=='light' else '#20242a'
+            stage=wrapper.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " kp-card " )][1]') if which=='kinora' else wrapper.locator('xpath=ancestor::section[1]')
+            assert stage.count()==1, 'actual comparison backdrop not found'
+            record['normalizedBackdrop']=stage.evaluate("(e,color)=>{e.style.setProperty('background',color,'important');e.style.setProperty('--glass-surface',color);window.dispatchEvent(new Event('resize'));const s=getComputedStyle(e);return {requested:color,background:s.backgroundColor,glassSurface:s.getPropertyValue('--glass-surface').trim()}}",neutral)
+            assert record['normalizedBackdrop']['background']==('rgb(231, 233, 238)' if scheme=='light' else 'rgb(32, 36, 42)')
+        record['backdrop']=wrapper.evaluate("e=>{const a=[];for(let p=e;p&&a.length<5;p=p.parentElement){const s=getComputedStyle(p);a.push({tag:p.tagName,background:s.backgroundColor,backgroundImageKind:s.backgroundImage==='none'?'none':s.backgroundImage.startsWith('url(')?'url':'gradient-or-other'})}return a}")
+        if checked(control):
+            (wrapper if which=='kinora' else control).click();assert not checked(control)
+        record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['unchecked']=crop_actual(page,wrapper,name+'-unchecked')
+        # Reach the genuine keyboard target through the page's actual Tab order.
+        if control.evaluate('e=>e===document.activeElement'):
+            page.keyboard.press('Shift+Tab')
+            assert not control.evaluate('e=>e===document.activeElement'),'checkbox could not leave its natural Tab position'
+        for _ in range(160):
+            if control.evaluate('e=>e===document.activeElement'):break
+            page.keyboard.press('Tab')
+        assert control.evaluate('e=>e===document.activeElement'), 'checkbox not reached in native Tab sequence'
+        record['captures']['focus']=crop_actual(page,wrapper,name+'-focus')
+        record['focusVisible']=control.evaluate("e=>({matches:e.matches(':focus-visible'),outline:getComputedStyle(e).outlineStyle,shadow:getComputedStyle(e).boxShadow})")
+        page.keyboard.press('Space');assert checked(control), 'Space did not check the real input'
+        record['opticalChecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['checked']=crop_actual(page,wrapper,name+'-checked')
+        page.keyboard.press('Space');assert not checked(control),'Space did not uncheck the real input'
+        click_target=wrapper if which=='kinora' else control
+        click_target.scroll_into_view_if_needed();rect=click_target.bounding_box();assert rect
+        x=rect['x']+rect['width']/2;y=rect['y']+rect['height']/2
+        page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled';record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed');page.mouse.up();assert checked(control),'actual release did not toggle'
+        record['functional']=True
+        def optical_ready(receipt):
+            visible=receipt.get('canvasVisibility')!='hidden' and receipt.get('canvasDisplay')!='none' and (receipt.get('canvasWidth') or 0)>2 and (receipt.get('canvasHeight') or 0)>2
+            return visible and (which=='official' or (receipt.get('faceReady') and receipt.get('capReady')=='true'))
+        record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if optical_ready(record['opticalUnchecked']) and optical_ready(record['opticalChecked']) else 'fallback or readiness incomplete')
+        if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
+    except Exception as e:report['failures'].append({'case':name,'failure':str(e)});record['functional']=False
+    finally:
+        if record['pageErrors']:report['failures'].append({'case':name,'pageErrors':record['pageErrors']})
+        if record['blockedExternal']:report['failures'].append({'case':name,'blockedExternal':record['blockedExternal']})
+        context.close()
+
+def compose(scheme,forced,state):
+    prefix=scheme+('-forced' if forced else '');paths=[out/f'{prefix}-{which}-{state}.png' for which in ('official','kinora')]
+    if not all(x.is_file() for x in paths):return
+    with Image.open(paths[0]).convert('RGB') as left,Image.open(paths[1]).convert('RGB') as right:
+        w=max(left.width,right.width,260);h=max(left.height,right.height);canvas=Image.new('RGB',(2*w+48,h+66),'#20242a');draw=ImageDraw.Draw(canvas)
+        draw.text((16,12),'Liquid Glass (reference)',fill='white');draw.text((w+32,12),'Kinora (first-party)',fill='white')
+        canvas.paste(left,(16+(w-left.width)//2,38));canvas.paste(right,(w+32+(w-right.width)//2,38));canvas.save(out/f'{prefix}-{state}-side-by-side.png')
+
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000)
+        report['browserVersion']=browser.version
+        for scheme,forced in [('light',False),('dark',False),('light',True)]:
+            for which in ('official','kinora'):case(browser,scheme,forced,which)
+            for state in ('unchecked','focus','checked','pressed'):compose(scheme,forced,state)
+        browser.close()
+except Exception as e:report['failures'].append({'runnerFailure':str(e)})
+(out/'comparison-report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'cases':len(report['cases']),'failures':report['failures'],'classification':report['classification']}));raise SystemExit(1 if report['failures'] else 0)
