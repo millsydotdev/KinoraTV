@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import {createHash} from 'node:crypto'
 import {spawnSync} from 'node:child_process'
-import {existsSync,lstatSync,readFileSync,realpathSync,writeFileSync} from 'node:fs'
+import {existsSync,lstatSync,mkdtempSync,mkdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 
@@ -32,6 +33,8 @@ export function parseOperatorChanges(raw){
 export function planOperatorPreflight(changes,{all=false}={}){
  const syntax=[],tests=[],vitestTests=[],visual=new Set()
  let native=false
+ const commandToolChanged=all||changes.some(({file})=>/^(?:scripts\/rust-command-preflight\/|scripts\/operator-preflight|\.githooks\/)/.test(file))
+ const desktopCommands=commandToolChanged||changes.some(({file})=>/^src-tauri\//.test(file)&&/(?:\.rs|\/Cargo\.toml|\/Cargo\.lock)$/.test(file))
  for(const {status,file} of changes){
   if(!ordinaryPath(file)||!(/^[AMDT]$/.test(status)))throw Error('Unsafe operator inventory')
   if(status==='T'&&syntaxKind(file))throw Error('Operator script type changed; inspect exact file')
@@ -53,7 +56,7 @@ export function planOperatorPreflight(changes,{all=false}={}){
  if(changes.some(({file})=>/^(?:scripts\/operator-preflight|scripts\/run-qualified-operator-preflight|\.githooks\/)/.test(file)))tests.push('scripts/operator-preflight.node-test.mjs')
  if(all){native=true;for(const entry of ['guide','appearance','downloads','hosted-ui'])visual.add(entry)}
  if(native)tests.push(...fixedNative)
- return {syntax:unique(syntax),nodeTests:unique(tests),vitestTests:unique(vitestTests),visual:[...visual].sort(),native}
+ return {syntax:unique(syntax),nodeTests:unique(tests),vitestTests:unique(vitestTests),visual:[...visual].sort(),native,desktopCommands,desktopCommandTests:commandToolChanged}
 }
 function git(root,args,{buffer=false}={}){
  const r=spawnSync('git',args,{cwd:root,env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1'},encoding:buffer?null:'utf8',maxBuffer:32*1024*1024,stdio:['ignore','pipe','pipe']})
@@ -82,6 +85,45 @@ function command(root,cmd,args,{input,env=process.env,timeout=120000}={}){
 function syntax(root,ref,file,invoke=command){
  const bytes=checkedBlob(root,ref,file),[cmd,args]=syntaxCommand(syntaxKind(file))
  return {...invoke(root,cmd,args,{input:bytes,timeout:15000}),file,sha256:sha(bytes)}
+}
+const desktopParserFiles=['Cargo.toml','Cargo.lock','src/main.rs']
+const desktopInputLimit=64*1024*1024
+function desktopCommandPreflight(root,ref,runTests,report,invoke){
+ // Use exact selected index/tree parser source and all current native Rust inputs.
+ // No working-tree substitutes, no GTK or Tauri compile, no dependency network fetch.
+ // This scans unexpanded source only; hosted desktop Clippy is not replaced.
+ // Fresh machines must provision the pinned Cargo cache via normal authorized setup.
+ const list=ref===':'?git(root,['ls-files','-z','--','src-tauri']):git(root,['ls-tree','-r','--name-only','-z',ref,'--','src-tauri'])
+ const files=list.split('\0').filter(file=>file.endsWith('.rs'))
+ if(files.length===0||files.length>4096||!files.includes('src-tauri/src/lib.rs')||new Set(files).size!==files.length||files.some(file=>!ordinaryPath(file)||!file.startsWith('src-tauri/')))throw Error('Incomplete Rust command source inventory')
+ const frames=[],zero=Buffer.from([0]);let total=0
+ for(const file of files){
+  const bytes=checkedBlob(root,ref,file),name=Buffer.from(file)
+  total+=name.length+bytes.length+2
+  if(total>desktopInputLimit)throw Error('Rust command source inventory exceeds bounded input')
+  frames.push(name,zero,bytes,zero)
+  report.inputs.push({file,sha256:sha(bytes)})
+ }
+ const parser=desktopParserFiles.map(file=>{
+  const source='scripts/rust-command-preflight/'+file,bytes=checkedBlob(root,ref,source)
+  report.parser.push({file:source,sha256:sha(bytes)})
+  return {file,bytes}
+ })
+ const parent=realpathSync(tmpdir()),relative=path.relative(realpathSync(root),parent)
+ if(!relative||!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep))throw Error('Rust command checker requires temporary storage outside the checkout')
+ const directory=mkdtempSync(path.join(parent,'kinora-command-check-'))
+ try{
+  mkdirSync(path.join(directory,'src'),{mode:0o700})
+  for(const {file,bytes} of parser)writeFileSync(path.join(directory,file),bytes,{mode:0o600,flag:'wx'})
+  const args=['--locked','--offline','--quiet','--manifest-path',path.join(directory,'Cargo.toml'),'--target-dir',path.join(directory,'target')]
+  if(runTests){
+   report.tests=invoke(directory,'cargo',['test',...args],{timeout:120000})
+   if(report.tests.failed)throw Error('Rust command structural checker regression failed or offline Cargo cache/tool unavailable')
+  }
+  report.check=invoke(directory,'cargo',['run',...args],{input:Buffer.concat(frames,total),timeout:120000})
+  if(report.check.failed)throw Error('Desktop Rust command structural preflight failed or offline Cargo cache/tool unavailable; hosted Clippy is still required')
+  report.status='PASS'
+ }finally{rmSync(directory,{recursive:true,force:true})}
 }
 function exactClean(root,head){
  if(git(root,['rev-parse','HEAD']).trim()!==head||git(root,['status','--porcelain=v1','--untracked-files=all','-z'])!=='')throw Error('Exact committed clean checkout required for operator preflight')
@@ -117,7 +159,7 @@ function assertContractInputs(root){
    git(root,['ls-files','--others','--exclude-standard','-z'])!=='')throw Error('Operator contracts require exact staged or committed source without unstaged/untracked substitutes')
 }
 export function runOperatorPreflight(options,root=ROOT,invoke=command){
- const report={schema:1,gate:'local-operator-preflight-only',scope:options.mode,checkedAt:new Date().toISOString(),requestedHead:options.head??null,head:null,base:options.base??null,tree:null,indexSha256:null,plan:null,syntax:[],contracts:null,vitestContracts:null,browser:{status:'NOT_EVALUATED'},native:{status:'NOT_EVALUATED'},hostedCIRequired:true,accepted:false}
+ const report={schema:1,gate:'local-operator-preflight-only',scope:options.mode,checkedAt:new Date().toISOString(),requestedHead:options.head??null,head:null,base:options.base??null,tree:null,indexSha256:null,plan:null,syntax:[],contracts:null,vitestContracts:null,browser:{status:'NOT_EVALUATED'},native:{status:'NOT_EVALUATED'},desktopCommands:{status:'NOT_SELECTED',inputs:[],parser:[],tests:null,check:null},hostedCIRequired:true,accepted:false}
  try{
   const head=git(root,['rev-parse','HEAD']).trim();report.head=head
   if(options.mode==='range'){
@@ -132,11 +174,16 @@ export function runOperatorPreflight(options,root=ROOT,invoke=command){
   const plan=planOperatorPreflight(changes,{all:options.mode==='all'});report.plan=plan
   report.browser={status:plan.visual.length?'NOT_RUN_UNQUALIFIED':'NOT_SELECTED'};report.native={status:plan.native?'NOT_RUN_UNQUALIFIED':'NOT_SELECTED'}
   const contractsSelected=plan.nodeTests.length||plan.vitestTests.length
-  const executionSelected=contractsSelected||options.browser&&plan.visual.length||options.native&&plan.native
+  const executionSelected=contractsSelected||plan.desktopCommands||options.browser&&plan.visual.length||options.native&&plan.native
   if(executionSelected)assertContractInputs(root)
   for(const file of plan.syntax){
    const result=syntax(root,ref,file,invoke);report.syntax.push(result)
    if(result.failed)throw Error('Operator syntax refused: '+file)
+  }
+  if(plan.desktopCommands){
+   report.desktopCommands.status='RUNNING'
+   try{desktopCommandPreflight(root,ref,plan.desktopCommandTests,report.desktopCommands,invoke)}
+   catch(error){report.desktopCommands.status='FAIL';throw error}
   }
   if(plan.nodeTests.length){
    for(const file of plan.nodeTests)checkedBlob(root,ref,file)

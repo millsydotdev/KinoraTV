@@ -23,6 +23,51 @@ test('operator inventory maps exact native paths and CSS to maintained actual sc
  assert.throws(()=>parseOperatorArgs(['--all','--skip']),/Unknown/)
  assert.deepEqual(planOperatorPreflight([{status:'M',file:'src/styles/global.css'}]).visual,['appearance','downloads','guide','hosted-ui'])
 })
+test('desktop Rust command checker is selected for edits, deletion and tool authority, never a hosted signoff',()=>{
+ const select=(status,file)=>planOperatorPreflight([{status,file}])
+ assert.equal(select('M','src-tauri/src/lib.rs').desktopCommands,true)
+ assert.equal(select('D','src-tauri/src/removed.rs').desktopCommands,true)
+ assert.equal(select('T','src-tauri/src/lib.rs').desktopCommands,true)
+ assert.equal(select('M','src-tauri/Cargo.lock').desktopCommands,true)
+ assert.equal(select('D','scripts/rust-command-preflight/src/main.rs').desktopCommands,true)
+ assert.equal(select('D','scripts/rust-command-preflight/src/main.rs').desktopCommandTests,true)
+ assert.equal(select('M','src/screens/Home.tsx').desktopCommands,false)
+ assert.equal(planOperatorPreflight([],{all:true}).desktopCommandTests,true)
+})
+test('desktop command preflight binds actual staged source and fails closed before operator contracts',t=>{
+ const root=realpathSync(mkdtempSync(path.join(tmpdir(),'kinora-rust-command-index-')))
+ t.after(()=>rmSync(root,{recursive:true,force:true}))
+ const originalGit=Object.entries(process.env).filter(([key])=>/^GIT_/i.test(key));for(const [key] of originalGit)delete process.env[key];t.after(()=>{for(const [key,value] of originalGit)process.env[key]=value})
+ const g=(...args)=>execFileSync('git',args,{cwd:root,stdio:['ignore','pipe','pipe']}).toString().trim()
+ g('init');g('config','core.hooksPath','/dev/null');g('config','user.name','Disposable');g('config','user.email','operator@example.invalid');g('config','commit.gpgsign','false')
+ mkdirSync(path.join(root,'src-tauri/src'),{recursive:true})
+ mkdirSync(path.join(root,'scripts/rust-command-preflight/src'),{recursive:true})
+ for(const file of ['Cargo.toml','Cargo.lock','src/main.rs']){
+  const name='scripts/rust-command-preflight/'+file
+  writeFileSync(path.join(root,name),readFileSync(new URL('../'+name,import.meta.url)))
+ }
+ const source=path.join(root,'src-tauri/src/lib.rs')
+ writeFileSync(source,'fn main() {}\n');g('add','.');g('commit','-m','base')
+ const next='#[tauri::command] fn invalid(a:A,b:B,c:C,d:D,e:E,f:F,g:G,h:H) {}\n'
+ writeFileSync(source,next);g('add','.')
+ let called=0
+ const result=runOperatorPreflight(parseOperatorArgs(['--staged']),root,(cwd,cmd,args,options)=>{
+  called++
+  assert.equal(cmd,'cargo');assert.ok(args.includes('--locked'));assert.ok(args.includes('--offline'))
+  assert.equal(args[0],'run')
+  assert.equal(options.input.toString(),'src-tauri/src/lib.rs\0'+next+'\0')
+  assert.equal(readFileSync(path.join(cwd,'Cargo.toml'),'utf8'),readFileSync(path.join(root,'scripts/rust-command-preflight/Cargo.toml'),'utf8'))
+  return {failed:true,exit:1,signal:null,reason:null}
+ })
+ assert.equal(called,1)
+ assert.equal(result.accepted,false)
+ assert.equal(result.desktopCommands.status,'FAIL')
+ assert.equal(result.desktopCommands.inputs.length,1)
+ assert.equal(result.desktopCommands.parser.length,3)
+ assert.match(result.failure,/structural preflight failed/)
+ assert.equal(result.hostedCIRequired,true)
+ assert.equal(result.contracts,null)
+})
 test('actual syntax commands parse without executing JS, shell or Python sources',()=>{
  for(const [file,valid,invalid] of [
   ['scripts/a.mjs','throw Error("must not execute")','const ='],
