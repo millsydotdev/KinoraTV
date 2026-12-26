@@ -10,6 +10,7 @@ node --test scripts/version-guard.node-test.cjs
 node --test scripts/android-version.node-test.cjs
 node --test scripts/pre-push-order.node-test.mjs
 node --test scripts/pre-push-dev.node-test.mjs
+node scripts/operator-preflight.mjs --all
 npm run typecheck
 npm run test:perf-budget
 node --test scripts/native-smoke/profile-fixture.test.mjs scripts/native-smoke/cli.test.mjs

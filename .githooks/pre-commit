@@ -7,13 +7,18 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-STAGED="$(git diff --cached --name-only --diff-filter=ACMR)"
+STAGED="$(git diff --cached --name-only --diff-filter=ACMRTD)"
+STAGED_SURVIVING="$(git diff --cached --name-only --diff-filter=ACMR)"
+STAGED_REMOVED="$(git diff --cached --name-only --diff-filter=DT)"
 if [ -z "$STAGED" ]; then
   exit 0
 fi
 
 echo "==> [pre-commit] Running Kinora Repo Guard (staged + untracked check)..."
 node scripts/repo-guard.mjs --staged --check-untracked
+
+echo '==> [pre-commit] Checking staged operator syntax and maintained local contracts...'
+node scripts/operator-preflight.mjs --staged
 
 if echo "$STAGED" | grep -qE '\.md$'; then
   echo "==> [pre-commit] Checking Markdown formatting..."
@@ -35,9 +40,12 @@ if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
   STAGED_TS_FILES=()
   while IFS= read -r file; do
     [ -n "$file" ] && STAGED_TS_FILES+=("$file")
-  done < <(echo "$STAGED" | grep -E '^src/.*\.(ts|tsx)$' || true)
+  done < <(echo "$STAGED_SURVIVING" | grep -E '^src/.*\.(ts|tsx)$' || true)
 
-  if [ ${#STAGED_TS_FILES[@]} -gt 0 ]; then
+  if echo "$STAGED_REMOVED" | grep -qE '^src/.*\.(ts|tsx)$'; then
+    echo '==> [pre-commit] Removed/type-changed TS input: running full bounded frontend verification...'
+    npm test
+  elif [ ${#STAGED_TS_FILES[@]} -gt 0 ]; then
     if [ ${#STAGED_TS_FILES[@]} -ge 30 ]; then
       echo "==> [pre-commit] Broad change: running full bounded frontend verification..."
       npm test
@@ -48,13 +56,14 @@ if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
   fi
 fi
 
-# Rust formatting check when Rust sources change
-if echo "$STAGED" | grep -qE '^src-tauri/.*\.rs$'; then
+# Rust formatting when staged native Rust/build authority changes, including deletion.
+if echo "$STAGED" | grep -qE '^src-tauri/(.*\.rs|Cargo\.toml|Cargo\.lock|\.cargo/.*|tauri\.conf[^/]*\.json)$'; then
   if command -v cargo >/dev/null 2>&1; then
     echo "==> [pre-commit] Checking Rust formatting (cargo fmt --check)..."
     (cd src-tauri && cargo fmt --check)
   else
-    echo "WARN: cargo not found on PATH; skipping rustfmt check."
+    echo 'FAIL: cargo is required for staged native Rust/build changes; nothing was signed off.' >&2
+    exit 1
   fi
 fi
 

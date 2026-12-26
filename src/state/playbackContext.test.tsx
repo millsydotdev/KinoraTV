@@ -46,6 +46,7 @@ describe('Universal PlaybackContext', () => {
     if (!video) throw new Error('No owned decoder')
     Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>streamUrl})
     Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     await act(async () => {
       video.dispatchEvent(new Event('loadedmetadata'))
       video.dispatchEvent(new Event('playing'))
@@ -97,6 +98,7 @@ describe('Universal PlaybackContext', () => {
       let source=''
       Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>source})
       Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+      Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
       await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
       expect(currentContext?.telemetryReady).toBe(false)
       expect(attach).not.toHaveBeenCalled()
@@ -298,7 +300,7 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.videoRef.current?.volume).toBe(0)
   })
 
-  it('allows only one quick recovery restart until playback progresses', async () => {
+  it('cannot fabricate early recovery without an active decoder owner', async () => {
     await act(async () => {
       root.render(
         <StoreProvider>
@@ -310,11 +312,13 @@ describe('Universal PlaybackContext', () => {
     })
 
     await act(async () => currentContext?.triggerAutoRecovery())
-    expect(currentContext?.retryAttempt).toBe(1)
+    expect(currentContext?.retryAttempt).toBe(0)
+    expect(currentContext?.activeStream).toBeNull()
 
     await act(async () => currentContext?.triggerAutoRecovery())
-    expect(currentContext?.retryAttempt).toBe(1)
-    expect(currentContext?.watchdogState).toBe('stalled')
+    expect(currentContext?.retryAttempt).toBe(0)
+    expect(currentContext?.watchdogState).toBe('healthy')
+    expect(currentContext?.fallbackNotice).toBeNull()
   })
 
   it('preserves existing stream without restarting when playing identical streamUrl', async () => {
@@ -945,6 +949,7 @@ describe('Universal PlaybackContext', () => {
     let src=primary
     Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>src})
     Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     const ready=()=>act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
     await ready()
     const old=currentContext!.setPlaybackSpeed
@@ -1009,54 +1014,48 @@ describe('Universal PlaybackContext', () => {
     }
   })
 
-  it('deterministically falls back to the next server on triggerAutoRecovery', async () => {
-    await act(async () => {
-      root.render(
-        <StoreProvider>
-          <PlaybackProvider>
-            <TestConsumer />
-          </PlaybackProvider>
-        </StoreProvider>
-      )
-    })
-
-    const servers: StreamVariant[] = [
-      {
-        id: 'srv-1',
-        name: 'Primary',
-        streamUrl: 'https://srv1.example.com/live.m3u8',
-        channelId: 'ch-multi',
-        sourceId: 'src-1',
-        sourceName: 'Source 1',
-      },
-      {
-        id: 'srv-2',
-        name: 'Backup',
-        streamUrl: 'https://srv2.example.com/live.m3u8',
-        channelId: 'ch-multi',
-        sourceId: 'src-1',
-        sourceName: 'Source 1',
-      },
-    ]
-
-    await act(async () => {
-      currentContext?.playStream({
-        ref: 'channel:ch-multi',
-        streamUrl: servers[0]?.streamUrl ?? 'https://srv1.example.com/live.m3u8',
-        title: 'Multi Server Channel',
-        isLive: true,
-        streamOptions: servers,
-        selectedServerId: 'srv-1',
+  it('deterministically falls back to an enabled alternate only at the owned early stall deadline', async () => {
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']})
+    const prefKey='kinora.userPreferences.v1.default', previous=localStorage.getItem(prefKey)
+    localStorage.setItem(prefKey,JSON.stringify({version:1,autoFallbackEnabled:true}))
+    try{
+      await act(async () => {
+        root.render(<StoreProvider><PlaybackProvider><TestConsumer /></PlaybackProvider></StoreProvider>)
       })
-    })
-
-    await act(async () => {
-      currentContext?.triggerAutoRecovery()
-    })
-
-    expect(currentContext?.selectedServerId).toBe('srv-2')
-    expect(currentContext?.activeStream?.streamUrl).toBe('https://srv2.example.com/live.m3u8')
-    expect(currentContext?.fallbackNotice).toContain('Backup')
+      const primary='http://kstream.localhost/stream-primary.mp4', alternate='http://kstream.localhost/stream-alternate.mp4'
+      const servers:StreamVariant[]=[
+        {id:'srv-1',name:'Primary',streamUrl:primary,channelId:'ch-multi',sourceId:'src-1',sourceName:'Source 1'},
+        {id:'srv-2',name:'Backup',streamUrl:alternate,channelId:'ch-multi',sourceId:'src-1',sourceName:'Source 1'},
+      ]
+      await act(async()=>currentContext?.playStream({ref:'channel:ch-multi',streamUrl:primary,title:'Multi Server Channel',
+        isLive:true,streamOptions:servers,selectedServerId:'srv-1'}))
+      const video=currentContext!.videoRef.current!
+      let src=primary
+      Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>src})
+      Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+      Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
+      await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+      expect(currentContext?.playbackState.status).toBe('playing')
+      // A healthy decoder cannot trigger an early replacement.
+      await act(async()=>currentContext?.triggerAutoRecovery())
+      expect(currentContext?.selectedServerId).toBe('srv-1')
+      await act(async()=>{video.dispatchEvent(new Event('waiting'))})
+      expect(currentContext?.playbackState.status).toBe('buffering')
+      await act(async()=>{await vi.advanceTimersByTimeAsync(9_999)})
+      expect(currentContext?.selectedServerId).toBe('srv-1')
+      await act(async()=>{await vi.advanceTimersByTimeAsync(1)})
+      expect(currentContext?.selectedServerId).toBe('srv-2')
+      expect(currentContext?.activeStream?.streamUrl).toBe(alternate)
+      expect(currentContext?.fallbackNotice).toContain('Backup')
+      expect(currentContext?.retryAttempt).toBe(0)
+      src=alternate
+      await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+      expect(currentContext?.playbackState.status).toBe('playing')
+      expect(currentContext?.watchdogState).toBe('healthy')
+    }finally{
+      vi.useRealTimers()
+      if(previous===null)localStorage.removeItem(prefKey);else localStorage.setItem(prefKey,previous)
+    }
   })
 
   it('isolates high-frequency time updates from UniversalPlaybackContext consumers', async () => {

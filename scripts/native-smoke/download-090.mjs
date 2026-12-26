@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
+import {ownedControlReadySource} from './control-readiness.mjs'
 
 const titles={resume:'Owned resume 090',cancel:'Owned cancel 090',retained:'Owned retained 090',retry:'Owned retry 090'}
 const S='http://127.0.0.1:18765'
@@ -181,7 +182,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
   const activate=async(label,selector,expectedText=null,expectedEpisode=null)=>{
     note('090 actual control begin '+label,JSON.stringify(await uiReceipt(selector)))
     try{
-      assert.ok(await until(`(() => {const rows=[...document.querySelectorAll(${JSON.stringify(selector)})],e=rows.length===1?rows[0]:null,text=${JSON.stringify(expectedText)},episode=${JSON.stringify(expectedEpisode)};return !!e&&(text===null||e.textContent.trim()===text)&&(episode===null||e.closest('.podcast-episode-card')?.querySelector('.podcast-episode-title')?.textContent.trim()===episode)&&!e.matches(':disabled')&&e.getAttribute('aria-disabled')!=='true'})()`),'Exact enabled '+label+' control did not mount')
+      assert.ok(await until(ownedControlReadySource(selector,expectedText,expectedEpisode)),'Exact enabled '+label+' control did not mount')
       await clickStableNative(selector,'090-'+label,{scroll:true})
       note('090 actual control clicked '+label,JSON.stringify(await uiReceipt(selector)))
     }catch(error){

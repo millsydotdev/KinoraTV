@@ -7,6 +7,10 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(s):
         with open(log, 'a') as f: f.write(f"{time.time():.2f} GET {s.path} ua={s.headers.get('User-Agent')} referer={s.headers.get('Referer')} origin={s.headers.get('Origin')}\n")
         path = s.path.split('?')[0]
+        # Only authored fixed playback paths are eligible for a sanitized
+        # response receipt; this is the emitted HTTP status, not proof of a
+        # completed body or native decoder success. Preserve slow prefix.
+        s.playback_receipt_path = path if re.fullmatch(r'/(?:master\.m3u8|progressive\.mp4|drm\.m3u8|(?:slow/)?hls/(?:index\.m3u8|seg[0-9]{2}\.ts)|aes/(?:index\.m3u8|seg[0-9]{2}\.ts|key\.bin)|missing/(?:index\.m3u8|seg[0-9]{2}\.ts))', path) else None
         # Isolated #090 authored WAV fixture: precise validated Range, optional
         # pacing, and an explicit provider-refusal/offline switch. The ordinary
         # fixture server remains unchanged for every other path.
@@ -82,5 +86,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             return
         s.path = path
         super().do_GET()
+    def log_request(s, code='-', size='-'):
+        route = getattr(s, 'playback_receipt_path', None)
+        if s.command == 'GET' and route is not None and str(code).isdigit():
+            with open(log, 'a') as f: f.write(f'{time.time():.2f} RESP {route} {int(code)}\n')
     def log_message(s, *a): pass
 http.server.ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()

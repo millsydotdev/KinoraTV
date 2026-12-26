@@ -309,6 +309,8 @@ describe('Full-screen Player multi-server switching, preferred server persistenc
     let currentSource=primaryHandle
     Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>currentSource})
     Object.defineProperty(video,'readyState',{configurable:true,get:()=>4})
+    // An authored playing event represents an unpaused decoder.
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
     // Open server drawer and choose Server 2
     await act(async () => {

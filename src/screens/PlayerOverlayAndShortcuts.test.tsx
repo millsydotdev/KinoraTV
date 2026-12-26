@@ -190,6 +190,8 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
     const video=currentPlayback!.videoRef.current!
     Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>target.streamUrl})
     Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    // An authored playing event represents an unpaused decoder.
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
     expect(currentPlayback?.telemetryReady).toBe(true)
     await act(async()=>{expect(currentPlayback?.setPlaybackSpeed(1.5,target)).toBe('applied')})

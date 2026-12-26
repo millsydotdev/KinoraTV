@@ -149,6 +149,9 @@ async function mount(path: string, playlists: PlaylistSource[] = [source], xtrea
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve() }) }
 const video = () => document.querySelector<HTMLVideoElement>('video.player-video')!
 const decoderMetadata=new WeakMap<HTMLVideoElement,string>()
+// HappyDOM has no decoder; keep native paused state coherent with each
+// authored media event. Tests injecting queued events own their own getter.
+const decoderPaused=new WeakMap<HTMLMediaElement,boolean>()
 const media = (name: string) => act(async () => {
   const node=video()
   // The fake adaptive engine does not generate browser metadata itself.
@@ -157,6 +160,8 @@ const media = (name: string) => act(async () => {
     decoderMetadata.set(node,node.currentSrc)
     node.dispatchEvent(new Event('loadedmetadata'))
   }
+  if(name==='playing')decoderPaused.set(node,false)
+  if(name==='pause'||name==='ended')decoderPaused.set(node,true)
   node.dispatchEvent(new Event(name))
 })
 const text = () => document.body.textContent ?? ''
@@ -190,6 +195,7 @@ beforeEach(() => {
   native.openStream.mockResolvedValue(opened(1))
   vi.spyOn(HTMLMediaElement.prototype,'currentSrc','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')??''})
   vi.spyOn(HTMLMediaElement.prototype,'readyState','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')?4:0})
+  vi.spyOn(HTMLMediaElement.prototype,'paused','get').mockImplementation(function(this:HTMLMediaElement){return decoderPaused.get(this)??true})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
 })
@@ -438,6 +444,114 @@ describe('VA26 admitted canplay retry ownership',()=>{
     // The admitted retry is once per actual decoder opportunity.
     await media('canplay')
     expect(play.mock.calls.length).toBe(before+2)
+  })
+
+  it('retries once when exact HLS canplay arrived before a held AbortError rejects',async()=>{
+    const play=vi.mocked(HTMLMediaElement.prototype.play)
+    let rejectFirst!:(error:Error)=>void
+    play.mockReturnValueOnce(new Promise<void>((_resolve,reject)=>{rejectFirst=reject}))
+    await mount(watch(one.id))
+    const current=video()
+    let paused=true
+    Object.defineProperty(current,'paused',{configurable:true,get:()=>paused})
+    const instance=latest()
+    await act(async()=>{instance.emit('hlsManifestParsed');await Promise.resolve()})
+    const first=play.mock.calls.length;expect(first).toBeGreaterThan(0)
+    await media('loadedmetadata');await media('canplay')
+    expect(play.mock.calls.length).toBe(first)
+    // The second immediate AbortError must not create a microtask replay loop.
+    play.mockRejectedValueOnce(new DOMException('interrupted second time','AbortError'))
+    await act(async()=>{rejectFirst(new DOMException('late interrupted pipeline','AbortError'));await Promise.resolve()})
+    await settle()
+    expect(play.mock.calls.length).toBe(first+1)
+    expect(live()).toBe(false)
+    await media('canplay');expect(play.mock.calls.length).toBe(first+2)
+    await media('canplay');expect(play.mock.calls.length).toBe(first+2)
+    expect(live()).toBe(false) // a play request is not decoder success
+    paused=false
+    await media('playing');expect(live()).toBe(true)
+  })
+
+  it('a held HLS AbortError and queued playing cannot revoke explicit user pause',async()=>{
+    const play=vi.mocked(HTMLMediaElement.prototype.play)
+    let rejectFirst!:(error:Error)=>void
+    play.mockReturnValueOnce(new Promise<void>((_resolve,reject)=>{rejectFirst=reject}))
+    await mount(watch(one.id))
+    const v=video()
+    let paused=false
+    Object.defineProperty(v,'paused',{configurable:true,get:()=>paused})
+    vi.mocked(v.pause).mockImplementation(()=>{paused=true})
+    await act(async()=>{latest().emit('hlsManifestParsed');await Promise.resolve()})
+    await media('loadedmetadata');await media('canplay');await media('playing')
+    expect(live()).toBe(true)
+    const pause=control('Pause') as HTMLButtonElement
+    expect(pause).not.toBeNull()
+    await click(pause)
+    expect(paused).toBe(true)
+    await media('pause')
+    expect(text()).toContain('Paused')
+    const before=play.mock.calls.length
+    // Browser queued playing from the former request while already paused.
+    await act(async()=>{v.dispatchEvent(new Event('playing'))})
+    expect(live()).toBe(false)
+    await act(async()=>{rejectFirst(new DOMException('late interrupted pipeline','AbortError'));await Promise.resolve()})
+    await settle();await media('canplay')
+    expect(play.mock.calls.length).toBe(before)
+    expect(paused).toBe(true)
+    expect(text()).toContain('Paused')
+    // A fresh intentional Play, unlike a queued event, can resume.
+    play.mockImplementation(()=>{paused=false;return Promise.resolve()})
+    await click(control('Play') as HTMLButtonElement)
+    expect(play.mock.calls.length).toBe(before+1)
+    await media('playing');expect(live()).toBe(true)
+  })
+
+  it('a non-user HLS startup pause after interrupted play keeps the original watchdog',async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']})
+    try{
+      const play=vi.mocked(HTMLMediaElement.prototype.play)
+      let rejectFirst!:(error:Error)=>void
+      play.mockReturnValueOnce(new Promise<void>((_resolve,reject)=>{rejectFirst=reject}))
+      await mount(watch(one.id))
+      await act(async()=>{latest().emit('hlsManifestParsed');await Promise.resolve()})
+      await media('loadedmetadata');await media('canplay')
+      play.mockRejectedValueOnce(new DOMException('interrupted again','AbortError'))
+      await act(async()=>{rejectFirst(new DOMException('initial interruption','AbortError'));await Promise.resolve()})
+      await settle()
+      const before=play.mock.calls.length
+      expect(before).toBeGreaterThan(1)
+      // Confirmed current decoder, but no genuine playing has ever occurred.
+      await media('pause')
+      expect(live()).toBe(false)
+      await act(async()=>{await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS+1)})
+      expect(text()).toContain('did not start within 30 seconds')
+      expect(latest().destroyed).toBe(true)
+      expect(native.closeStream).toHaveBeenCalledWith(1)
+      await media('canplay')
+      expect(play.mock.calls.length).toBe(before)
+    }finally{vi.useRealTimers()}
+  })
+
+  it('does not retry a retired HLS AbortError against a replacement decoder',async()=>{
+    const play=vi.mocked(HTMLMediaElement.prototype.play)
+    let rejectFirst!:(error:Error)=>void
+    play.mockReturnValueOnce(new Promise<void>((_resolve,reject)=>{rejectFirst=reject}))
+    native.openStream.mockResolvedValueOnce(opened(101)).mockResolvedValueOnce(opened(102))
+    await mount(watch(one.id))
+    const first=latest()
+    await act(async()=>{first.emit('hlsManifestParsed');await Promise.resolve()})
+    await media('loadedmetadata');await media('canplay')
+    await act(async()=>go(watch(two.id)));await settle()
+    expect(first.destroyed).toBe(true)
+    const second=latest();expect(second).not.toBe(first)
+    expect(second.source).toBe(opened(102).url)
+    await media('loadedmetadata');await media('canplay')
+    const before=play.mock.calls.length
+    await act(async()=>{rejectFirst(new DOMException('retired pipeline','AbortError'));await Promise.resolve()})
+    await settle();await media('canplay')
+    expect(play.mock.calls.length).toBe(before)
+    expect(native.closeStream).toHaveBeenCalledWith(101)
+    expect(native.closeStream).not.toHaveBeenCalledWith(102)
   })
 
   it('retains HLS AbortError retry through stale canplay and consumes only admitted current media',async()=>{
@@ -1125,12 +1239,21 @@ describe('nothing waits forever', () => {
     await media('playing')
     await later(120_000)
     expect(live()).toBe(true) // playing has no time limit
+    const owner=latest(),openedBefore=native.openStream.mock.calls.length
     await media('waiting')
     await later(20_000)
+    // The distinct 10s context watchdog cannot restart the still-owned
+    // single-source decoder before its authoritative 30s stall deadline.
+    expect(latest()).toBe(owner)
+    expect(owner.destroyed).toBe(false)
+    expect(native.openStream.mock.calls.length).toBe(openedBefore)
+    expect(text()).toContain('Buffering')
     Object.defineProperty(video(), 'currentTime', { configurable: true, value: 1 })
     await media('timeupdate')
     await later(60_000)
     expect(live()).toBe(true)
+    expect(latest()).toBe(owner)
+    expect(native.openStream.mock.calls.length).toBe(openedBefore)
     await media('waiting')
     await later(20_000)
     await media('waiting') // repeated missing-segment events must not restart the stall deadline
@@ -1139,6 +1262,27 @@ describe('nothing waits forever', () => {
     await later(11_000)
     expect(text()).toContain('stopped sending video')
     expect(latest().destroyed).toBe(true)
+  })
+
+  it('retires the early stall timer when another real decoder owner replaces it', async () => {
+    useTimers()
+    native.openStream.mockResolvedValueOnce(opened(101)).mockResolvedValueOnce(opened(102))
+    await mount(watch(one.id))
+    await media('playing')
+    const first=latest()
+    await media('waiting')
+    await later(5_000)
+    await act(async()=>go(watch(two.id)));await settle()
+    expect(first.destroyed).toBe(true)
+    const second=latest()
+    expect(second).not.toBe(first)
+    expect(second.source).toBe(opened(102).url)
+    await media('playing')
+    await later(6_000)
+    expect(live()).toBe(true)
+    expect(latest()).toBe(second)
+    expect(second.destroyed).toBe(false)
+    expect(native.openStream.mock.calls.length).toBe(2)
   })
 
   it('a paused stream never times out', async () => {

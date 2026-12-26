@@ -1424,12 +1424,80 @@ try {
     await watch('Fixture Missing')
     const miss = await until(`(() => { const phase = document.querySelector('[data-testid="player-recovery-stage"]')?.dataset.recoveryPhase; return phase === 'failed' || phase === 'reconnecting' ? phase : null })()`, 40000)
     ok('missing segments reach a visible recovery state instead of hanging', !!miss, miss ?? await status())
+    // The persistent video surface is reused on channel changes. A paused or
+    // old decoder must not satisfy the return-to-HLS assertion. Keep only
+    // opaque local ordinals, safe state and trusted media events in evidence.
+    const ownedSwitch=async(name,ms,past,label)=>{
+      const started=await js(`const video=document.querySelector('video.player-video');if(!video)return null;
+        window.__NativePlaybackSwitch?.controller.abort();const controller=new AbortController(),sources=new Map(),events=[];
+        const sourceId=v=>{if(!v?.currentSrc)return null;if(!sources.has(v.currentSrc))sources.set(v.currentSrc,sources.size+1);return sources.get(v.currentSrc)};
+        const expectedOwner=${JSON.stringify(name+' video')};
+        const probe={controller,sourceId,events,previous:sourceId(video),current:null};
+        for(const type of ['emptied','loadstart','loadedmetadata','canplay','playing','pause','waiting','stalled','seeking','seeked','timeupdate','error','ended'])document.addEventListener(type,event=>{
+          const v=event.target;if(!(v instanceof HTMLVideoElement)||!v.matches('video.player-video')||!event.isTrusted)return;
+          const source=sourceId(v),path=location.pathname,owner=v.getAttribute('aria-label');
+          // The diagnostic ring may fill before new playback. Its bound must
+          // never limit the independent exact-source event witness.
+          if(events.length<120)events.push({type,source,time:v.currentTime,ready:v.readyState,paused:v.paused,error:v.error?.code??null});
+          let current=probe.current;
+          if(v!==document.querySelector('video.player-video')||owner!==expectedOwner||!path.startsWith('/watch/')||source===null||source===probe.previous){
+            if(current?.video===v)probe.current=null;
+            return;
+          }
+          const same=current&&current.video===v&&current.source===source&&current.path===path&&current.owner===owner;
+          if(type==='emptied'||type==='loadstart'){probe.current=null;return}
+          if(type==='loadedmetadata'&&v.readyState>=1){
+            probe.current={video:v,source,path,owner,playing:false,start:null,last:null,advances:0};
+            return;
+          }
+          if(!same){probe.current=null;return}
+          if(['pause','waiting','stalled','seeking','seeked','error','ended'].includes(type)){
+            // No previous clock sample survives an interruption. A network
+            // stalled/waiting notification can occur during buffered genuine
+            // playing; there still must be new trusted advancing samples.
+            if(!['waiting','stalled'].includes(type)||v.paused)current.playing=false;
+            current.start=null;current.last=null;current.advances=0;return;
+          }
+          const eligible=!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.currentTime);
+          if(type==='playing'&&eligible){
+            current.playing=true;current.start=null;current.last=null;current.advances=0;return;
+          }
+          if(type!=='timeupdate'||!current.playing||!eligible)return;
+          if(current.last===null||v.currentTime<current.last){current.start=v.currentTime;current.last=v.currentTime;current.advances=0;return}
+          if(v.currentTime>current.last){current.last=v.currentTime;current.advances++}
+        },{capture:true,signal:controller.signal});
+        window.__NativePlaybackSwitch=probe;return {previous:probe.previous,owner:video.getAttribute('aria-label')}`)
+      assert.ok(started,'Persistent native video must exist before a channel switch')
+      if(label==='return-hls')assert.ok(started.previous!==null&&started.owner==='Fixture Slow video','Exact previously admitted Slow decoder required for return')
+      let receipt=null
+      try{
+        const id=await watch(name)
+        assert.ok(id,'Exact authored channel route did not resolve')
+        const route='/watch/'+encodeURIComponent('channel:'+id)
+        const conditions=`(()=>{const p=window.__NativePlaybackSwitch,v=document.querySelector('video.player-video'),heading=document.querySelector('.player-heading-identity h1')?.textContent?.trim()??null;
+          if(!p||!v)return null;
+          const source=p.sourceId(v),owner=location.pathname===${JSON.stringify(route)}&&heading===${JSON.stringify(name)}&&v.getAttribute('aria-label')===${JSON.stringify(name+' video')};
+          const eligible=owner&&source!==null&&source!==p.previous&&!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.currentTime)&&v.currentTime>${past};
+          const current=p.current;
+          if(!eligible||!current||current.video!==v||current.source!==source||current.path!==location.pathname||current.owner!==v.getAttribute('aria-label'))return null;
+          return current.playing&&current.advances>=1&&current.start!==null&&current.last!==null&&current.last-current.start>=.05&&v.currentTime>=current.last?{source,time:v.currentTime,trustedAdvance:current.last-current.start}:null
+        })()`
+        const witness=await until(conditions,ms)
+        receipt=await js(`const p=window.__NativePlaybackSwitch,v=document.querySelector('video.player-video');const safeText=x=>String(x??'').replace(/(?:https?|kstream|blob):[^\\s]+/gi,'[redacted]').slice(0,200);
+          return {previous:p?.previous??null,source:v&&p?p.sourceId(v):null,sourceClass:v?.currentSrc?.startsWith('blob:')?'blob':v?.currentSrc?'nonblob':'none',path:location.pathname,heading:document.querySelector('.player-heading-identity h1')?.textContent?.trim()??null,owner:v?.getAttribute('aria-label')??null,
+          time:v?.currentTime??null,ready:v?.readyState??null,network:v?.networkState??null,width:v?.videoWidth??null,paused:v?.paused??null,ended:v?.ended??null,seeking:v?.seeking??null,error:v?.error?.code??null,status:safeText(document.querySelector('.player-status')?.textContent),events:p?.events??[],
+          trusted:p?.current?{source:p.current.source,playing:p.current.playing,start:p.current.start,last:p.current.last,advances:p.current.advances}:null}`)
+        note('actual playback switch '+label,JSON.stringify({witness,receipt}))
+        if(!witness)await capture('native-playback-'+label+'-failure.png').catch(()=>{})
+        return witness
+      }catch(error){note('actual playback switch '+label+' failed',JSON.stringify({message:String(error?.name??'Error'),receipt}));await capture('native-playback-'+label+'-failure.png').catch(()=>{});throw error}
+      finally{await js('window.__NativePlaybackSwitch?.controller.abort();delete window.__NativePlaybackSwitch;return true').catch(()=>{})}
+    }
     const t0 = Date.now()
-    await watch('Fixture Slow')
-    const slow = await playing(30000, 0.5)
+    const slow = await ownedSwitch('Fixture Slow',30000,.5,'slow')
     ok('a slow (5 s) playlist still plays', !!slow, `${Math.round((Date.now() - t0) / 1000)} s`)
-    await watch('Fixture HLS')
-    ok('switching back plays again', !!(await playing()))
+    const returned=await ownedSwitch('Fixture HLS',25000,1.5,'return-hls')
+    ok('switching back plays again', !!returned, returned?JSON.stringify(returned):'No exact current trusted decoder advance; see sanitized switch receipt.')
     ok('Escape unwinds the player and leaves it', await escapePlayer(), await js(`return location.pathname`))
     await go('/library')
     ok('watch history records the channel', (await text()).includes('Fixture HLS'))

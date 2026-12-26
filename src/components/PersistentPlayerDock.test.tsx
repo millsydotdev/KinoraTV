@@ -263,6 +263,8 @@ describe('PersistentPlayerDock', () => {
       expect(video.getAttribute('src')).toBe('http://kstream.localhost/stream-local-proof.webm')
       Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>video.getAttribute('src')??''})
       Object.defineProperty(video,'readyState',{configurable:true,get:()=>4})
+      // An authored playing event represents an unpaused decoder.
+      Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
       await act(async () => { video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
       expect(session.metadata?.title).toBe('Local Proof')
       expect(session.playbackState).toBe('playing')

@@ -190,6 +190,9 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
     if (videoEl) {
       Object.defineProperty(videoEl,'currentSrc',{configurable:true,get:()=>streamHandle})
       Object.defineProperty(videoEl,'readyState',{configurable:true,get:()=>4})
+      // The authored playing event represents an actually running decoder;
+      // HappyDOM cannot advance native media state itself.
+      Object.defineProperty(videoEl,'paused',{configurable:true,get:()=>false})
       Object.defineProperty(videoEl, 'currentTime', { configurable: true, writable: true, value: 120 })
       Object.defineProperty(videoEl, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
       Object.defineProperty(videoEl, 'buffered', { configurable: true, value: { length: 1, start: () => 90, end: () => 120 } })

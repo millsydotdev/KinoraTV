@@ -321,6 +321,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     // Everything below belongs to this channel and attempt; once superseded it must not touch state.
     let live = true
+    // Explicit pause belongs to this decoder attempt, not the old channel.
+    userPaused.current = false
     let session: number | null = null
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
@@ -329,8 +331,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let dash: import('dashjs').MediaPlayerClass | null = null
     let directCleanup: (() => void) | null = null
     let hlsPlayRetry: (() => void) | null = null
+    let hlsLateReadyRetryUsed = false
     const clearHlsPlayRetry=()=>{if(hlsPlayRetry)el.removeEventListener('canplay',hlsPlayRetry);hlsPlayRetry=null}
     let directFetchController: AbortController | null = null
+    let hasPlayed = false
     let stalling = false
     let stallAt = 0
     let directObjectUrl: string | null = null
@@ -416,8 +420,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const onAttemptEmptied=()=>{if(!attachedSourceCurrent()||el.readyState===0)confirmedDecoderSource=null}
     const onPlaying = () => {
       if (!decoderCurrent()||el.readyState<2) return
+      // A queued playing event (or late interrupted play) cannot revoke an
+      // explicit pause. Only a new user play intent clears it.
+      if (userPaused.current) { if (!el.paused) el.pause(); return }
+      if (el.paused) return
       if (stalling && el.currentTime <= stallAt) return
-      userPaused.current = false
+      hasPlayed = true
       stalling = false
       disarm()
       set(state('playing'))
@@ -430,21 +438,24 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       set(state('ended'))
     }
     const onPause = () => {
-      if (!decoderCurrent() || (!isLive && el.ended)) return
-      if (stalling && !userPaused.current) return
+      if (!decoderCurrent() || !el.paused || (!isLive && el.ended)) return
+      // An interrupted startup is not an explicit pause. Keep its original
+      // watchdog alive until actual decoded playback or a user pause.
+      if ((!hasPlayed || stalling) && !userPaused.current) return
       stalling = false
       disarm()
       set(state('paused'))
     }
     const onWaiting = () => {
-      if (!decoderCurrent() || stalling) return
+      if (!decoderCurrent() || stalling || userPaused.current) return
       stalling = true
       stallAt = el.currentTime
       set(state('buffering'))
       arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
     }
     const onTimeUpdate = () => {
-      if (!decoderCurrent() || !stalling || el.currentTime <= stallAt) return
+      if (!decoderCurrent() || !stalling || el.paused || userPaused.current || el.currentTime <= stallAt) return
+      hasPlayed = true
       stalling = false
       disarm()
       set(state('playing'))
@@ -1014,20 +1025,32 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         const cap = levelCap(player.levels, prefsRef.current.quality)
         if (cap >= 0) player.autoLevelCapping = cap
         showTracks()
-        const tryPlay = () => el.play().catch((e: unknown) => {
-          if (!live||!attached||video.current!==el) return
-          // An interrupted pipeline retries only on admitted current metadata
-          // and data. Stale canplay cannot consume the listener or disarm the watchdog.
-          if (e instanceof DOMException && e.name === 'AbortError') {
-            clearHlsPlayRetry()
-            hlsPlayRetry=()=>{
-              if(!decoderCurrent()||el.readyState<2)return
+        const tryPlay = () => {
+          if (!live||!attached||video.current!==el||userPaused.current) return
+          return el.play().catch((e: unknown) => {
+            if (!live||!attached||video.current!==el||userPaused.current) return
+            // An interrupted pipeline retries only on admitted current metadata
+            // and data. Stale canplay cannot consume the listener or disarm the watchdog.
+            if (e instanceof DOMException && e.name === 'AbortError') {
               clearHlsPlayRetry()
-              void tryPlay()
-            }
-            el.addEventListener('canplay',hlsPlayRetry)
-          } else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
-        })
+              hlsPlayRetry=()=>{
+                if(!decoderCurrent()||el.readyState<2)return
+                clearHlsPlayRetry()
+                if(!userPaused.current&&el.paused)void tryPlay()
+              }
+              el.addEventListener('canplay',hlsPlayRetry)
+              // WebKit can deliver loadedmetadata/canplay before an interrupted
+              // play promise rejects. A listener installed after that event
+              // would wait for data already available, leaving a ready decoder
+              // paused until the normal watchdog. Recheck the exact attachment
+              // once; repeated aborts still require a later real event or timeout.
+              if(!hlsLateReadyRetryUsed&&decoderCurrent()&&el.readyState>=2&&el.paused&&!userPaused.current){
+                hlsLateReadyRetryUsed=true
+                hlsPlayRetry()
+              }
+            } else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
+          })
+        }
         void tryPlay()
       })
       watchHistoryAttachment()

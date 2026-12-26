@@ -49,12 +49,14 @@ test('changed native and paired CSS and maintained operator script classified ex
  const p=r.plan({stdin:row(head,r.base)});assert.equal(p.mode,'development');assert.equal(p.native,true);assert.deepEqual(p.syntax,['scripts/e2e/a.browser.mjs']);assert.deepEqual(p.related,['src/a.ts'])
 })
 test('dev command selection preserves local core checks, real build, native gates and timing-sensitive exact assertions; failure blocks',()=>{
- const p={head:'a'.repeat(40),native:true,direct:['src/screens/GuideFlows.test.tsx','src/a.test.ts'],related:['src/a.ts'],nodeTests:[],syntax:['scripts/e2e/a.browser.mjs']}
+ const p={head:'a'.repeat(40),base:'b'.repeat(40),native:true,direct:['src/screens/GuideFlows.test.tsx','src/a.test.ts'],related:['src/a.ts'],nodeTests:[],syntax:['scripts/e2e/a.browser.mjs']}
  const trace=[]
  assert.equal(runDevGate(p,'/tmp/repo',(_root,cmd,args,cwd)=>{trace.push({cmd,args,cwd});return true}),true)
  assert.ok(trace.some(c=>c.cmd==='npm'&&c.args.join(' ')==='run build'));assert.ok(trace.some(c=>c.cmd==='cargo'&&c.args.includes('clippy')));assert.ok(trace.some(c=>c.cmd==='npm'&&c.args.includes('test:rust')))
  const runs=trace.filter(c=>c.args[0]?.endsWith('vitest.mjs'));assert.equal(runs.length,2);assert.ok(runs[0].args.includes('/tmp/repo/src/screens/GuideFlows.test.tsx'));assert.ok(runs[1].args.includes('/tmp/repo/src/a.test.ts'))
  assert.ok(!trace.some(c=>c.cmd==='npm'&&c.args.join(' ')==='test'),'dev policy expressly delegates full npm test to hosted CI')
+ assert.ok(trace.some(c=>c.args.join(' ')==='scripts/operator-preflight.mjs --range '+p.base+' '+p.head))
+ assert.equal(runDevGate(p,'/tmp/repo',(_root,_cmd,args)=>args[0]!=='scripts/operator-preflight.mjs'),false,'operator gate failure blocks the push')
  const failed=[];assert.equal(runDevGate(p,'/tmp/repo',(_root,cmd,args)=>{failed.push(args);return args.join(' ')!=='run typecheck'}),false);assert.ok(!failed.some(a=>a.join(' ')==='run build'))
 })
 

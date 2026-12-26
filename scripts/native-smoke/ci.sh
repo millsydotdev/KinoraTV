@@ -38,6 +38,9 @@ cleanup() {
     # Retain only the four explicitly authored #251 route names, not headers,
     # credentials, or other source addresses.
     awk '$2=="GET" && $3~/^\/podcast-251-(rss|atom)-(known|unknown)\.(xml|m4a|mp3)$/ {print $2,$3}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/podcast-251-fixture-routes.txt"
+    # Exact authored playback route requests and response statuses only. The
+    # raw fixture log keeps query strings and headers private, including on failure.
+    awk '($2=="GET" || $2=="RESP") && $1~/^[0-9]+\.[0-9]+$/ {split($3,p,"?"); if(p[1]~/^\/(master\.m3u8|progressive\.mp4|drm\.m3u8|(slow\/)?hls\/(index\.m3u8|seg[0-9]{2}\.ts)|aes\/(index\.m3u8|seg[0-9]{2}\.ts|key\.bin)|missing\/(index\.m3u8|seg[0-9]{2}\.ts))$/){if($2=="GET")print $1,$2,p[1];else if($4~/^[0-9][0-9][0-9]$/)print $1,$2,p[1],$4}}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/playback-fixture-routes.txt"
   fi
   if [ -d "$KINORA_SMOKE_DIR/screenshots" ]; then
     cp -r "$KINORA_SMOKE_DIR/screenshots" "$E/"
@@ -48,10 +51,19 @@ start_owned_vite "$E/vite.log" initial-host-vite
 for phase in fresh playback guide; do
   kill -0 "$fixture_pid"
   kill -0 "$vite_pid"
-  bash scripts/native-smoke/run.sh ci dev "$phase" host Europe/London | tee "$E/$phase.log"
-  # A zero exit with no asserted checks is not runtime evidence.
-  awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log"
-  cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
+  rm -f -- "$KINORA_SMOKE_DIR/tauri-driver.log"
+  phase_status=0
+  bash scripts/native-smoke/run.sh ci dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  # Preserve the actual driver's diagnostics even when a phase fails. A zero
+  # exit with no asserted checks or fresh driver log is not runtime evidence.
+  if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
+    cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
+  else
+    printf 'FAIL: no fresh native driver log for %s\n' "$phase" >&2
+    phase_status=1
+  fi
+  awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log" || phase_status=1
+  test "$phase_status" -eq 0
 done
 # Both product-specific phases are mandatory. Preserve each independent
 # terminal evidence even if the other fails; any failure fails the native job.

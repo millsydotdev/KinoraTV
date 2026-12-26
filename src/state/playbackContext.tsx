@@ -343,6 +343,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const [watchdogState, setWatchdogState] = useState<'healthy' | 'buffering' | 'stalled'>('healthy')
   const stallTimerRef = useRef<number | null>(null)
+  const stallOwnerRef = useRef<{stream:ActiveStreamItem; attempt:object; video:HTMLVideoElement; source:string; at:number}|null>(null)
   const lastCurrentTimeRef = useRef<number>(0)
   const lastSavedProgressSecRef = useRef<number>(-1)
   const lastScrobbleRef = useRef<{ action: string; progress: number; at: number } | null>(null)
@@ -522,6 +523,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(stallTimerRef.current)
       stallTimerRef.current = null
     }
+    stallOwnerRef.current = null
   }, [])
 
   const isTimeshiftDelayed = timeshiftOffsetSecs > 0
@@ -704,19 +706,29 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [selectServer, playStream])
 
   const triggerAutoRecovery = useCallback(() => {
+    const stream=activeStreamRef.current, video=videoRef.current, current=playbackRef.current
+    if (!stream || !video || video.paused || !video.currentSrc || !current.telemetryOwner ||
+        !current.telemetryStateCurrent || current.state.status !== 'buffering') return
     setWatchdogState('stalled')
+    // The early watchdog may use an explicitly configured alternative, but
+    // must not destroy the exact same still-recovering decoder. The decoder
+    // owns the 30-second failure deadline and existing error retry owns
+    // same-source reconnection after that actual failure.
     const fellBack = storeRef.current.autoFallbackEnabled && attemptServerFallback()
-    if (fellBack) return
-    if (retryAttempt > 0) {
-      setFallbackNotice('Stream is still buffering. Waiting for playback timeout...')
-      return
-    }
-    setRetryAttempt(1)
-    setFallbackNotice('Stream stall detected (>10s). Re-establishing stream buffer...')
-    playbackRef.current.retry()
-  }, [attemptServerFallback, retryAttempt])
+    if (!fellBack) setFallbackNotice('Stream is still buffering. Waiting for playback timeout...')
+  }, [attemptServerFallback])
   const triggerAutoRecoveryRef = useRef(triggerAutoRecovery)
   triggerAutoRecoveryRef.current = triggerAutoRecovery
+  // A changed actual hook attempt retires a pending early-fallback timer
+  // before a replacement owner can publish or arm its own buffering event.
+  useLayoutEffect(() => {
+    if (stallTimerRef.current !== null) window.clearTimeout(stallTimerRef.current)
+    stallTimerRef.current=null
+    stallOwnerRef.current=null
+    lastCurrentTimeRef.current=0
+    setWatchdogState('healthy')
+    setFallbackNotice(previous=>previous==='Stream is still buffering. Waiting for playback timeout...' ? null : previous)
+  }, [playback.telemetryOwner])
 
   // Automatic server fallback on stream playback failure
   useEffect(() => {
@@ -845,6 +857,16 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(stallTimerRef.current)
         stallTimerRef.current = null
       }
+      stallOwnerRef.current=null
+    }
+    const exactStallOwner=(owner:NonNullable<typeof stallOwnerRef.current>) =>
+      activeStreamRef.current===owner.stream && videoRef.current===owner.video &&
+      playbackRef.current.telemetryOwner===owner.attempt &&
+      playbackRef.current.telemetryStateCurrent && owner.video.currentSrc===owner.source
+    const markStallRecovered=()=>{
+      clearStallTimer()
+      setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
+      setFallbackNotice(previous=>previous==='Stream is still buffering. Waiting for playback timeout...' ? null : previous)
     }
 
     const onTimeUpdate = () => {
@@ -872,10 +894,11 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      if (Math.abs(nextTime - lastCurrentTimeRef.current) > 0.05) {
+      const stalled=stallOwnerRef.current
+      if (!el.paused && !el.seeking && Number.isFinite(nextTime) &&
+          (stalled ? exactStallOwner(stalled)&&nextTime-stalled.at>0.05 : Math.abs(nextTime-lastCurrentTimeRef.current)>0.05)) {
         lastCurrentTimeRef.current = nextTime
-        clearStallTimer()
-        setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
+        markStallRecovered()
       }
       const stream = activeStreamRef.current
       if (stream?.ref && !stream.isLive && el.duration > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
@@ -938,20 +961,40 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     const onPlaying = () => {
-      clearStallTimer()
-      setWatchdogState((prev) => (prev === 'healthy' ? prev : 'healthy'))
+      if (el.paused || el.seeking || !Number.isFinite(el.currentTime)) return
+      const stalled=stallOwnerRef.current
+      if (stalled && (!exactStallOwner(stalled)||el.currentTime-stalled.at<=0.05)) return
+      markStallRecovered()
       lastCurrentTimeRef.current = el.currentTime
     }
 
+    const onPause = () => {
+      // An early alternate must not start underneath a paused decoder. The
+      // lower owned stall/start watchdog still retains its own authority.
+      if (el.paused) clearStallTimer()
+    }
+
     const onWaitingOrStalled = () => {
-      if (el.paused) return
+      const stream=activeStreamRef.current,current=playbackRef.current
+      if (el.paused||el.seeking||!stream||!el.currentSrc||!Number.isFinite(el.currentTime)||
+          !current.telemetryOwner||!current.telemetryStateCurrent||
+          !['playing','buffering'].includes(current.state.status)) return
+      const pending=stallOwnerRef.current
+      if (pending && exactStallOwner(pending)) return
+      clearStallTimer()
+      const owner={stream,attempt:current.telemetryOwner,video:el,source:el.currentSrc,at:el.currentTime}
+      stallOwnerRef.current=owner
       setWatchdogState('buffering')
-      if (stallTimerRef.current === null) {
-        stallTimerRef.current = window.setTimeout(() => {
-          stallTimerRef.current = null
-          triggerAutoRecoveryRef.current()
-        }, STALL_RECOVERY_MS)
-      }
+      const timer=window.setTimeout(() => {
+        if (stallTimerRef.current!==timer || stallOwnerRef.current!==owner) return
+        stallTimerRef.current=null
+        if (!exactStallOwner(owner)||el.paused||el.seeking||el.currentTime-owner.at>0.05) {
+          if (stallOwnerRef.current===owner) stallOwnerRef.current=null
+          return
+        }
+        triggerAutoRecoveryRef.current()
+      }, STALL_RECOVERY_MS)
+      stallTimerRef.current=timer
     }
 
     el.addEventListener('timeupdate', onTimeUpdate)
@@ -962,6 +1005,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     el.addEventListener('emptied', onSeekableChange)
     el.addEventListener('timeupdate', onSeekableChange)
     el.addEventListener('playing', onPlaying)
+    el.addEventListener('pause', onPause)
     el.addEventListener('waiting', onWaitingOrStalled)
     el.addEventListener('stalled', onWaitingOrStalled)
 
@@ -975,6 +1019,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       el.removeEventListener('emptied', onSeekableChange)
       el.removeEventListener('timeupdate', onSeekableChange)
       el.removeEventListener('playing', onPlaying)
+      el.removeEventListener('pause', onPause)
       el.removeEventListener('waiting', onWaitingOrStalled)
       el.removeEventListener('stalled', onWaitingOrStalled)
     }
@@ -982,16 +1027,12 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   const play = useCallback(() => {
     const v = videoRef.current
-    if (v && v.paused) {
-      v.play().catch(() => {})
-    }
+    if (activeStreamRef.current && v?.paused) playbackRef.current.togglePlay()
   }, [])
 
   const pause = useCallback(() => {
     const v = videoRef.current
-    if (v && !v.paused) {
-      v.pause()
-    }
+    if (activeStreamRef.current && v && !v.paused) playbackRef.current.togglePlay()
   }, [])
 
   const seek = useCallback((toSecs: number) => {

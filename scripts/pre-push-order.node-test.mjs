@@ -19,7 +19,8 @@ const native=[
  'cargo fmt --check','cargo clippy --locked --all-targets -- -D warnings','npm run test:rust -- --locked',
 ]
 const probe='node scripts/pre-push-dev.mjs origin /tmp/local'
-const full=[probe,...baseline,...native,'npm test']
+const operator='node scripts/operator-preflight.mjs --all'
+const full=[probe,...baseline,...native,operator,'npm test']
 
 function exercise(t,{failure='',hasCargo=true,policyStatus=75}={}){
  const root=mkdtempSync(path.join(tmpdir(),'kinora-prepush-order-'))
@@ -48,20 +49,18 @@ test('all local checks run exactly once in fail-fast order and hosted CI remains
  assert.match(r.stdout,/LOCAL PRE-PUSH GATE PASSED/)
  assert.match(r.stdout,/Full hosted CI remains required/)
 })
-for(const stage of [...baseline,...native,'npm test'])test('failure stops push at '+stage,t=>{
+for(const stage of [...baseline,...native,operator,'npm test'])test('failure stops push at '+stage,t=>{
  const r=exercise(t,{failure:stage})
  assert.equal(r.status,47)
  assert.deepEqual(r.lines,full.slice(0,full.indexOf(stage)+1))
  assert.doesNotMatch(r.stdout,/LOCAL PRE-PUSH GATE PASSED|LOCAL CHECKS PASSED/)
  if(native.includes(stage))assert.ok(!r.lines.includes('npm test'),'avoid expensive duplicate frontend suite on failed Rust gate')
 })
-test('cargo absence executes frontend and honestly labels native untested',t=>{
+test('cargo absence blocks the full local gate before frontend or operator claims',t=>{
  const r=exercise(t,{hasCargo:false})
- assert.equal(r.status,0);assert.deepEqual(r.lines,[probe,...baseline,'npm test'])
- assert.match(r.stdout,/NOT RUN: cargo not found/)
- assert.match(r.stdout,/LOCAL CHECKS PASSED; RUST NOT RUN/)
- assert.doesNotMatch(r.stdout,/LOCAL PRE-PUSH GATE PASSED/)
- assert.match(r.stdout,/Full hosted CI remains required/)
+ assert.equal(r.status,1);assert.deepEqual(r.lines,[probe,...baseline])
+ assert.match(r.stderr,/cargo not found on PATH; full local pre-push requires all native checks/)
+ assert.doesNotMatch(r.stdout,/LOCAL PRE-PUSH GATE PASSED|LOCAL CHECKS PASSED/)
 })
 
 test('verified development policy success does not execute duplicated full shell gate',t=>{

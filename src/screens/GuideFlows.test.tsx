@@ -1079,6 +1079,8 @@ describe('Live TV with a guide', () => {
     await mount('/live')
     await click(row('Channel One').querySelector('.guide-channel-tune')!)
     const video = document.querySelector<HTMLVideoElement>('.player-video')!
+    // The authored playing/timeupdate events represent a running native media element.
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 120 } })
     Object.defineProperty(video, 'currentTime', { configurable: true, writable: true, value: 119 })
     const current = () => [...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
@@ -1127,6 +1129,8 @@ describe('Live TV with a guide', () => {
 
     await click(button('Watch Channel One'))
     const video = document.querySelector<HTMLVideoElement>('.player-video')!
+    let paused=false
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>paused})
     await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     expect(currentProgramme().className).toContain('is-now')
     expect(currentProgramme().className).not.toContain('is-playing')
@@ -1148,10 +1152,12 @@ describe('Live TV with a guide', () => {
     await act(async () => video.dispatchEvent(new Event('timeupdate')))
     await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
     expect(currentProgramme().className).toContain('is-playing')
+    paused=true
     await act(async () => video.dispatchEvent(new Event('pause')))
     expect(currentProgramme().className).not.toContain('is-playing')
     expect(currentProgramme().className).toContain('is-paused')
     expect(currentProgramme().getAttribute('aria-label')).toContain('playback paused')
+    paused=false
     await act(async () => { expect(video.currentSrc).toContain('blob:https://fixture.invalid/guide-');video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing')) })
 
     const otherTuneButton = [...row('Gone Channel').querySelectorAll<HTMLButtonElement>('.guide-channel-tune')][0]!

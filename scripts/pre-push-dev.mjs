@@ -38,7 +38,7 @@ const reviewed={
  'scripts/validate-version.cjs':'67f56a3dd8e6e86aeb4e1481097d34febdad923d84492b86d227b069391b90d0',
  'scripts/version-guard.node-test.cjs':'77e1646c818abc9506f72cc1950dc5b127170c8800c219ca831fa48afe7f0514'
 }
-const isPolicy=f=>f.startsWith('.github/')||f.startsWith('.githooks/')||/^(package(?:-lock)?\.json|(?:vite|vitest|tsconfig)[^/]*\.(?:json|[cm]?js|ts)|scripts\/(ci-local\.sh|quality-gate\.sh|(?:test-frontend|frontend-test-plan|pre-push-)[^/]+))$/.test(f)||/^scripts\/(?:repo-guard\.mjs|validate-version\.cjs|version-guard\.node-test\.cjs|generate-changelog(?:\.node-test)?\.cjs|draft-changelog(?:\.node-test)?\.cjs|install-hooks\.cjs|third-party-notices\.py|native-smoke\/.*)$/.test(f)||f==='Dockerfile'||f==='docker-compose.yml'||f.startsWith('docker/')||f.startsWith('packaging/')
+const isPolicy=f=>f.startsWith('.github/')||f.startsWith('.githooks/')||/^(package(?:-lock)?\.json|(?:vite|vitest|tsconfig)[^/]*\.(?:json|[cm]?js|ts)|scripts\/(ci-local\.sh|quality-gate\.sh|(?:test-frontend|frontend-test-plan|pre-push-)[^/]+))$/.test(f)||/^scripts\/(?:repo-guard\.mjs|validate-version\.cjs|version-guard\.node-test\.cjs|generate-changelog(?:\.node-test)?\.cjs|draft-changelog(?:\.node-test)?\.cjs|install-hooks\.cjs|third-party-notices\.py|native-smoke\/.*)$/.test(f)||/^scripts\/(?:operator-preflight(?:\.node-test)?\.mjs|run-qualified-operator-preflight\.sh)$/.test(f)||f==='Dockerfile'||f==='docker-compose.yml'||f.startsWith('docker/')||f.startsWith('packaging/')
 const full=reason=>({mode:'full',reason})
 const deny=reason=>({mode:'deny',reason})
 export function canonicalOrigin(value){
@@ -172,6 +172,7 @@ export function runDevGate(plan,root=ROOT,exec=execute){
   console.log('Local Vitest scope: related tests for '+plan.related.length+' changed source inputs; full inventory in hosted CI')
   if(!node(vitest,'related','--run',...opts,...plan.related.map(f=>path.resolve(root,f))))return false
  }else console.log('No directly changed or surviving related TS test inputs selected; full frontend suite pending hosted CI')
+ if(!node('scripts/operator-preflight.mjs','--range',plan.base,plan.head))return false
  console.log('LOCAL DEVELOPMENT PREFLIGHT PASSED; FULL HOSTED CI STILL REQUIRED FOR EXACT SHA '+plan.head)
  return true
 }

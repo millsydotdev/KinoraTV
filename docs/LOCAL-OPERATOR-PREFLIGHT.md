@@ -1,0 +1,22 @@
+# Local operator preflight and connector push receipt
+
+Every normal pre-commit now parses changed tracked/staged shell, JavaScript and Python operators from **Git index bytes**, not substitute worktree text, and runs affected maintained Node contracts. This does not claim that syntax or a DOM contract proves a native app interaction. The former Downloads failure mounted a feed region before its async episode action. The extracted readiness predicate is tested against authored DOM states (wrong owner, disabled, duplicate, late/closed). Real native hit testing and exact download bytes remain required.
+
+A canonical development pre-push keeps its bounded source/test checks and then invokes the range operator preflight. CSS and associated UI code select actual Guide, Appearance and Downloads scenarios, plus the hosted UI lane. Native concerns select existing smoke contracts and the full qualified native runtime chain. For ordinary local machines, unqualified real runtime is explicitly marked `NOT_RUN_UNQUALIFIED` in the receipt, never passed or substituted with fixture tests. Full hosted CI remains mandatory for the exact commit before sign-off. Deletion-only staged changes are checked too. Staged native Rust/build authority requires Cargo; the full local fallback also refuses missing Cargo rather than reporting a partial pass. No automatic native browser process, privilege setup or lengthy native build runs in an ordinary Fedora pre-commit.
+
+For connector-managed development pushes (which do not execute Git hooks), run from the exact clean checked-out candidate after ordinary required preflight:
+
+```bash
+node scripts/operator-preflight.mjs --range FULL_REMOTE_PARENT_SHA FULL_CANDIDATE_SHA --receipt /absolute/external/private/new-operator-receipt.json
+```
+
+The receipt binds base, head, Git tree, selected operator inputs, each parsed source SHA-256, actual contract exit/signal and qualification state. A failed gate returns nonzero and preserves the exact failure receipt when a valid new receipt destination was supplied. Contracts refuse unstaged tracked inputs and untracked or ignored files in the code/operator roots; clean disposable fixtures and the normal verified dependency installation are required. The receipt is explicitly a local operator gate, not a platform release certificate. A connector must check that its candidate/head and parent match the actual ref update, retain failure output, and subsequently verify full hosted CI. This receipt is not a signature, release proof or authorization to update refs.
+
+Only on an explicitly qualified disposable Linux runner, use `--qualified-browser` and/or `--qualified-native` on committed `--range` or `--all` scope. Hook opt-ins are `KINORA_REQUIRE_QUALIFIED_BROWSER=1` and `KINORA_REQUIRE_QUALIFIED_NATIVE=1`. When explicitly required and selected, an unavailable or failed operator blocks the local gate; it cannot downgrade to `NOT_RUN`.
+
+- Set `KINORA_OPERATOR_EVIDENCE_ROOT` to a new existing canonical owner-only mode-0700 directory outside the checkout. The operator creates a fresh exact revision subdirectory and refuses overwrite.
+- Browser requires the same qualified loopback-only network namespace, dropped privileges, Chromium binary and Playwright package manifest used by the hosted operator (`KINORA_CHROMIUM` and `PW_REQUIRE`). No ordinary browser profile. Real selected Guide, Appearance and Downloads cases are exercised, with authored fixtures only; generic UI invokes the existing hosted visual lane.
+- Native requires an expressly authorized dedicated disposable runner (`KINORA_DISPOSABLE_NATIVE_RUNNER=1`), exact verified pinned `KINORA_NATIVE_DRIVER_BIN`, WebKitGTK/driver/codec/Xvfb/DBus/fixture prerequisites and pre-existing noninteractive network-namespace authority. The wrapper builds the exact fixture-only native binary and invokes the unchanged full hosted native smoke operator; its terminal exact receipt is mandatory. It does not install or grant privileges. Do not select this mode on the user's ordinary desktop.
+- An ordinary full gate and hosted CI run all syntax and maintained local operator contracts, including the separately classified Vitest script contract on its real runner. Runtime remains a separate qualified actual gate; Linux evidence does not establish Windows, macOS, Android or physical-device behavior.
+
+Partial or unobserved scopes must never be reported as a whole original backlog sign-off.

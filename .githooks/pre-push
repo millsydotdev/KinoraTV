@@ -39,18 +39,20 @@ printf 'Typecheck passed in %ss.\n' "$((SECONDS - stage_started))"
 # Run the native gate before the long JavaScript suite. If formatting,
 # Clippy or native tests fail, do not pay for a frontend suite that cannot
 # make the push eligible. A successful push still runs both complete gates.
-native_checked=false
 if command -v cargo >/dev/null 2>&1; then
   echo "==> [pre-push 5/6] Running Rust fmt, clippy, and unit tests..."
   stage_started=$SECONDS
   (cd src-tauri && cargo fmt --check)
   (cd src-tauri && cargo clippy --locked --all-targets -- -D warnings)
   npm run test:rust -- --locked
-  native_checked=true
   printf 'Rust checks passed in %ss.\n' "$((SECONDS - stage_started))"
 else
-  echo "NOT RUN: cargo not found on PATH; hosted CI must enforce Rust checks."
+  echo 'FAIL: cargo not found on PATH; full local pre-push requires all native checks.' >&2
+  exit 1
 fi
+
+echo '==> [pre-push] Checking exact committed operator syntax and maintained contracts...'
+node scripts/operator-preflight.mjs --all
 
 echo "==> [pre-push 6/6] Running full frontend Vitest and Node suites..."
 stage_started=$SECONDS
@@ -58,10 +60,6 @@ npm test
 printf 'Full frontend suite passed in %ss.\n' "$((SECONDS - stage_started))"
 
 echo "=========================================================="
-if [ "$native_checked" = true ]; then
-  echo "         KINORA LOCAL PRE-PUSH GATE PASSED                "
-else
-  echo "     KINORA LOCAL CHECKS PASSED; RUST NOT RUN            "
-fi
+echo "         KINORA LOCAL PRE-PUSH GATE PASSED                "
 echo "             Full hosted CI remains required.             "
 echo "=========================================================="
