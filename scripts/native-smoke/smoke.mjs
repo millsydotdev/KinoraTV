@@ -313,11 +313,24 @@ try {
       assert.ok(await until(`document.querySelector(${JSON.stringify(settingsSearch)})?.value===${JSON.stringify(label)}&&document.querySelector('.settings-nav-col .settings-search-result')?.getAttribute('aria-label')===${JSON.stringify(label)}`), 'Exact native setting search result')
       await pressKey('\uE007')
     }
-    async function openNativeSetting(label, section, id, fallback) {
-      await submitNativeSettingSearch(label)
+    async function awaitNativeSetting(label, section, id, fallback) {
       const target=fallback??id
       const expected='/settings/'+section+'?highlight='+target+(fallback?'&requested='+id:'')
-      assert.ok(await until(`(()=>{const e=document.getElementById(${JSON.stringify(target)});if(!e||document.activeElement!==e||location.pathname+location.search!==${JSON.stringify(expected)}||e.closest('[inert]')||Boolean(document.querySelector('.settings-center-col [data-settings-requested]'))!==${Boolean(fallback)})return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight})()`), 'Native search retained exact visible focus and requested route')
+      const admission=await until(`(()=>{const e=document.getElementById(${JSON.stringify(target)});if(!e||document.activeElement!==e||location.pathname+location.search!==${JSON.stringify(expected)}||e.closest('[inert]')||Boolean(document.querySelector('.settings-center-col [data-settings-requested]'))!==${Boolean(fallback)})return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight})()`)
+      if(!admission){
+        // Record each actual failed predicate without raw preference values,
+        // private input values, native addresses or full DOM content.
+        try {
+          const actual=await js(`const target=arguments[0],e=document.getElementById(target),r=e?.getBoundingClientRect(),active=document.activeElement,notice=document.querySelector('.settings-center-col [data-settings-requested]'),owner=document.querySelector('[data-settings-awaiting]'),group=e?.closest('.collapsible-section'),trigger=group?.querySelector('.collapsible-trigger');return {route:location.pathname+location.search,targetCount:[...document.querySelectorAll('[id]')].filter(x=>x.id===target).length,focused:!!e&&active===e,active:{id:active?.id||null,tag:active?.tagName||null,role:active?.getAttribute('role')||null,search:active===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')},inert:!!e?.closest('[inert]'),requested:notice?.getAttribute('data-settings-requested')??null,pending:owner?.getAttribute('data-settings-awaiting')??null,visible:!!r&&r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight,rect:r?{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null,viewport:{width:innerWidth,height:innerHeight,scrollX,scrollY},groupExpanded:trigger?.getAttribute('aria-expanded')??null,modePressed:[...document.querySelectorAll('#set-platform-operating-mode button[aria-pressed]')].map(b=>b.getAttribute('aria-pressed'))}`,target)
+          note('native Settings search admission failure '+label,JSON.stringify({expected,target,actual}))
+          await capture('settings-202-'+target+'-failure.png')
+        }catch{}
+      }
+      assert.ok(admission, 'Native search retained exact visible focus and requested route: '+label)
+    }
+    async function openNativeSetting(label, section, id, fallback) {
+      await submitNativeSettingSearch(label)
+      await awaitNativeSetting(label,section,id,fallback)
     }
     await openNativeSetting('Active data directory','about','set-active-data-directory')
     assert.ok(typeof process.env.XDG_DATA_HOME==='string'&&process.env.XDG_DATA_HOME.startsWith('/'),'Disposable native data home required')
@@ -339,6 +352,33 @@ try {
     await openNativeSetting('Server TLS fingerprint','data','settings-server-fingerprint','set-platform-operating-mode')
     ok('native search reaches the actual Standalone prerequisite without enabling Client',await readIdleMode('standalone')&&await js(`return document.querySelector('[data-settings-requested="settings-server-fingerprint"]')?.textContent.includes('is not currently available')===true&&document.getElementById('settings-server-fingerprint')===null`))
     await capture('settings-202-native-client-prerequisite.png')
+    // Independently exercise the exact false-intent mechanism: hold a real
+    // native Standalone receipt, deliver browser-generated focus() without a
+    // pointer or keyboard gesture, then require the normal prerequisite.
+    const privacyForFocusProbe=await wd('POST',`${S}/element`,{using:'xpath',value:'//nav[@aria-label="Settings sub navigation"]//button[contains(normalize-space(.),"Privacy & Security")]'})
+    await wd('POST',`${S}/element/${privacyForFocusProbe['element-6066-11e4-a52e-4f735466cecf']??privacyForFocusProbe.ELEMENT}/click`,{})
+    assert.ok(await until(`location.pathname==='/settings/privacy'`),'Actual category navigation before native focus restoration probe')
+    const focusProbeInstalled=await js(`const i=window.__TAURI_INTERNALS__,original=i?.invoke;if(typeof original!=='function'||window.__kinora202RestoreFocus)return false;let release;const gate=new Promise(resolve=>{release=resolve}),abort=new AbortController(),probe={calls:0,ready:false,focusTrusted:false,programmaticClickUntrusted:false};function wrapper(command,...args){const result=original.call(this,command,...args);if(command!=='get_platform_mode'||probe.calls!==0)return result;probe.calls++;return Promise.resolve(result).then(value=>{probe.ready=value?.mode==='standalone'&&value.serverUrl===null&&value.isServerActive===false;return gate.then(()=>value)})}i.invoke=wrapper;if(i.invoke!==wrapper)return false;document.addEventListener('focusin',event=>{if(event.target===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')&&probe.ready)probe.focusTrusted=event.isTrusted},{capture:true,signal:abort.signal});document.addEventListener('click',event=>{if(event.target===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')&&probe.ready)probe.programmaticClickUntrusted=!event.isTrusted},{capture:true,signal:abort.signal});probe.restore=()=>{release();abort.abort();if(i.invoke!==wrapper)return false;i.invoke=original;return i.invoke===original};window.__kinora202RestoreFocus=probe;return true`)
+    assert.equal(focusProbeInstalled,true,'Exact real native Standalone receipt hold installed')
+    try {
+      await submitNativeSettingSearch('Server TLS fingerprint')
+      assert.ok(await until(`location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&window.__kinora202RestoreFocus?.calls===1&&window.__kinora202RestoreFocus.ready&&document.activeElement===document.querySelector('[data-settings-awaiting]')`),'Real Standalone receipt held and pending owner focused')
+      // Deliberately not a user click: reproduce route/browser focus
+      // restoration, whose focusin may be trusted despite no input gesture.
+      assert.equal(await js(`const e=document.querySelector(arguments[0]);e?.focus({preventScroll:true});return document.activeElement===e`,settingsSearch),true)
+      assert.ok(await until(`window.__kinora202RestoreFocus.focusTrusted===true`),'Actual native browser-generated focusin is trusted without any gesture')
+      // A synthetic activation on the current search input does not represent
+      // accessibility/user consent to cancel. Unlike a real native click, the
+      // browser marks HTMLElement.click() as untrusted.
+      await js(`document.querySelector(arguments[0])?.click();return true`,settingsSearch)
+      assert.ok(await until(`window.__kinora202RestoreFocus.programmaticClickUntrusted===true`),'Actual programmatic click remains untrusted')
+    } finally {
+      assert.equal(await js(`return window.__kinora202RestoreFocus?.restore()===true`),true,'Exact native invocation restored and held Standalone receipt released')
+    }
+    await awaitNativeSetting('Server TLS fingerprint after browser focus restoration','data','settings-server-fingerprint','set-platform-operating-mode')
+    ok('browser-generated focus restoration is not a deliberate cancellation of native setting reveal',await readIdleMode('standalone')&&await js(`return document.querySelector('[data-settings-requested="settings-server-fingerprint"]')?.textContent.includes('is not currently available')===true&&document.getElementById('settings-server-fingerprint')===null`))
+    await capture('settings-202-native-browser-focus-restoration.png')
+    await js(`delete window.__kinora202RestoreFocus;return true`)
     const clientButton='#set-platform-operating-mode .set-control button:nth-child(3)'
     const standaloneButton='#set-platform-operating-mode .set-control button:nth-child(1)'
     try {
@@ -370,7 +410,7 @@ try {
       const privacyAgain=await wd('POST',`${S}/element`,{using:'xpath',value:'//nav[@aria-label="Settings sub navigation"]//button[contains(normalize-space(.),"Privacy & Security")]'})
       await wd('POST',`${S}/element/${privacyAgain['element-6066-11e4-a52e-4f735466cecf']??privacyAgain.ELEMENT}/click`,{})
       assert.ok(await until(`location.pathname==='/settings/privacy'`),'Actual navigation for intervened cold link')
-      const heldInstalled=await js(`const i=window.__TAURI_INTERNALS__,original=i?.invoke;if(typeof original!=='function'||window.__kinora202Hold)return false;let release;const gate=new Promise(resolve=>{release=resolve});const abort=new AbortController();const probe={calls:0,ready:false,events:[]};function wrapper(command,...args){const result=original.call(this,command,...args);if(command!=='get_platform_mode'||probe.calls!==0)return result;probe.calls++;return Promise.resolve(result).then(value=>{probe.ready=value?.mode==='client'&&value.serverUrl===null&&value.isServerActive===false;return gate.then(()=>value)})}i.invoke=wrapper;if(i.invoke!==wrapper)return false;for(const type of ['wheel','pointerdown','focusin'])document.addEventListener(type,event=>{if(event.isTrusted&&probe.events.length<20)probe.events.push({type,search:event.target===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')})},{capture:true,signal:abort.signal});probe.restore=()=>{release();abort.abort();if(i.invoke!==wrapper)return false;i.invoke=original;return i.invoke===original};window.__kinora202Hold=probe;return true`)
+      const heldInstalled=await js(`const i=window.__TAURI_INTERNALS__,original=i?.invoke;if(typeof original!=='function'||window.__kinora202Hold)return false;let release;const gate=new Promise(resolve=>{release=resolve});const abort=new AbortController();const probe={calls:0,ready:false,events:[]};function wrapper(command,...args){const result=original.call(this,command,...args);if(command!=='get_platform_mode'||probe.calls!==0)return result;probe.calls++;return Promise.resolve(result).then(value=>{probe.ready=value?.mode==='client'&&value.serverUrl===null&&value.isServerActive===false;return gate.then(()=>value)})}i.invoke=wrapper;if(i.invoke!==wrapper)return false;for(const type of ['wheel','pointerdown','focusin','click'])document.addEventListener(type,event=>{if(event.isTrusted&&probe.events.length<20)probe.events.push({type,search:event.target===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')})},{capture:true,signal:abort.signal});probe.restore=()=>{release();abort.abort();if(i.invoke!==wrapper)return false;i.invoke=original;return i.invoke===original};window.__kinora202Hold=probe;return true`)
       assert.equal(heldInstalled,true,'Exact native receipt delay boundary installed')
       try {
         await submitNativeSettingSearch('Server TLS fingerprint')
@@ -381,7 +421,7 @@ try {
         await wd('POST',`${S}/actions`,{actions:[{type:'wheel',id:'settings-202-wheel',actions:[{type:'scroll',duration:100,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y,deltaX:0,deltaY:80}]}]})
         assert.ok(await until(`window.__kinora202Hold.events.some(event=>event.type==='wheel')`),'Actual trusted wheel while real receipt held')
         await pointerClickSel(settingsSearch)
-        assert.ok(await until(`document.activeElement===document.querySelector(${JSON.stringify(settingsSearch)})&&window.__kinora202Hold.events.some(event=>event.type==='pointerdown'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='focusin'&&event.search)`),'Actual trusted intervening search focus before receipt release')
+        assert.ok(await until(`document.activeElement===document.querySelector(${JSON.stringify(settingsSearch)})&&window.__kinora202Hold.events.some(event=>event.type==='pointerdown'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='focusin'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='click'&&event.search)`),'Actual trusted intervening input, click and search focus before receipt release')
       } finally {
         assert.equal(await js(`return window.__kinora202Hold?.restore()===true`),true,'Exact native invocation restored and held real receipt released')
       }

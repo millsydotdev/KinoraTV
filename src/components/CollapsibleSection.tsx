@@ -81,12 +81,13 @@ export function CollapsibleSection({
     // Its layout effect observes new children before the page's next frame
     // focus attempt. A later deliberate interaction cancels the reveal.
     const exactAdmission = admission
-    const intentEvents = ['pointerdown','keydown','wheel','touchstart','focusin'] as const
+    // Programmatic/native focus restoration can emit trusted focusin. Only
+    // actual input intent (or the explicit disclosure toggle) retires this reveal.
+    // Include trusted activation (including click-only accessibility input).
+    const intentEvents = ['pointerdown','keydown','wheel','touchstart','click'] as const
     const doc = content.ownerDocument
     const retire = (event: Event) => {
       if (!event.isTrusted || revealState.current !== exactAdmission) return
-      if (event.type === 'focusin' && event.target instanceof HTMLElement &&
-          (event.target.hasAttribute('data-deferred-reveal-wait-owner') || event.target === doc.getElementById(revealId))) return
       exactAdmission.retired = true
       exactAdmission.cancelled = true
     }

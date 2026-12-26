@@ -506,13 +506,15 @@ export function Settings() {
     let listening = false
     const pendingOwner = () => [...settingsContent.querySelectorAll<HTMLElement>('[data-settings-awaiting]')]
       .find(node => node.dataset.settingsAwaiting?.split(' ').includes(highlight))
-    // Pointer/keyboard/wheel/touch capture records real intent before scroll
-    // happens (a raw scroll event can also be fired by route restoration).
-    const intentEvents = ['pointerdown','keydown','wheel','touchstart','focusin'] as const
+    // Pointer/keyboard/wheel/touch capture records actual interaction before
+    // scroll/focus changes. A browser-generated focusin is trusted even when
+    // focus() came from route restoration, not an input. Do not treat that
+    // notification alone as deliberate cancellation of the pending request.
+    // A trusted activation click can also come from accessibility input
+    // without a preceding pointer or key event. HTMLElement.click() is not trusted.
+    const intentEvents = ['pointerdown','keydown','wheel','touchstart','click'] as const
     const trackInteraction = (event: Event) => {
-      if (!event.isTrusted) return
-      if (event.type === 'focusin' && (event.target === pendingOwner() || event.target === document.getElementById(highlight))) return
-      deferredInteraction = true
+      if (event.isTrusted) deferredInteraction = true
     }
     const beginWait = () => {
       if (listening) return
