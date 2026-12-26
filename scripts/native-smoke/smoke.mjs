@@ -136,30 +136,44 @@ const pointerClickText = async (sel, t) => {
 }
 // Client rects can include closed disclosure descendants; WebKit may not
 // expose all CSS transitions via getAnimations. Require stable real hit geometry.
-const nativeControlState = selector => js(`const nodes=[...document.querySelectorAll(arguments[0])],e=nodes.length===1?nodes[0]:null;
+const nativeControlState = (selector,options={}) => js(`const options=arguments[1],nodes=[...document.querySelectorAll(arguments[0])],e=nodes.length===1?nodes[0]:null;
   if(!e)return {count:nodes.length,ready:false,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')};
   const r=e.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);
   const hit=x>=0&&y>=0&&x<innerWidth&&y<innerHeight?document.elementFromPoint(x,y):null;
   const closed=e.closest('details:not([open])');
   const collapsed=!!closed&&!(e.matches('summary')&&e.parentElement===closed&&closed.querySelector(':scope > summary')===e);
-  const ancestors=[],scrollParents=[];let visible=!collapsed,busy=false;
+  const ancestors=[],scrollParents=[],clips=[];let visible=!collapsed,busy=false;
+  const routeMatches=!options.route||location.pathname+location.search===options.route;
+  const textMatches=!options.text||(e.querySelector('.collapsible-title')?.textContent.trim()??e.textContent.trim())===options.text;
+  const body=e.closest('.collapsible-body-content'),grid=body?.closest('.collapsible-body-grid');
+  const disclosure=options.fullHit&&grid?{open:grid.classList.contains('is-open'),height:body.clientHeight,contentHeight:body.scrollHeight,gridRows:getComputedStyle(grid).gridTemplateRows}:null;
+  if(disclosure&&(!disclosure.open||disclosure.height+1<disclosure.contentHeight))busy=true;
   for(let n=e;n instanceof HTMLElement;n=n.parentElement){const cs=getComputedStyle(n);
     if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=0.01)visible=false;
-    if(n.matches('.player-bottom,.player-drawer,.audio-now-playing-overlay')&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
+    if((n.matches('.player-bottom,.player-drawer,.audio-now-playing-overlay')||options.fullHit&&n.matches('.collapsible-body-grid,.collapsible-body-content'))&&n.getAnimations?.().some(a=>a.playState==='running'||a.pending))busy=true;
+    if(options.fullHit&&n!==e&&n!==document.scrollingElement){
+      const clipX=/^(hidden|clip|auto|scroll|overlay)$/.test(cs.overflowX),clipY=/^(hidden|clip|auto|scroll|overlay)$/.test(cs.overflowY);
+      if(clipX||clipY){const p=n.getBoundingClientRect(),left=p.left+n.clientLeft,top=p.top+n.clientTop,right=left+n.clientWidth,bottom=top+n.clientHeight;
+        clips.push({tag:n.tagName,class:n.className,left,top,right,bottom,contained:(!clipX||r.left>=left-1&&r.right<=right+1)&&(!clipY||r.top>=top-1&&r.bottom<=bottom+1)})}
+    }
     if(n.matches('.player-bottom,.player-drawer,.player,.audio-now-playing-overlay,details'))ancestors.push({class:n.className,opacity:cs.opacity,pointerEvents:cs.pointerEvents,transform:cs.transform});
     if(n!==e&&(n===document.scrollingElement||/^(auto|scroll|overlay)$/.test(cs.overflowY)||/^(auto|scroll|overlay)$/.test(cs.overflowX))&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1)){
       const p=n.getBoundingClientRect();scrollParents.push({class:n.className,tag:n.tagName,top:p.top,bottom:p.bottom,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft,clientHeight:n.clientHeight,scrollHeight:n.scrollHeight})}}
   const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
   const actionable=e.matches('button:not(:disabled),summary')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]');
   const hitOwned=!!hit&&(hit===e||e.contains(hit));
-  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned;
-  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector)
-const clickStableNative = async (selector,label,{scroll=false}={}) => {
+  // For an expanded Settings disclosure, the target's full box must
+  // fit its clipping ancestors, not merely have a positive layout rect.
+  const hits=options.fullHit?[.15,.5,.85].flatMap(rx=>[.15,.5,.85].map(ry=>{const px=Math.round(r.left+r.width*rx),py=Math.round(r.top+r.height*ry),h=document.elementFromPoint(px,py);return {x:px,y:py,owned:!!h&&(h===e||e.contains(h)),tag:h?.tagName??null}})):[];
+  const fullyHit=!options.fullHit||clips.every(c=>c.contained)&&hits.every(h=>h.owned);
+  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned&&fullyHit&&routeMatches&&textMatches;
+  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,fullyHit,routeMatches,textMatches,disclosure,clips,hits,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector,options)
+const clickStableNative = async (selector,label,{scroll=false,...options}={}) => {
   const deadline=Date.now()+10000
   let actual=null,prior=null,stable=0,scrolled=false
   try {
     while(Date.now()<deadline){
-      actual=await nativeControlState(selector)
+      actual=await nativeControlState(selector,options)
       if(scroll&&!scrolled&&actual.count===1&&actual.visible&&!actual.collapsed&&actual.actionable&&!actual.ready&&!actual.busy&&actual.scrollParents?.length){
         // A control may be in the browser viewport yet clipped by its own pane
         // or behind a sticky header. Center the real scrollable content, not
@@ -167,13 +181,14 @@ const clickStableNative = async (selector,label,{scroll=false}={}) => {
         const before=actual.scrollParents
         assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null;if(!e)return false;e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true`,selector),'Actual scroll target disappeared')
         scrolled=true;stable=0;prior=null;await wait(100)
-        const after=await nativeControlState(selector)
+        const after=await nativeControlState(selector,options)
         const moved=before.some((row,index)=>row.class===after.scrollParents?.[index]?.class&&row.tag===after.scrollParents[index].tag&&(row.scrollTop!==after.scrollParents[index].scrollTop||row.scrollLeft!==after.scrollParents[index].scrollLeft))
         note('actual native pane scroll '+label,JSON.stringify({before,after:after.scrollParents,moved,hitOwned:after.hitOwned}))
         continue
       }
       const geometry=actual.ready&&prior?.ready&&['left','top','width','height'].every(key=>Math.abs(actual.rect[key]-prior.rect[key])<=.25)
       const transforms=geometry&&JSON.stringify(actual.ancestors)===JSON.stringify(prior.ancestors)
+        &&(!options.fullHit||JSON.stringify(actual.disclosure)===JSON.stringify(prior.disclosure)&&JSON.stringify(actual.clips)===JSON.stringify(prior.clips))
       stable=actual.ready?(transforms?stable+1:1):0;prior=actual
       if(stable>=3)break
       await wait(100)
@@ -181,15 +196,24 @@ const clickStableNative = async (selector,label,{scroll=false}={}) => {
     note('actual settled native control '+label,JSON.stringify(actual))
     assert.ok(actual?.ready&&stable>=3,'Actual '+label+' control never settled in a hit-testable position')
     const point=actual.point
+    if(options.fullHit){
+      // Real native hover can itself change layout. Recheck the exact
+      // admitted point before the real down/up; do not let element-click
+      // scroll an already-qualified control behind its disclosure.
+      await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+      const hovered=await nativeControlState(selector,options)
+      assert.ok(hovered.ready&&hovered.point.x===point.x&&hovered.point.y===point.y,'Actual '+label+' lost its fully hit-testable position after native hover')
+    }
     assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],hit=document.elementFromPoint(p.x,p.y);
       if(!e||!hit||!(hit===e||e.contains(hit)))return false;
       window.__NativeClickProbe?.controller.abort();const controller=new AbortController(),probe={controller,count:0,expected:e};window.__NativeClickProbe=probe;
       e.addEventListener('click',event=>{if(event.isTrusted&&(event.target===e||e.contains(event.target)))probe.count++},{capture:true,signal:controller.signal});
       return true`,selector,point),'Exact native control moved before pointer interaction')
-    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y},{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
+    await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[...(!options.fullHit?[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]:[]),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
     assert.equal(await js('return window.__NativeClickProbe?.count??0'),1,'Actual '+label+' did not receive exactly one trusted pointer click')
   }catch(error){
-    try{note('actual native control failure '+label,JSON.stringify(await nativeControlState(selector)));await capture(label+'-failure.png')}catch{}
+    try{note('actual native control failure '+label,JSON.stringify(await nativeControlState(selector,options)))}catch(diagnosticError){note('actual native control diagnostic unavailable '+label,diagnosticError?.name??'Error')}
+    try{await capture(label+'-failure.png')}catch(screenshotError){note('actual native control screenshot unavailable '+label,screenshotError?.name??'Error')}
     throw error
   }finally{await js('window.__NativeClickProbe?.controller.abort();delete window.__NativeClickProbe;return true').catch(()=>{})}
 }
@@ -493,10 +517,10 @@ try {
       if(await js(`return document.querySelector(arguments[0])?.getAttribute('aria-expanded')==='false'`,cleanupTrigger)) {
         // The intervention intentionally persisted a collapsed owner.
         // Open that real disclosure with a trusted pointer before cleanup.
-        await pointerClickSel(cleanupTrigger)
+        await clickStableNative(cleanupTrigger,'202-cleanup-mode-disclosure',{fullHit:true,scroll:true,route:'/settings/data',text:'Server, Companion & Sync Architecture'})
       }
       assert.ok(await until(`(()=>{const g=document.querySelector(${JSON.stringify(cleanupTrigger)}),e=document.querySelector(${JSON.stringify(standaloneButton)}),r=e?.getBoundingClientRect();return g?.getAttribute('aria-expanded')==='true'&&e?.textContent.trim()==='standalone'&&!e.disabled&&!e.closest('[inert]')&&r?.width>0&&r.height>0})()`),'Standalone cleanup control visible and non-inert')
-      await pointerClickSel(standaloneButton)
+      await clickStableNative(standaloneButton,'202-cleanup-standalone',{fullHit:true,scroll:true,route:'/settings/data',text:'standalone'})
       assert.ok(await until(`document.querySelector(${JSON.stringify(standaloneButton)})?.getAttribute('aria-pressed')==='true'&&document.getElementById('settings-server-fingerprint')===null`),'Standalone cleanup settled')
       assert.equal(await readIdleMode('standalone'),true,'Original disposable native mode restored; no pairing or server')
     },'restore-original-mode')
