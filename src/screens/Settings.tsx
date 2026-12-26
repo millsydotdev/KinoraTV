@@ -843,6 +843,7 @@ function AppearanceSection({
   const lookRenameButtons = useRef(new Map<string, HTMLButtonElement>())
   const lookPreviewButtons = useRef(new Map<string, HTMLButtonElement>())
   const editLookStatus = useRef<HTMLElement>(null)
+  const appearanceDraftBar = useRef<HTMLDivElement>(null)
   const lookEditButtons = useRef(new Map<string, HTMLButtonElement>())
   const pendingLookFocus = useRef<{ profileId: string; kind: 'input' | 'rename' | 'preview' | 'edit-start' | 'edit-return'; lookId: string } | null>(null)
   const importInput = useRef<HTMLInputElement>(null)
@@ -876,6 +877,57 @@ function AppearanceSection({
   const savedAppearanceKey = JSON.stringify(appearanceLookSettings(savedPrefs))
   const restoreSavedPreview = useRef<(() => void) | null>(null)
   const dirty = draftKey !== (editedLook ? JSON.stringify(editedLook.settings) : savedAppearanceKey)
+  useLayoutEffect(() => {
+    const bar = appearanceDraftBar.current
+    const owner = bar?.closest<HTMLElement>('.settings-center-col')
+    if (!dirty || !bar || !owner) return
+    const scroller = document.scrollingElement as HTMLElement | null
+    if (!scroller) return
+    const property = '--appearance-draft-scroll-padding'
+    const previous = scroller.style.getPropertyValue(property)
+    const previousPriority = scroller.style.getPropertyPriority(property)
+    let published = ''
+    const revealFocused = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement) || !owner.contains(target) || bar.contains(target) || target.closest('dialog')) return
+      const sticky = bar.getBoundingClientRect()
+      const rect = target.getBoundingClientRect()
+      const inset = parseFloat(getComputedStyle(bar).top)
+      // Native focus must not leave the receiver behind a stuck draft bar.
+      // Do not move the page when the bar is in normal flow.
+      if (Number.isFinite(inset) && sticky.height > 0 && sticky.top <= inset + 1 &&
+          rect.width > 0 && rect.height > 0 && rect.bottom > 0 &&
+          rect.left < sticky.right && rect.right > sticky.left && rect.top < sticky.bottom + 8) {
+        target.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' })
+      }
+    }
+    const measure = () => {
+      if (!bar.isConnected) return
+      const height = bar.getBoundingClientRect().height
+      const inset = parseFloat(getComputedStyle(bar).top)
+      if (height <= 0 || !Number.isFinite(inset)) return
+      const value = Math.ceil(height + Math.max(0, inset) + 8) + 'px'
+      if (published !== value) {
+        scroller.style.setProperty(property, value)
+        published = value
+      }
+      revealFocused(document.activeElement)
+    }
+    const onFocus = (event: FocusEvent) => revealFocused(event.target)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    observer?.observe(bar)
+    owner.addEventListener('focusin', onFocus)
+    window.addEventListener('resize', measure)
+    measure()
+    return () => {
+      observer?.disconnect()
+      owner.removeEventListener('focusin', onFocus)
+      window.removeEventListener('resize', measure)
+      if (published && scroller.style.getPropertyValue(property) === published) {
+        if (previous) scroller.style.setProperty(property, previous, previousPriority)
+        else scroller.style.removeProperty(property)
+      }
+    }
+  }, [dirty])
   const { textSize, reduceMotion, animatedTransitions, reduceTransparency } = savedPrefs
   const chooseThemeMode = useCallback((themeMode: NonNullable<Prefs['themeMode']>) => {
     setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
@@ -1129,6 +1181,7 @@ function AppearanceSection({
   return (
     <>
       <div
+        ref={appearanceDraftBar}
         className={`appearance-draft-bar${dirty ? ' material-surface is-dirty' : ''}`}
         data-material-surface={dirty ? 'header' : undefined}
         role="region"

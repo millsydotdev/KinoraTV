@@ -813,6 +813,9 @@
 .settings-appearance-roles-heading span, .settings-appearance-role small { color: var(--text-3); font-size: 0.75rem; }
 .settings-appearance-role label { flex: 1; color: var(--text-2); font-size: 0.85rem; }
 .settings-appearance-role input { width: min(34%, 220px); min-inline-size: min(7rem, 100%); max-inline-size: 100%; min-height: 44px; }
+/* Native range controls have a browser-default 2px margin. At full grid
+   width that pushes the actual hit box outside its role column. */
+#set-colour-environment input[type='range'] { margin: 0; box-sizing: border-box; }
 .settings-appearance-role output { flex: none; min-inline-size: 4ch; white-space: nowrap; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
 .settings-appearance-roles-heading .btn, .settings-appearance-role .btn {
   min-inline-size: 44px;
@@ -856,7 +859,8 @@
 @media (max-width: 640px) {
   #set-colour-environment .settings-toggle-row { flex-wrap: wrap; align-items: flex-start; }
   #set-colour-environment .settings-toggle-info { flex: 1 1 100%; min-width: 0; }
-  #set-colour-environment .settings-toggle-row > select.ds-select { width: 100%; min-width: 0; flex: 1 1 180px; }
+  #set-colour-environment .settings-toggle-row > select.ds-select { width: 100%; min-width: 0; max-inline-size: 100%; box-sizing: border-box; flex: 1 1 180px; }
+  #set-colour-environment .settings-toggle-row > .btn { max-inline-size: 100%; min-inline-size: 44px; white-space: normal; overflow-wrap: anywhere; }
   #set-colour-environment input[type='range'] { width: 100%; }
   #set-colour-environment .settings-toggle-row .settings-appearance-value { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
   .settings-material-range { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 8px; min-height: 0; }
@@ -1492,6 +1496,15 @@
   background: var(--surface);
   border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong));
 }
+/* The page, not the sticky card, owns the scrollport. Reserve the actual
+   dirty bar height (including its responsive wrapping and text scale) in
+   native focus/scrollIntoView alignment until the draft is retired. */
+:root:has(.appearance-draft-bar.is-dirty) {
+  scroll-padding-block-start: var(--appearance-draft-scroll-padding, 9rem);
+}
+.settings-center-col:has(.appearance-draft-bar.is-dirty) .appearance-customize-content :is(button,input,select,summary,a,textarea) {
+  scroll-margin-block: 4px;
+}
 .appearance-draft-status strong { margin-block-end: 2px; }
 .appearance-draft-bar:not(.is-dirty) .appearance-draft-dot { display: none; }
 .appearance-stage-scenes {
@@ -1634,6 +1647,20 @@
   flex: 0 0 auto;
   min-inline-size: 44px;
   min-block-size: 44px;
+}
+
+/* At narrow phone widths, the colour title and its explanatory text have
+   independent min-content widths. Stacking them prevents enlarged labels
+   from pushing a native control or its row outside the colour card. */
+@media (max-width: 360px) {
+  #set-colour-environment .settings-toggle-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    align-items: start;
+  }
+  #set-colour-environment .settings-toggle-info > span { min-inline-size: 0; overflow-wrap: anywhere; }
+  #set-colour-environment .settings-toggle-row > select.ds-select { flex-basis: 100%; }
 }
 
 /* At compact widths, keep the full native range on its own row. An exact

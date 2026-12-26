@@ -1089,7 +1089,7 @@ try {
   if (phase.startsWith('download-090-')) {
     if (kind !== 'dev') throw new Error('Download #090 operator requires the qualified fixture-only development binary')
     const { runDownload090 } = await import('./download-090.mjs')
-    await runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,setValue,pressEscape,capture,wait,ok,note})
+    await runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,clickStableNative,setValue,pressEscape,capture,wait,ok,note})
   }
 
   if (phase === 'podcast-credit-251') {

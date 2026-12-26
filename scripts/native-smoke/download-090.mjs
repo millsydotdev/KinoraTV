@@ -22,7 +22,7 @@ const wave=(frequency)=>{
   return bytes
 }
 
-export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,setValue,pressEscape,capture,wait,ok,note}) {
+export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,clickStableNative,setValue,pressEscape,capture,wait,ok,note}) {
   const root=fs.realpathSync(process.env.KINORA_SMOKE_DIR)
   assert.equal(fs.realpathSync(FX),path.join(root,'fx'))
   assert.equal(fs.realpathSync(process.env.XDG_DATA_HOME),path.join(root,'env-download-090','data'))
@@ -177,30 +177,54 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
       throw error
     }
   }
+  const uiReceipt=selector=>js(`const list=[...document.querySelectorAll(arguments[0])];return {path:location.pathname,selectorCount:list.length,targets:list.slice(0,4).map(e=>({label:e.textContent.trim(),ariaLabel:e.getAttribute('aria-label'),disabled:e.matches(':disabled')||e.getAttribute('aria-disabled')==='true',rect:(()=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height}})()})),openDialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({kind:d.className,title:d.querySelector('.dialog-head h2')?.textContent??null,feed:!!d.querySelector('[aria-label="Podcast Episodes"]'),episodes:[...d.querySelectorAll('.podcast-episode-title')].map(e=>e.textContent.trim()),statuses:[...d.querySelectorAll('.download-status-badge')].map(e=>e.textContent.trim())}))}`,selector)
+  const activate=async(label,selector,expectedText=null,expectedEpisode=null)=>{
+    note('090 actual control begin '+label,JSON.stringify(await uiReceipt(selector)))
+    try{
+      assert.ok(await until(`(() => {const rows=[...document.querySelectorAll(${JSON.stringify(selector)})],e=rows.length===1?rows[0]:null,text=${JSON.stringify(expectedText)},episode=${JSON.stringify(expectedEpisode)};return !!e&&(text===null||e.textContent.trim()===text)&&(episode===null||e.closest('.podcast-episode-card')?.querySelector('.podcast-episode-title')?.textContent.trim()===episode)&&!e.matches(':disabled')&&e.getAttribute('aria-disabled')!=='true'})()`),'Exact enabled '+label+' control did not mount')
+      await clickStableNative(selector,'090-'+label,{scroll:true})
+      note('090 actual control clicked '+label,JSON.stringify(await uiReceipt(selector)))
+    }catch(error){
+      note('090 actual control failure '+label,JSON.stringify(await uiReceipt(selector)))
+      await capture('090-native-'+label+'-failure.png').catch(()=>{})
+      throw error
+    }
+  }
+  const downloadsDialog='dialog.downloads-dialog[open]'
+  const feedDialog='dialog[open]:has(.podcast-feed-modal)'
   const openDownloads=async()=>{
     await go('/library')
-    const selector='.header-page-actions > button'
-    assert(await until(`document.querySelector('${selector}')?.textContent.trim()==='Downloads'`),'Actual Library Downloads launcher missing')
+    assert(await until("location.pathname==='/library'"))
     // Exact current Library page header action, not the toast's View Downloads.
-    await pointerClickSel(selector)
-    assert(await until("document.querySelector('dialog[open] .downloads-modal')"))
+    await activate('library-downloads-open','.header-page-actions > button','Downloads')
+    assert(await until(`!!document.querySelector(${JSON.stringify(downloadsDialog+' .downloads-modal')})`))
     await waitDownloadGeometry('manager-open')
   }
-  const openFeed=async()=>{
-    await go('/podcasts')
-    assert(await until("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Owned 090 download feed'))"))
-    await pointerClickText('button','Owned 090 download feed')
-    assert(await until("document.querySelector('dialog[open] [aria-label=\"Podcast Episodes\"]')"))
+  const closeDownloads=async(label)=>{
+    await activate(label,downloadsDialog+' .dialog-head button[aria-label="Close"]')
+    assert(await until(`!document.querySelector(${JSON.stringify(downloadsDialog)})`),'Actual Downloads dialog did not close')
   }
-  const closeFeed=async()=>{
-    await pointerClickSel('dialog[open] button[aria-label="Close"]')
-    assert(await until("!document.querySelector('dialog[open] [aria-label=\"Podcast Episodes\"]')"))
+  const openFeed=async(label='feed')=>{
+    await go('/podcasts')
+    assert(await until("location.pathname==='/podcasts'"))
+    // This disposable fixture has exactly one authored subscription, six
+    // episodes. Wait for its actual launcher, not a matching text elsewhere.
+    await activate(label+'-open','.podcasts-hero span > button','Owned 090 download feed (6)')
+    assert(await until(`!!document.querySelector(${JSON.stringify(feedDialog+' [aria-label="Podcast Episodes"]')})`),'Actual authored Podcast Episodes region did not mount')
+  }
+  const closeFeed=async(label='feed')=>{
+    await activate(label+'-close',feedDialog+' .dialog-head button[aria-label="Close"]')
+    assert(await until(`!document.querySelector(${JSON.stringify(feedDialog)})`),'Actual podcast dialog did not close')
   }
   const queue=async(key)=>{
-    await openFeed()
-    await pointerClickSel(aria('Download '+titles[key]))
+    note('090 queue episode '+key,JSON.stringify(await actualDownloads().then(rows=>rows.map(i=>({title:i.title,status:i.status,id:i.id})))))
+    await openFeed(key)
+    const selector=feedDialog+' '+aria('Download '+titles[key])
+    // The feed region mounts before the async checked episode list. The
+    // selected exact episode and its enabled download action are the gate.
+    await activate(key+'-episode-download',selector,null,titles[key])
     assert(await waitItem(key,i=>['queued','downloading','completed','failed'].includes(i.status)))
-    await closeFeed()
+    await closeFeed(key)
     await openDownloads()
   }
   const assertCompleted=(item,proof)=>{
@@ -298,7 +322,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assert.equal(cap?.status,'available','Actual owned download storage probe is unavailable')
     assert.ok(Number.isSafeInteger(cap.availableBytes)&&cap.availableBytes>=0&&cap.totalBytes>=cap.availableBytes)
     assert(await until("document.querySelector('.downloads-capacity-state')?.textContent.includes('available for downloads')"))
-    await pointerClickSel('dialog[open] button[aria-label="Close"]')
+    await closeDownloads('after-retained-close-downloads')
     await queue('resume')
     await waitItem('resume',i=>i.status==='downloading'&&i.downloadedBytes>0)
     assert(await until(`(()=>{const n= document.querySelector('[aria-label="Download progress for Owned resume 090"]');return Number(n?.getAttribute('aria-valuenow'))>0&&Number(n?.getAttribute('aria-valuenow'))<100})()`))
@@ -346,7 +370,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assert.ok(log().includes(`090-WAV /download-090-resume.wav range='bytes=${prior.paused.bytes}-' if_range='"${prior.paused.validator.slice(1,-1)}"' status=206 start=${prior.paused.bytes}`),'Actual Range/If-Range endpoint proof missing')
     note('090 actual resumed range completed',JSON.stringify({id:completed.id,bytes:completed.downloadedBytes,priorBytes:prior.paused.bytes,sha256:proof.fixtures.resume.sha256}))
     await capture('090-native-restarted-completed.png')
-    await pointerClickSel('dialog[open] button[aria-label="Close"]')
+    await closeDownloads('after-resume-close-downloads')
     await queue('cancel')
     const active=await waitItem('cancel',i=>i.status==='downloading'&&i.downloadedBytes>0)
     const partial=ownedFile(active)
@@ -365,7 +389,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     }
     assertCompleted(await waitItem('retained',i=>i.status==='completed'),proof.fixtures.retained)
     await capture('090-native-active-cancel-clean.png')
-    await pointerClickSel('dialog[open] button[aria-label="Close"]')
+    await closeDownloads('after-cancel-close-downloads')
     await queue('retry')
     const failed=await waitItem('retry',i=>i.status==='failed')
     assert.match(failed.errorMessage,/HTTP 403/)
@@ -373,7 +397,14 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assert(await rowStatus('retry','Failed'))
     await capture('090-native-provider-denied.png')
     fs.writeFileSync(marker('retry-allowed'),'Authorized authored response only\n',{flag:'wx'})
-    await pointerClickSel(aria('Retry download '+titles.retry))
+    const retrySelector=aria('Retry download '+titles.retry)
+    if(!(await downloadGeometry(retrySelector)).ready){
+      // Scroll the actual selected failed row into the manager's viewport;
+      // still require full visible hit-owned geometry before retry.
+      assert(await js(`const root=document.querySelector(arguments[0]),rows=[...root?.querySelectorAll(arguments[1])??[]];if(rows.length!==1)return false;rows[0].scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true`,downloadsDialog,retrySelector))
+    }
+    await waitDownloadGeometry('provider-retry',retrySelector)
+    await activate('provider-retry',downloadsDialog+' '+retrySelector)
     const retried=await waitItem('retry',i=>i.status==='completed')
     assertCompleted(retried,proof.fixtures.retry)
     assert(await rowStatus('retry','Completed'))
