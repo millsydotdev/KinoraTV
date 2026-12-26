@@ -42,12 +42,12 @@ def crop_actual(page,wrapper,name):
     wrapper.scroll_into_view_if_needed();rect=wrapper.bounding_box();assert rect and rect['width']>0 and rect['height']>0
     # Preserve the actual rendered pixels, not a synthetic mask. The canvas
     # backing is read only to measure its painted footprint, never to edit it.
-    bounds=wrapper.evaluate("""e=>{
+    measure="""e=>{
       const face=e.querySelector('.ds-checkbox-box')||e.querySelector('[role=checkbox]')||e;
       const c=e.querySelector('canvas'),style=c&&getComputedStyle(c),cr=c?.getBoundingClientRect();
       const r=face.getBoundingClientRect(),fs=getComputedStyle(face);
       const ring=fs.outlineStyle!=='none'?Math.max(0,parseFloat(fs.outlineWidth)||0)+Math.max(0,parseFloat(fs.outlineOffset)||0):0;
-      let painted=null,alpha=null;
+      let painted=null,alpha=null,opaqueSource=null;
       if(c&&style.visibility!=='hidden'&&style.display!=='none'&&c.width>0&&c.height>0&&cr.width>0&&cr.height>0){
         const ctx=c.getContext('2d');
         if(ctx)try{
@@ -57,18 +57,36 @@ def crop_actual(page,wrapper,name):
             x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);count++;
           }
           if(count){
+            // Evidence of a fully painted cap, not thresholded screenshot
+            // colour or edge shadow. Coordinates map to the same canvas
+            // frame before screenshot; binary rows are only measurement.
+            const rows=[]
+            for(let y=0;y<c.height;y++){
+              let row=''
+              for(let x=0;x<c.width;x++)row+=pixels[(y*c.width+x)*4+3]>=250?'1':'0'
+              rows.push(row)
+            }
+            opaqueSource={rect:{left:cr.left,top:cr.top,width:cr.width,height:cr.height},width:c.width,height:c.height,rows}
             alpha={left:x0,top:y0,right:x1,bottom:y1,count,canvasWidth:c.width,canvasHeight:c.height};
             painted={left:cr.left+x0*cr.width/c.width,top:cr.top+y0*cr.height/c.height,right:cr.left+x1*cr.width/c.width,bottom:cr.top+y1*cr.height/c.height};
           }
         }catch{}
       }
-      return {painted,alpha,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring}};
-    }""")
+      return {painted,alpha,opaqueSource,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring}};
+    }"""
+    bounds=wrapper.evaluate(measure)
     areas=[{'left':rect['x'],'top':rect['y'],'right':rect['x']+rect['width'],'bottom':rect['y']+rect['height']},bounds['face']]
     if bounds['painted']:areas.append(bounds['painted'])
     # Union the actual control, visible outline and painted canvas. No
     # surplus vertical margin that captures an unrelated neighboring row.
     full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
+    # Radial witnesses must remain anchored to the actual current painted
+    # source before/after this viewport capture. Never reuse a prior frame's
+    # alpha mask. Pressed/forced states are still separately measured.
+    if '-kinora-' in name and name.endswith('-unchecked') and bounds['opaqueSource']:
+        current=wrapper.evaluate(measure)
+        assert current['opaqueSource']==bounds['opaqueSource'], 'unchecked source opaque geometry changed across actual screenshot'
+        assert current['face']==bounds['face'], 'unchecked face geometry moved across actual screenshot'
     with Image.open(full) as img:
         x=math.floor(min(a['left'] for a in areas));y=math.floor(min(a['top'] for a in areas))
         xr=math.ceil(max(a['right'] for a in areas));yb=math.ceil(max(a['bottom'] for a in areas))
@@ -80,6 +98,9 @@ def measured_checkbox_contrast(scheme, which, record, expected_ink):
     """A bounded real screenshot witness for the known 22px Kinora control.
 
     Twelve radial probes sample the actual visible cap and adjacent scene.
+    Each local peak must come from a source-cap pixel with alpha >=250/255;
+    an anti-aliased fringe or exterior shadow cannot supply the contrast.
+    Every radial strip must pass, not merely their median.
     For the checked glyph, sample the original mark's rising central stroke
     against neighboring clear interior. This is a regression witness, not a
     claim about every pixel, theme, locale, or full WCAG compliance.
@@ -100,15 +121,33 @@ def measured_checkbox_contrast(scheme, which, record, expected_ink):
             return original.convert('RGB'),cx,cy
     assert expected_ink.startswith('#') and len(expected_ink)==7, f'actual role ink not hex: {expected_ink}'
     ink=tuple(int(expected_ink[i:i+2],16) for i in (1,3,5))
+    opaque=record['captures']['unchecked']['opaqueSource']
+    assert opaque and opaque['width']>0 and opaque['height']>0, 'actual opaque source pixels unavailable'
+    rect=opaque['rect']
+    assert rect['width']>0 and rect['height']>0
+    def full_cap(x,y):
+        # Screenshot pixels are pixel-center coordinates, independent of
+        # fractional CSS placement and canvas backing-store DPR.
+        sx=math.floor((x+.5-rect['left'])*opaque['width']/rect['width'])
+        sy=math.floor((y+.5-rect['top'])*opaque['height']/rect['height'])
+        return 0<=sx<opaque['width'] and 0<=sy<opaque['height'] and opaque['rows'][sy][sx]=='1'
     unchecked,cx,cy=sample('unchecked')
     with unchecked as image:
         assert 20<=cx<image.width-20 and 20<=cy<image.height-20
-        probes=[]
+        probes=[];probe_samples=[]
         for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
             for shift in (-2,0,2):
-                adjacent=image.getpixel((cx+dx*17+dy*shift,cy+dy*17+dx*shift))
-                ring=[image.getpixel((cx+dx*d+dy*shift,cy+dy*d+dx*shift)) for d in range(10,14)]
-                probes.append(max(contrast(adjacent,pixel) for pixel in ring))
+                adjacent_xy=(cx+dx*17+dy*shift,cy+dy*17+dx*shift)
+                assert not full_cap(*adjacent_xy), f'adjacent scene fell within opaque cap: {adjacent_xy}'
+                adjacent=image.getpixel(adjacent_xy)
+                ring=[]
+                for d in range(10,14):
+                    xy=(cx+dx*d+dy*shift,cy+dy*d+dx*shift)
+                    if full_cap(*xy):ring.append({'xy':xy,'ratio':contrast(adjacent,image.getpixel(xy))})
+                assert ring, f'no fully painted relevant edge pixels for radial direction {(dx,dy,shift)}'
+                peak=max(item['ratio'] for item in ring)
+                probes.append(peak)
+                probe_samples.append({'direction':[dx,dy,shift],'adjacent':adjacent_xy,'eligibleOpaquePixels':ring,'peakRatio':peak})
     checked_image,cx,cy=sample('checked')
     with checked_image as image:
         assert 20<=cx<image.width-20 and 20<=cy<image.height-20
@@ -118,7 +157,7 @@ def measured_checkbox_contrast(scheme, which, record, expected_ink):
         glyph_diff=max(abs(a-b) for a,b in zip(actual_glyph,ink))
         a,b=sorted((lum(actual_glyph),statistics.median(map(lum,face))))
         glyph_contrast=(b+.05)/(a+.05)
-    return {'offRadialPeakRatios':probes,'offMedian':statistics.median(probes),
+    return {'offRadialPeakRatios':probes,'offRadialOpaqueSamples':probe_samples,'offMinimum':min(probes),'offMedian':statistics.median(probes),
             'glyphRoleInk':ink,'glyphActualPixel':actual_glyph,'glyphChannelDelta':glyph_diff,
             'checkedGlyphContrast':glyph_contrast,'minimumWitness':3.0}
 
@@ -272,7 +311,7 @@ def case(browser,scheme,forced,which):
             witness=measured_checkbox_contrast(scheme,which,record,ink)
             record['actualRasterContrastWitness']=witness
             assert witness['glyphChannelDelta']<=20 and witness['checkedGlyphContrast']>=3, f'actual checked glyph contrast/ink failed: {witness}'
-            assert witness['offMedian']>=3, f'actual unchecked cap boundary contrast failed: {witness}'
+            assert len(witness['offRadialPeakRatios'])==12 and witness['offMinimum']>=3, f'actual unchecked cap boundary contrast failed in one or more opaque radial strips: {witness}'
     except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
     finally:
         if record['pageErrors']:report['failures'].append({'case':name,'pageErrors':record['pageErrors']})

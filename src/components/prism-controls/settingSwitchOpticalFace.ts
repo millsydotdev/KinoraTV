@@ -1,7 +1,7 @@
 // First-party switch face policy. The neutral resting knob is a real
 // optical frost uniform, never a CSS overlay on the renderer.
 import { roundRect } from '../vendor/liquid-glass-slider/draw'
-import { sliderOptics, type GlassOptics } from '../vendor/liquid-glass-slider/physics'
+import { pressedLens, sliderOptics, type GlassOptics } from '../vendor/liquid-glass-slider/physics'
 
 type Rgb = [number, number, number]
 const LIGHT:Rgb=[247,249,252]
@@ -51,9 +51,25 @@ export function resolveSettingSwitchFace({track,accent,text,surface,position,tin
     center:hex(center),edge:hex(edge), shoulderPx:3.6*shoulder,
     // A material tint is not permission to make the switch thumb disappear.
     // Preserve a bounded tint response at rest; the existing press morph still
-    // transitions this frost continuously to zero at a fully clear lens.
+    // transitions this frost continuously toward a genuinely refracting lens.
     frostAtRest:.97+.025*clamp(tint),
+    // A full hold must retain a subtle pigment witness instead of vanishing
+    // into a near-identical refracted track. A bright rail requires a little
+    // more contrast-bearing edge pigment than a dark one. The pigment uses
+    // the same current theme-derived center/edge, never a CSS cover.
+    frostAtHold:.22+.12*shoulder+.04*clamp(tint),
   }
+}
+
+// Preserve the shared analytic shape/refraction and genuine cursor light.
+// Only the Switch holds a low, role-derived frost floor at full press; the
+// underlying glass remains 62–78% clear, with continuously varying pigment.
+export function resolveSettingSwitchLens(press:number,rest:{w:number;h:number},held:{w:number;h:number},
+  face:ReturnType<typeof resolveSettingSwitchFace>,optics:GlassOptics) {
+  const lens=pressedLens(press,rest,held,face.frostAtRest,optics)
+  const p=clamp(press)
+  const transition=p*p*(3-2*p)
+  return {...lens,frost:lens.frost+face.frostAtHold*transition}
 }
 
 // The hero slider's large, low shadow and coloured rim are oversized for a

@@ -1,6 +1,6 @@
 import { useLayoutEffect,useRef,useState } from 'react'
 import { useGlassCanvas } from '../vendor/liquid-glass-slider/useGlassCanvas'
-import { roundRect,scaleOptics } from '../vendor/liquid-glass-slider/draw'
+import { scaleOptics } from '../vendor/liquid-glass-slider/draw'
 import { pressedLens,sliderOptics,stepSpring,saturate,type Spring } from '../vendor/liquid-glass-slider/physics'
 import { contrast,safeHex } from '../../lib/theme'
 
@@ -27,16 +27,16 @@ function surfaceLuminance(hex:string){
 /** All finish colours are derived from the actual owner's role tokens. The
  * smooth shoulder is part of the lens SDF, never a separate fixed-size ring. */
 export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
-  if(on)return {frostAtRest:Math.max(.05,Math.min(.18,tint*.16)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
-    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.06),bottom:pigmentTone(palette,palette.well,.1)}
-  // The measured light presentation needs MORE edge contrast, not a paler
-  // endpoint. Broaden the existing SDF taper and increase neutral frost on
-  // brighter actual surfaces, without weakening the resolved shoulder ink.
-  // The existing press simulation still fades that frost/shoulder to zero.
+  if(on)return {frostAtRest:Math.max(.04,Math.min(.13,tint*.11)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
+    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.16),bottom:pigmentTone(palette,palette.well,.26)}
+  // A neutral cap is tinted by the actual surrounding surface, never a
+  // separate opaque well at the edge. The narrow resting SDF shoulder is
+  // stronger on light surfaces, then tapers smoothly into the convex face.
   const bright=saturate((surfaceLuminance(palette.surface)-.35)/.45)
-  return {frostAtRest:.36+.12*saturate(tint)+.14*bright,frostCenter:mixTone(palette.well,palette.edge,.07),
-    frostEdge:palette.edge,frostShoulder:(1.35+.2*bright)/unit,
-    top:mixTone(palette.well,palette.edge,.16),bottom:mixTone(palette.well,palette.edge,.035)}
+  const neutral=mixTone(palette.surface,palette.well,.36)
+  return {frostAtRest:.43+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.055),
+    frostEdge:palette.edge,frostShoulder:(.55+.1*bright)/unit,
+    top:mixTone(neutral,palette.edge,.20-.10*bright),bottom:mixTone(neutral,palette.edge,.025)}
 }
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
@@ -59,9 +59,10 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
   const scaled=scaleOptics(sliderOptics,scale)
   const radiusInDesignUnits=(radius/box)*DESIGN_BOX
   const on=checked||mixed
-  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? .56 : .84),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*.56,
+  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? .81 : .72),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*.62,
     restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*CAP*SWELL,frostBlur:Math.min(blur/unit,8),
-    shadowOpacity:scaled.shadowOpacity*(on?1:1.25)}
+    innerShading:scaled.innerShading*(on ? 1.06 : .68),topReflection:scaled.topReflection*(on ? 1.12 : .83),
+    shadowOpacity:scaled.shadowOpacity*(on ? .76 : .72)}
   const glass=useGlassCanvas({width:size,height:size,unit,cursorLight:true,
     step(dt,reduced){
       if(reduced){press.current={x:held?1:0,v:0};return false}
@@ -70,26 +71,26 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
     draw(bg,fg,tokens){
       const finish=palette?checkboxCapFinish(palette,on,tint):null
       const lens=pressedLens(press.current.x,{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},{w:DESIGN_BOX*CAP*SWELL,h:DESIGN_BOX*CAP*SWELL},finish?.frostAtRest??.08,optics)
-      // Give the material a single contour: the pigment layer follows the
-      // actual spring-driven lens just inside its SDF boundary. The renderer
-      // still refracts the backdrop and applies its genuine rim and shadow.
-      const substrate=2*lens.hy*unit*.96
-      roundRect(bg,center-substrate/2,center-substrate/2,substrate,substrate,substrate*.3)
+      // A continuous pigment field feeds real refracted samples. Unlike a
+      // second rounded rectangle inside the SDF, it cannot draw a double
+      // contour. The shared renderer masks only this cap's backdrop to its
+      // spring-driven lens, keeping the actual convex rim and outer shadow.
+      const half=lens.hy*unit
       if(finish){
-        const satin=bg.createLinearGradient(0,center-substrate/2,0,center+substrate/2)
+        const satin=bg.createLinearGradient(0,center-half,0,center+half)
         satin.addColorStop(0,finish.top)
-        satin.addColorStop(.55,finish.frostCenter)
+        satin.addColorStop(.52,finish.frostCenter)
         satin.addColorStop(1,finish.bottom)
         bg.fillStyle=satin
       }else bg.fillStyle=tokens.track
-      bg.fill()
+      bg.fillRect(0,0,size,size)
       if(palette&&on){
         fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
         if(mixed){fg.moveTo(center-6*markScale,center);fg.lineTo(center+6*markScale,center)}
         else{fg.moveTo(center-7*markScale,center);fg.lineTo(center-2*markScale,center+5*markScale);fg.lineTo(center+7*markScale,center-5*markScale)}
         fg.stroke()
       }
-      return {...lens,x:center/unit,y:center/unit,radius:radiusInDesignUnits*(lens.hy/(DESIGN_BOX/2)),stretchX:1,stretchY:1,shiftX:0,
+      return {...lens,enclosedBackdrop:true,x:center/unit,y:center/unit,radius:radiusInDesignUnits*(lens.hy/(DESIGN_BOX/2)),stretchX:1,stretchY:1,shiftX:0,
         ...(finish?{frostCenter:finish.frostCenter,frostEdge:finish.frostEdge,frostShoulder:finish.frostShoulder}:{}),
         // The checked pigment is an enclosed glass cap, not a hole exposing
         // page colour. Use that exact base only for transparent refracted

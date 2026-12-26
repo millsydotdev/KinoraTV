@@ -50,3 +50,63 @@ def parse_rgb(value):
     match=re.fullmatch(r'rgb\((\d+),\s*(\d+),\s*(\d+)\)',value)
     assert match and all(0<=int(v)<=255 for v in match.groups()), value
     return tuple(map(int,match.groups()))
+
+# Colour conversion is an independent browser CSS parsing/colour-management
+# witness, not a screenshot, modification to the button, or substitute for
+# actual original glyph/backing pixels. Detached 1x1 canvases remain invisible.
+BROWSER_CSS_COLOR = r"""source=>{
+  if(typeof source!=='string'||source.length>512||
+     !/^(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\(/i.test(source)||
+     !CSS.supports('color',source))throw Error('Unadmitted computed CSS color');
+  const c=document.createElement('canvas');c.width=1;c.height=1;
+  const ctx=c.getContext('2d',{colorSpace:'srgb',willReadFrequently:true});
+  if(!ctx||ctx.getContextAttributes()?.colorSpace!=='srgb')throw Error('Browser sRGB conversion unavailable');
+  // A Canvas setter silently ignores invalid assignments. Distinct previous
+  // colours must converge on identical serialization AND exact opaque pixels.
+  const samples=['#010203','#fefdfc'].map(seed=>{
+    ctx.clearRect(0,0,1,1);ctx.fillStyle=seed;ctx.fillStyle=source;
+    const serialized=ctx.fillStyle;
+    if(typeof serialized!=='string')throw Error('Computed color did not produce a solid fill');
+    ctx.fillRect(0,0,1,1);
+    return {serialized,rgba:Array.from(ctx.getImageData(0,0,1,1,{colorSpace:'srgb'}).data)};
+  });
+  if(samples[0].serialized!==samples[1].serialized||
+     samples[0].rgba.some((v,i)=>v!==samples[1].rgba[i])||
+     samples[0].rgba[3]!==255)throw Error('Computed CSS color did not yield one opaque sRGB value');
+  return {source,colorSpace:'srgb',samples};
+}"""
+
+
+def validate_browser_color_receipt(value, receipt):
+    assert receipt['source']==value and receipt['colorSpace']=='srgb', 'Browser color conversion owner differs'
+    samples=receipt['samples']
+    assert len(samples)==2 and samples[0]==samples[1], 'Browser color assignment did not converge'
+    rgba=samples[0]['rgba']
+    assert isinstance(samples[0]['serialized'],str) and samples[0]['serialized'], 'Browser color serialization absent'
+    assert len(rgba)==4 and all(type(v) is int and 0<=v<=255 for v in rgba) and rgba[3]==255, 'Browser color is not opaque sRGB'
+    return {'source':value,'colorSpace':'srgb','serialized':samples[0]['serialized'],'rgb':rgba[:3],
+            'method':'detached 1x1 browser Canvas two distinct seed assignments; no scene or evidence image modification'}
+
+
+def browser_color_receipt(page, value):
+    return validate_browser_color_receipt(value,page.evaluate(BROWSER_CSS_COLOR,value))
+
+
+def browser_color_selftest(page):
+    # Executed in the same actual hosted browser and context before scene
+    # navigation. Fixture pixels test conversion only, never component evidence.
+    from playwright.sync_api import Error as BrowserError
+    fixtures={'rgb(7, 12, 255)':[7,12,255],'oklch(0.205 0 none)':[23,23,23]}
+    positive={}
+    for source,expected in fixtures.items():
+        receipt=browser_color_receipt(page,source)
+        assert receipt['rgb']==expected, 'Actual browser CSS conversion fixture differed'
+        positive[source]=receipt
+    rejected=[]
+    for source in ('rgb(garbage)','color(not-a-space 0 0 0)','rgb(0 0 0 / 0.5)','currentcolor'):
+        try:browser_color_receipt(page,source)
+        except BrowserError as exc:
+            assert any(message in str(exc) for message in ('Unadmitted computed CSS color','Computed CSS color did not yield one opaque sRGB value')), 'Unexpected browser conversion failure'
+            rejected.append(source)
+        else:raise AssertionError('Invalid or nonopaque CSS conversion admitted')
+    return {'positive':positive,'rejected':rejected}

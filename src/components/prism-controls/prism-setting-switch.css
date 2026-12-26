@@ -14,8 +14,8 @@
 .kp-setting-switch-track {
   display: block; position: relative; overflow: visible; box-sizing: border-box;
   inline-size: var(--ks-width); block-size: var(--ks-height); border-radius: 999px;
-  background: color-mix(in srgb,var(--text-primary) 24%,var(--surface-input));
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--switch-track-off,var(--surface-input));
+  box-shadow: none;
   pointer-events: none;
 }
 .kp-setting-switch-optical-plane {
@@ -35,10 +35,10 @@
   display:block; position:absolute; box-sizing:border-box; border-radius:999px;
   inset-inline-start: calc(var(--ks-pad) + var(--ks-offset)); inset-block-start:var(--ks-pad);
   inline-size:var(--ks-knob-width); block-size:var(--ks-knob-height);
-  background: var(--text-primary); box-shadow: 0 1px 2px color-mix(in srgb,var(--surface-card) 60%,transparent);
+  background: var(--switch-track-off-ink,var(--text-primary)); box-shadow: 0 1px 2px color-mix(in srgb,var(--surface-card) 60%,transparent);
   pointer-events:none;
 }
-:root[data-theme='light'] .kp-setting-switch-thumb { background: var(--surface-1); }
+.kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-thumb { background:var(--role-primary-action-ink); }
 /* One neutral, visible ring; never stack a second host focus ring with a press effect. */
 .kp-setting-switch-button:focus-visible { outline: none; }
 .kp-setting-switch-button:focus-visible .kp-setting-switch-track {
@@ -71,11 +71,12 @@
 }
 @media (forced-colors:active) {
   .kp-setting-switch-optical-plane { display: none; }
-  .kp-setting-switch-track[data-glass-ready] { background:Canvas; border-color:ButtonText; box-shadow:none; }
   .kp-setting-switch-track[data-glass-ready] .kp-setting-switch-thumb { visibility:visible; }
-  .kp-setting-switch-track { background:Canvas; outline:1px solid ButtonText; box-shadow:none; }
-  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track { background:Highlight; }
-  .kp-setting-switch-thumb { background:ButtonText !important; box-shadow:none !important; }
+  /* Preserve actual system pairs on the local indicator; auto-adjusted
+     backgrounds otherwise collapse checked Highlight and HighlightText. */
+  .kp-setting-switch-track { forced-color-adjust:none; background:Canvas !important; outline:1px solid ButtonText; box-shadow:none; }
+  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track { background:Highlight !important; outline-color:Highlight; }
+  .kp-setting-switch-thumb { forced-color-adjust:none; background:ButtonText !important; box-shadow:none !important; }
   .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-thumb { background:HighlightText !important; }
   .kp-setting-switch-button:disabled .kp-setting-switch-thumb { background:GrayText !important; }
   .kp-setting-switch-button:focus-visible .kp-setting-switch-track { outline:2px solid Highlight; }

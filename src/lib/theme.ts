@@ -266,6 +266,10 @@ export function resolveAppearance(input: AppearanceInput) {
   const navSelectedInk = readableForeground([navSelectedFill, ...Array.from({ length: 11 }, (_, i) => mixOklch(navSelectedFill, navSelectedEnd, (i + 1) / 12)), navSelectedEnd])
   const progressFill = mixOklch(surface3, accent, role('progress'))
   const sliderThumb = mixOklch(env.text2, accent, role('sliders'))
+  // An inactive switch is neutral, distinct from its checked action role.
+  // Choose the darkest actual supplied surface/text role, not a fixed black
+  // or an unrelated accent. Both the semantic fallback and lens sample it.
+  const switchTrackOff = [surface2, env.text, surface].sort((a, b) => luminance(a) - luminance(b))[0]!
   const focusBase = mixOklch(accent, env.text, 1 - roleInfluence.focus)
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
@@ -342,6 +346,7 @@ export function resolveAppearance(input: AppearanceInput) {
     '--role-dialog-selection': mixOklch(surface2, accent, role('dialogs') * 0.18),
     '--role-notification-accent': mixOklch(accent, secondary, role('notifications') * 0.25),
     '--role-supporting-surface': mixOklch(surface2, secondary, role('supportingSurfaces') * 0.16),
+    '--switch-track-off': switchTrackOff, '--switch-track-off-ink': readableForeground([switchTrackOff]),
     '--slider-thumb': sliderThumb, '--slider-thumb-ink': readableForeground([sliderThumb]),
     '--slider-thumb-border': readableForeground([sliderThumb], 3),
     '--cinema-accent': cinemaAccent, '--cinema-accent-ink': cinemaInk,

@@ -85,6 +85,10 @@ test('optical neutral satin follows owner tones, fades its SDF shoulder with act
     expect(off.frostCenter).not.toBe(palette.fill)
     expect(off.top).not.toBe(off.bottom)
     expect(off.frostShoulder).toBeGreaterThan(0)
+    // Optical shoulder remains a narrow taper in CSS pixels, not a rigid
+    // separate ring that doubles the visible contour.
+    expect(off.frostShoulder*.22).toBeLessThan(1)
+    expect(Math.min(1,off.frostAtRest*1.75)).toBeGreaterThan(off.frostAtRest)
     const rest={w:120,h:120},held={w:141.6,h:141.6}
     const spring={x:0,v:0}
     const initial=pressedLens(spring.x,rest,held,off.frostAtRest)

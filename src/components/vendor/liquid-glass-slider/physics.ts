@@ -69,6 +69,8 @@ export type LensState = {
   frostEdge?: string
   /** Optional enclosed pigment backing for transparent refracted samples only. */
   sampleSurface?: string
+  /** Enclosed pigment source is sampled by the lens only; no outer backdrop colour. */
+  enclosedBackdrop?: boolean
   /** Optional resting-frost contrasting shoulder in this lens's design units. */
   frostShoulder?: number
   visible?: boolean

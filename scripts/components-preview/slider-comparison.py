@@ -5,12 +5,12 @@ import json
 import math
 import subprocess
 import traceback
-import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from playwright.sync_api import TimeoutError, sync_playwright
+from slider_value_evidence import ValueAdmissionFailure, admit_value, retain_failure_diagnostic
 
 OFFICIAL_SHA = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 
@@ -110,69 +110,12 @@ def value_of(control, timeout=None):
     })""", **kwargs)
 
 
-def coherent_value(sample, expected, which, require_focus):
-    # Explicitly distinct real source semantics. Official is step 1 with
-    # plain numeric aria-valuetext; Kinora is step 5 with a percent label.
-    if not isinstance(expected,(int,float)) or isinstance(expected,bool) or not math.isfinite(expected) or expected!=int(expected):
-        return False
-    expected=int(expected)
-    step=1 if which=="official" else 5
-    if expected<0 or expected>100 or expected%step:
-        return False
-    value=str(expected)
-    aria_text=value if which=="official" else value+"%"
-    return bool(
-        sample.get("native") is True and sample.get("connected") is True
-        and sample.get("tag")=="INPUT" and sample.get("type")=="range"
-        and sample.get("disabled") is False and sample.get("readOnly") is False
-        and sample.get("value")==expected and sample.get("valueAsNumber")==expected and sample.get("valueRaw")==value
-        and sample.get("min")==0 and sample.get("max")==100 and sample.get("step")==str(step)
-        and sample.get("minRaw")=="0" and sample.get("maxRaw")=="100" and sample.get("stepRaw")==str(step)
-        and sample.get("ariaText")==aria_text
-        and sample.get("ariaNow") in (None,value)
-        and sample.get("ariaMin") in (None,"0") and sample.get("ariaMax") in (None,"100")
-        and (not require_focus or sample.get("focused") is True)
-    )
-
-
 def wait_value(control, expected, operation, *, which, record, require_focus=False):
-    # Keep the original 2500ms wall deadline. Three identical coherent current
-    # native samples, not a value read after a timeout. A blocked render/GPU
-    # cannot let a later sample retroactively satisfy this operation.
-    started=time.monotonic()
-    deadline=started+2.5
-    transition={"operation":operation,"expected":expected,"requireFocus":require_focus,
-                "budgetMs":2500,"samples":[],"admitted":False}
-    record.setdefault("valueTransitions",[]).append(transition)
-    previous=None
-    consecutive=0
-    while time.monotonic()<deadline:
-        remaining=deadline-time.monotonic()
-        if remaining<=0:break
-        try:
-            sample=value_of(control,timeout=remaining*1000)
-        except TimeoutError as exc:
-            transition["timeout"]=str(exc)
-            break
-        measured=time.monotonic()
-        within=measured<=deadline
-        valid=within and coherent_value(sample,expected,which,require_focus)
-        if valid:
-            consecutive=consecutive+1 if sample==previous else 1
-        else:
-            consecutive=0
-        transition["samples"].append({"elapsedMs":(measured-started)*1000,
-            "withinDeadline":within,"coherent":valid,"consecutive":consecutive,"native":sample})
-        previous=sample if valid else None
-        if consecutive>=3:
-            transition["admitted"]=True
-            checkpoint()
-            return sample
-        if not within:break
-        time.sleep(min(.05,max(0,deadline-time.monotonic())))
-    checkpoint()
-    latest=transition["samples"][-1] if transition["samples"] else None
-    raise AssertionError(f"{operation}: expected {expected}; no three current coherent samples by 2500ms; last {latest}")
+    return admit_value(
+        lambda timeout: value_of(control, timeout=timeout),
+        expected, operation, which=which, record=record, checkpoint=checkpoint,
+        timeout_error=TimeoutError, require_focus=require_focus,
+    )
 
 
 def theme_receipt(page):
@@ -526,10 +469,18 @@ def case(browser, scheme, forced, which):
 
     except Exception as exc:
         record["functional"] = False
+        # The failure image is deliberately outside the required capture
+        # inventory, taken only after the operation has failed admission.
+        if isinstance(exc, ValueAdmissionFailure):
+            retain_failure_diagnostic(
+                lambda path: page.screenshot(path=str(path), animations="allow", timeout=5000),
+                out, name, record, exc,
+            )
         report["failures"].append({
             "case": name, "failure": repr(exc),
             "traceback": traceback.format_exc(limit=6),
         })
+        checkpoint()
     finally:
         if record["pageErrors"]:
             report["failures"].append({"case": name, "pageErrors": record["pageErrors"]})

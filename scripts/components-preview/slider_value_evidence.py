@@ -1,0 +1,138 @@
+"""Strict native Slider value admission and separate failure-only evidence.
+
+No browser import: the live operator supplies its fresh locator sampler and
+the exact Playwright timeout class. Tests use a deterministic monotonic clock.
+"""
+import math
+import time
+from pathlib import Path
+
+
+class ValueAdmissionFailure(AssertionError):
+    def __init__(self, transition):
+        self.transition = transition
+        latest = transition["samples"][-1] if transition["samples"] else None
+        super().__init__(
+            f"{transition['operation']}: expected {transition['expected']}; "
+            f"{transition['outcome']}; no three current coherent samples by 2500ms; last {latest}"
+        )
+
+
+def coherent_value(sample, expected, which, require_focus):
+    # Official source uses native step 1. A genuinely absent optional ARIA
+    # text is acceptable, but present text must describe the SAME value.
+    # Kinora source uses step 5 and its explicit percent label is mandatory.
+    if which not in ("official", "kinora"):
+        return False
+    if (
+        not isinstance(expected, (int, float))
+        or isinstance(expected, bool)
+        or not math.isfinite(expected)
+        or expected != int(expected)
+    ):
+        return False
+    expected = int(expected)
+    step = 1 if which == "official" else 5
+    if expected < 0 or expected > 100 or expected % step:
+        return False
+    value = str(expected)
+    aria_text = sample.get("ariaText")
+    aria_text_current = "ariaText" in sample and (
+        aria_text in (None, value) if which == "official" else aria_text == value + "%"
+    )
+    return bool(
+        sample.get("native") is True and sample.get("connected") is True
+        and sample.get("tag") == "INPUT" and sample.get("type") == "range"
+        and sample.get("disabled") is False and sample.get("readOnly") is False
+        and sample.get("value") == expected and sample.get("valueAsNumber") == expected
+        and sample.get("valueRaw") == value
+        and sample.get("min") == 0 and sample.get("max") == 100 and sample.get("step") == str(step)
+        and sample.get("minRaw") == "0" and sample.get("maxRaw") == "100"
+        and sample.get("stepRaw") == str(step)
+        and aria_text_current
+        and sample.get("ariaNow") in (None, value)
+        and sample.get("ariaMin") in (None, "0") and sample.get("ariaMax") in (None, "100")
+        and (not require_focus or sample.get("focused") is True)
+    )
+
+
+def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
+                timeout_error, require_focus=False, clock=time.monotonic, sleep=time.sleep):
+    # Same original 2500ms monotonic wall deadline; three identical current
+    # coherent samples. Never sample again after a timeout to claim success.
+    started = clock()
+    deadline = started + 2.5
+    transition = {
+        "operation": operation, "expected": expected, "requireFocus": require_focus,
+        "budgetMs": 2500, "samples": [], "admitted": False, "outcome": "pending",
+    }
+    record.setdefault("valueTransitions", []).append(transition)
+    previous = None
+    consecutive = 0
+    while clock() < deadline:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        try:
+            sample = read_sample(timeout=remaining * 1000)
+        except timeout_error as exc:
+            transition["timeout"] = str(exc)
+            transition["outcome"] = "locator-timeout"
+            break
+        measured = clock()
+        within = measured <= deadline
+        valid = within and coherent_value(sample, expected, which, require_focus)
+        if valid:
+            consecutive = consecutive + 1 if sample == previous else 1
+        else:
+            consecutive = 0
+        transition["samples"].append({
+            "elapsedMs": (measured - started) * 1000,
+            "withinDeadline": within, "coherent": valid,
+            "consecutive": consecutive, "native": sample,
+        })
+        previous = sample if valid else None
+        if consecutive >= 3:
+            transition["admitted"] = True
+            transition["outcome"] = "admitted"
+            checkpoint()
+            return sample
+        if not within:
+            break
+        sleep(min(.05, max(0, deadline - clock())))
+    if transition["outcome"] == "pending":
+        current_samples = [sample for sample in transition["samples"] if sample["withinDeadline"]]
+        if not current_samples:
+            transition["outcome"] = "deadline-without-current-sample"
+        elif any(not sample["coherent"] for sample in current_samples):
+            transition["outcome"] = "semantic-mismatch"
+        else:
+            transition["outcome"] = "insufficient-consecutive-samples"
+    checkpoint()
+    raise ValueAdmissionFailure(transition)
+
+
+def retain_failure_diagnostic(snapshot, output, case_name, record, failure):
+    """Capture once AFTER a failed operation; never add a required capture.
+
+    The browser callback is for diagnostic bytes only. No sampling, coherent
+    state, completed case or comparison is inferred from this picture.
+    """
+    transition = failure.transition
+    if transition.get("admitted") is not False or transition.get("outcome") in ("pending", "admitted"):
+        raise ValueError("diagnostic requires a terminal unadmitted transition")
+    diagnostics = record.setdefault("diagnosticCaptures", [])
+    filename = f"diagnostic-{case_name}-value-admission-{len(diagnostics) + 1:02d}.png"
+    diagnostic = {
+        "file": filename, "operation": transition["operation"],
+        "outcome": transition["outcome"], "qualified": False,
+        "postAdmissionFailure": True, "captured": False,
+    }
+    diagnostics.append(diagnostic)
+    try:
+        result = snapshot(Path(output) / filename)
+        diagnostic["captured"] = isinstance(result, bytes) and bool(result)
+    except Exception as exc:
+        # Keep the primary admission failure, not a secondary screenshot error.
+        diagnostic["captureFailure"] = type(exc).__name__
+    return diagnostic

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resolveSettingSwitchFace, drawSettingSwitchRailSheen, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
+import { resolveSettingSwitchFace, drawSettingSwitchRailSheen, resolveSettingSwitchLens, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
+import { resolveAppearance } from '../../lib/theme'
 import { pressedLens, sliderOptics } from '../vendor/liquid-glass-slider/physics'
 const luminance=(value:string)=>{
   const rgb=[1,3,5].map(i=>Number.parseInt(value.slice(i,i+2),16)/255)
@@ -111,4 +112,42 @@ it('keeps resolved theme extrema, leaves the center transparent and attenuates t
   expect(pressed[3]?.alpha).toBeCloseTo(released[3]!.alpha!*.55)
   expect(getStops(0,'invalid','#555').map(({rgb})=>rgb)).toEqual(Array(4).fill([85,85,85]))
   expect(getStops(0,'invalid','').map(({rgb})=>rgb)).toEqual([[247,249,252],[247,249,252],[24,31,42],[24,31,42]])
+})
+
+it('uses the actual resolved light neutral track to avoid a second dark optical shoulder, while keeping the exact checked accent role',()=>{
+  const {tokens}=resolveAppearance({theme:'light',accent:'custom',customAccent:'#e8a33a',
+    appearance:{accentDistribution:'custom',accentIntensity:1,roleOverrides:{primaryActions:1}}})
+  const offTrack=tokens['--switch-track-off']!
+  expect([tokens['--surface-input'],tokens['--text-primary'],tokens['--surface-1']]).toContain(offTrack)
+  const palette={track:offTrack,accent:tokens['--role-primary-action']!,
+    text:tokens['--text-primary']!,surface:tokens['--surface-1']!,tint:.8}
+  const off=resolveSettingSwitchFace({...palette,position:0})
+  const on=resolveSettingSwitchFace({...palette,position:1})
+  expect(off.shoulderPx).toBe(0)
+  expect(contrast(off.center,offTrack)).toBeGreaterThan(3)
+  expect(Math.max(contrast(on.edge,palette.accent),contrast(on.center,palette.accent))).toBeGreaterThan(3)
+})
+
+it('retains a bounded current-theme optical pigment on hold without changing the actual lens geometry or refraction',()=>{
+  const rest={w:81,h:51},held={w:97.2,h:61.2},optics=resolveSettingSwitchOptics(8,.467)
+  for(const tint of [0,.5,1]){
+    const dark=resolveSettingSwitchFace({track:'#20242a',accent:'#06b6d4',text:'#f1f5f9',surface:'#20242a',position:0,tint})
+    const pale=resolveSettingSwitchFace({track:'#20242a',accent:'#e8a33a',text:'#17202c',surface:'#f9f8f6',position:1,tint})
+    expect(pale.frostAtHold).toBeGreaterThan(dark.frostAtHold)
+    for(const face of [dark,pale]){
+      const released=resolveSettingSwitchLens(0,rest,held,face,optics)
+      const pressed=resolveSettingSwitchLens(1,rest,held,face,optics)
+      const sharedReleased=pressedLens(0,rest,held,face.frostAtRest,optics)
+      const sharedPressed=pressedLens(1,rest,held,face.frostAtRest,optics)
+      expect(released).toEqual(sharedReleased)
+      expect(pressed).toEqual({...sharedPressed,frost:face.frostAtHold})
+      expect(pressed.frost).toBeGreaterThanOrEqual(.22)
+      expect(pressed.frost).toBeLessThanOrEqual(.38)
+      expect(pressed.frost).toBeLessThan(released.frost)
+      expect(pressed.hx).toBeGreaterThan(released.hx)
+      expect(pressed.refract).toBeGreaterThan(released.refract)
+      expect(resolveSettingSwitchLens(1.15,rest,held,face,optics).frost).toBe(pressed.frost)
+      expect(resolveSettingSwitchLens(.5,rest,held,face,optics).frost).toBeCloseTo((face.frostAtRest+face.frostAtHold)/2)
+    }
+  }
 })

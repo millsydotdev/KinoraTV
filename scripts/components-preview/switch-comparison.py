@@ -246,9 +246,132 @@ def stable_visual(page, control, wrapper, *, optical):
     raise AssertionError(f'actual switch pixels/geometry did not settle: {previous}')
 
 
+def switch_role_geometry(control):
+    return control.evaluate("""e=>{
+      const setting=e.querySelector('.kp-setting-switch-track'),compact=e.querySelector('.kp-switch-track');
+      const track=setting||compact;if(!track)return null;
+      const thumb=setting?track.querySelector('.kp-setting-switch-thumb'):track.querySelector(':scope > span');
+      if(!thumb)return null;
+      const a=track.getBoundingClientRect(),b=thumb.getBoundingClientRect(),ts=getComputedStyle(track),hs=getComputedStyle(thumb),s=getComputedStyle(e);
+      const forced=matchMedia('(forced-colors: active)').matches,on=e.getAttribute('aria-checked')==='true';
+      const gapL=b.left-a.left,gapR=a.right-b.right;
+      const railX=gapL>=gapR?(a.left+b.left)/2:(b.right+a.right)/2;
+      return {kind:setting?'setting':'compact',forced,on,track:[a.left,a.top,a.width,a.height],
+        thumb:[b.left,b.top,b.width,b.height],gap:Math.max(gapL,gapR),
+        rail:[railX,a.top+a.height/2],knob:[b.left+b.width/2,b.top+b.height/2],
+        trackCss:ts.backgroundColor,thumbCss:hs.backgroundColor,trackForced:ts.forcedColorAdjust,thumbForced:hs.forcedColorAdjust,
+        thumbVisible:hs.visibility==='visible'&&hs.display!=='none',
+        role:s.getPropertyValue(on?'--role-primary-action':'--switch-track-off').trim(),
+        roleInk:s.getPropertyValue(on?'--role-primary-action-ink':'--switch-track-off-ink').trim()};
+    }""")
+
+
+def opaque_rgb(css):
+    css=css.strip()
+    if css.startswith('#'):
+        raw=css[1:]
+        if len(raw)==3:raw=''.join(c+c for c in raw)
+        assert len(raw)==6
+        return [int(raw[i:i+2],16) for i in (0,2,4)]
+    assert css.startswith('rgb(') and css.endswith(')'), f'expected opaque resolved color: {css}'
+    values=[int(v.strip()) for v in css[4:-1].split(',')]
+    assert len(values)==3 and all(0<=v<=255 for v in values)
+    return values
+
+
+def median_patch(image,point):
+    x,y=(int(round(point[0])),int(round(point[1])))
+    assert 1<=x<image.width-1 and 1<=y<image.height-1, f'actual 3x3 sample clipped: {point}'
+    pixels=[image.getpixel((x+dx,y+dy)) for dx in (-1,0,1) for dy in (-1,0,1)]
+    return [sorted(p[i] for p in pixels)[4] for i in range(3)]
+
+
+def pixel_contrast(a,b):
+    def lum(rgb):
+        values=[v/255 for v in rgb]
+        values=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in values]
+        return sum(v*w for v,w in zip(values,(.2126,.7152,.0722),strict=True))
+    x,y=lum(a),lum(b)
+    return (max(x,y)+.05)/(min(x,y)+.05)
+
+
+def independent_forced_palette(page):
+    # Resolve the browser's actual system palette on a separate, invisible,
+    # off-screen element. Never use the measured control as its own oracle,
+    # and never paint or retain this probe in the evidence screenshot.
+    css=page.evaluate("""()=>{
+      if(!matchMedia('(forced-colors: active)').matches)throw Error('forced palette requested outside forced mode');
+      const probe=document.createElement('span');
+      probe.setAttribute('aria-hidden','true');
+      probe.style.cssText='position:fixed!important;left:-10000px!important;top:-10000px!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;contain:strict!important;forced-color-adjust:none!important';
+      document.body.appendChild(probe);
+      try {
+        if(getComputedStyle(probe).forcedColorAdjust!=='none')throw Error('system palette probe not independently admitted');
+        return Object.fromEntries(['Canvas','ButtonText','Highlight','HighlightText'].map(name=>{
+          probe.style.setProperty('background-color',name,'important');
+          return [name,getComputedStyle(probe).backgroundColor];
+        }));
+      } finally { probe.remove(); }
+    }""")
+    palette={name:opaque_rgb(value) for name,value in css.items()}
+    assert set(palette)=={'Canvas','ButtonText','Highlight','HighlightText'}
+    assert pixel_contrast(palette['Canvas'],palette['ButtonText'])>=3
+    assert pixel_contrast(palette['Highlight'],palette['HighlightText'])>=3
+    return palette
+
+
+def actual_role_pixels(path,geometry,optical,system_palette):
+    assert geometry['gap']>=6 and min(geometry['thumb'][2:])>=6, f'no real exposed rail/knob sample: {geometry}'
+    with Image.open(path) as source:
+        image=source.convert('RGB')
+        assert image.size==(1440,900)
+        rail=median_patch(image,geometry['rail'])
+        knob=median_patch(image,geometry['knob'])
+    contrast=pixel_contrast(rail,knob)
+    if geometry['forced']:
+        assert not optical and geometry['thumbVisible'], 'forced fallback is not the actual visible native indicator'
+        assert geometry['trackForced']=='none' and geometry['thumbForced']=='none',geometry
+        assert system_palette is not None, 'independent forced system palette missing'
+        rail_role='Highlight' if geometry['on'] else 'Canvas'
+        knob_role='HighlightText' if geometry['on'] else 'ButtonText'
+        expected_rail=system_palette[rail_role];expected_knob=system_palette[knob_role]
+        assert opaque_rgb(geometry['trackCss'])==expected_rail and opaque_rgb(geometry['thumbCss'])==expected_knob, (
+            f'current native CSS did not resolve exact independent system roles: {rail_role}/{knob_role}')
+
+        rail_delta=max(abs(x-y) for x,y in zip(rail,expected_rail,strict=True))
+        knob_delta=max(abs(x-y) for x,y in zip(knob,expected_knob,strict=True))
+        assert rail_delta<=2 and knob_delta<=2 and contrast>=3, f'actual forced 3x3 indicator indistinct: {rail} / {knob}, ratio={contrast}'
+    else:
+        expected_rail=opaque_rgb(geometry['role']);expected_knob=None
+        rail_delta=max(abs(x-y) for x,y in zip(rail,expected_rail,strict=True))
+        assert rail_delta<=2, f'actual exposed rail does not match resolved role: {rail} vs {expected_rail}'
+        knob_delta=None
+        if not optical:
+            assert geometry['thumbVisible'],geometry
+            expected_knob=opaque_rgb(geometry['roleInk'])
+            knob_delta=max(abs(x-y) for x,y in zip(knob,expected_knob,strict=True))
+            assert knob_delta<=2 and contrast>=3, f'actual CSS fallback role ink differs: {knob} / {expected_knob}, ratio={contrast}'
+        elif not geometry['on']:
+            # The neutral rest face should already contrast; there is no
+            # reason to add a second dark shoulder to the off switch.
+            assert contrast>=3, f'actual neutral optical face loses contrast: {rail} / {knob}, ratio={contrast}'
+    return {'sample':'actual viewport PNG, component-owned exposed rail and thumb 3x3 RGB medians',
+      'geometry':geometry,'rail':rail,'knob':knob,'expectedRail':expected_rail,'expectedKnob':expected_knob,
+      'railChannelDelta':rail_delta,'knobChannelDelta':knob_delta,'contrast':contrast,
+      'independentSystemPalette':system_palette if geometry['forced'] else None}
+
+
 def capture(page, wrapper, control, name, *, optical):
     wrapper.scroll_into_view_if_needed()
+    before=switch_role_geometry(control)
+    system_palette=independent_forced_palette(page) if before is not None and before['forced'] else None
+    # The temporary independent palette element has already been removed.
     settled=stable_visual(page,control,wrapper,optical=optical)
+    # A held true lens can cover the exposed rail; its own genuine moving
+    # raster remains checked independently. Palette witnesses are resting
+    # states, plus the forced native indicator while pressed.
+    geometry=switch_role_geometry(control)
+    if geometry is not None and name.endswith('-pressed') and not geometry['forced']:geometry=None
     rect = wrapper.evaluate("""w=>{
       const r=w.getBoundingClientRect(),c=w.querySelector('canvas');
       let l=r.left,t=r.top,x=r.right,y=r.bottom;
@@ -274,7 +397,14 @@ def capture(page, wrapper, control, name, *, optical):
     full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
     with Image.open(full) as frame:frame.crop((rect['x'],rect['y'],rect['x']+rect['width'],rect['y']+rect['height'])).save(out/(name+'.png'))
     assert checked(control) is settled["checked"],"checked state changed during actual capture"
-    return {"rect":rect,"settled":settled}
+    receipt={"rect":rect,"settled":settled}
+    if geometry is not None:
+        assert switch_role_geometry(control)==geometry,"actual native role geometry changed during screenshot"
+        latest=stable_visual(page,control,wrapper,optical=optical)
+        assert latest==settled,"actual role raster changed during screenshot"
+        assert switch_role_geometry(control)==geometry,"actual native role geometry changed after raster"
+        receipt["rolePixels"]=actual_role_pixels(full,geometry,optical,system_palette)
+    return receipt
 
 
 def focus_check(control):
@@ -427,6 +557,12 @@ def run_case(browser, scheme, forced, side, kind="setting"):
             assert checked_frame["hash"]!=unchecked_frame["hash"],"opposite real switch states returned unchanged pixels"
             assert record["captures"]["keyboard"]["settled"]["hash"]!=unchecked_frame["hash"],"keyboard returned unchanged unchecked pixels"
         elif kind=="compact":assert checked_frame["faces"]!=unchecked_frame["faces"],"compact checked/unchecked geometry and colors unchanged"
+        if side=="kinora":
+            for state in ("checked","unchecked"):
+                witness=record["captures"][state].get("rolePixels")
+                assert witness and witness["geometry"]["on"] is (state=="checked"),f'current state lacks actual 3x3 role witness: {state}'
+                assert witness["railChannelDelta"]<=2
+                if forced:assert witness["contrast"]>=3 and witness["knobChannelDelta"]<=2
 
         # Actual held-state capture; checked must stay unchanged until release.
         control.click()

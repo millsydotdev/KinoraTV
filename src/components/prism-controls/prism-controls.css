@@ -48,13 +48,13 @@
   padding-inline: .1875rem;
   border: 1px solid var(--line-strong);
   border-radius: 1rem;
-  background: var(--surface-input);
+  background: var(--switch-track-off,var(--surface-input));
 }
 .kp-switch-track span {
   inline-size: .875rem;
   block-size: .875rem;
   border-radius: 50%;
-  background: var(--text-primary);
+  background: var(--switch-track-off-ink,var(--text-primary));
 }
 .kp-switch[aria-checked=true] .kp-switch-track {
   justify-content: end;
@@ -93,6 +93,7 @@
 @media (forced-colors: active) {
   .kp-card, .kp-control, .kp-switch-track, .kp-badge { border: 1px solid ButtonText; box-shadow: none !important; }
   .kp-control:focus-visible { outline-color: Highlight; }
+  .kp-switch-track { forced-color-adjust:none; background:Canvas; border-color:ButtonText; }
   .kp-switch-track span { forced-color-adjust: none; background: ButtonText; }
 }
 /* Platform input behavior stays native; these styles only set Kinora geometry and color. */
@@ -321,8 +322,11 @@
 @media (forced-colors: active) {
   .kp-checkbox .ds-checkbox-box.is-checked,
   .kp-checkbox .ds-checkbox-box.is-indeterminate { background: Highlight; border-color: Highlight; color: HighlightText; }
-  .kp-switch[aria-checked='true'] .kp-switch-track { background: Highlight; border-color: Highlight; }
-  .kp-switch[aria-checked='true'] .kp-switch-track > span { background: HighlightText; }
+  .kp-switch-track { forced-color-adjust:none; background:Canvas !important; border-color:ButtonText; }
+  .kp-switch[aria-checked='true'] .kp-switch-track { background: Highlight !important; border-color: Highlight; }
+  .kp-switch-track > span { forced-color-adjust:none; background:ButtonText !important; }
+  .kp-switch[aria-checked='true'] .kp-switch-track > span { background: HighlightText !important; }
+  .kp-switch:disabled .kp-switch-track > span { background:GrayText !important; }
 }
 
 :root[data-prism-content-tier='solid'] .kp-button.ds-btn-accent:not([data-prism-role='playbackControls']),

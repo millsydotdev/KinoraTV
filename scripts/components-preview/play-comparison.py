@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
-from play_contrast_witness import exact_core_witness, parse_rgb
+from play_contrast_witness import exact_core_witness, browser_color_receipt, browser_color_selftest
 from playwright.sync_api import sync_playwright
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
@@ -132,6 +132,7 @@ TEXT_OWNER_PHASE = r"""(e,p)=>{
   const owner=owners[0];
   if(owner.getAttribute('style')!==p.previous)throw Error('Actual text style changed outside diagnostic');
   const exactRange=()=>{
+    if(getComputedStyle(owner).color!==p.color)throw Error('Actual computed label color changed');
     const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),hits=[];
     for(let n=w.nextNode();n;n=w.nextNode())if(n.textContent.trim()===p.expected)hits.push(n);
     if(hits.length!==1||hits[0].parentElement!==owner)throw Error('Exact current actual label owner changed');
@@ -180,9 +181,9 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
     primary=None
     files={}
     try:
-        parse_rgb(admission["color"])
+        source_color=browser_color_receipt(page,admission["color"])
         for mode,paint in (("backing","transparent"),("black","#000000"),("white","#ffffff")):
-            phase_args={"marker":marker,"expected":expected,"rects":admission["rects"],"previous":last}
+            phase_args={"marker":marker,"expected":expected,"rects":admission["rects"],"previous":last,"color":admission["color"]}
             last=control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"paint","paint":paint})
             assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed before sentinel capture"
             assert control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"geometry","previous":last}),"Actual glyph layout changed"
@@ -198,7 +199,7 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
         if admitted:
             try:
                 control.evaluate(TEXT_OWNER_PHASE,{"phase":"restore","marker":marker,"expected":expected,
-                    "rects":admission["rects"],"previous":last,"original":admission["style"]})
+                    "rects":admission["rects"],"previous":last,"original":admission["style"],"color":admission["color"]})
             except BaseException:
                 if primary is None:raise
     restored=out/(name+"-contrast-restored.png")
@@ -208,6 +209,7 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
     with Image.open(full) as original,Image.open(files["backing"]) as backing,Image.open(files["black"]) as dark,Image.open(files["white"]) as light,Image.open(restored) as final:
         result=exact_core_witness(original,backing,dark,light,final,bounds,admission["rects"])
     result["sourceColor"]=admission["color"]
+    result["sourceColorConversion"]=source_color
     result["viewportFile"]={"path":full.name,"sha256":hashlib.sha256(full.read_bytes()).hexdigest()}
     result["diagnosticFiles"]={k:{"path":v.name,"sha256":hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in files.items()}
     if name.startswith("kinora-"):
@@ -296,6 +298,7 @@ def run_case(browser,side):
     page=context.new_page()
     page.on("pageerror",lambda e:record["pageErrors"].append(str(e)))
     try:
+        if not forced:record["browserColorSelftest"]=browser_color_selftest(page)
         page.goto(origins[side]+("/light-lab" if side=="official" else "/prism-controls-lab.html"),
                   wait_until="domcontentloaded",timeout=60000)
         if side=="official":
@@ -495,8 +498,12 @@ if report["complete"] and not forced:
     for side,record in report["cases"].items():
         groups=[record["originalScene"]["capture"],*record["captures"].values()]
         if side=="kinora":groups.append(record["pause"]["capture"])
+        assert record["browserColorSelftest"]["positive"]["oklch(0.205 0 none)"]["rgb"]==[23,23,23]
+        assert len(record["browserColorSelftest"]["rejected"])==4
         for cap in groups:
             evidence=cap["contrast"]
+            assert evidence["sourceColorConversion"]["source"]==evidence["sourceColor"]
+            assert evidence["sourceColorConversion"]["colorSpace"]=="srgb"
             for row in [evidence["viewportFile"],*evidence["diagnosticFiles"].values()]:
                 assert hashlib.sha256((out/row["path"]).read_bytes()).hexdigest()==row["sha256"],row
 if not report["complete"]:

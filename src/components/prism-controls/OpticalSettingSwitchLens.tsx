@@ -4,9 +4,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useGlassCanvas } from '../vendor/liquid-glass-slider/useGlassCanvas'
 import { drawTrack } from '../vendor/liquid-glass-slider/draw'
-import { PRESS, pressedLens, saturate, stepSpring, type Spring } from '../vendor/liquid-glass-slider/physics'
+import { PRESS, saturate, stepSpring, type Spring } from '../vendor/liquid-glass-slider/physics'
 import type { SettingSwitchLensState } from './PrismSettingSwitch'
-import { drawSettingSwitchRailSheen, resolveSettingSwitchFace, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
+import { drawSettingSwitchRailSheen, resolveSettingSwitchFace, resolveSettingSwitchLens, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
 
 // Geometry, spring and lens mapping follow upstream controls/Switch.tsx at
 // 38ed8b9b2792e80cc6878230f395318a9c1d4d61. Shared pixels render through the
@@ -23,7 +23,7 @@ function readPalette(element: HTMLElement | null): Palette {
   if (!element || typeof getComputedStyle !== 'function') return { track: null, accent: null, text: null, surface: null }
   const css = getComputedStyle(element)
   return {
-    track: css.getPropertyValue('--surface-input').trim() || null,
+    track: css.getPropertyValue('--switch-track-off').trim() || css.getPropertyValue('--surface-input').trim() || null,
     accent: css.getPropertyValue('--role-primary-action').trim() || null,
     text: css.getPropertyValue('--text-primary').trim() || null,
     surface: css.getPropertyValue('--surface-1').trim() || null,
@@ -79,7 +79,7 @@ export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHei
         text: palette.text || tokens.text, surface: palette.surface || tokens.surface,
         position: sim.current.pos.x, tint,
       })
-      const lens = pressedLens(sim.current.press.x, KNOB, { w: KNOB.w * LENS_SCALE, h: KNOB.h * LENS_SCALE }, face.frostAtRest, optics)
+      const lens = resolveSettingSwitchLens(sim.current.press.x, KNOB, { w: KNOB.w * LENS_SCALE, h: KNOB.h * LENS_SCALE }, face, optics)
       return {
         ...lens,
         x: MARGIN.x + PAD + KNOB.w / 2 + physicalPosition * travel,
@@ -88,7 +88,7 @@ export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHei
         stretchY: 1,
         shiftX: 0,
         // A control's moving face must remain distinct from its material track.
-        // These are actual shader uniforms; press still morphs into clear glass.
+        // These are actual shader uniforms; press still morphs into genuinely refracting glass.
         frostCenter: face.center,
         frostEdge: face.edge,
         frostShoulder: face.shoulderPx / Math.max(unit,.001),

@@ -109,6 +109,7 @@ function createUniforms() {
     blurE: 2.2,
     frost: 0,
     frostShoulder: 0,
+    enclosedBackdrop: 0,
     rim: 0.55,
     caustic: 0.08,
     inner: 0.1,
@@ -198,6 +199,7 @@ layout( std140 ) uniform Lens {
   float uShOff;
   float uShOp;
   float uFrostShoulder;
+  float uEnclosedBackdrop;
 };
 uniform sampler2D uBack;
 uniform sampler2D uFront;
@@ -272,7 +274,10 @@ void main() {
   st = vec2( vUv.x, vUv.y );
   stBack = st;
   baseTexel = texture( uBack, stBack );
-  base = baseTexel;
+  // An enclosed material cap uses a continuous sampling texture. Only the
+  // lens SDF is allowed to present that pigment; outside retains real shadow.
+  // Default zero keeps the original backdrop presentation for all other views.
+  base = baseTexel * (1.0 - uEnclosedBackdrop);
 
   // The lens: this pixel from its centre, and how far outside its edge (negative inside)
   local = ( ( p - uCenter ) / uStretch );
@@ -358,7 +363,8 @@ void main() {
   // A zero per-view width preserves the original Slider and every other caller.
   if (uFrostShoulder > 0.0) {
     float shoulder = 1.0 - smoothstep(uFrostShoulder, uFrostShoulder + (1.2 / uUnit), max(-dist, 0.0));
-    glass = mix(glass, uFrostEdge, shoulder * uFrost);
+    float shoulderFrost = mix(uFrost, min(1.0, uFrost * 1.75), uEnclosedBackdrop);
+    glass = mix(glass, uFrostEdge, shoulder * shoulderFrost);
   }
 
   // The edge of the lens, one pixel soft
@@ -383,7 +389,7 @@ void main() {
 `
 
 /** The members of the shader's Lens block, as createUniforms() names them. */
-const UNIFORMS = ['uSize', 'uUnit', 'uCenter', 'uStretch', 'uHalf', 'uRadius', 'uBevel', 'uRefract', 'uShift', 'uMag', 'uDisp', 'uBlurC', 'uBlurE', 'uBlurShift', 'uSurface', 'uTopRefl', 'uFrostCenter', 'uFrostEdge', 'uFrost', 'uInner', 'uLightDir', 'uLightMix', 'uDevicePx', 'uRim', 'uCaustic', 'uLight', 'uLensOn', 'uFgHide', 'uShSoft', 'uShOff', 'uShOp', 'uFrostShoulder'] as const
+const UNIFORMS = ['uSize', 'uUnit', 'uCenter', 'uStretch', 'uHalf', 'uRadius', 'uBevel', 'uRefract', 'uShift', 'uMag', 'uDisp', 'uBlurC', 'uBlurE', 'uBlurShift', 'uSurface', 'uTopRefl', 'uFrostCenter', 'uFrostEdge', 'uFrost', 'uInner', 'uLightDir', 'uLightMix', 'uDevicePx', 'uRim', 'uCaustic', 'uLight', 'uLensOn', 'uFgHide', 'uShSoft', 'uShOff', 'uShOp', 'uFrostShoulder', 'uEnclosedBackdrop'] as const
 
 function makeLayer() {
   const canvas = document.createElement('canvas')
@@ -771,6 +777,7 @@ async function createRuntime() {
     block[at.uBlurE] = u.blurE
     block[at.uFrost] = u.frost
     block[at.uFrostShoulder] = u.frostShoulder
+    block[at.uEnclosedBackdrop] = u.enclosedBackdrop
     block[at.uRim] = u.rim
     block[at.uCaustic] = u.caustic
     block[at.uInner] = u.inner
@@ -843,6 +850,7 @@ async function createRuntime() {
     u.blurE = lens.blurEdge
     u.frost = lens.frost
     u.frostShoulder = Math.max(0, lens.frostShoulder ?? 0)
+    u.enclosedBackdrop = lens.enclosedBackdrop === true ? 1 : 0
     u.rim = lens.rim
     u.caustic = lens.caustic
     u.inner = lens.inner

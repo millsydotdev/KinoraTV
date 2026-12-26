@@ -243,3 +243,22 @@ describe('accent tokens', () => {
     expect(globalCss).toContain('--focus: var(--cinema-focus);')
   })
 })
+
+it('publishes the neutral darkest actual role and contrast-paired inactive switch ink for custom dark/light environments',()=>{
+  for(const theme of ['light','dark','oled'] as const){
+    for(const customAccent of ['#fefefe','#151515','#06b6d4','#e8a33a']){
+      const {tokens}=resolveAppearance({theme,accent:'custom',customAccent,appearance:{
+        accentDistribution:'custom',accentIntensity:.8,environmentTint:'#7c4bb0',
+        roleOverrides:{primaryActions:.73,supportingSurfaces:.64},
+      }})
+      const supplied=[tokens['--surface-input']!,tokens['--text-primary']!,tokens['--surface-1']!]
+      const off=tokens['--switch-track-off']!,ink=tokens['--switch-track-off-ink']!
+      expect(supplied).toContain(off)
+      expect(contrast(off,'#ffffff')).toBe(Math.max(...supplied.map(color=>contrast(color,'#ffffff'))))
+      expect(contrast(off,ink)).toBeGreaterThanOrEqual(4.5)
+      // The checked rail still has the independently resolved primary-action
+      // role, not a hard-coded hue or the neutral inactive selection.
+      expect(contrast(tokens['--role-primary-action']!,tokens['--role-primary-action-ink']!)).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
