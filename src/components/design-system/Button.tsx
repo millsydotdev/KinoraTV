@@ -14,6 +14,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean
   success?: boolean
   children?: ReactNode
+  /** Optional, non-interactive optical decoration; must not own activation. */
+  decoration?: ReactNode
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -28,6 +30,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     disabled = false,
     className = '',
     children,
+    decoration,
     ...rest
   },
   ref,
@@ -53,6 +56,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={loading || undefined}
       {...rest}
     >
+      {decoration}
       {loading ? (
         <span className="ds-btn-spinner" aria-hidden="true" />
       ) : success ? (

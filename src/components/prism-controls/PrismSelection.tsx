@@ -1,5 +1,6 @@
-import { forwardRef, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { forwardRef, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Select, type SelectProps } from '../design-system/Select'
+import { OpticalSliderLayer } from '../OpticalSliderLayer'
 import './prism-controls.css'
 
 export const PrismSelect = forwardRef<HTMLSelectElement, SelectProps>(function PrismSelect({ className = '', ...props }, ref) {
@@ -19,20 +20,57 @@ interface PrismSliderProps {
 
 export function PrismSlider({ label, value, min, max, step = 1, valueText, disabled, onValueChange }: PrismSliderProps) {
   const id = useId()
+  const [pressed, setPressed] = useState(false)
+  const pressedPointerId = useRef<number | null>(null)
+  const pressedKeys = useRef(new Set<string>())
   const valid = Number.isFinite(min) && Number.isFinite(max) && min < max && Number.isFinite(step) && step > 0
   const bounded = valid ? Math.max(min, Math.min(max, Number.isFinite(value) ? value : min)) : 0
-  const fill = valid ? (bounded - min) / (max - min) * 100 : 0
+  const stepCount = valid ? Math.floor((max - min) / step + 1e-9) : 0
+  const snapped = valid
+    ? Math.max(min, Math.min(min + stepCount * step, min + Math.round((bounded - min) / step) * step))
+    : 0
+  const ratio = valid ? (snapped - min) / (max - min) : 0
+  const fill = ratio * 100
+  const releasePointer = (pointerId: number) => {
+    if (pressedPointerId.current !== pointerId) return
+    pressedPointerId.current = null
+    setPressed(pressedKeys.current.size > 0)
+  }
+  const pressKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Enter'].includes(event.key)) return
+    pressedKeys.current.add(event.code || event.key)
+    setPressed(true)
+  }
+  const releaseKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    pressedKeys.current.delete(event.code || event.key)
+    if (pressedKeys.current.size === 0 && pressedPointerId.current === null) setPressed(false)
+  }
   return (
     <div className="kp-slider" style={{'--kp-slider-fill': `${fill}%`} as CSSProperties}>
       <div className="kp-slider-heading"><label htmlFor={id}>{label}</label>
-        <span aria-hidden="true">{valid ? valueText ?? bounded : 'Unavailable'}</span>
+        <span aria-hidden="true">{valid ? valueText ?? snapped : 'Unavailable'}</span>
       </div>
-      <input id={id} type="range" min={valid ? min : 0} max={valid ? max : 1} step={valid ? step : 1}
-        value={bounded} aria-valuetext={valid ? valueText : undefined} disabled={!valid || disabled}
+      <div className="kp-slider-control" data-pressed={pressed || undefined} data-disabled={!valid || disabled || undefined}>
+        <OpticalSliderLayer value={snapped} min={valid ? min : 0} max={valid ? max : 1} disabled={!valid || disabled} pressed={pressed} />
+        <input id={id} type="range" min={valid ? min : 0} max={valid ? max : 1} step={valid ? step : 1}
+        value={snapped} aria-valuetext={valid ? valueText : undefined} disabled={!valid || disabled}
+        onPointerDown={event => {
+          if (!event.isPrimary || event.button !== 0) return
+          pressedPointerId.current = event.pointerId
+          setPressed(true)
+        }}
+        onPointerUp={event => releasePointer(event.pointerId)}
+        onPointerCancel={event => releasePointer(event.pointerId)}
+        onLostPointerCapture={event => releasePointer(event.pointerId)}
+        onKeyDown={pressKey}
+        onKeyUp={releaseKey}
+        onBlur={() => { pressedPointerId.current = null; pressedKeys.current.clear(); setPressed(false) }}
         onChange={event => {
           const next = event.currentTarget.valueAsNumber
           if (valid && Number.isFinite(next) && next >= min && next <= max) onValueChange(next)
         }} />
+      </div>
     </div>
   )
 }

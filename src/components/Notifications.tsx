@@ -2,6 +2,7 @@ import { getTopOverlay } from '../lib/overlayFocus'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { OpticalNotificationLayer } from './OpticalNotificationLayer'
 import { Icon, type IconName } from './Icon'
+import { IconCircleX } from '@tabler/icons-react'
 import { APP_VERSION } from '../lib/native'
 import { useOptionalUIState } from '../state/uiState'
 import './Notifications.css'
@@ -88,7 +89,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const [toasts, setToasts] = useState<AppNotification[]>([])
   const [isCenterOpen, setIsCenterOpen] = useState(false)
-  const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number }>())
+  const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number; hover: boolean; focus: boolean; origin: HTMLElement | null }>())
+  const stackRef = useRef<HTMLDivElement>(null)
+  const pendingReturn = useRef<{ button: HTMLButtonElement; origin: HTMLElement | null } | null>(null)
+  function rememberExit(event: React.MouseEvent<HTMLButtonElement>, id: string) {
+    if (event.detail === 0 && document.activeElement === event.currentTarget) {
+      pendingReturn.current = { button: event.currentTarget, origin: timers.current.get(id)?.origin ?? null }
+    }
+  }
+  useLayoutEffect(() => {
+    const pending = pendingReturn.current
+    pendingReturn.current = null
+    if (!pending || pending.button.isConnected || document.activeElement !== document.body) return
+    if (pending.origin?.isConnected) pending.origin.focus()
+    if (document.activeElement === document.body) {
+      stackRef.current?.querySelector<HTMLButtonElement>('.ds-toast button:enabled, .toast button:enabled')?.focus()
+    }
+  }, [toasts])
   const consumedActions = useRef(new Set<string>())
   const notificationsRef = useRef<AppNotification[]>(notifications)
   notificationsRef.current = notifications
@@ -120,17 +137,19 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
-  const pauseToast = useCallback((id: string) => {
+  const setToastReadingHold = useCallback((id: string, axis: 'hover' | 'focus', active: boolean) => {
     const entry = timers.current.get(id)
-    if (!entry || entry.timer === null) return
-    window.clearTimeout(entry.timer)
-    entry.timer = null
-    entry.remaining = Math.max(0, entry.deadline - Date.now())
-  }, [])
-
-  const resumeToast = useCallback((id: string) => {
-    const entry = timers.current.get(id)
-    if (!entry || entry.timer !== null) return
+    if (!entry) return
+    entry[axis] = active
+    if (entry.hover || entry.focus) {
+      if (entry.timer !== null) {
+        window.clearTimeout(entry.timer)
+        entry.timer = null
+        entry.remaining = Math.max(0, entry.deadline - Date.now())
+      }
+      return
+    }
+    if (entry.timer !== null) return
     if (entry.remaining <= 0) dismissToast(id)
     else scheduleDismiss(id, entry.remaining)
   }, [dismissToast, scheduleDismiss])
@@ -211,7 +230,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           toastsRef.current = next
           return next
         })
-        timers.current.set(notif.id, { timer: null, deadline: 0, remaining: duration })
+        timers.current.set(notif.id, { timer: null, deadline: 0, remaining: duration, hover: false, focus: false,
+          origin: typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+            && document.activeElement !== document.body ? document.activeElement : null })
         scheduleDismiss(notif.id, duration)
 
         // Trigger native desktop notification if supported and granted
@@ -302,7 +323,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     >
       {children}
 
-      <div className="ds-toast-stack" role="status" aria-live="polite" aria-atomic="false">
+      <div ref={stackRef} className="ds-toast-stack" role="status" aria-live="polite" aria-atomic="false">
         <div className="toasts">
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
             <div
@@ -311,15 +332,15 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               data-glass-host=""
               data-material-surface="notification"
               data-transient-undo={t.action?.label === 'Undo' ? '' : undefined}
-              onMouseEnter={() => pauseToast(t.id)}
-              onMouseLeave={() => resumeToast(t.id)}
-              onFocus={() => pauseToast(t.id)}
-              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
+              onMouseEnter={() => setToastReadingHold(t.id, 'hover', true)}
+              onMouseLeave={() => setToastReadingHold(t.id, 'hover', false)}
+              onFocus={() => setToastReadingHold(t.id, 'focus', true)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastReadingHold(t.id, 'focus', false) }}
             >
               {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
               <NoticeIcon level={t.level} />
               <span data-glass-skip className="kinora-notice-message">{t.message}</span>
-              {t.action && <button type="button" data-glass-skip onClick={() => runAction(t.id)}>{t.action.label}</button>}
+              {t.action && <button type="button" data-glass-skip onClick={event => { rememberExit(event, t.id); runAction(t.id) }}>{t.action.label}</button>}
             </div>
           ))}
         </div>
@@ -333,10 +354,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               data-transient-undo={t.action?.label === 'Undo' ? '' : undefined}
               role={t.level === 'error' ? 'alert' : undefined}
               aria-live={t.level === 'error' ? 'assertive' : undefined}
-              onMouseEnter={() => pauseToast(t.id)}
-              onMouseLeave={() => resumeToast(t.id)}
-              onFocus={() => pauseToast(t.id)}
-              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resumeToast(t.id) }}
+              onMouseEnter={() => setToastReadingHold(t.id, 'hover', true)}
+              onMouseLeave={() => setToastReadingHold(t.id, 'hover', false)}
+              onFocus={() => setToastReadingHold(t.id, 'focus', true)}
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastReadingHold(t.id, 'focus', false) }}
             >
               {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
               <NoticeIcon level={t.level} />
@@ -349,7 +370,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                   type="button"
                   className="ds-toast-action-btn"
                   data-glass-skip
-                  onClick={() => runAction(t.id)}
+                  onClick={event => { rememberExit(event, t.id); runAction(t.id) }}
                 >
                   {t.action.label}
                 </button>
@@ -359,7 +380,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 className="ds-toast-close-btn"
                 data-glass-skip
                 aria-label="Dismiss toast"
-                onClick={() => dismissToast(t.id)}
+                onClick={event => { rememberExit(event, t.id); dismissToast(t.id) }}
               >
                 <Icon name="close" size={14} />
               </button>
@@ -388,7 +409,7 @@ const noticeIcons: Record<NotificationLevel, IconName> = {
 }
 
 function NoticeIcon({ level }: { level: NotificationLevel }) {
-  return <span className="kinora-notice-icon" aria-hidden="true" data-glass-skip><Icon name={noticeIcons[level]} size={18} /></span>
+  return <span className="kinora-notice-icon" aria-hidden="true" data-glass-skip>{level === 'error' ? <IconCircleX size={18} stroke={1.8} focusable="false" /> : <Icon name={noticeIcons[level]} size={18} />}</span>
 }
 
 const defaultNotificationContext: NotificationContextType = {

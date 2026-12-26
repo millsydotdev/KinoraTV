@@ -320,3 +320,10 @@ export function resolveMaterial(config: unknown, environment: MaterialEnvironmen
   const customised = properties.some((key) => clean.values[key] !== baseValues[key]) || clean.values.tier !== defaultMaterial.values.tier || Object.keys(clean.surfaces).length > 0
   return { requested, effective, surfaceValues: clean.surfaces, surfaces, constraints: globalConstraints, customised, tokens }
 }
+
+/** Publish effective surface roles, never requested values or a parallel preset.
+ * Shared by the isolated Controls Lab and the app owner when integrated. */
+export function publishMaterialRoleDatasets(root: HTMLElement, material: ReturnType<typeof resolveMaterial>): void {
+  root.dataset.prismContentTier = material.surfaces.content.effective.tier
+  root.dataset.prismPlaybackTier = material.surfaces.playbackControls.effective.tier
+}

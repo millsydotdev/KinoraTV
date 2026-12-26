@@ -1,0 +1,54 @@
+.kitStudy{padding:16px;background:var(--raised);color:var(--text);max-width:420px;margin:16px auto;box-sizing:border-box}
+.kitTrack{position:relative;border:1px solid var(--line-strong);border-radius:26px;display:grid;align-items:center;text-align:center;padding:0 46px;min-height:48px;background:var(--state-hover);font-size:14px;user-select:none}
+.kitTrack .kitHandle{position:absolute;width:44px;height:44px;border-radius:50%;touch-action:none;cursor:grab;background:var(--raised);color:var(--text);border:1px solid var(--focus);font-size:22px;transition:none}
+/* Keep the live instruction outside the thumb's entire sweep. */
+.kitTrack {
+  display:grid;grid-template-rows:auto 48px;row-gap:6px;
+  padding:0;border:0;background:transparent;margin-block:10px;
+}
+.kitTrack > span {grid-row:1;overflow-wrap:anywhere;font-weight:600}
+.kitTrack::before {
+  content:"";grid-row:2;align-self:stretch;
+  border-radius:24px;border:1px solid var(--line-strong);
+  background:var(--state-hover);pointer-events:none;
+}
+.kitTrack .kitHandle {bottom:2px;top:auto;box-sizing:border-box}
+
+.kp-card.kitStudy {
+  border-radius:var(--geometry-radius-floating,20px);
+  border:1px solid var(--line);
+  box-shadow:var(--elevation-2);
+  line-height:1.32;
+}
+.kitStudy .kitSlideHint {margin-top:6px;color:var(--text-2)}
+.kitStudy [role=status] {color:var(--text-2)}
+.kitTrack,.kitStudy .kitUndo {font-size:inherit}
+.kitTrack::before {
+ background:linear-gradient(var(--slide-sweep-direction,to right),color-mix(in srgb,var(--progress-fill) 42%,var(--raised)) var(--sweep),var(--state-hover) var(--sweep));
+}
+.kitTrack .kitHandle {
+ display:grid;place-items:center;padding:0;
+ border:1px solid var(--line-strong);background:var(--raised);color:var(--text);
+ box-shadow:var(--elevation-1);font:inherit;
+ transform:none;scale:none;transition:none;
+}
+.kitTrack .kitHandle svg {pointer-events:none}
+.kitTrack .kitHandle:focus-visible {
+ outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:var(--focus-offset,2px);box-shadow:none;
+}
+.kitStudy .kitUndo {
+ margin-block:10px;min-height:calc(1.32em + 54px);
+ display:grid;place-items:center;
+}
+@media(max-height:360px) {
+ .kp-card.kitStudy {padding-block:10px}
+ .kitTrack,.kitStudy .kitUndo {margin-block:6px}
+}
+@media(forced-colors:active){
+ .kitTrack::before,.kitTrack .kitHandle {border-color:ButtonText}
+ .kitTrack .kitHandle:focus-visible {outline-color:Highlight}
+}
+
+.kitTrack:dir(rtl) { --slide-sweep-direction: to left; }
+.kitStudy { background:var(--surface-card); color:var(--text-primary); }
+.kitTrack:dir(rtl) .kitHandle:not([data-armed='true']) svg { transform:scaleX(-1); }

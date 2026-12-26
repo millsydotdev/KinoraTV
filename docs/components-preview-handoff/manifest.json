@@ -1,0 +1,141 @@
+{
+  "format": 1,
+  "previewBaseline": "2d55d9b1c834e342c0c81c20ff3caf97fa287762",
+  "integrated": "V6.4.5 source plus compatible Switch, Play cancellation and Checkbox rim overlays",
+  "upstreamReference": "38ed8b9b2792e80cc6878230f395318a9c1d4d61",
+  "pendingSourceOnly": [
+    {
+      "name": "01-carousel-v2.patch",
+      "encoding": "base64",
+      "kind": "carousel-base",
+      "bytes": 23251,
+      "sha256": "bd5e145c455d4f7ec8620518208f933ffe245c53c144d0dc3c22ad9d97fd40e9"
+    },
+    {
+      "name": "02-carousel-v3.1.patch",
+      "encoding": "base64",
+      "kind": "carousel-increment",
+      "bytes": 11394,
+      "sha256": "dbc2df864c41163ef583f390213053bfc13e0bf5dc9ac28bfad1f07b30fd6b7a"
+    },
+    {
+      "name": "03-carousel-v4-bend.patch",
+      "encoding": "base64",
+      "kind": "carousel-increment",
+      "bytes": 26487,
+      "sha256": "e42f297f97681a6f480b039cffa18848df433fa721ab0d19eee25e21c92a7fab"
+    },
+    {
+      "name": "slider-source-template-v4.2.patch",
+      "encoding": "base64",
+      "kind": "slider-base",
+      "bytes": 75573,
+      "sha256": "0f61391c7fd1ad89e7ff0c5e97a2087d098ec87645a6df15d3d0f5b226ed806b"
+    },
+    {
+      "name": "slider-source-template-v4.3.patch",
+      "encoding": "base64",
+      "kind": "slider-increment",
+      "bytes": 3369,
+      "sha256": "1ab160a4439cf93f876aab1a42e45a79e3cd5dcaebb2d0e48fbf3445608edb9a"
+    },
+    {
+      "name": "menu-frame-trace-v645-v1.patch",
+      "encoding": "base64",
+      "kind": "menu-diagnostic-source",
+      "bytes": 6396,
+      "sha256": "9f54b115fc82b59fad7b39528db3acd5e1d31208495de50df1124aad7b06f37c"
+    },
+    {
+      "name": "toast-v8-hit-area.patch",
+      "encoding": "base64",
+      "kind": "toast-trial-source",
+      "bytes": 2719,
+      "sha256": "05878bd1bd84b33553c437fe20844672a4ba754dcb3d4d4cc276bf0dae8c015f"
+    },
+    {
+      "name": "Play-edge-visual-trial.patch",
+      "encoding": "base64",
+      "kind": "play-trial-source",
+      "bytes": 1933,
+      "sha256": "0e7d0de1b8ecd248de4cc913f973a54a09115bd321cb4b0c316475a2d8bebbec"
+    },
+    {
+      "name": "carousel-candidate-CarouselBendCanvas.ts",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 12279,
+      "sha256": "27317713002f016c200a1dd1bda2792c2945cfc4a67cdf5533b8e9abe0131f35"
+    },
+    {
+      "name": "carousel-candidate-PrismCarouselComparison.tsx",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 14122,
+      "sha256": "24d630f3d01e71dea07fc1a82e4d52968c30af9794d1d1868102bc5862472833"
+    },
+    {
+      "name": "carousel-candidate-carouselBendPolicy.test.ts",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 897,
+      "sha256": "8dc5d24bd9a0af98a3bb355264c0bd0f6831b9c7b3f4c85fa015c29088b9f312"
+    },
+    {
+      "name": "carousel-candidate-carouselBendPolicy.ts",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 629,
+      "sha256": "6232bfee0b9251b51607c018ac58cec2e305f24f11b869bed88d1fcfc86ca6c5"
+    },
+    {
+      "name": "carousel-candidate-carouselMotion.test.ts",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 1566,
+      "sha256": "8a083e22d1430783cb2e38385ad5ecd847541af0064b7dde4a6af86fae4df316"
+    },
+    {
+      "name": "carousel-candidate-carouselMotion.ts",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 1009,
+      "sha256": "6cca82538a234041f1367f369bbf81ea67267289c0b32231c6c566ea94e8b28d"
+    },
+    {
+      "name": "carousel-candidate-lab.css",
+      "encoding": "base64",
+      "kind": "carousel-exact-candidate-file",
+      "bytes": 41465,
+      "sha256": "60e80d340cd936371fd6568c9cfb5d90da5a40c3919ec3d05d3a2457eb3483a8"
+    },
+    {
+      "name": "menu-stage-readiness-v1.patch",
+      "encoding": "base64",
+      "kind": "menu-browser-comparison-operator",
+      "bytes": 1994,
+      "sha256": "dfdf2195bf6fe9241a60978a98c8d7b0b5513a25f80fee65486cff281b60189c"
+    },
+    {
+      "name": "actual-reference-expanded-operator.after.mjs",
+      "encoding": "base64",
+      "kind": "menu-browser-comparison-operator",
+      "bytes": 8097,
+      "sha256": "fda8dbf3a42dcf7ef69cde12a1f681e089e8931d4d6f4590f75ed86e0bed96db"
+    },
+    {
+      "name": "trial-v7.css",
+      "encoding": "base64",
+      "kind": "toast-isolated-trial",
+      "bytes": 4137,
+      "sha256": "8823d2864ed0922338b4630208ec6bcab8ab2329a2f5f3685d68b3acee8fccb2"
+    },
+    {
+      "name": "trial-v8.css",
+      "encoding": "base64",
+      "kind": "toast-isolated-trial",
+      "bytes": 4881,
+      "sha256": "1f1b1dc031aee49842b5502b7da2adde1720b0793802519e0f7eef9b83246653"
+    }
+  ]
+}

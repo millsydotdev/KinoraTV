@@ -1,0 +1,30 @@
+.kp-layered-search-stage { inline-size:100%; min-inline-size:0; max-inline-size:34rem; margin-inline:auto; position:relative; isolation:isolate; }
+.kp-layered-search-shell { position:relative; box-sizing:border-box; border-radius:var(--geometry-radius-floating,20px); overflow:visible; min-inline-size:0; }
+.kp-layered-search-inputrow { display:flex;align-items:center;gap:.45rem;padding:.375rem .625rem;min-block-size:44px;min-inline-size:0;color:var(--text-primary); }
+.kp-layered-search-inputrow>svg,.kp-layered-search-inputrow>.kp-search-clear { flex:none; }
+.kp-layered-search-inputrow input { flex:1 1 120px; min-inline-size:0; inline-size:100%; min-block-size:44px; color:var(--text-primary);background:transparent;border:0;font:inherit; }
+.kp-layered-search-inputrow input::-webkit-search-cancel-button { display:none; }
+.kp-layered-search-inputrow input:focus-visible { outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:var(--focus-offset,2px);border-radius:.5rem; }
+.kp-search-layer-chips { display:flex;align-items:center;flex-wrap:wrap;gap:.375rem;padding:.25rem .625rem .5rem; }
+.kp-search-layer-chips button,.kp-search-clear,.kp-search-scope { display:inline-flex;align-items:center;justify-content:center;gap:.3rem;min-block-size:44px;flex-shrink:0;border:1px solid var(--line-strong);border-radius:999px;background:var(--surface-popover);color:var(--text-primary);font:inherit;font-size:.875em;padding-inline:.65rem; }
+.kp-search-clear { inline-size:44px;padding:0; }
+.kp-search-scope { max-inline-size:96px;min-inline-size:44px;padding-inline:.35rem; }
+.kp-search-scope span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.kp-search-layer-chips button[aria-pressed=true],.kp-search-scope { background:var(--role-menu-selection); }
+.kp-search-layer-chips button:focus-visible,.kp-search-clear:focus-visible,.kp-search-scope:focus-visible { outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:var(--focus-offset,2px); }
+.kp-layered-search-response { min-inline-size:0;padding:0 .625rem .625rem;animation:kp-search-reveal 150ms var(--ease); }
+@keyframes kp-search-reveal { from {opacity:.5;translate:0 -4px} to {opacity:1;translate:0 0} }
+.kp-layered-search-response p { margin:.25rem 0;color:var(--text-secondary);font-size:.875em;overflow-wrap:anywhere; }
+.kp-layered-search-response ul { list-style:none;margin:0;padding:0;min-inline-size:0; }
+.kp-layered-search-response>[role=listbox] { max-block-size:min(19rem,50dvh);overflow:auto;scrollbar-gutter:stable; }
+.kp-search-group-label { color:var(--text-secondary);font-size:.8125em;font-weight:650;padding:.25rem .375rem; }
+.kp-search-option { display:flex;align-items:center;gap:.625rem;min-block-size:44px;padding:.375rem .5rem;color:var(--text-primary);border-radius:.75rem;cursor:pointer;min-inline-size:0; }
+.kp-search-option svg { flex:none; }
+.kp-search-option span { display:grid;gap:.125rem;min-inline-size:0;overflow-wrap:anywhere; }
+.kp-search-option small { color:var(--text-secondary);font-size:.8125em; }
+.kp-search-option[aria-selected=true] { background:var(--role-menu-selection);outline:1px solid var(--line-strong);outline-offset:-1px; }
+.kp-search-option[aria-disabled=true] { color:var(--text-disabled);cursor:default; }
+:root:not([data-material-accessibility-fallback='active']) .kp-layered-search-shell[data-glass-host][data-glass-ready] { background:transparent!important;background-image:none!important;box-shadow:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important; }
+@media(prefers-reduced-motion:reduce){.kp-layered-search-response{animation:none;}}
+:root[data-motion=reduce] .kp-layered-search-response{animation:none;}
+@media(forced-colors:active){.kp-layered-search-shell{border:1px solid ButtonText;box-shadow:none!important;} .kp-search-option[aria-selected=true],.kp-search-layer-chips button[aria-pressed=true]{background:Highlight;color:HighlightText;} .kp-layered-search-inputrow input:focus-visible,.kp-search-layer-chips button:focus-visible,.kp-search-clear:focus-visible,.kp-search-scope:focus-visible{outline-color:Highlight;}}

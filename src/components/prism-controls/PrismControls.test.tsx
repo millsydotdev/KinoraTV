@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test, expect, vi } from 'vitest'
-import { PrismActionButton, PrismButton, PrismButtonGroup, PrismSwitch } from './PrismControls'
+import { PrismActionButton, PrismAsyncActionButton, PrismButton, PrismButtonGroup, PrismSwitch } from './PrismControls'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -65,4 +65,28 @@ test('pending action blocks activation without removing focus and announces owne
     act(() => root.unmount())
     host.remove()
   }
+})
+
+test('real promise action blocks duplicates, reflects rejection and retry, keeps owner focus, and never succeeds from time alone',async()=>{
+  const host=document.createElement('div');document.body.append(host)
+  const root=createRoot(host);const failures=vi.fn()
+  let fulfill:()=>void=()=>{},reject:(error:unknown)=>void=()=>{}
+  const action=vi.fn(()=>new Promise<void>((resolve,fail)=>{fulfill=resolve;reject=fail}))
+  const render=(key=0)=>act(()=>root.render(<PrismAsyncActionButton onAction={action} onActionError={failures} resetKey={key}
+    pendingLabel="Requesting" successLabel="Acknowledged" errorLabel="Retry" pendingMessage="Waiting for TV" successMessage="Owner confirmed" errorMessage="Owner refused">Request</PrismAsyncActionButton>))
+  try{
+    render();const button=host.querySelector('button')!;button.focus()
+    act(()=>{button.click();button.click()});expect(action).toHaveBeenCalledTimes(1)
+    expect(button.getAttribute('aria-busy')).toBe('true');expect(button.textContent).toBe('Requesting');expect(document.activeElement).toBe(button)
+    expect(host.querySelector('.kp-action-spinner')).not.toBeNull()
+    await act(async()=>reject(new Error('authored rejection')))
+    expect(button.textContent).toBe('Retry');expect(failures).toHaveBeenCalledTimes(1);expect(document.activeElement).toBe(button)
+    act(()=>button.click());expect(action).toHaveBeenCalledTimes(2)
+    await act(async()=>fulfill());expect(button.textContent).toBe('Acknowledged');expect(button.getAttribute('aria-disabled')).toBe('true')
+    act(()=>button.click());expect(action).toHaveBeenCalledTimes(2)
+    render(1);expect(button.textContent).toBe('Request');expect(button.getAttribute('aria-disabled')).toBeNull()
+    act(()=>button.click());expect(action).toHaveBeenCalledTimes(3)
+    const stale=fulfill;render(2)
+    await act(async()=>stale());expect(button.textContent).toBe('Request');expect(document.activeElement).toBe(button)
+  }finally{act(()=>root.unmount());host.remove()}
 })

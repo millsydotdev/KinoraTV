@@ -1,0 +1,26 @@
+/* Original expandable cards: no cloned layout or WebGL claim. Material
+ * follows the existing per-popover role. Resting and expanded geometry are
+ * real native layout; no decorative duplicate controls. */
+.kp-media-accordion { display:grid;gap:.75rem;min-inline-size:0;max-inline-size:100%;margin-inline:auto; }
+.kp-media-accordion-toolbar { display:flex;justify-content:center;flex-wrap:wrap;gap:.375rem;min-inline-size:0; }
+.kp-media-accordion-toolbar .kp-button { inline-size:44px;min-inline-size:44px;min-block-size:44px;padding:0; }
+.kp-media-accordion-list { display:flex;flex-direction:column;align-items:center;gap:.5rem;min-inline-size:0; }
+.kp-media-accordion-item { box-sizing:border-box;min-inline-size:0;max-inline-size:100%;inline-size:min(100%,14rem);border-radius:1.5rem;overflow:hidden;transition:inline-size 280ms var(--ease),border-radius 220ms var(--ease); }
+.kp-media-accordion-item[data-expanded=true] { inline-size:min(100%,24rem);border-radius:var(--geometry-radius-floating,20px); }
+.kp-media-accordion-item h3 { margin:0;font:inherit; }
+.kp-media-accordion-header { display:flex;justify-content:space-between;align-items:center;gap:.75rem;inline-size:100%;min-block-size:44px;padding:.5rem .875rem;border:0;border-radius:inherit;background:transparent;color:var(--text-primary);font:inherit;font-weight:650;text-align:start;cursor:pointer; }
+.kp-media-accordion-header span { min-inline-size:0;overflow-wrap:anywhere; }
+.kp-media-accordion-header:disabled {color:var(--text-disabled);cursor:default;}
+.kp-media-accordion-header:focus-visible {outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:-3px;}
+.kp-media-accordion-fold { display:grid;grid-template-rows:0fr;transition:grid-template-rows 260ms var(--ease); }
+.kp-media-accordion-fold[data-open=true] { grid-template-rows:1fr; }
+.kp-media-accordion-panel { overflow:hidden;min-block-size:0;min-inline-size:0;color:var(--text-primary);overflow-wrap:anywhere; }
+.kp-media-accordion-fold[data-open=true] .kp-media-accordion-panel {padding:0 .875rem .875rem;}
+.kp-media-accordion-panel img {display:block;inline-size:100%;block-size:auto;max-block-size:150px;aspect-ratio:16/9;object-fit:cover;border-radius:.75rem;}
+.kp-media-accordion-panel p { margin:.5em 0; }
+.kp-media-accordion[data-variant=tiles] .kp-media-accordion-list { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));align-items:start; }
+.kp-media-accordion[data-variant=tiles] .kp-media-accordion-item { inline-size:100%; }
+.kp-media-accordion[data-variant=tiles] .kp-media-accordion-item[data-expanded=true] { grid-column:1/-1; }
+@media(prefers-reduced-motion:reduce){.kp-media-accordion-item,.kp-media-accordion-fold{transition:none;}}
+:root[data-motion=reduce] .kp-media-accordion-item,:root[data-motion=reduce] .kp-media-accordion-fold{transition:none;}
+@media(forced-colors:active){.kp-media-accordion-item{border:1px solid ButtonText;box-shadow:none;} .kp-media-accordion-header:focus-visible{outline-color:Highlight;}}

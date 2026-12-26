@@ -245,7 +245,13 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     await act(async () => toggle.click())
     const sources = container.querySelector<HTMLAnchorElement>('a[aria-label="Sources"]')!
     expect(sources.hasAttribute('title')).toBe(false)
-    await act(async () => sources.focus())
+    // happy-dom has no layout. Supply a visible stable trigger rect and let the
+    // actual focus admission frames settle; browser scroll is verified separately.
+    vi.spyOn(sources, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 80, 44, 44))
+    await act(async () => {
+      sources.focus()
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    })
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Sources')
     expect(sources.getAttribute('aria-describedby')).toBe(document.querySelector('[role="tooltip"]')?.id)
     await act(async () => sources.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))

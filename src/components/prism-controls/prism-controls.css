@@ -15,9 +15,9 @@
 .kp-button.ds-btn-large { min-block-size: 60px; min-inline-size: 120px; }
 .kp-button:not(.ds-btn-primary):not(.ds-btn-destructive) { border-color: var(--line-strong); }
 .kp-button.ds-btn-accent {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--line-strong));
-  color: var(--text-primary);
-  background-color: var(--surface-selected);
+  border-color: var(--role-primary-action);
+  color: var(--role-primary-action-ink);
+  background-color: var(--role-primary-action);
 }
 
 .kp-card {
@@ -76,12 +76,12 @@
   background-color: color-mix(in srgb, var(--surface-elevated) 74%, transparent);
   background-image:
     radial-gradient(ellipse at 38% 0%, color-mix(in srgb, var(--text-primary) 15%, transparent), transparent 64%),
-    linear-gradient(167deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 58%);
+    linear-gradient(167deg, color-mix(in srgb, var(--role-primary-action) 16%, transparent), transparent 58%);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 30%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--accent) 38%, transparent), 0 5px 15px rgb(0 0 0 / .34);
+    inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 38%, transparent), 0 5px 15px rgb(0 0 0 / .34);
 }
 :root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']) :is(.kp-button.ds-btn-accent,.kp-switch):enabled:active {
-  box-shadow: inset 0 2px 4px rgb(0 0 0 / .45), inset 0 -1px 0 color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / .45), inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 32%, transparent);
 }
 @media (hover: hover) {
   .kp-control:enabled:hover { border-color: var(--border-accent); }
@@ -104,8 +104,8 @@
 .kp-select select, .kp-slider input, .kp-tabs button { min-block-size: 44px; }
 .kp-slider { inline-size: min(100%, 28rem); }
 .kp-slider-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
-.kp-slider input { inline-size: 100%; accent-color: var(--accent); display: block; margin: 0; }
-.kp-slider input:disabled { opacity: .64; }
+.kp-slider input { inline-size: 100%; accent-color: var(--progress-fill); display: block; margin: 0; }
+.kp-slider input:disabled { opacity: 1; }
 .kp-tabs { display: grid; gap: .75rem; min-inline-size: 0; }
 .kp-tabs-strip {
   display: flex;
@@ -126,8 +126,8 @@
   color: var(--text-primary);
 }
 .kp-tabs button[aria-selected='true'] {
-  background-color: var(--surface-selected);
-  border-color: var(--border-accent);
+  background-color: var(--role-content-selection);
+  border-color: var(--line-strong);
   font-weight: 650;
 }
 .kp-tabs button:disabled { opacity: .64; }
@@ -170,25 +170,63 @@
 .kp-select .ds-select-container:focus-within { border-color: var(--line-strong); box-shadow: none; }
 :root[data-theme='light'] .kp-select .ds-select-container { color-scheme: light; }
 .kp-select .ds-field-label { color: var(--text-primary); }
+/* The wrapped Input keeps one crisp focus edge instead of stacking the base
+   accent border with a second translucent shadow ring. Geometry stays fixed. */
+.kp-input .ds-input-container:focus-within {
+  border-color: var(--focus-color, var(--focus, var(--accent)));
+  box-shadow: none;
+}
 .kp-slider input[type='range'] {
   --kp-slider-dir: to right;
-  --kp-slider-track: linear-gradient(var(--kp-slider-dir), var(--border-accent) 0 var(--kp-slider-fill), var(--surface-3) var(--kp-slider-fill) 100%);
-  --kp-slider-thumb: color-mix(in srgb, var(--text-primary) 85%, var(--surface-elevated));
+  --kp-slider-track: linear-gradient(var(--kp-slider-dir), var(--progress-fill) 0 var(--kp-slider-fill), var(--surface-3) var(--kp-slider-fill) 100%);
+  --kp-slider-thumb: var(--slider-thumb);
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
   border: 0;
   border-radius: .625rem;
 }
+.kp-slider-control {
+  position: relative;
+  min-block-size: 44px;
+  isolation: isolate;
+}
+.kp-slider-control input[type='range'] {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  block-size: 44px;
+  inline-size: 100%;
+  cursor: pointer;
+}
+.kp-slider-glass-plane {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.kp-slider-glass-plane[data-glass-ready='true'] { opacity: 1; }
+.kp-slider-glass-canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+.kp-slider-control[data-glass-ready] input::-webkit-slider-runnable-track { background: transparent; border-color: transparent; }
+.kp-slider-control[data-glass-ready] input::-moz-range-track { background: transparent; border-color: transparent; }
+.kp-slider-control[data-glass-ready] input::-webkit-slider-thumb { background: transparent; border-color: transparent; }
+.kp-slider-control[data-glass-ready] input::-moz-range-thumb { background: transparent; border-color: transparent; }
+.kp-slider-control input:disabled { cursor: not-allowed; }
+.kp-slider-control input:disabled { --kp-slider-track: linear-gradient(var(--kp-slider-dir), var(--text-disabled) 0 var(--kp-slider-fill), var(--surface-3) var(--kp-slider-fill) 100%); }
 .kp-slider input:dir(rtl) { --kp-slider-dir: to left; }
 .kp-slider input::-webkit-slider-runnable-track {
-  block-size: 8px;
+  block-size: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--kp-slider-track);
 }
 .kp-slider input::-moz-range-track {
-  block-size: 8px;
+  block-size: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--kp-slider-track);
@@ -199,8 +237,8 @@
   box-sizing: border-box;
   inline-size: 20px;
   block-size: 20px;
-  margin-top: -7px;
-  border: 1px solid var(--border-accent);
+  margin-top: -4px;
+  border: 1px solid var(--slider-thumb-border);
   border-radius: 50%;
   background: var(--kp-slider-thumb);
 }
@@ -208,13 +246,20 @@
   box-sizing: border-box;
   inline-size: 20px;
   block-size: 20px;
-  border: 1px solid var(--border-accent);
+  border: 1px solid var(--slider-thumb-border);
   border-radius: 50%;
   background: var(--kp-slider-thumb);
 }
+.kp-slider input:disabled::-webkit-slider-thumb { border-color: var(--line-strong); background: var(--surface-3); }
+.kp-slider input:disabled::-moz-range-thumb { border-color: var(--line-strong); background: var(--surface-3); }
+@media (prefers-reduced-motion: reduce) {
+  .kp-slider-glass-plane { transition: none; }
+}
 @media (forced-colors: active) {
+  .kp-slider-glass-plane { display: none; }
   .kp-slider input[type='range'] { appearance: auto; -webkit-appearance: auto; }
   .kp-select .ds-select-container { border-color: ButtonText; }
+  .kp-input .ds-input-container:focus-within { border-color: Highlight; box-shadow: none; }
   .kp-slider input::-webkit-slider-runnable-track, .kp-slider input::-webkit-slider-thumb { all: revert; }
   .kp-slider input::-moz-range-track, .kp-slider input::-moz-range-thumb { all: revert; }
 }
@@ -249,3 +294,76 @@
 @media (prefers-reduced-motion: reduce) {
   .kp-progress .ds-progress-fill { animation: none; transition: none; }
 }
+
+/* Semantic colour ownership remains with the existing Appearance resolver.
+   Active shades reuse the role's checked foreground, not raw global accent. */
+.kp-button.ds-btn-primary:active:not(:disabled) {
+  background: var(--role-primary-action-hover);
+  color: var(--role-primary-action-hover-ink);
+}
+.kp-badge.ds-badge-accent { background: var(--role-content-selection); color: var(--text-primary); }
+.kp-checkbox .ds-checkbox-box.is-checked,
+.kp-checkbox .ds-checkbox-box.is-indeterminate { background: var(--role-primary-action); border-color: var(--role-primary-action); color: var(--role-primary-action-ink); }
+.kp-checkbox .ds-checkbox-dash { background: currentColor; }
+.kp-switch[aria-checked='true'] .kp-switch-track { border-color: var(--role-primary-action); background: var(--role-primary-action); }
+.kp-switch[aria-checked='true'] .kp-switch-track > span { background: var(--role-primary-action-ink); }
+/* A content-specific override can disable additional CSS gloss even while the
+   global/Playback role stays optical. Preserve the underlying native state. */
+:root:is([data-prism-content-tier='lightweight'],[data-prism-content-tier='solid']) .kp-card,
+:root:is([data-prism-content-tier='lightweight'],[data-prism-content-tier='solid']) .kp-control:not([data-prism-role='playbackControls']) {
+  background-image: none;
+}
+:root:is([data-prism-content-tier='lightweight'],[data-prism-content-tier='solid']) .kp-control:not([data-prism-role='playbackControls']),
+:root:is([data-prism-playback-tier='lightweight'],[data-prism-playback-tier='solid']) .kp-control[data-prism-role='playbackControls'] {
+  background-image: none;
+  box-shadow: none;
+}
+@media (forced-colors: active) {
+  .kp-checkbox .ds-checkbox-box.is-checked,
+  .kp-checkbox .ds-checkbox-box.is-indeterminate { background: Highlight; border-color: Highlight; color: HighlightText; }
+  .kp-switch[aria-checked='true'] .kp-switch-track { background: Highlight; border-color: Highlight; }
+  .kp-switch[aria-checked='true'] .kp-switch-track > span { background: HighlightText; }
+}
+
+:root[data-prism-content-tier='solid'] .kp-button.ds-btn-accent:not([data-prism-role='playbackControls']),
+:root[data-prism-playback-tier='solid'] .kp-button.ds-btn-accent[data-prism-role='playbackControls'] { background-color: var(--role-primary-action); color: var(--role-primary-action-ink); }
+:root[data-prism-content-tier='solid'] .kp-switch { background-color: var(--surface-elevated); }
+
+/* Accent controls are actions (Play), not selection indicators. Full glass uses
+   the normal text foreground over lifted/tinted material, not saturated-fill ink. */
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']) .kp-button.ds-btn-accent { color: var(--text-primary); }
+:root:is([data-prism-content-tier='lightweight'],[data-prism-content-tier='solid']) .kp-button.ds-btn-accent:not([data-prism-role='playbackControls']),
+:root:is([data-prism-playback-tier='lightweight'],[data-prism-playback-tier='solid']) .kp-button.ds-btn-accent[data-prism-role='playbackControls'] { background-color: var(--role-primary-action); color: var(--role-primary-action-ink); }
+
+/* Native single action owner: a separate resting glass droplet merges into
+ * the same stable hit box as the promise changes state. No copied renderer. */
+.kp-action { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; min-inline-size:0; align-items:start; }
+.kp-action > [role=status] { min-block-size:1.5em; overflow-wrap:anywhere; }
+.kp-action .kp-action-button.ds-btn { --kp-action-fill:var(--role-primary-action); --kp-action-ink:var(--role-primary-action-ink); --kp-action-gap:6px; box-sizing:border-box; inline-size:min(100%,20rem); max-inline-size:100%; min-inline-size:0; min-block-size:44px; padding:0; border:1px solid transparent; background:transparent!important; box-shadow:none!important; color:var(--kp-action-ink); border-radius:999px; }
+.kp-action .kp-action-button.ds-btn-secondary { --kp-action-fill:var(--surface-elevated); --kp-action-ink:var(--text-primary); }
+.kp-action[data-action-state='success'] .kp-action-button { --kp-action-fill:var(--ok-bg); --kp-action-ink:var(--ok); --kp-action-gap:0px; }
+.kp-action[data-action-state='error'] .kp-action-button { --kp-action-fill:var(--bad-bg); --kp-action-ink:var(--bad); }
+.kp-action[data-action-state='pending'] .kp-action-button { --kp-action-gap:0px; }
+.kp-action .kp-action-button > .ds-btn-label { display:grid; grid-template-columns:minmax(0,1fr) 44px; column-gap:var(--kp-action-gap); align-items:stretch; inline-size:100%; white-space:normal; transition:column-gap 160ms var(--ease); }
+.kp-action-face,.kp-action-glyph { display:flex; align-items:center; justify-content:center; gap:.375rem; min-inline-size:0; min-block-size:44px; box-sizing:border-box; border:1px solid var(--line-strong); border-radius:999px; background:var(--kp-action-fill); color:var(--kp-action-ink); }
+.kp-action-face { padding-inline:.875rem; overflow-wrap:anywhere; }
+.kp-action-glyph { inline-size:44px; flex:none; }
+.kp-action:is([data-action-state='pending'],[data-action-state='success']) .kp-action-face { border-inline-end:0; border-start-end-radius:0; border-end-end-radius:0; }
+.kp-action:is([data-action-state='pending'],[data-action-state='success']) .kp-action-glyph { border-inline-start:0; border-start-start-radius:0; border-end-start-radius:0; }
+.kp-action-spinner { inline-size:18px; block-size:18px; box-sizing:border-box; border:2px solid currentColor; border-inline-end-color:transparent; border-radius:50%; animation:kp-action-spin .8s linear infinite; }
+@keyframes kp-action-spin { to { transform:rotate(360deg); } }
+:root:not([data-prism-playback-tier='lightweight']):not([data-prism-playback-tier='solid']):not([data-material-accessibility-fallback='active']) .kp-action:is([data-action-state='ready'],[data-action-state='pending']) :is(.kp-action-face,.kp-action-glyph) {
+  background-color:color-mix(in srgb,var(--kp-action-fill) var(--material-playbackControls-opacity-effective,100%),transparent);
+  background-image:linear-gradient(165deg,color-mix(in srgb,var(--kp-action-ink) 12%,transparent),transparent 54%);
+  backdrop-filter:var(--material-playbackControls-filter-effective,none); -webkit-backdrop-filter:var(--material-playbackControls-filter-effective,none);
+}
+.kp-action .kp-action-button:focus-visible { outline:var(--focus-width,2px) solid var(--focus-color,var(--focus)); outline-offset:var(--focus-offset,2px); }
+.kp-action .kp-action-button[aria-disabled='true'] { cursor:default; }
+.kp-action[data-action-state='pending'] .kp-action-button { cursor:progress; }
+@media (prefers-reduced-motion:reduce) { .kp-action .kp-action-button > .ds-btn-label,.kp-action-spinner { transition:none; animation:none; } }
+:root[data-motion='reduce'] .kp-action .kp-action-button > .ds-btn-label,:root[data-motion='reduce'] .kp-action-spinner { transition:none;animation:none; }
+@media (forced-colors:active) { .kp-action :is(.kp-action-face,.kp-action-glyph) { forced-color-adjust:none; background:ButtonFace; color:ButtonText; border-color:ButtonText; backdrop-filter:none; } .kp-action .kp-action-button:focus-visible { outline-color:Highlight; } .kp-action-spinner { border-color:GrayText; border-inline-end-color:transparent; } }
+
+.kp-action[data-action-state='success'] > [role=status] { color:var(--ok); }
+.kp-action[data-action-state='error'] > [role=status] { color:var(--bad); }
+@media (forced-colors:active) { .kp-action .kp-action-button { border-color:transparent!important; } .kp-action > [role=status] { color:CanvasText; } }

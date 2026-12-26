@@ -1,0 +1,6 @@
+.kp-dropdown-actions { display:inline-flex; max-inline-size:100%; }
+.kp-dropdown-action-panel { box-sizing:border-box; inline-size:min(18rem,calc(100vw - 16px)); min-inline-size:0; max-block-size:calc(100dvh - 16px); overflow:auto; scrollbar-gutter:stable; }
+.kp-dropdown-action-panel .ds-context-item { min-block-size:44px; }
+.kp-dropdown-action-panel .ds-context-label { min-inline-size:0; overflow-wrap:anywhere; }
+.kp-dropdown-action-panel .ds-context-item:focus-visible { background:var(--role-menu-selection); outline-color:var(--focus); }
+@media (forced-colors:active){ .kp-dropdown-action-panel .ds-context-item:focus-visible {background:Highlight;color:HighlightText;outline-color:Highlight;} }

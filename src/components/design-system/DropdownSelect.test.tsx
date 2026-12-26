@@ -29,6 +29,33 @@ describe('DropdownSelect (single-caret accessible combobox)', () => {
     { value: '720p', label: '720p' },
   ]
 
+  it('does not expose a disabled selected option as the active descendant', async () => {
+    const onChange = vi.fn()
+    const options = [
+      { value: 'legacy', label: 'Legacy format', disabled: true },
+      { value: 'auto', label: 'Automatic' },
+      { value: 'manual', label: 'Manual' },
+    ]
+    await act(async () => {
+      root.render(
+        <DropdownSelect value="legacy" options={options} onChange={onChange} ariaLabel="Format" />,
+      )
+    })
+
+    const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+
+    const activeId = trigger.getAttribute('aria-activedescendant')
+    expect(activeId).toBeTruthy()
+    const activeOption = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]')).find((option) => option.id === activeId)
+    expect(activeOption?.textContent).toContain('Automatic')
+    expect(activeOption?.getAttribute('aria-disabled')).not.toBe('true')
+    expect(host.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Legacy format')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('renders strictly one custom chevron icon and no native select element', async () => {
     const onChange = vi.fn()
     await act(async () => {

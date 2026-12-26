@@ -1,0 +1,58 @@
+/* Lab-only retained native overlay owners. Material itself uses production roles. */
+.kp-lab .study-dialog .ds-modal-close-btn { flex:none; min-inline-size:44px; min-block-size:44px; }
+.kp-lab .study-dialog .ds-modal-header-text { min-inline-size:0; overflow-wrap:anywhere; }
+.kp-lab-nested-menu-panel { box-sizing:border-box; width:min(292px,calc(100% - 16px)); min-width:0; scrollbar-gutter:stable; }
+.kp-lab-nested-menu-panel .ds-context-item { min-block-size:44px; }
+.kp-lab-nested-menu-panel .ds-context-label { min-inline-size:0; overflow-wrap:anywhere; }
+.kp-lab .ds-command-dialog .ds-command-input { min-inline-size:0; min-block-size:44px; }
+.kp-lab .ds-command-item.is-selected { background:var(--role-menu-selection); color:var(--text-primary); }
+.kp-lab .ds-command-item.is-selected .ds-command-item-icon { color:inherit; }
+.kp-lab .ds-dropdown-option.is-selected { background:var(--role-menu-selection); color:var(--text-primary); border-color:var(--line-strong); }
+.kp-lab .ds-dropdown-option.is-selected .ds-dropdown-check { color:inherit; }
+.kp-lab-nested-menu-panel .ds-context-item:focus-visible { background:var(--role-menu-selection); outline-color:var(--focus); }
+.kp-lab .ds-toast-stack .ds-toast-info .kinora-notice-icon { color:var(--role-notification-accent); opacity:1; }
+@media(max-width:480px){ .kp-lab .ds-command-item-title{white-space:normal;overflow-wrap:anywhere;} }
+@media(prefers-reduced-motion:reduce){ .kp-lab-nested-menu-panel{animation:none;} .kp-lab-nested-menu-panel .ds-context-item{transition:none;} }
+@media(forced-colors:active){
+ .kp-lab .ds-command-item.is-selected,.kp-lab .ds-dropdown-option.is-selected,.kp-lab-nested-menu-panel .ds-context-item:focus-visible { background:Highlight;color:HighlightText; outline-color:Highlight; }
+ .kp-lab .ds-toast-stack .ds-toast-info .kinora-notice-icon{color:CanvasText;}
+}
+
+
+/* A bounded, real, Appearance-coloured optical field around this one owner.
+   Keep the trigger central so either native edge placement has room. At a
+   320px viewport the centered 304px stage still spans the clamped panel;
+   it may extend beyond the card padding but never the page viewport. */
+.kp-lab .kp-lab-menu-study { overflow:visible; min-inline-size:0; }
+.kp-lab-menu-study > .ds-card-body { display:grid; grid-template-columns:minmax(0,1fr); min-inline-size:0; }
+.kp-lab-menu-backdrop {
+  box-sizing:border-box;
+  position:relative;
+  justify-self:center;
+  inline-size:min(360px,calc(100vw - 16px));
+  block-size:416px;
+  margin-block-end:.75rem;
+  display:grid;
+  place-items:center;
+  background-color:var(--surface-1);
+  background-image:
+    repeating-linear-gradient(90deg,transparent 0 39px,var(--line) 39px 40px),
+    repeating-linear-gradient(0deg,transparent 0 39px,var(--line) 39px 40px);
+}
+/* Like the reference’s compact ellipsis, keep this study’s actual native
+   button icon-only. Its explicit accessible name and owner are unchanged. */
+.kp-lab-menu-backdrop > .kp-anchored-menu-trigger {
+  box-sizing:border-box;
+  inline-size:48px;
+  min-inline-size:48px;
+  block-size:48px;
+  min-block-size:48px;
+  padding:0;
+  gap:0;
+  border-radius:50%;
+  justify-content:center;
+}
+.kp-lab-menu-backdrop > .kp-anchored-menu-trigger > .ds-btn-label { display:none; }
+@media(forced-colors:active){
+  .kp-lab-menu-backdrop { background:Canvas; }
+}

@@ -148,7 +148,9 @@ export function DropdownSelect({
 
   const openMenu = () => {
     if (disabled || options.length === 0) return
-    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
+    const selected = options[selectedIndex]
+    const firstEnabled = options.findIndex((option) => !option.disabled)
+    setActiveIndex(selected && !selected.disabled ? selectedIndex : firstEnabled)
     setOpen(true)
   }
 
@@ -239,7 +241,7 @@ export function DropdownSelect({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
-        aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+        aria-activedescendant={open && activeIndex >= 0 && options[activeIndex] && !options[activeIndex]?.disabled ? `${listboxId}-opt-${activeIndex}` : undefined}
         disabled={disabled}
         className="ds-dropdown-trigger"
         onClick={() => (open ? setOpen(false) : openMenu())}

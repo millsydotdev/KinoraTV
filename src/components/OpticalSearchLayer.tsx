@@ -27,7 +27,7 @@ const SEARCH_OPTICS = {
 } satisfies GlassLayerOptions['optics']
 
 /** Keep one lightweight capability policy across surfaces using the upstream engine. */
-export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded' | 'command' | 'notification') {
+export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded' | 'command' | 'notification' | 'content' | 'playbackControls' | 'menu') {
   const [glass, setGlass] = useState<{ tint: number; blur: number } | null>(null)
   useEffect(() => {
     if (typeof window.matchMedia !== 'function' || typeof MutationObserver === 'undefined') return
@@ -35,10 +35,17 @@ export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded' | 'c
     const fallback = window.matchMedia('(forced-colors: active), (prefers-contrast: more), (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (hover: none), (pointer: coarse)')
     if (typeof fallback.addEventListener !== 'function') return
     const update = () => {
+      const surfaceTier = root.style.getPropertyValue('--material-' + surface + '-tier-effective').trim()
+      const surfaceFilter = root.style.getPropertyValue('--material-' + surface + '-filter-effective').trim()
+      const opticalSurface = surfaceTier
+        ? surfaceTier === 'full' && surfaceFilter !== 'none'
+        : root.dataset.materialTier === 'full'
       const compatible = !fallback.matches
-        && root.dataset.materialTier === 'full'
+        && opticalSurface
         && root.dataset.materialStyle === 'optical'
         && root.dataset.mode !== 'tv'
+        // Play's Lab-only actuator stays eligible only when its explicit effective role is Full.
+        && (surface !== 'playbackControls' || root.style.getPropertyValue('--material-playbackControls-tier-effective').trim() === 'full')
         && root.dataset.transparency !== 'reduced'
         && root.dataset.motion !== 'reduce'
       if (!compatible) {
@@ -65,13 +72,13 @@ export function useOpticalLayerSettings(surface: 'search' | 'audioExpanded' | 'c
 }
 
 /** The native form still owns search, keyboard behavior and accessibility. */
-export function OpticalSearchLayer() {
+export function OpticalSearchLayer({backdrop='.header-search-container'}:{backdrop?:string}={}) {
   const glass = useOpticalLayerSettings('search')
   return glass ? (
     <Suspense fallback={null}>
       <GlassLayer
         material="clear"
-        backdrop=".header-search-container"
+        backdrop={backdrop}
         tint={glass.tint}
         blur={glass.blur}
         swell={false}

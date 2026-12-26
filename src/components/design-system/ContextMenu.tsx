@@ -1,8 +1,19 @@
 import { getTopOverlay } from '../../lib/overlayFocus'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '../Icon'
 import './ContextMenu.css'
+
+/** Exact measured anchor/panel positioning for the flat action dropdown.
+ * Generic ContextMenu callers retain their original x/y behavior. */
+export function placeAnchoredActionMenu(anchor:Pick<DOMRect,'left'|'top'|'width'|'height'>,width:number,height:number,over:'center'|'edge',viewport={left:window.visualViewport?.offsetLeft??0,top:window.visualViewport?.offsetTop??0,width:window.visualViewport?.width??(document.documentElement.clientWidth||window.innerWidth),height:window.visualViewport?.height??window.innerHeight}){
+  const inset=8,minX=viewport.left+inset,minY=viewport.top+inset,maxX=viewport.left+viewport.width-inset,maxY=viewport.top+viewport.height-inset
+  const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(n,Math.max(min,max)))
+  const centerX=anchor.left+(anchor.width-width)/2
+  const below=anchor.top+anchor.height+6,above=anchor.top-height-6
+  const y=over==='center'?anchor.top+(anchor.height-height)/2:below+height<=maxY||above<minY?below:above
+  return {x:clamp(centerX,minX,maxX-width),y:clamp(y,minY,maxY-height)}
+}
 
 export interface ContextMenuItem {
   id: string
@@ -27,6 +38,12 @@ export function ContextMenu({
   portalContainer,
   mediaCardLabel,
   inputScope,
+  anchorPlacement,
+  menuLabel,
+  menuId,
+  panelClassName='',
+  surface='contextMenu',
+  panelElementRef,
 }: {
   open: boolean
   x: number
@@ -37,11 +54,20 @@ export function ContextMenu({
   portalContainer?: HTMLElement | null
   mediaCardLabel?: string
   inputScope?: 'live-guide-channel-context'
+  anchorPlacement?: { element:HTMLElement; over:'center'|'edge' }
+  menuLabel?:string
+  menuId?:string
+  panelClassName?:string
+  surface?:'contextMenu'|'menu'
+  panelElementRef?:(node:HTMLDivElement|null)=>void
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const assignRootPanel=useCallback((node:HTMLDivElement|null)=>{menuRef.current=node;panelElementRef?.(node)},[panelElementRef])
   const submenuRef = useRef<HTMLDivElement>(null)
   const itemsRef = useRef(items)
   const onCloseRef = useRef(onClose)
+  const anchorPlacementRef=useRef(anchorPlacement)
+  useLayoutEffect(()=>{anchorPlacementRef.current=anchorPlacement},[anchorPlacement])
   const openSubmenuIdRef = useRef<string | null>(null)
   const focusSubmenuOnOpenRef = useRef(false)
   const pendingParentFocusRef = useRef<string | null>(null)
@@ -53,6 +79,7 @@ export function ContextMenu({
     if (!mediaCard) menuRef.current?.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
   }
   const [position, setPosition] = useState({ x, y })
+  const [anchorViewport,setAnchorViewport]=useState<{width:number;height:number}|null>(null)
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
   const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   itemsRef.current = items
@@ -64,15 +91,24 @@ export function ContextMenu({
     if (!open || !menu) return
     const positionMenu = () => {
       const { width, height } = menu.getBoundingClientRect()
-      setPosition({
-        x: Math.min(Math.max(8, x), Math.max(8, window.innerWidth - width - 8)),
+      if(anchorPlacement){const viewport={width:window.visualViewport?.width??(document.documentElement.clientWidth||window.innerWidth),height:window.visualViewport?.height??window.innerHeight};setAnchorViewport(old=>old?.width===viewport.width&&old.height===viewport.height?old:viewport)}
+      const next=anchorPlacement?placeAnchoredActionMenu(anchorPlacement.element.getBoundingClientRect(),width,height,anchorPlacement.over):{
+        x: Math.min(Math.max(8, x), Math.max(8, (document.documentElement.clientWidth || window.innerWidth) - width - 8)),
         y: Math.min(Math.max(8, y), Math.max(8, window.innerHeight - height - 8)),
-      })
+      }
+      setPosition(old=>old.x===next.x&&old.y===next.y?old:next)
     }
     positionMenu()
     window.addEventListener('resize', positionMenu)
-    return () => window.removeEventListener('resize', positionMenu)
-  }, [open, x, y])
+    if(anchorPlacement)window.addEventListener('scroll',positionMenu,true)
+    const viewport=anchorPlacement?window.visualViewport:null
+    viewport?.addEventListener('resize',positionMenu)
+    viewport?.addEventListener('scroll',positionMenu)
+    const observer=anchorPlacement&&typeof ResizeObserver!=='undefined'?new ResizeObserver(positionMenu):null
+    observer?.observe(menu)
+    if(anchorPlacement)observer?.observe(anchorPlacement.element)
+    return () => {window.removeEventListener('resize', positionMenu);if(anchorPlacement)window.removeEventListener('scroll',positionMenu,true);viewport?.removeEventListener('resize',positionMenu);viewport?.removeEventListener('scroll',positionMenu);observer?.disconnect()}
+  }, [open, x, y, anchorPlacement])
 
   useLayoutEffect(() => {
     if (openSubmenuId || !pendingParentFocusRef.current) return
@@ -109,12 +145,12 @@ export function ContextMenu({
       setOpenSubmenuId(null)
       return
     }
-    const trigger = document.activeElement as HTMLElement | null
+    const trigger = anchorPlacementRef.current?.element ?? document.activeElement as HTMLElement | null
     const menu = menuRef.current
     menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
-      if (!menuRef.current?.contains(target) && !submenuRef.current?.contains(target)) onCloseRef.current()
+      if (!menuRef.current?.contains(target) && !submenuRef.current?.contains(target) && !anchorPlacementRef.current?.element.contains(target)) onCloseRef.current()
     }
     const onKey = (e: KeyboardEvent) => {
       const top = getTopOverlay()
@@ -147,6 +183,10 @@ export function ContextMenu({
         if (entry?.children?.length) {
           e.preventDefault()
           e.stopPropagation()
+          if (openSubmenuIdRef.current === entry.id && activeSubmenu) {
+            activeSubmenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+            return
+          }
           focusSubmenuOnOpenRef.current = true
           setOpenSubmenuId(entry.id)
           return
@@ -177,7 +217,16 @@ export function ContextMenu({
     }
     const onScroll = (e: Event) => {
       const target = e.target as Node | null
-      if (!target || (!menu?.contains(target) && !submenuRef.current?.contains(target))) onCloseRef.current()
+      if(target&&(menu?.contains(target)||submenuRef.current?.contains(target)))return
+      const anchor=anchorPlacementRef.current?.element
+      if(anchor?.isConnected){
+        const rect=anchor.getBoundingClientRect(),vp=window.visualViewport
+        const left=vp?.offsetLeft??0,top=vp?.offsetTop??0,right=left+(vp?.width??window.innerWidth),bottom=top+(vp?.height??window.innerHeight)
+        // A genuine keyboard focus scroll can arrive after opening. Anchored
+        // menus update to the real anchor on scroll; only retire offscreen.
+        if(rect.right>left&&rect.left<right&&rect.bottom>top&&rect.top<bottom)return
+      }
+      onCloseRef.current()
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
@@ -202,13 +251,14 @@ export function ContextMenu({
   return createPortal((
     <>
       <div
-        ref={menuRef}
-        className={`ds-context-menu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
-        data-material-surface="contextMenu"
+        ref={assignRootPanel}
+        id={menuId}
+        className={`ds-context-menu material-surface${mediaCard ? ' is-media-card-menu' : ''} ${panelClassName}`.trim()}
+        data-material-surface={surface}
         data-input-scope={inputScope}
-        style={{ left: `${position.x}px`, top: `${position.y}px` }}
+        style={{ left: `${position.x}px`, top: `${position.y}px`, ...(anchorPlacement&&anchorViewport?{maxWidth:Math.max(0,anchorViewport.width-16),maxHeight:Math.max(0,anchorViewport.height-16)}:{}) }}
         role="menu"
-        aria-label={mediaCardLabel ?? 'Context Menu'}
+        aria-label={mediaCardLabel ?? menuLabel ?? 'Context Menu'}
         aria-hidden={compactMedia && activeSubmenuItem ? true : undefined}
         inert={compactMedia && Boolean(activeSubmenuItem)}
       >

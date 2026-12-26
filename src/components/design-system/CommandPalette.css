@@ -9,13 +9,17 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 12vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: clamp(12px, 12vh, 72px) 0 12px;
   animation: ds-fade-in 0.15s ease-out;
 }
 
 .ds-command-dialog {
   width: 90vw;
   max-width: 640px;
+  max-height: calc(100vh - clamp(12px, 12vh, 72px) - 12px);
+  max-height: calc(100dvh - clamp(12px, 12vh, 72px) - 12px);
   background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg, 12px);
@@ -28,6 +32,7 @@
 .ds-command-header {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   padding: 14px 18px;
   border-bottom: 1px solid var(--line);
   gap: 12px;
@@ -67,6 +72,8 @@
 }
 
 .ds-command-body {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 380px;
   overflow-y: auto;
   padding: 8px;

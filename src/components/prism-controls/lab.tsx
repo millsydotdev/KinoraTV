@@ -4,24 +4,47 @@ import '@fontsource-variable/hanken-grotesk'
 import '@fontsource-variable/outfit'
 import '../../styles/global.css'
 import '../../styles/presentation.css'
-import { PrismActionButton, type PrismActionState, PrismBadge, PrismButton, PrismButtonGroup, PrismCard, PrismCheckbox, PrismInput, PrismSwitch } from './PrismControls'
+import { PrismBadge, PrismButton, PrismButtonGroup, PrismCard, PrismCheckbox, PrismInput, PrismSwitch } from './PrismControls'
 import { PrismSelect, PrismSlider, PrismTabs } from './PrismSelection'
 import { PrismAccordion, PrismCounter, PrismProgress } from './PrismDisclosure'
-import { labAppearanceChoices, resolveLabAppearance } from './labAppearance'
-import type { MaterialTier } from '../../lib/material'
+import { PrismSlideToConfirmStudy } from './PrismSlideToConfirm'
+import { DateTimeReelStudy } from './DateTimeReelStudy'
+import { LabOverlayFamilies } from './LabOverlayFamilies'
+import { LabCustomFamilies } from './LabCustomFamilies'
+import { LabAsyncActionStudy } from './LabAsyncActionStudy'
+import { MediaAccordionStudy } from './PrismMediaAccordion'
+import { GroupedActionsStudy } from './PrismGroupedActions'
+import { PrismDateAndTimeField } from './PrismDateAndTimeField'
+import { PrismPopover } from './PrismPopover'
+import { labAppearanceChoices, labCustomDefaults, resolveLabAppearance, type LabCustomAppearance } from './labAppearance'
+import { ACCENT_ROLES, ACCENT_ROLE_LABELS, defaultAccentRoleValue, type AccentRole } from '../../lib/theme'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_SURFACES, MATERIAL_PRESETS, type MaterialPreset, type MaterialSurface, type MaterialTier } from '../../lib/material'
 import { useLabPlayPull } from './labPlayPull'
+import { LabPlaySourceButton } from './LabPlaySourceButton'
 import { LabPlaybackMark } from './labPlaybackMarks'
 import { LabOpticalScene } from './labOpticalScene'
 import { LabSwitchLens } from './labSwitchLens'
+import { PrismSettingSwitch } from './PrismSettingSwitch'
+import { useOpticalLayerSettings } from '../OpticalSearchLayer'
+import { OpticalSettingSwitchLens } from './OpticalSettingSwitchLens'
 import { LabMediaScene } from './labMediaScene'
+import { PrismFloatingTabBar, PrismFloatingTabBarPanel } from './PrismFloatingTabBar'
+import { Icon } from '../Icon'
 import './lab.css'
 
 function Lab() {
-  const [sampleStatus, setSampleStatus] = useState<PrismActionState>('ready')
   const [tier, setTier] = useState<MaterialTier>('balanced')
   const [theme, setTheme] = useState('dim-charcoal')
+  const [compactDate,setCompactDate]=useState('2026-12-25T09:05')
+  const [popoverResult,setPopoverResult]=useState('No action')
+  const [popoverPlacement,setPopoverPlacement]=useState<'center'|'edge'>('center')
+  const [customAppearance, setCustomAppearance] = useState<LabCustomAppearance>(labCustomDefaults)
+  const [customRole, setCustomRole] = useState<AccentRole>('navigationSelection')
+  const [customSurface,setCustomSurface]=useState<MaterialSurface>('menu')
   const [reduceTransparency, setReduceTransparency] = useState(false)
   const [playOptics, setPlayOptics] = useState('trial')
+  const [playLongLabel, setPlayLongLabel] = useState(false)
+  const [playDisabled, setPlayDisabled] = useState(false)
   const [opticalStage, setOpticalStage] = useState('preset')
   const [playPull, setPlayPull] = useState(false)
   const [ownedBend, setOwnedBend] = useState(false)
@@ -46,43 +69,79 @@ function Lab() {
   const [switchCalm,setSwitchCalm] = useState(false)
   const [switchGlass,setSwitchGlass] = useState(false)
   const [checked, setChecked] = useState(false)
+  const [settingChecked,setSettingChecked] = useState(true)
+  // This Lab presentation is an interactive playback control. The real Settings
+  // surface is Dense and intentionally stays on its native fallback.
+  const settingOptics = useOpticalLayerSettings('playbackControls')
   const [directionalSwitch, setDirectionalSwitch] = useState(false)
   const [directionalActions, setDirectionalActions] = useState<boolean[]>([])
   const [languageMatched, setLanguageMatched] = useState(false)
   const [opacity, setOpacity] = useState(70)
   const [language, setLanguage] = useState('original')
   const [panel, setPanel] = useState('picture')
+  const [floatingDirection, setFloatingDirection] = useState<'ltr' | 'rtl'>('ltr')
+  const [floatingTab, setFloatingTab] = useState<'home' | 'library' | 'search' | 'settings'>('home')
   const [action, setAction] = useState('No action yet')
   const [playCount, setPlayCount] = useState(0)
+  const sourcePlay = playOptics === 'source-template' && opticalStage === 'preset' && playVisual === 'aligned'
   const playEvents = useLabPlayPull(playPull && !ownedStage, () => { setAction('Playing'); setPlayCount(count => count + 1) })
   useEffect(() => {
-    const update = () => resolveLabAppearance(document.documentElement, theme, tier, reduceTransparency)
+    const update = () => resolveLabAppearance(document.documentElement, theme, tier, reduceTransparency, customAppearance)
     update()
     const queries = ['(prefers-color-scheme: dark)', '(prefers-reduced-transparency: reduce)', '(forced-colors: active)', '(prefers-contrast: more)', '(prefers-reduced-motion: reduce)'].map(query => window.matchMedia(query))
     for (const media of queries) media.addEventListener('change', update)
     return () => { for (const media of queries) media.removeEventListener('change', update) }
-  }, [theme, tier, reduceTransparency])
+  }, [theme, tier, reduceTransparency, customAppearance])
   return (
     <main className="kp-lab">
       <header><p>Kinora design system</p><h1>Controls lab</h1><p>First-party component candidates. No release integration.</p></header>
       <div className="kp-lab-settings"><label>Lab theme <select value={theme} onChange={event => setTheme(event.currentTarget.value)}>
         {labAppearanceChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select></label><label>Material tier <select value={tier} onChange={event => setTier(event.currentTarget.value as MaterialTier)}>
-        <option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
+        <option value="full">Full (optical diagnostic)</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
+      </select></label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
+        <option value="ltr">Left to right</option><option value="rtl">Right to left</option>
       </select></label><label>Play optics <select value={playOptics} onChange={event => setPlayOptics(event.currentTarget.value)}>
-        <option value="standard">V4 standard</option><option value="trial">V5 local optics trial</option>
+        <option value="standard">V4 standard</option><option value="trial">V5 local optics trial</option><option value="source-template">Upstream source optical study</option>
       </select></label><label>Optical stage <select value={opticalStage} onChange={event => setOpticalStage(event.currentTarget.value)}>
         <option value="preset">Current Appearance</option><option value="neutral">Neutral reference grid</option><option value="owned-dark">Owned scene / dark</option><option value="owned-bright">Owned scene / bright</option><option value="art-dark">Kinora artwork / Low Orbit</option><option value="art-bright">Kinora artwork / Ocean</option><option value="art-motion">Kinora artwork / Motion fixture</option><option value="art-grid">Kinora neutral optics grid</option>
       </select></label><label>Play visual <select value={playVisual} onChange={event => setPlayVisual(event.currentTarget.value)}>
         <option value="crisp">V6 crisp outline</option><option value="refined">Label and rim refinement</option><option value="aligned">Optically centered label + mark</option><option value="previous">Previous lab study</option>
       </select></label><label><input type="checkbox" checked={reduceTransparency} onChange={event => setReduceTransparency(event.currentTarget.checked)} /> Reduce transparency</label>{ownedStage && <label><input type="checkbox" checked={ownedBend} onChange={event => setOwnedBend(event.currentTarget.checked)} /> V9 bend owned scene</label>}{ownedStage && ownedBend && <label><input type="checkbox" checked={calmOptics} onChange={event => setCalmOptics(event.currentTarget.checked)} /> V10 calm text and focus</label>}{ownedStage && ownedBend && <label><input type="checkbox" checked={finishedOptics} onChange={event => setFinishedOptics(event.currentTarget.checked)} /> V11 finished face and edge</label>}{ownedStage && ownedBend && finishedOptics && <label><input type="checkbox" checked={pearlOptics} onChange={event => setPearlOptics(event.currentTarget.checked)} /> V12 pearl focus and rim</label>}{ownedStage && ownedBend && finishedOptics && pearlOptics && <label><input type="checkbox" checked={depthOptics} onChange={event => setDepthOptics(event.currentTarget.checked)} /> V13 sculpted inner face</label>}{ownedStage && ownedBend && finishedOptics && pearlOptics && depthOptics && <label><input type="checkbox" checked={quietShoulder} onChange={event => setQuietShoulder(event.currentTarget.checked)} /> V14 quiet scene at edge</label>}<label><input type="checkbox" checked={playPull} onChange={event => setPlayPull(event.currentTarget.checked)} /> Try Play mouse pull</label><label><input type="checkbox" checked={switchGlass} onChange={event => setSwitchGlass(event.currentTarget.checked)} /> S2 sculpted switch</label><label><input type="checkbox" checked={switchLong} onChange={event => setSwitchLong(event.currentTarget.checked)} /> Switch long label fixture</label>{switchGlass && <label><input type="checkbox" checked={switchCalm} onChange={event => setSwitchCalm(event.currentTarget.checked)} /> S3 quiet switch</label>}{switchGlass && switchCalm && <label><input type="checkbox" checked={switchTrueScale} onChange={event => setSwitchTrueScale(event.currentTarget.checked)} /> S4 original thumb scale</label>}{mediaStage && <label><input type="checkbox" checked={mediaRefraction} onChange={event => setMediaRefraction(event.currentTarget.checked)} /> Sample artwork inside lens</label>}{mediaStage && <label><input type="checkbox" checked={mediaPolish} onChange={event => setMediaPolish(event.currentTarget.checked)} /> V16 tighter lens polish</label>}{mediaStage && mediaPolish && <label><input type="checkbox" checked={mediaPearl} onChange={event => setMediaPearl(event.currentTarget.checked)} /> V17 neutral smoke and lit focus</label>}{mediaStage && mediaPolish && mediaPearl && <label><input type="checkbox" checked={mediaGuard} onChange={event => setMediaGuard(event.currentTarget.checked)} /> V18 two-tone lit edge</label>}{mediaStage && opticalStage === "art-motion" && <label><input type="checkbox" checked={artMoves} onChange={event => setArtMoves(event.currentTarget.checked)} /> Run motion fixture</label>}</div>
+      {sourcePlay && <div className="kp-lab-settings"><label><input type="checkbox" checked={playLongLabel} onChange={event => setPlayLongLabel(event.currentTarget.checked)} /> Play long label fixture</label><label><input type="checkbox" checked={playDisabled} onChange={event => setPlayDisabled(event.currentTarget.checked)} /> Disable sample Play</label></div>}
+      {theme==='custom-roles'&&<div className="kp-lab-settings" aria-label="Custom Lab appearance">
+        <label>Custom Lab accent <input type="color" value={customAppearance.accent} onChange={event=>{const accent=event.currentTarget.value;setCustomAppearance(current=>({...current,accent}))}}/></label>
+        <label>Accent role <select value={customRole} onChange={event=>setCustomRole(event.currentTarget.value as AccentRole)}>
+          {ACCENT_ROLES.map(role=><option key={role} value={role}>{ACCENT_ROLE_LABELS[role]}</option>)}
+        </select></label>
+        <label>Role influence <input type="range" min="0" max="100" step="5" value={Math.round((customAppearance.roleOverrides[customRole]??defaultAccentRoleValue('balanced',customRole))*100)} onChange={event=>{const value=Number(event.currentTarget.value)/100;setCustomAppearance(current=>({...current,roleOverrides:{...current.roleOverrides,[customRole]:value}}))}}/></label>
+        <button type="button" disabled={customAppearance.roleOverrides[customRole]===undefined} onClick={()=>setCustomAppearance(current=>{const roleOverrides={...current.roleOverrides};delete roleOverrides[customRole];return {...current,roleOverrides}})}>Inherit selected role</button>
+        <label>Custom material preset <select value={customAppearance.materialPreset} onChange={event=>{const materialPreset=event.currentTarget.value as MaterialPreset;setCustomAppearance(current=>({...current,materialPreset}))}}>
+          {Object.entries(MATERIAL_PRESETS).map(([id,preset])=><option key={id} value={id}>{preset.label}</option>)}
+        </select></label>
+        <label>Other material surface <select value={customSurface} onChange={event=>setCustomSurface(event.currentTarget.value as MaterialSurface)}>
+          {MATERIAL_ACTIVE_SURFACES.filter(surface=>surface!=='content').map(surface=><option key={surface} value={surface}>{MATERIAL_SURFACES[surface][1]}</option>)}
+        </select></label>
+        <label>Selected surface tier <select value={customAppearance.surfaceTiers[customSurface]??'inherit'} onChange={event=>{const value=event.currentTarget.value;setCustomAppearance(current=>{
+          const surfaceTiers={...current.surfaceTiers};
+          if(value==='inherit')delete surfaceTiers[customSurface];else surfaceTiers[customSurface]=value as MaterialTier;
+          return {...current,surfaceTiers}
+        })}}>
+          <option value="inherit">Inherit</option><option value="full">Full</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
+        </select></label>
+        <label>Content material tier <select value={customAppearance.contentTier} onChange={event=>{const contentTier=event.currentTarget.value as LabCustomAppearance['contentTier'];setCustomAppearance(current=>({...current,contentTier}))}}>
+          <option value="inherit">Inherit global</option><option value="full">Full optical</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid fallback</option>
+        </select></label>
+        <label>Content blur (px) <input type="range" min="0" max="32" step="1" value={customAppearance.contentBlur??0} onChange={event=>{const contentBlur=event.currentTarget.valueAsNumber;setCustomAppearance(current=>({...current,contentBlur}))}}/></label>
+        <button type="button" disabled={customAppearance.contentBlur===null} onClick={()=>setCustomAppearance(current=>({...current,contentBlur:null}))}>Inherit content blur</button>
+      </div>}
       <section className="kp-lab-samples" aria-label="Individual component samples">
-        <div className="kp-lab-stage kp-lab-optical-stage" data-media-guard={mediaStage && mediaPolish && mediaPearl && mediaGuard ? "true" : undefined} data-media-pearl={mediaStage && mediaPolish && mediaPearl ? "true" : undefined} data-media-polish={mediaStage && mediaPolish ? "true" : undefined} data-sample="play" data-play-optics={playOptics} data-optical-stage={opticalStage} data-play-visual={playVisual} data-bench-mode={mediaStage ? "finished" : ownedStage ? benchMode : undefined} data-pearl-edge={mediaStage || pearlOptics ? 'true' : undefined} data-inner-depth={mediaStage || depthOptics ? 'true' : undefined}>
+        <div className="kp-lab-stage kp-lab-optical-stage" data-media-guard={mediaStage && mediaPolish && mediaPearl && mediaGuard ? "true" : undefined} data-media-pearl={mediaStage && mediaPolish && mediaPearl ? "true" : undefined} data-media-polish={mediaStage && mediaPolish ? "true" : undefined} data-sample="play" data-play-optics={playOptics === 'source-template' ? 'trial' : playOptics} data-optical-stage={opticalStage} data-play-visual={playVisual} data-bench-mode={mediaStage ? "finished" : ownedStage ? benchMode : undefined} data-pearl-edge={mediaStage || pearlOptics ? 'true' : undefined} data-inner-depth={mediaStage || depthOptics ? 'true' : undefined}>
           {mediaStage && <LabMediaScene kind={opticalStage} refract={allowMediaOptics && mediaRefraction} motion={artMoves && !window.matchMedia("(prefers-reduced-motion: reduce)").matches} />}
           {ownedStage && <LabOpticalScene mode={benchMode} quietShoulder={quietShoulder && benchMode === "finished" && pearlOptics && depthOptics} />}
-          <PrismButton variant="accent" size="large" icon={playVisual === 'previous' ? 'play' : undefined} {...playEvents}>
-            {playVisual !== 'previous' ? <span className="kp-lab-playback-stack"><LabPlaybackMark mark="play" /><span>Play</span></span> : 'Play'}
-          </PrismButton>
+          <LabPlaySourceButton sourceOptics={sourcePlay} variant="accent" size="large" icon={playVisual === 'previous' ? 'play' : undefined} disabled={sourcePlay && playDisabled} {...playEvents}>
+            {playVisual !== 'previous' ? <span className="kp-lab-playback-stack"><LabPlaybackMark mark="play" /><span>{sourcePlay && playLongLabel ? 'Play the selected programme with original audio' : 'Play'}</span></span> : 'Play'}
+          </LabPlaySourceButton>
         </div>
         <div className="kp-lab-stage kp-lab-switch-study" data-sample="switch">
           {mediaStage && <LabMediaScene kind={opticalStage} syncPresented refract={false} motion={artMoves && allowMediaOptics && switchLens !== 'off' && !window.matchMedia("(prefers-reduced-motion: reduce)").matches} />}
@@ -93,6 +152,34 @@ function Lab() {
               setChecked(next)
             }} data-switch-finish={switchGlass ? "glass" : undefined} data-switch-true-scale={switchGlass && switchCalm && switchTrueScale ? "true" : undefined} data-switch-calm={switchGlass && switchCalm ? "true" : undefined} />
           <LabSwitchLens key={opticalStage} mode={mediaStage && allowMediaOptics && directionalSwitch && switchGlass && switchCalm && switchTrueScale ? switchLens : 'off'} />
+        </div>
+        <div className="kp-lab-stage" data-sample="setting-switch">
+          <PrismSettingSwitch
+            label="Subtitles"
+            description="Captions and audio descriptions"
+            checked={settingChecked}
+            onCheckedChange={setSettingChecked}
+            renderLens={settingOptics ? (state) => <OpticalSettingSwitchLens {...state} tint={settingOptics.tint} blur={settingOptics.blur} /> : undefined}
+          />
+        </div>
+        <div className="kp-lab-stage kp-lab-floating-tabbar-stage" dir={floatingDirection} data-sample="floating-tab-bar" data-optical-stage={opticalStage}>
+          {mediaStage && <LabMediaScene kind={opticalStage} syncPresented refract={false} motion={artMoves && allowMediaOptics && !window.matchMedia('(prefers-reduced-motion: reduce)').matches} />}
+          <PrismFloatingTabBar
+            aria-label="Sample sections"
+            value={floatingTab}
+            onValueChange={setFloatingTab}
+            items={[
+              { value: 'home', label: 'Home', icon: <Icon name="home" size={28} /> },
+              { value: 'library', label: 'Library', icon: <Icon name="library" size={28} /> },
+              { value: 'search', label: 'Search', icon: <Icon name="search" size={28} /> },
+              { value: 'settings', label: 'Settings', icon: <Icon name="settings" size={28} />, disabled: true },
+            ]}
+          >
+            <PrismFloatingTabBarPanel value="home" className="kp-floating-tabbar-panel">Home section selected</PrismFloatingTabBarPanel>
+            <PrismFloatingTabBarPanel value="library" className="kp-floating-tabbar-panel">Library section selected</PrismFloatingTabBarPanel>
+            <PrismFloatingTabBarPanel value="search" className="kp-floating-tabbar-panel">Search section selected</PrismFloatingTabBarPanel>
+            <PrismFloatingTabBarPanel value="settings" className="kp-floating-tabbar-panel">Settings are unavailable in this sample</PrismFloatingTabBarPanel>
+          </PrismFloatingTabBar>
         </div>
       </section>
       <label><input type="checkbox" checked={directionalSwitch} onChange={(event) => {
@@ -111,11 +198,8 @@ function Lab() {
         </PrismButtonGroup>
         <p role="status" aria-label="Playback status">{action}</p>
         {playPull && <p aria-label="Play activations">{playCount}</p>}
-        <PrismActionButton state={sampleStatus}
-          message={sampleStatus === 'pending' ? 'Waiting for acknowledgement' : sampleStatus === 'success' ? 'Playback acknowledged' : ''}
-          onAction={() => setSampleStatus('pending')}>Request playback</PrismActionButton>
-        {sampleStatus === 'pending' && <PrismButton onClick={() => setSampleStatus('success')}>Acknowledge demo request</PrismButton>}
-        <PrismCheckbox label="Match original language" checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
+        <LabAsyncActionStudy />
+        <PrismCheckbox optical label="Match original language" checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
       </PrismCard>
       <PrismCard>
@@ -127,6 +211,28 @@ function Lab() {
             onChange={event => setLanguage(event.currentTarget.value)}
             options={[{value:'original',label:'Original'}, {value:'en',label:'English'}, {value:'fr',label:'French'}]} /> },
         ]} />
+      </PrismCard>
+      <PrismSlideToConfirmStudy />
+      <DateTimeReelStudy />
+      <PrismCard data-sample="date-and-time-field"><h2>Compact date and time field</h2>
+        <PrismDateAndTimeField label="Reminder time" value={compactDate} onValueChange={setCompactDate} min="2026-12-25T00:00" max="2027-01-01T23:59" step={5} description="Compact local reminder time" allowClear />
+        <output aria-label="Committed reminder time">{compactDate||'Not set'}</output>
+      </PrismCard>
+      <PrismCard data-sample="popover"><h2>Popover</h2>
+        <label>Popover placement <select value={popoverPlacement} onChange={event=>setPopoverPlacement(event.currentTarget.value==='edge'?'edge':'center')}><option value="center">Centered</option><option value="edge">Adjacent edge</option></select></label>
+        <PrismPopover triggerLabel="Show sample options" title="Playback options" description="Choose a local sample action." over={popoverPlacement} actions={[{id:'remember',label:'Remember',variant:'quiet',onSelect:()=>setPopoverResult('Remembered')},{id:'apply',label:'Apply',variant:'solid',onSelect:()=>setPopoverResult('Applied')},{id:'unavailable',label:'Unavailable',disabled:true}]} />
+        <output role="status">{popoverResult}</output>
+      </PrismCard>
+      <LabOverlayFamilies />
+      <LabCustomFamilies />
+      <MediaAccordionStudy />
+      <GroupedActionsStudy />
+      <PrismCard aria-labelledby="kp-lab-role-swatches" data-sample="role-swatches">
+        <h2 id="kp-lab-role-swatches">Appearance role swatches</h2>
+        <PrismButton variant="primary" onClick={() => setAction('Role action selected')}>Sample primary action</PrismButton>
+        <PrismButtonGroup aria-label="Semantic status samples">
+          <PrismBadge tone="accent">Selected</PrismBadge><PrismBadge tone="emerald">Success</PrismBadge><PrismBadge tone="amber">Warning</PrismBadge><PrismBadge tone="crimson">Error</PrismBadge><PrismBadge tone="live">Live status</PrismBadge>
+        </PrismButtonGroup>
       </PrismCard>
       <PrismCard>
         <h2>Disclosure and progress controls</h2>

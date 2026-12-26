@@ -1,0 +1,40 @@
+name: Components Preview Validation
+
+on:
+  push:
+    branches: [components-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: components-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  frontend:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out exact preview source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up project Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install locked frontend dependencies
+        run: npm ci --ignore-scripts
+      - name: Verify source and documentation
+        run: |
+          npm run guard
+          npm run lint:markdown
+          npm run typecheck
+      - name: Build the preview
+        run: npm run build
+      - name: Run frontend regressions
+        run: npm test

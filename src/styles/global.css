@@ -2085,7 +2085,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; margin: 0 0 0 auto; 
 .toast-info { border-color: color-mix(in oklab, var(--role-notification-accent) 45%, var(--line)); }
 .toast button { font-weight: 700; padding: 6px 10px; border-radius: var(--r-s); color: var(--accent-text); }
 .toast button:hover { background: var(--surface-2); }
-.toast button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toast button:focus-visible { outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus, var(--accent))); outline-offset: var(--focus-offset, 2px); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 :root[data-motion='reduce'] .toast,
 :root[data-motion='reduce'] dialog[open],

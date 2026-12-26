@@ -1,0 +1,105 @@
+.kp-floating-tabbar-frame { max-inline-size: 100%; }
+.kp-lab-floating-tabbar-stage { display: flex; flex-direction: column; gap: .5rem; }
+.kp-floating-tabbar-panel { max-inline-size: 100%; color: var(--text-secondary); font-size: .8125rem; text-align: center; }
+.kp-floating-tabbar {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  margin-inline: auto;
+}
+.kp-floating-tabbar [role="tablist"] {
+  --kp-tabbar-min: 64px;
+  --kp-tabbar-max: 86px;
+  --kp-tabbar-column: clamp(var(--kp-tabbar-min), calc((100% - 16px) / var(--kp-tabbar-count, 1)), var(--kp-tabbar-max));
+  box-sizing: border-box !important;
+  position: relative !important;
+  isolation: isolate !important;
+  display: flex !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 0 !important;
+  inline-size: 100% !important;
+  block-size: 62px !important;
+  padding: 4px 8px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-elevated) 78%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 18%, transparent), 0 5px 16px rgb(0 0 0 / .22);
+}
+.kp-floating-tabbar [role="tablist"]::-webkit-scrollbar { display: none; }
+.kp-floating-tabbar [data-glass-highlight] {
+  position: absolute !important;
+  z-index: 1 !important;
+  /* Own the resting capsule geometry rather than rely on an uncompiled
+     upstream utility class. Physical inline width/top/left from the glass
+     motion override these resting defaults while the lens moves. */
+  box-sizing: border-box;
+  inset-block: 4px;
+  min-inline-size: 0;
+  block-size: auto;
+  width: var(--tab-bar-pill);
+  pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
+  border-radius: 999px;
+  color: var(--nav-selected-ink);
+  background: var(--nav-selected-fill);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cool-highlight) 54%, transparent), 0 2px 5px rgb(0 0 0 / .18);
+  transition: inset-inline-start 220ms cubic-bezier(.2,.75,.2,1), width 220ms cubic-bezier(.2,.75,.2,1), opacity 140ms ease;
+}
+.kp-floating-tabbar [data-glass-highlight][hidden] { display: none; }
+.kp-floating-tabbar [role="tab"] {
+  box-sizing: border-box !important;
+  position: relative !important;
+  z-index: 2 !important;
+  display: flex !important;
+  flex: 1 0 var(--kp-tabbar-min) !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  min-inline-size: var(--kp-tabbar-min) !important;
+  max-inline-size: var(--kp-tabbar-max) !important;
+  min-block-size: 44px !important;
+  margin: 0 !important;
+  padding: 0 2px !important;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: transparent;
+  font: 600 10px/12px var(--font, system-ui, sans-serif);
+  letter-spacing: .01em;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.kp-floating-tabbar [role="tab"][aria-selected="true"] { color: var(--nav-selected-ink); }
+.kp-floating-tabbar [role="tab"]:disabled,
+.kp-floating-tabbar [role="tab"][aria-disabled="true"] { opacity: .46; cursor: default; }
+.kp-floating-tabbar [role="tab"] > span[aria-hidden="true"] {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  inline-size: 28px;
+  block-size: 28px;
+}
+.kp-floating-tabbar [role="tab"] > span[aria-hidden="true"] svg { inline-size: 28px; block-size: 28px; }
+.kp-floating-tabbar [role="tab"] > span:not([aria-hidden]) { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
+.kp-floating-tabbar [role="tab"]:focus-visible { outline: 2px solid var(--focus-color, var(--focus)); outline-offset: -3px; }
+.kp-floating-tabbar-frame:dir(rtl) .kp-floating-tabbar [role="tab"] { direction: rtl; }
+@media (prefers-reduced-motion: reduce) {
+  .kp-floating-tabbar [data-glass-highlight] { transition: none; }
+}
+@media (forced-colors: active) {
+  .kp-floating-tabbar [role="tablist"] { border-color: CanvasText; color: CanvasText; background: Canvas; box-shadow: none; }
+  .kp-floating-tabbar [data-glass-highlight] { border-color: Highlight; background: Highlight; box-shadow: none; }
+  .kp-floating-tabbar [role="tab"] { color: ButtonText; }
+  .kp-floating-tabbar [role="tab"][aria-selected="true"] { color: HighlightText; }
+  .kp-floating-tabbar [role="tab"]:disabled { color: GrayText; }
+  .kp-floating-tabbar [role="tab"]:focus-visible { outline: 2px solid Highlight; }
+}

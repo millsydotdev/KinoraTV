@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -104,6 +104,45 @@ describe('CommandPalette component', () => {
     expect(input.getAttribute('aria-activedescendant')).not.toBe(previous)
     expect(input.getAttribute('aria-activedescendant'))
       .toBe(list.querySelector('[role="option"][aria-selected="true"]')?.id)
+  })
+
+  it('returns focus to its connected opener when Escape closes the palette', async () => {
+    const closed = vi.fn()
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <MemoryRouter>
+          <StoreProvider initialPlaylists={[]}>
+            <button type="button" onClick={() => setOpen(true)}>Open command palette</button>
+            <CommandPalette open={open} onClose={() => { closed(); setOpen(false) }} />
+          </StoreProvider>
+        </MemoryRouter>
+      )
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+    })
+    const opener = container.querySelector<HTMLButtonElement>('button')!
+    opener.focus()
+    await act(async () => {
+      opener.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 60))
+    })
+    expect(container.querySelector('.ds-command-dialog')).toBeTruthy()
+    expect(document.activeElement).toBe(container.querySelector('.ds-command-input'))
+
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('.ds-command-input')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    })
+
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.ds-command-dialog')).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 
   it('closes when Escape key is pressed', async () => {

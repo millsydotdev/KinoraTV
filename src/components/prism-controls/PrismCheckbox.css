@@ -1,0 +1,23 @@
+/* 26px face within 44px real associated native label. CSS fallback is honest,
+   role-token driven and retains the same glyph/geometry through optical failure. */
+.kp-checkbox{max-inline-size:100%;min-inline-size:0;}
+.kp-checkbox .ds-checkbox-label{min-block-size:44px;min-inline-size:44px;max-inline-size:100%;align-items:center;gap:12px;padding-block:6px;box-sizing:border-box;}
+.kp-checkbox .ds-checkbox-input-container{flex:none;margin:0;}
+.kp-checkbox .ds-checkbox-box{position:relative;box-sizing:border-box;inline-size:26px;block-size:26px;border-radius:30%;flex:none;transition:background-color .15s ease,border-color .15s ease;}
+.kp-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate){border-color:var(--text-secondary)}
+.kp-checkbox .ds-checkbox-content{min-inline-size:0;overflow-wrap:anywhere;}
+.kp-checkbox .kp-checkbox-native-mark{display:grid;place-items:center;}
+.kp-checkbox .ds-checkbox-dash{inline-size:14px;block-size:3px;background:currentColor;}
+.kp-checkbox .kp-checkbox-optical-cap{position:absolute;inset-block-start:50%;inset-inline-start:50%;transform:translate(-50%,-50%);inline-size:48px;block-size:48px;pointer-events:none;visibility:hidden;}
+.kp-checkbox .kp-checkbox-optical-cap:dir(rtl){transform:translate(50%,-50%)}
+.kp-checkbox .ds-checkbox-box[data-glass-ready]{background:transparent!important;border-color:transparent!important;}
+.kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-native-mark{visibility:hidden;}
+.kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-optical-cap[data-glass-ready]{visibility:visible;}
+.kp-checkbox .ds-checkbox-input:focus-visible+.ds-checkbox-box{outline:2px solid var(--focus);outline-offset:3px;}
+@media (prefers-reduced-motion:reduce){.kp-checkbox .ds-checkbox-box{transition:none}}
+@media (forced-colors:active){
+  .kp-checkbox .ds-checkbox-box[data-glass-ready]{background:Canvas!important;border-color:ButtonText!important;}
+  .kp-checkbox .ds-checkbox-box.is-checked,.kp-checkbox .ds-checkbox-box.is-indeterminate{background:Highlight!important;color:HighlightText!important;border-color:Highlight!important}
+  .kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-native-mark{visibility:visible;}
+  .kp-checkbox .ds-checkbox-box .kp-checkbox-optical-cap{visibility:hidden!important;}
+}

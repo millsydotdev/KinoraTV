@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { getTopOverlay } from '../../lib/overlayFocus'
 import { Icon, type IconName } from '../Icon'
@@ -195,18 +195,21 @@ export function Drawer({
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
+  const onCloseRef=useRef(onClose)
+  useLayoutEffect(()=>{onCloseRef.current=onClose},[onClose])
 
   useEffect(() => {
     if (!open) return
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    panelRef.current?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')?.focus()
+    const panel=panelRef.current
+    panel?.querySelector<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')?.focus()
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (getTopOverlay() !== panelRef.current) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        onCloseRef.current()
       } else if (e.key === 'Tab' && panelRef.current) {
         const focusable = Array.from(
           panelRef.current.querySelectorAll<HTMLElement>(
@@ -229,9 +232,10 @@ export function Drawer({
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus({ preventScroll: true })
+      const active=document.activeElement
+      if (returnFocusRef.current?.isConnected&&(active===document.body||panel?.contains(active))) returnFocusRef.current.focus({ preventScroll: true })
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open || typeof document === 'undefined') return null
 

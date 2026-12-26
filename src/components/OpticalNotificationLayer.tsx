@@ -1,22 +1,37 @@
 import { lazy, Suspense, type ComponentType } from 'react'
-import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
+import type { GlassLayerProps } from '../vendor/liquid-glass-source/glass-layer'
 import { useOpticalLayerSettings } from './OpticalSearchLayer'
 
-const GlassLayer = lazy<ComponentType<GlassLayerOptions>>(() =>
-  import('../vendor/liquid-glass/glass-layer').then(
+const GlassLayer = lazy<ComponentType<GlassLayerProps>>(() =>
+  import('../vendor/liquid-glass-source/glass-layer').then(
     (module) => ({ default: module.GlassLayer }),
+    // Preserve the host's Appearance-backed CSS fallback if this optional chunk fails.
     () => ({ default: () => null }),
   ),
 )
 
-// Quiet radial frost from the pinned upstream GlassToast surface, not its full-document capture.
+// Upstream GlassToast's actual optical frame/frost settings, with eligibility and tint/blur
+// still owned by Kinora's Appearance resolver. The host continues to own all actions/ARIA.
 const TOAST_OPTICS = {
-  bendMode: 'radial', borderColor: '#ffffff', borderAlpha: 0.32, borderWidth: 0.3,
-  frostMix: 0.89, frostEdge: 1.15, saturation: 1.5, refraction: 1,
-  bendDepth: 0.7, bendCurve: 12, dispersion: 0, magnify: 0, light: 0,
-  cursorLight: false, shadow: 0,
-} satisfies GlassLayerOptions['optics']
+  bendMode: 'radial',
+  frame: true,
+  borderColor: '#000000',
+  borderAlpha: 0,
+  borderWidth: 0.3,
+  frostMix: 0.89,
+  frostEdge: 1.15,
+  saturation: 1.5,
+  refraction: 1,
+  bendDepth: 0.7,
+  bendCurve: 12,
+  dispersion: 0,
+  magnify: 0,
+  light: 0,
+  cursorLight: false,
+  shadow: 0,
+} satisfies NonNullable<GlassLayerProps['optics']>
 
+/** Isolated candidate layer only. It does not own notification timing or interaction. */
 export function OpticalNotificationLayer() {
   const glass = useOpticalLayerSettings('notification')
   if (!glass) return null

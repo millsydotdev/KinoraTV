@@ -12,6 +12,7 @@ import {
   Tabs,
   Card,
   Tooltip,
+  Drawer,
 } from './index'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -264,8 +265,13 @@ describe('Design System Primitives', () => {
       expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
 
       const button = host.querySelector('button')!
+      // happy-dom does not lay out elements. This unit only supplies a valid
+      // rect; native focus/blur and actual browser viewport-scroll regression
+      // remain separately required, not inferred from this simulated layout.
+      vi.spyOn(button,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,120,44))
       await act(async () => {
         button.focus()
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
       })
       expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('Helpful information')
 
@@ -274,5 +280,36 @@ describe('Design System Primitives', () => {
       })
       expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
     })
+    it('never publishes a stale focus tooltip after native focus leaves',async()=>{
+      await act(async()=>root.render(<><Tooltip content="Transient hint"><button>Focus hint</button></Tooltip><button>Other target</button></>))
+      const [button,other]=host.querySelectorAll<HTMLButtonElement>('button')
+      expect(button&&other).toBeTruthy()
+      if(!button||!other)throw new Error('Tooltip fixture did not mount')
+      vi.spyOn(button,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,120,44))
+      await act(async()=>{
+        button.focus();other.focus()
+        await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+      })
+      expect(document.activeElement).toBe(other)
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    })
   })
+})
+
+// Parent state changes can legitimately create a new callback identity. The
+// open drawer's focus owner is the open transition, not the callback render.
+it('keeps drawer child focus on callback changes and restores exact opener only on close',()=>{
+  const host=document.createElement('div');document.body.append(host)
+  const root=createRoot(host),closes=vi.fn()
+  const view=(open:boolean,revision:number)=>act(()=>root.render(<><button id="drawerOpener">Open drawer</button><Drawer title="Owner drawer" open={open} onClose={()=>closes(revision)}>
+    <input aria-label="Drawer input" value={String(revision)} readOnly/>
+  </Drawer></>))
+  try{
+    view(false,0);const opener=host.querySelector<HTMLButtonElement>('#drawerOpener')!;opener.focus()
+    view(true,1);const input=document.querySelector<HTMLInputElement>('[role=dialog][aria-label="Owner drawer"] input')!;input.focus()
+    view(true,2);expect(document.activeElement).toBe(input);expect(input.value).toBe('2')
+    act(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
+    expect(closes).toHaveBeenCalledExactlyOnceWith(2)
+    view(false,3);expect(document.activeElement).toBe(opener)
+  }finally{act(()=>root.unmount());host.remove()}
 })

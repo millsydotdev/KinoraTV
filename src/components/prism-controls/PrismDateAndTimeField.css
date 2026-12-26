@@ -1,0 +1,14 @@
+.kp-date-time-field { display: grid; gap: .375rem; inline-size: min(100%, 28rem); min-inline-size: 0; color: var(--text-primary); font-family: var(--font, system-ui, sans-serif); }
+.kp-date-time-field > label { font-weight: 650; overflow-wrap: anywhere; }
+.kp-date-time-control { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-inline-size: 0; }
+.kp-date-time-control > input, .kp-date-time-clear { box-sizing: border-box; min-block-size: 44px; max-inline-size: 100%; border: 1px solid var(--line-strong); border-radius: var(--r-s, .75rem); background: var(--surface-input); color: var(--text-primary); font: inherit; }
+.kp-date-time-control > input { flex: 1 1 13rem; inline-size: 100%; min-inline-size: 0; padding: .5rem .65rem; touch-action: manipulation; color-scheme: inherit; }
+.kp-date-time-control > input::-webkit-calendar-picker-indicator { cursor: pointer; }
+.kp-date-time-clear { flex: 0 0 auto; padding: .5rem .8rem; cursor: pointer; overflow-wrap: anywhere; }
+.kp-date-time-field :is(input, button):focus-visible { outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus)); outline-offset: var(--focus-offset, 2px); }
+.kp-date-time-field :is(input, button):disabled { opacity: .65; cursor: not-allowed; }
+.kp-date-time-field input[aria-invalid=true]:not(:disabled) { border-color: var(--bad); }
+.kp-date-time-hint { color: var(--text-secondary); font-size: .82rem; overflow-wrap: anywhere; }
+.kp-date-time-error { color: var(--bad); font-size: .82rem; overflow-wrap: anywhere; }
+:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']) .kp-date-time-control > :is(input, button) { background-image: linear-gradient(155deg, var(--cool-highlight), transparent 56%); box-shadow: inset 0 1px 0 var(--cool-highlight), var(--elevation-1); }
+@media (forced-colors: active) { .kp-date-time-control > :is(input, button) { border-color: ButtonText; box-shadow: none; } .kp-date-time-field :is(input, button):focus-visible { outline-color: Highlight; } .kp-date-time-field input[aria-invalid=true] { border-color: Mark; } }

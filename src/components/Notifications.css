@@ -119,8 +119,8 @@
 }
 .ds-toast-action-btn:focus-visible,
 .ds-toast-close-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-width, 2px) solid var(--focus-color, var(--focus, var(--accent)));
+  outline-offset: var(--focus-offset, 2px);
 }
 
 .ds-toast-close-btn {
@@ -554,4 +554,127 @@
 
 @media (pointer: coarse) {
   .ds-toast-stack .kinora-glass-notice button { min-width: 44px; min-height: 44px; }
+}
+
+/* V8 Lab-only Toast material/action candidate; source remains unapproved pending capped runtime. */
+/*
+ * V7 removes Lab material overlays and leaves GlassLayer's pinned optical
+ * surface in control. V8 keeps the optical action surface inside the real
+ * 60px-wide, 44px-high native Undo button hit box.
+ * Template: liquid-glass@38ed8b9, src/components/liquid-glass/glass-toast.tsx
+ * (MIT; retain upstream LICENSE with the source packet).
+ */
+@media (forced-colors: none) {
+  /* Port of the pinned upstream GlassLayer ready-host handoff, scoped to Toast.
+     The real ready canvas owns the material; CSS fallback stays in place before readiness. */
+  .ds-toast-stack .kinora-glass-notice[data-glass-host][data-glass-ready] {
+    background: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .ds-toast-stack .kinora-glass-notice[data-glass-ready] > canvas {
+    opacity: 1 !important;
+  }
+:root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
+    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn) {
+    /* The real button owns the hit area; its optical inset stays inside that box. */
+    box-sizing: border-box;
+    min-inline-size: 60px !important;
+    min-block-size: 44px !important;
+    max-inline-size: 100%;
+    padding-inline: 4px;
+    border: 0 !important;
+    border-radius: var(--r-full, 9999px);
+    color: var(--text);
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 12px;
+    font-weight: 600;
+    isolation: isolate;
+    position: relative;
+    text-decoration: none !important;
+    white-space: nowrap;
+  }
+  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
+    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    box-sizing: border-box;
+    inset-inline: 2px;
+    min-inline-size: 0;
+    block-size: 30px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 1px solid color-mix(in srgb, var(--glass-edge) 24%, transparent);
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--glass-interactive) 62%, var(--surface-3) 38%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight, transparent) 48%, transparent);
+    pointer-events: none;
+  }
+  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
+    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn):hover::before {
+    background: color-mix(in srgb, var(--glass-interactive) 66%, var(--accent-soft) 34%);
+  }
+  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
+    .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn):active::before {
+    background: color-mix(in srgb, var(--glass-interactive) 72%, var(--accent-soft) 28%);
+  }
+}
+
+/* Keep the existing type rhythm while the upstream GlassLayer owns material. */
+.ds-toast-stack .kinora-glass-notice { width: min(360px, calc(100vw - 32px)); }
+.ds-toast-stack .kinora-glass-notice .ds-toast-title { font-size: 14px; font-weight: 650; }
+.ds-toast-stack .kinora-glass-notice .ds-toast-msg { font-size: 13px; }
+.ds-toast-stack .ds-toast-info > .kinora-notice-icon {
+  flex-basis: 14px;
+  width: 14px;
+  color: var(--notice-accent, var(--text-2, var(--icon-fg)));
+  opacity: .64;
+  align-self: flex-start;
+  margin-block-start: 3px;
+}
+.ds-toast-stack .ds-toast-info > .kinora-notice-icon svg { width: 14px; height: 14px; }
+
+@media (max-width: 360px) {
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) minmax(60px, max-content) 44px;
+    grid-template-rows: auto 44px;
+    gap: 0 8px;
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    padding: 4px 12px;
+    align-items: center;
+  }
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .kinora-notice-icon {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+    margin-block-start: 3px;
+  }
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-content {
+    grid-column: 2 / 5;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-content .ds-toast-msg {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-action-btn {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .ds-toast-stack .ds-toast-info.kinora-glass-notice > .ds-toast-close-btn {
+    grid-column: 4;
+    grid-row: 2;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

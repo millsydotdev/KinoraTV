@@ -1,0 +1,135 @@
+.kr-reel {
+  --row: 44px;
+  container-type:inline-size;
+  box-sizing:border-box;
+  width:100%;max-width:30rem;
+  margin:16px auto;
+  padding:0 clamp(4px,1.25vw,16px);
+  border-radius:var(--geometry-radius-floating,20px);
+  background:var(--surface-card);
+  border:1px solid var(--line-strong);
+  box-shadow:var(--elevation-2);
+  color:var(--text-primary);
+  font-variant-numeric:tabular-nums;
+}
+.kr-reel :is(button,input,.kr-column) {
+  min-height:44px;min-width:44px;
+  box-sizing:border-box;color:inherit;
+  font:inherit;
+  transition:none;
+  transform:none;
+  scale:none;
+}
+.kr-reel button {
+  border:0;background:transparent;border-radius:12px;
+  padding:6px 10px;font-size:.9em;font-weight:600;cursor:pointer;
+}
+.kr-reel button:enabled:hover {background:var(--state-hover)}
+.kr-reel :is(button,.kr-entry):focus-visible {
+  outline:var(--focus-width,2px) solid var(--focus-color,var(--focus,var(--accent)));
+  outline-offset:var(--focus-offset,2px);
+}
+.kr-reel :is(button:disabled,[aria-disabled=true]) {color:var(--text-3);cursor:default}
+.kr-head,.kr-foot {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 4px 4px 10px;flex-wrap:wrap}
+.kr-head strong {font-weight:650;overflow-wrap:anywhere}
+.kr-foot {border-top:1px solid var(--line)}
+.kr-foot output {font-size:.875em;flex:1 1 9em;color:var(--text-secondary);overflow-wrap:anywhere}
+.kr-wheels {display:flex;flex-wrap:wrap;align-items:center;gap:0;position:relative;isolation:isolate}
+.kr-wheels::before {
+ content:"";position:absolute;inset-inline:0;top:calc(50% - var(--row)/2);height:var(--row);
+ border-block:1px solid var(--line-strong);border-radius:12px;
+ background:color-mix(in srgb,var(--role-content-selection) 42%,var(--surface-card));
+ pointer-events:none;z-index:0;box-sizing:border-box;
+}
+.kr-track {display:flex;position:relative;z-index:1;flex:1 1 8.5em;min-inline-size:132px}
+.kr-track:first-child {flex-basis:9em}
+.kr-column {
+  display:block;height:calc(var(--row)*5);
+  flex:1 1 44px;position:relative;text-align:center;
+  touch-action:pan-x pinch-zoom;user-select:none;
+  cursor:ns-resize;border-radius:12px;overflow:hidden;
+  scroll-margin-block:12px;
+}
+.kr-column[data-field=year]{flex-basis:3.25em}
+.kr-column[data-field=month]{flex-basis:2.7em}
+.kr-column span {
+ position:absolute;inset-inline:0;top:50%;height:var(--row);margin-block-start:calc(var(--row)/-2);
+ display:grid;place-items:center;flex:none;pointer-events:none;white-space:nowrap;
+ transform:translate3d(0,calc(var(--wheel-y) + var(--travel,0px)),0) scale(var(--wheel-scale-x),var(--wheel-scale-y));
+ transform-origin:center;opacity:var(--wheel-opacity);
+}
+.kr-column [data-step="0"] {font-weight:650;color:var(--text-primary)}
+.kr-column [data-step="-1"],.kr-column [data-step="1"] {color:var(--text-secondary)}
+.kr-column [data-step="-2"],.kr-column [data-step="2"],
+.kr-column [data-step="-3"],.kr-column [data-step="3"],
+.kr-column [data-step="-4"],.kr-column [data-step="4"],
+.kr-column [data-step="-5"],.kr-column [data-step="5"] {color:var(--text-muted);font-size:.92em}
+.kr-column:focus-visible {outline:none}
+.kr-column:focus-visible::after {
+ content:"";position:absolute;inset-inline:2px;top:calc(50% - var(--row)/2 + 2px);height:calc(var(--row) - 4px);
+ border:2px solid var(--focus-color,var(--focus,var(--accent)));border-radius:10px;pointer-events:none;
+}
+.kr-column[data-dragging="true"] span {transition:none}
+.kr-entry {width:100%;min-width:0;max-width:100%;background:var(--surface-input);border:1px solid var(--line-strong);border-radius:12px;padding-inline:8px}
+.kr-empty {width:100%}
+@container (max-width:17.49em) {
+  .kr-track {min-width:100%}
+  .kr-wheels::before {display:none}
+  .kr-track::before {
+    content:"";position:absolute;inset-inline:0;top:calc(50% - var(--row)/2);height:var(--row);
+    border-block:1px solid var(--line-strong);border-radius:12px;
+    background:color-mix(in srgb,var(--role-content-selection) 42%,var(--surface-card));
+    pointer-events:none;z-index:0;box-sizing:border-box;
+  }
+}
+@media (forced-colors:active) {
+ .kr-wheels::before {background:Canvas;border-color:ButtonText}
+ .kr-track::before {background:Canvas;border-color:ButtonText}
+ .kr-reel :is(button,.kr-entry):focus-visible {outline-color:Highlight}
+ .kr-column:focus-visible::after {border-color:Highlight}
+ .kr-column [data-step]:not([data-step="0"]) {opacity:1;color:GrayText}
+}
+#reelStudy > div > button {min-height:44px;min-width:44px;}
+#reelStudy #invalidTest {min-height:44px;display:block;margin:auto}
+
+
+/* Desktop grouping trial from retained matched-size evidence; 44px field minimum remains. */
+/* Lab-only DateTimeReel desktop grouping trial; no field values or handlers. */
+@media (min-width: 641px) {
+  .kr-reel {
+    width: fit-content;
+    max-width: min(30rem, calc(100vw - 32px));
+  }
+
+  .kr-wheels {
+    justify-content: center;
+    gap: 0;
+  }
+
+  /* Keep the two locale-ordered groups compact while preserving 44px targets. */
+  .kr-track {
+    flex: 0 0 auto;
+    min-inline-size: 0;
+  }
+  .kr-track:first-child,
+  .kr-track:last-child {
+    flex-basis: auto;
+  }
+  .kr-column {
+    flex: 0 0 44px;
+  }
+  .kr-column[data-field='month'] {
+    flex-basis: 48px;
+  }
+  .kr-column[data-field='year'] {
+    flex-basis: 52px;
+  }
+}
+
+@media (forced-colors:active) {
+ .kr-reel { background:Canvas; border-color:ButtonText; box-shadow:none; color:CanvasText; }
+ .kr-reel :is(button,.kr-entry):focus-visible { outline-color:Highlight; }
+ .kr-column:focus-visible::after { border-color:Highlight; }
+}
+
+.kr-boundary { min-block-size: 1.25em; color: var(--warn); margin: 0; font-size: .875em; overflow-wrap: anywhere; }

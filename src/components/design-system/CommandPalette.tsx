@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, type IconName } from '../Icon'
 import { useProfiles } from '../../state/profiles'
@@ -43,16 +43,26 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [recentIds, setRecentIds] = useState<string[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const listId = useId()
 
+  const closeAndRestoreFocus = useCallback(() => {
+    const opener = openerRef.current
+    openerRef.current = null
+    if (opener?.isConnected) opener.focus()
+    onClose()
+  }, [onClose])
+
   useEffect(() => {
-    if (open) {
-      setQuery('')
-      setSelectedIndex(0)
-      setRecentIds(getRecentCommandIds())
-      window.setTimeout(() => inputRef.current?.focus(), 50)
-    }
+    if (!open) return
+    const active = document.activeElement
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null
+    setQuery('')
+    setSelectedIndex(0)
+    setRecentIds(getRecentCommandIds())
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 50)
+    return () => window.clearTimeout(timer)
   }, [open])
 
   useEffect(() => {
@@ -60,12 +70,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const onGlobalKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        closeAndRestoreFocus()
       }
     }
     window.addEventListener('keydown', onGlobalKey)
     return () => window.removeEventListener('keydown', onGlobalKey)
-  }, [open, onClose])
+  }, [open, closeAndRestoreFocus])
 
   // Scroll active item into view
   useEffect(() => {
@@ -289,7 +299,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      onClose()
+      closeAndRestoreFocus()
       return
     }
     if (e.key === 'ArrowDown') {
@@ -314,7 +324,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   if (!open) return null
 
   return (
-    <div className="ds-command-backdrop" onClick={onClose}>
+    <div className="ds-command-backdrop" onClick={closeAndRestoreFocus}>
       <div
         className="ds-command-dialog material-surface"
         data-material-surface="command"

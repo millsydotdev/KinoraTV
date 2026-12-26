@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react'
 
 type PointerRun = {
   id: number
@@ -21,21 +21,32 @@ export function useLabPlayPull(enabled: boolean, onActivate: () => void) {
   const suppressClick = useRef(false)
   const pendingFrame = useRef<number | null>(null)
 
-  const reset = (run: PointerRun) => {
+  const reset = useCallback((run: PointerRun) => {
     if (pendingFrame.current !== null) cancelAnimationFrame(pendingFrame.current)
     pendingFrame.current = null
     run.target.style.removeProperty('--kp-lab-pull-x')
     run.target.style.removeProperty('--kp-lab-pull-y')
     run.target.removeAttribute('data-lab-pulling')
     if (run.target.hasPointerCapture(run.id)) run.target.releasePointerCapture(run.id)
-  }
-
-  useEffect(() => () => {
+  }, [])
+  const cancelActive = useCallback(() => {
     const run = active.current
     active.current = null
+    // Cancel is not a click. Clear any stale suppress flag so the next separate
+    // activation after blur/disable is not accidentally swallowed.
     suppressClick.current = false
     if (run) reset(run)
-  }, [enabled])
+  }, [reset])
+
+  useEffect(() => {
+    window.addEventListener('blur', cancelActive)
+    return () => {
+      window.removeEventListener('blur', cancelActive)
+      cancelActive()
+    }
+  }, [cancelActive])
+
+  useEffect(() => () => cancelActive(), [enabled, cancelActive])
 
   return {
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
@@ -82,14 +93,17 @@ export function useLabPlayPull(enabled: boolean, onActivate: () => void) {
       const run = active.current
       if (!run || run.id !== event.pointerId) return
       active.current = null
-      suppressClick.current = true
+      // Pointer-cancel is not followed by a committed click. Keep cancellation
+      // from suppressing the next independent pointer activation.
+      suppressClick.current = false
       reset(run)
     },
     onLostPointerCapture: (event: PointerEvent<HTMLButtonElement>) => {
       const run = active.current
       if (!run || run.id !== event.pointerId) return
       active.current = null
-      suppressClick.current = true
+      // Lost capture cancels the pull rather than completing a click.
+      suppressClick.current = false
       reset(run)
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {

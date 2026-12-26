@@ -1,0 +1,82 @@
+/* Semantic host and truthful CSS fallback: no simulated scene refraction. */
+.kp-setting-switch {
+  display: inline-flex; align-items: center; gap: .75rem;
+  max-inline-size: 100%; color: var(--text-primary);
+}
+.kp-setting-switch[data-label-side='left'] { flex-direction: row-reverse; }
+.kp-setting-switch-button {
+  display: grid; place-items: center; position: relative; isolation: isolate;
+  box-sizing: border-box; flex: 0 0 max(44px, var(--ks-width)); inline-size: max(44px,var(--ks-width));
+  min-block-size: max(44px,var(--ks-height)); padding: 0; border: 0;
+  background: none; color: inherit; cursor: pointer; touch-action: pan-y pinch-zoom;
+  -webkit-tap-highlight-color: transparent;
+}
+.kp-setting-switch-track {
+  display: block; position: relative; overflow: visible; box-sizing: border-box;
+  inline-size: var(--ks-width); block-size: var(--ks-height); border-radius: 999px;
+  background: color-mix(in srgb,var(--text-primary) 24%,var(--surface-input));
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  pointer-events: none;
+}
+.kp-setting-switch-optical-plane {
+  position: absolute; z-index: 2; display: block; opacity: 0;
+  pointer-events: none;
+}
+.kp-setting-switch-optical-plane[data-glass-ready='true'] { opacity: 1; }
+.kp-setting-switch-optical-canvas { display: block; inline-size: 100%; block-size: 100%; }
+.kp-setting-switch-track[data-glass-ready] {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+.kp-setting-switch-track[data-glass-ready] .kp-setting-switch-thumb { visibility: hidden; }
+.kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track:not([data-glass-ready]) {
+  background: var(--role-primary-action); box-shadow: none;
+}
+.kp-setting-switch-thumb {
+  display:block; position:absolute; box-sizing:border-box; border-radius:999px;
+  inset-inline-start: calc(var(--ks-pad) + var(--ks-offset)); inset-block-start:var(--ks-pad);
+  inline-size:var(--ks-knob-width); block-size:var(--ks-knob-height);
+  background: var(--text-primary); box-shadow: 0 1px 2px color-mix(in srgb,var(--surface-card) 60%,transparent);
+  pointer-events:none;
+}
+:root[data-theme='light'] .kp-setting-switch-thumb { background: var(--surface-1); }
+/* One neutral, visible ring; never stack a second host focus ring with a press effect. */
+.kp-setting-switch-button:focus-visible { outline: none; }
+.kp-setting-switch-button:focus-visible .kp-setting-switch-track {
+  /* Keep keyboard focus as one clear contour; the fallback track rim must not stack under it. */
+  box-shadow: none;
+  outline: var(--focus-width,2px) solid var(--focus-color,var(--focus));
+  outline-offset: var(--focus-offset,2px);
+}
+.kp-setting-switch-button:disabled { cursor: not-allowed; opacity:.65; }
+.kp-setting-switch-button:disabled .kp-setting-switch-track { background:var(--surface-input); }
+.kp-setting-switch-button:disabled .kp-setting-switch-thumb { background:var(--text-muted); }
+.kp-setting-switch-label {
+  min-inline-size:0; min-block-size:44px; display:grid; align-content:center;
+  overflow-wrap:anywhere; gap:.15rem; text-align:start; cursor:pointer;
+  font:inherit; line-height:1.35; user-select:none;
+}
+.kp-setting-switch-label > span:first-child { font-weight:650; }
+.kp-setting-switch-label > span + span { color:var(--text-secondary); font-size:.875em; }
+.kp-setting-switch[data-disabled] .kp-setting-switch-label { cursor:default; color:var(--text-muted); }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion='reduce']) .kp-setting-switch-thumb { transition:inset-inline-start var(--transition-fast,160ms) cubic-bezier(.22,.76,.25,1); }
+  :root:not([data-motion='reduce']) .kp-setting-switch-button[data-dragging] .kp-setting-switch-thumb { transition:none; }
+}
+/* A held fallback remains a single bounded thumb, not a falsely claimed optical lens. */
+.kp-setting-switch-button:enabled[data-held] .kp-setting-switch-thumb:not([data-glass-ready]) {
+  /* Keep fallback press feedback inside the thumb; an outward spread creates a second rim. */
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb,var(--text-primary) 18%,transparent),
+    0 1px 2px color-mix(in srgb,var(--surface-card) 60%,transparent);
+}
+@media (forced-colors:active) {
+  .kp-setting-switch-optical-plane { display: none; }
+  .kp-setting-switch-track[data-glass-ready] { background:Canvas; border-color:ButtonText; box-shadow:none; }
+  .kp-setting-switch-track[data-glass-ready] .kp-setting-switch-thumb { visibility:visible; }
+  .kp-setting-switch-track { background:Canvas; outline:1px solid ButtonText; box-shadow:none; }
+  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track { background:Highlight; }
+  .kp-setting-switch-thumb { background:ButtonText !important; box-shadow:none !important; }
+  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-thumb { background:HighlightText !important; }
+  .kp-setting-switch-button:disabled .kp-setting-switch-thumb { background:GrayText !important; }
+  .kp-setting-switch-button:focus-visible .kp-setting-switch-track { outline:2px solid Highlight; }
+}

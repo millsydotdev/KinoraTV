@@ -1,9 +1,9 @@
-import { forwardRef, useRef, type PointerEvent, type ButtonHTMLAttributes, type HTMLAttributes } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ButtonHTMLAttributes, type HTMLAttributes } from 'react'
 import { Button, type ButtonProps } from '../design-system/Button'
 import { Badge, type BadgeProps } from '../design-system/Badge'
 import { Card, type CardProps } from '../design-system/Card'
 import { Input, type InputProps } from '../design-system/Input'
-import { Checkbox, type CheckboxProps } from '../design-system/Checkbox'
+import { Icon } from '../Icon'
 import './prism-controls.css'
 
 export const PrismButton = forwardRef<HTMLButtonElement, ButtonProps>(function PrismButton({ className = '', ...props }, ref) {
@@ -18,9 +18,7 @@ export const PrismCard = forwardRef<HTMLDivElement, CardProps>(function PrismCar
 export const PrismInput = forwardRef<HTMLInputElement, InputProps>(function PrismInput({ className = '', ...props }, ref) {
   return <Input {...props} ref={ref} className={`kp-control kp-input ${className}`} />
 })
-export const PrismCheckbox = forwardRef<HTMLInputElement, CheckboxProps>(function PrismCheckbox({ className = '', ...props }, ref) {
-  return <Checkbox {...props} ref={ref} className={`kp-checkbox ${className}`} />
-})
+export { PrismCheckbox } from './PrismCheckbox'
 
 type PrismSwitchProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'onClick' | 'type' | 'role' | 'aria-checked' | 'aria-label'> & {
   label: string
@@ -140,17 +138,79 @@ interface PrismActionButtonProps extends Omit<ButtonProps, 'loading' | 'success'
   state: PrismActionState
   message: string
   onAction: () => void
+  pendingLabel?: string
+  successLabel?: string
+  errorLabel?: string
+  /** An async one-shot owner may retain the successful state until explicit reset. */
+  completed?: boolean
 }
 export const PrismActionButton = forwardRef<HTMLButtonElement, PrismActionButtonProps>(function PrismActionButton(
-  { state, message, onAction, disabled, children, ...props }, ref,
+  { state, message, onAction, disabled, children, pendingLabel, successLabel, errorLabel,
+    completed=false, icon='right', iconRight, iconSize=18, className='', variant='primary', ...props }, ref,
 ) {
   const pending = state === 'pending'
+  const blocked = pending || completed || disabled
+  const label=state==='pending'?pendingLabel??children:state==='success'?successLabel??children:state==='error'?errorLabel??children:children
   return (
     <div className="kp-action" data-action-state={state}>
-      <PrismButton {...props} type="button" ref={ref} disabled={disabled}
-        aria-disabled={pending || disabled || undefined} aria-busy={pending || undefined}
-        onClick={() => { if (!pending && !disabled) onAction() }}>{children}</PrismButton>
+      <PrismButton {...props} variant={variant} className={`kp-action-button ${className}`} type="button" ref={ref} disabled={disabled}
+        aria-disabled={blocked || undefined} aria-busy={pending || undefined}
+        onClick={() => { if (!blocked) onAction() }}>
+        <span className="kp-action-face"><span>{label}</span>{iconRight&&<Icon name={iconRight} size={iconSize}/>}</span>
+        <span className="kp-action-glyph" aria-hidden="true">
+          {pending?<span className="kp-action-spinner"/>:<Icon name={state==='success'?'check':state==='error'?'rotateCw':icon} size={iconSize}/>}
+        </span>
+      </PrismButton>
       <span role="status" aria-atomic="true">{message}</span>
     </div>
   )
+})
+
+interface PrismAsyncActionButtonProps extends Omit<PrismActionButtonProps,'state'|'message'|'onAction'|'completed'> {
+  onAction:()=>Promise<unknown>
+  pendingMessage:string
+  successMessage:string
+  errorMessage:string
+  onActionError?:(error:unknown)=>void
+  resetKey?: string|number
+  resetAfter?: number
+}
+
+/** Independent actual promise owner. The visual state follows resolution, not
+ * an animation timer. A retired reset/unmounted promise cannot publish. */
+export const PrismAsyncActionButton=forwardRef<HTMLButtonElement,PrismAsyncActionButtonProps>(function PrismAsyncActionButton(
+  {onAction,pendingMessage,successMessage,errorMessage,onActionError,resetKey,resetAfter,disabled,...props},ref,
+){
+  const [state,setState]=useState<PrismActionState>('ready')
+  const generation=useRef(0),admitted=useRef(false)
+  useLayoutEffect(()=>{
+    generation.current++;admitted.current=false;setState('ready')
+    return ()=>{generation.current++;admitted.current=false}
+  },[resetKey])
+  useEffect(()=>{
+    if(state!=='success'||!Number.isFinite(resetAfter)||!resetAfter||resetAfter<0)return
+    const exact=generation.current
+    const timer=window.setTimeout(()=>{if(generation.current===exact){admitted.current=false;setState('ready')}},Math.min(resetAfter,60000))
+    return ()=>window.clearTimeout(timer)
+  },[state,resetAfter])
+  const run=()=>{
+    if(admitted.current||disabled||state==='success')return
+    admitted.current=true
+    const exact=++generation.current
+    setState('pending')
+    void (async()=>{
+      try{
+        const result=onAction()
+        if(!result||typeof result.then!=='function')throw new Error('Action did not return a promise')
+        await result
+        if(generation.current===exact)setState('success')
+      }catch(error){
+        if(generation.current!==exact)return
+        admitted.current=false;setState('error')
+        try{onActionError?.(error)}catch{/* A reporting callback cannot change the actual rejected state. */}
+      }
+    })()
+  }
+  const message=state==='pending'?pendingMessage:state==='success'?successMessage:state==='error'?errorMessage:''
+  return <PrismActionButton {...props} ref={ref} disabled={disabled} state={state} completed={state==='success'} message={message} onAction={run}/>
 })
