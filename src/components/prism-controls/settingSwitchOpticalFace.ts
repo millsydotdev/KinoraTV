@@ -1,5 +1,8 @@
 // First-party switch face policy. The neutral resting knob is a real
 // optical frost uniform, never a CSS overlay on the renderer.
+import { roundRect } from '../vendor/liquid-glass-slider/draw'
+import { sliderOptics, type GlassOptics } from '../vendor/liquid-glass-slider/physics'
+
 type Rgb = [number, number, number]
 const LIGHT:Rgb=[247,249,252]
 const DARK:Rgb=[24,31,42]
@@ -49,6 +52,43 @@ export function resolveSettingSwitchFace({track,accent,text,surface,position,tin
     // A material tint is not permission to make the switch thumb disappear.
     // Preserve a bounded tint response at rest; the existing press morph still
     // transitions this frost continuously to zero at a fully clear lens.
-    frostAtRest:.94+.05*clamp(tint),
+    frostAtRest:.97+.025*clamp(tint),
   }
+}
+
+// The hero slider's large, low shadow and coloured rim are oversized for a
+// 28px switch. Tune the same physical lens in switch units, without touching
+// shared rendering or the user's requested blur.
+export function resolveSettingSwitchOptics(blur:number,unit:number):GlassOptics {
+  return {
+    ...sliderOptics, frostBlur:blur/Math.max(unit,.001),
+    refraction:30, bevelWidth:48, dispersion:.045, magnification:.045,
+    rimIntensity:.35, topReflection:.38, innerShading:.13,
+    shadowOpacity:.068, shadowSoftness:24, shadowOffset:10,
+  }
+}
+
+// This light travels across the full rail thickness rather than painting
+// another hairline at the edge. Keep it on the sampled background so the
+// actual pressed lens refracts it, and attenuate it under a clear lens.
+export function drawSettingSwitchRailSheen(ctx:CanvasRenderingContext2D,{x,y,width,height,text,surface,press}: {
+  x:number;y:number;width:number;height:number;text:string;surface:string;press:number
+}) {
+  const palette=[rgb(text),rgb(surface)].filter((value):value is Rgb=>value!==null).sort((a,b)=>luminance(b)-luminance(a))
+  const light=palette[0]??LIGHT
+  const shade=palette.at(-1)??DARK
+  const strength=1-.45*clamp(press)
+  const color=(channels:Rgb,alpha:number)=>`rgba(${channels.join(', ')}, ${alpha*strength})`
+  const sheen=ctx.createLinearGradient(x,y,x,y+height)
+  sheen.addColorStop(0,color(light,.15))
+  // Leave a genuine zero-alpha band across the middle of the actual
+  // role fill. Its resolved theme colour remains an exact witness.
+  sheen.addColorStop(.42,color(light,0))
+  sheen.addColorStop(.62,color(shade,0))
+  sheen.addColorStop(1,color(shade,.12))
+  ctx.save()
+  roundRect(ctx,x,y,width,height,height/2)
+  ctx.fillStyle=sheen
+  ctx.fill()
+  ctx.restore()
 }

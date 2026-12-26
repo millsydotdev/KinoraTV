@@ -3,10 +3,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useGlassCanvas } from '../vendor/liquid-glass-slider/useGlassCanvas'
-import { drawTrack, scaleOptics } from '../vendor/liquid-glass-slider/draw'
-import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from '../vendor/liquid-glass-slider/physics'
+import { drawTrack } from '../vendor/liquid-glass-slider/draw'
+import { PRESS, pressedLens, saturate, stepSpring, type Spring } from '../vendor/liquid-glass-slider/physics'
 import type { SettingSwitchLensState } from './PrismSettingSwitch'
-import { resolveSettingSwitchFace } from './settingSwitchOpticalFace'
+import { drawSettingSwitchRailSheen, resolveSettingSwitchFace, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
 
 // Geometry, spring and lens mapping follow upstream controls/Switch.tsx at
 // 38ed8b9b2792e80cc6878230f395318a9c1d4d61. Shared pixels render through the
@@ -41,7 +41,7 @@ export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHei
   const specKey = JSON.stringify([direction, palette, pressed, dragging, position, tint, blur, unit, deviceScale])
   const sim = useRef({ pos: { x: position, v: 0 } as Spring, press: { x: pressed ? 1 : 0, v: 0 } as Spring })
   const travel = TRACK.w - KNOB.w - PAD * 2
-  const optics = scaleOptics({ ...sliderOptics, frostBlur: blur / Math.max(unit, 0.001) }, 1)
+  const optics = resolveSettingSwitchOptics(blur, unit)
 
   const glass = useGlassCanvas({
     width,
@@ -69,6 +69,10 @@ export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHei
         track: palette.track || tokens.track,
         accent: palette.accent || tokens.accent,
         fillOpacity: saturate(sim.current.pos.x),
+      })
+      drawSettingSwitchRailSheen(bg, {
+        x: MARGIN.x * unit, y: MARGIN.top * unit, width: TRACK.w * unit, height: TRACK.h * unit,
+        text: palette.text || tokens.text, surface: palette.surface || tokens.surface, press: sim.current.press.x,
       })
       const face = resolveSettingSwitchFace({
         track: palette.track || tokens.track, accent: palette.accent || tokens.accent,

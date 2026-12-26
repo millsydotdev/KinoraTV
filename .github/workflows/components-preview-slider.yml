@@ -7,6 +7,8 @@ on:
       - 'scripts/components-preview/slider-comparison.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
+      - 'src/components/OpticalSliderLayer*'
+      - 'src/components/sliderOpticalFinish*'
       - 'src/components/design-system/**'
       - 'src/lib/theme.ts'
       - 'src/lib/material.ts'
@@ -20,10 +22,14 @@ concurrency:
   group: components-preview-slider-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  compare-slider:
+  compare-slider-scheme:
     if: github.ref == 'refs/heads/components-preview'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [light, dark, forced]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -70,12 +76,12 @@ jobs:
             sleep 1
           done
           test "$ready" = true
-          "$RUNNER_TEMP/slider-review/bin/python" scripts/components-preview/slider-comparison.py --output "$RUNNER_TEMP/slider-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA"
+          "$RUNNER_TEMP/slider-review/bin/python" scripts/components-preview/slider-comparison.py --output "$RUNNER_TEMP/slider-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --scheme "${{ matrix.group }}"
       - name: Retain actual comparison evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: slider-comparison-${{ github.sha }}
+          name: slider-comparison-${{ github.sha }}-${{ matrix.group }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/slider-preflight/
             ${{ runner.temp }}/slider-evidence/
@@ -83,3 +89,14 @@ jobs:
             ${{ runner.temp }}/official-slider.log
           retention-days: 7
           if-no-files-found: error
+  # Keep the original required check, and reject any failed or cancelled group.
+  compare-slider:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-slider-scheme
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all three independent comparison groups
+        env:
+          MATRIX_RESULT: ${{ needs.compare-slider-scheme.result }}
+        run: test "$MATRIX_RESULT" = success

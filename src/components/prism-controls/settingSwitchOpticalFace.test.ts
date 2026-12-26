@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { resolveSettingSwitchFace } from './settingSwitchOpticalFace'
-import { pressedLens } from '../vendor/liquid-glass-slider/physics'
+import { resolveSettingSwitchFace, drawSettingSwitchRailSheen, resolveSettingSwitchOptics } from './settingSwitchOpticalFace'
+import { pressedLens, sliderOptics } from '../vendor/liquid-glass-slider/physics'
 const luminance=(value:string)=>{
   const rgb=[1,3,5].map(i=>Number.parseInt(value.slice(i,i+2),16)/255)
   const linear=(c:number)=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4
@@ -28,12 +28,12 @@ describe('first-party optical setting switch face',()=>{
   it('keeps material response bounded while preserving the original real clear press morph',()=>{
     const minimum=resolveSettingSwitchFace({...ocean,position:.5,tint:0})
     const maximum=resolveSettingSwitchFace({...ocean,position:.5,tint:1})
-    expect(minimum.frostAtRest).toBe(.94)
-    expect(maximum.frostAtRest).toBeCloseTo(.99)
+    expect(minimum.frostAtRest).toBe(.97)
+    expect(maximum.frostAtRest).toBeCloseTo(.995)
     const rest={w:81,h:51},lens={w:97.2,h:61.2}
     const released=pressedLens(0,rest,lens,minimum.frostAtRest)
     const pressed=pressedLens(1,rest,lens,minimum.frostAtRest)
-    expect(released.frost).toBe(.94)
+    expect(released.frost).toBe(.97)
     expect(pressed.frost).toBe(0)
     expect(pressed.refract).toBeGreaterThan(released.refract)
     expect(pressed.hx).toBeGreaterThan(released.hx)
@@ -47,4 +47,68 @@ it('contrast shoulder is real bounded lens width for bright resolved tracks, abs
   const dark=resolveSettingSwitchFace({track:'#28303e',accent:'#06b6d4',text:'#f1f3f6',surface:'#202632',position:0,tint:.8})
   for(const sample of [ocean,amber,light])expect(sample.shoulderPx).toBeCloseTo(3.6)
   expect(dark.shoulderPx).toBe(0)
+})
+
+it('keeps convex press optics without borrowing broad hero-slider shadows and rim',()=>{
+  const optics=resolveSettingSwitchOptics(9,.5)
+  const rest={w:81,h:51},glass={w:97.2,h:61.2}
+  const raised=pressedLens(1,rest,glass,.98,optics)
+  const hero=pressedLens(1,rest,glass,.98,sliderOptics)
+  expect(raised.frost).toBe(0)
+  expect([raised.hx,raised.hy]).toEqual([hero.hx,hero.hy])
+  expect(raised.refract).toBeGreaterThan(0)
+  expect(raised.inner).toBeGreaterThan(hero.inner)
+  expect(raised.topRefl).toBeGreaterThan(hero.topRefl)
+  expect(raised.rim).toBeLessThan(hero.rim)
+  expect(raised.disp).toBeLessThan(hero.disp)
+  expect(raised.shadowOpacity).toBeLessThan(hero.shadowOpacity)
+  expect(raised.shadowOffset).toBeLessThan(hero.shadowOffset/2)
+  expect(optics.frostBlur).toBe(18)
+})
+
+it('paints a continuous token-derived convex sheen inside the rail without a second rim',()=>{
+  const stops:[number,string][]=[]
+  const paint:string[]=[]
+  const ctx={
+    createLinearGradient:()=>({addColorStop:(at:number,color:string)=>stops.push([at,color])}),
+    beginPath:()=>paint.push('begin'),
+    roundRect:()=>paint.push('pill'),
+    fill:()=>paint.push('fill'),
+    save:()=>paint.push('save'),
+    restore:()=>paint.push('restore'),
+  } as unknown as CanvasRenderingContext2D
+  drawSettingSwitchRailSheen(ctx,{x:0,y:0,width:64,height:28,text:'#151b23',surface:'#f5f4ee',press:0})
+  expect(stops.map(([at])=>at)).toEqual([0,.42,.62,1])
+  expect(stops[0]?.[1]).toContain('245, 244, 238')
+  expect(stops.at(-1)?.[1]).toContain('21, 27, 35')
+  expect(stops.slice(1,3)).toEqual([[.42,'rgba(245, 244, 238, 0)'],[.62,'rgba(21, 27, 35, 0)']])
+  expect(paint).toEqual(['save','begin','pill','fill','restore'])
+})
+
+it('keeps resolved theme extrema, leaves the center transparent and attenuates texture under press',()=>{
+  const stops:[number,string][]=[]
+  const ctx={
+    createLinearGradient:()=>({addColorStop:(at:number,color:string)=>stops.push([at,color])}),
+    beginPath:()=>{},roundRect:()=>{},fill:()=>{},save:()=>{},restore:()=>{},
+  } as unknown as CanvasRenderingContext2D
+  const bounds={x:0,y:0,width:64,height:28,text:'#777',surface:'#999'}
+  const getStops=(press:number,text=bounds.text,surface=bounds.surface)=>{
+    stops.length=0
+    drawSettingSwitchRailSheen(ctx,{...bounds,text,surface,press})
+    return stops.map(([at,color])=>{
+      const channels=color.slice(5,-1).split(', ').map(Number)
+      return {at,rgb:channels.slice(0,3),alpha:channels[3]}
+    })
+  }
+  const released=getStops(0)
+  const pressed=getStops(1)
+  expect(released[0]?.rgb).toEqual([153,153,153])
+  expect(released[3]?.rgb).toEqual([119,119,119])
+  for(const sample of [released,pressed]){
+    expect(sample.slice(1,3).map(({alpha})=>alpha)).toEqual([0,0])
+  }
+  expect(pressed[0]?.alpha).toBeCloseTo(released[0]!.alpha!*.55)
+  expect(pressed[3]?.alpha).toBeCloseTo(released[3]!.alpha!*.55)
+  expect(getStops(0,'invalid','#555').map(({rgb})=>rgb)).toEqual(Array(4).fill([85,85,85]))
+  expect(getStops(0,'invalid','').map(({rgb})=>rgb)).toEqual([[247,249,252],[247,249,252],[24,31,42],[24,31,42]])
 })

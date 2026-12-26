@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
+import { checkboxCapFinish } from './OpticalCheckboxCap'
+import { pressedLens,stepSpring } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
 
 test('native label and forms own checked, mixed, disabled and uncontrolled state; no fabricated optical readiness',()=>{
@@ -69,4 +71,30 @@ test('native input blur retires keyboard but never cancels an owned primary poin
     expect(label.dataset.kpPressSource).toBeUndefined()
     expect(change).toHaveBeenCalledTimes(1)
   }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('optical neutral satin follows owner tones, fades its SDF shoulder with actual spring, and preserves checked pigment',()=>{
+  const dark={well:'#252c40',fill:'#0b7d74',ink:'#ffffff',edge:'#a0a8bc'}
+  const light={well:'#dedbd6',fill:'#6d54b0',ink:'#ffffff',edge:'#4d5260'}
+  for(const palette of [dark,light]){
+    const off=checkboxCapFinish(palette,false,.75)
+    expect(off.frostEdge).toBe(palette.edge)
+    expect(off.frostCenter).not.toBe(palette.fill)
+    expect(off.top).not.toBe(off.bottom)
+    expect(off.frostShoulder).toBeGreaterThan(0)
+    const rest={w:120,h:120},held={w:141.6,h:141.6}
+    const spring={x:0,v:0}
+    const initial=pressedLens(spring.x,rest,held,off.frostAtRest)
+    for(let i=0;i<180;i++)stepSpring(spring,1,18,.9,1/60)
+    const expanded=pressedLens(spring.x,rest,held,off.frostAtRest)
+    expect(expanded.hx).toBeGreaterThan(initial.hx)
+    expect(initial.frost).toBeGreaterThan(0)
+    expect(expanded.frost).toBe(0)
+    for(let i=0;i<180;i++)stepSpring(spring,0,18,.9,1/60)
+    expect(pressedLens(spring.x,rest,held,off.frostAtRest).frost).toBe(initial.frost)
+    const on=checkboxCapFinish(palette,true,.75)
+    expect([on.top,on.bottom,on.frostCenter,on.frostEdge]).toEqual(Array(4).fill(palette.fill))
+    expect(on.frostShoulder).toBe(0)
+  }
+  expect(checkboxCapFinish(dark,false,.75).top).not.toBe(checkboxCapFinish(light,false,.75).top)
 })

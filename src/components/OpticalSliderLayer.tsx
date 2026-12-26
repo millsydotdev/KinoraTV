@@ -2,29 +2,24 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useOpticalLayerSettings } from './OpticalSearchLayer'
-import { drawTrack, scaleOptics } from './vendor/liquid-glass-slider/draw'
-import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from './vendor/liquid-glass-slider/physics'
+import { drawTrack } from './vendor/liquid-glass-slider/draw'
+import { PRESS, saturate, stepSpring, type Spring } from './vendor/liquid-glass-slider/physics'
 import { useGlassCanvas } from './vendor/liquid-glass-slider/useGlassCanvas'
+import { resolveSliderOpticalLens, resolveSliderOpticalPalette, type SliderOpticalPalette as Palette } from './sliderOpticalFinish'
 
 const TRACK = 32
 const UNIT = 12 / TRACK
 const INPUT_BLOCK = 44
-const REST = { w: 132, h: 68 }
-const LENS = { w: 245, h: 120 }
-const PRESS_LEAD = 22
-const MARGIN = 10
-
-type Palette = { track: string; accent: string; frostCenter: string; frostEdge: string }
-
 function readPalette(element: HTMLElement | null): Palette | null {
   if (!element || typeof getComputedStyle !== 'function') return null
   const css = getComputedStyle(element)
   const pickHex = (name:string) => {
     const value=css.getPropertyValue(name).trim()
-    return /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(value)?value:null
+    return /^#[\da-f]{6}$/i.test(value)?value:null
   }
-  const track=pickHex('--surface-3'),accent=pickHex('--progress-fill'),frostCenter=pickHex('--slider-thumb'),frostEdge=pickHex('--slider-thumb-border')
-  return track&&accent&&frostCenter&&frostEdge?{track,accent,frostCenter,frostEdge}:null
+  const surface=pickHex('--glass-surface')??pickHex('--surface-2')
+  const track=pickHex('--surface-3'),accent=pickHex('--progress-fill'),text=pickHex('--text'),thumb=pickHex('--slider-thumb')
+  return surface&&track&&accent&&text&&thumb?resolveSliderOpticalPalette({surface,track,accent,text,thumb}):null
 }
 
 /** The upstream WebGL slider plane is a decorative view; the native range remains the only input. */
@@ -62,10 +57,7 @@ function DedicatedSliderCanvas({ value, min, max, pressed, frostAmount, frostBlu
     },
     draw(bg, _fg, tokens, _theme) {
       const rtl = direction === 'rtl'
-      const physicalFraction = rtl ? 1 - sim.current.value.x : sim.current.value.x
       const lengthPx = Math.max(width, 1)
-      const length = lengthPx / UNIT
-      const y = 22 / UNIT
       if (rtl) {
         bg.save()
         bg.translate(lengthPx, 0)
@@ -75,28 +67,12 @@ function DedicatedSliderCanvas({ value, min, max, pressed, frostAmount, frostBlu
       } else {
         drawTrack(bg, { x: 0, y: 22, length: lengthPx, height: TRACK * UNIT, fillEnd: sim.current.value.x * lengthPx, track: palette?.track ?? tokens.track, accent: palette?.accent ?? tokens.accent })
       }
-      const press = saturate(sim.current.press.x)
-      const centerPx = MARGIN + physicalFraction * Math.max(0, lengthPx - MARGIN * 2)
-      const edgeRoom = Math.max(0, Math.min(centerPx, lengthPx - centerPx))
-      const fullOptics = scaleOptics({ ...sliderOptics, frostBlur }, 1)
-      const unbounded = pressedLens(sim.current.press.x, REST, LENS, frostAmount, fullOptics)
-      const edgeScale = Math.min(
-        1,
-        edgeRoom / Math.max(unbounded.hx * UNIT, 0.5),
-        (INPUT_BLOCK / 2) / Math.max(unbounded.hy * UNIT, 0.5),
-      )
-      const scale = Math.max(0.05, edgeScale)
-      const optics = scale === 1 ? fullOptics : scaleOptics(fullOptics, scale)
-      const lens = pressedLens(sim.current.press.x, { w: REST.w * scale, h: REST.h * scale }, { w: LENS.w * scale, h: LENS.h * scale }, frostAmount, optics)
-      const lead = rtl ? PRESS_LEAD * press : -PRESS_LEAD * press
-      const center = Math.max(lens.hx, Math.min(length - lens.hx, centerPx / UNIT + lead))
+      const lens = resolveSliderOpticalLens({
+        width:lengthPx,fraction:sim.current.value.x,rtl,press:sim.current.press.x,
+        frostAmount,frostBlur,shoulderPx:palette?.shoulderPx??0,
+      })
       return {
         ...lens,
-        x: center,
-        y,
-        stretchX: 1,
-        stretchY: 1,
-        shiftX: 0,
         frostCenter: palette?.frostCenter ?? tokens.frostCenter,
         frostEdge: palette?.frostEdge ?? tokens.frostEdge,
       }

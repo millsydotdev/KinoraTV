@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Genuine pinned optical Play Button evidence; no superiority/production claim."""
+import argparse
+import json
+import subprocess
+import traceback
+from pathlib import Path
+from urllib.parse import urlparse
+
+from PIL import Image, ImageDraw
+from playwright.sync_api import sync_playwright
+
+UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
+parser = argparse.ArgumentParser()
+parser.add_argument("--output", required=True)
+parser.add_argument("--official-sha", required=True)
+parser.add_argument("--kinora-sha", required=True)
+parser.add_argument("--case", required=True, choices=("light", "dark", "forced"))
+args = parser.parse_args()
+assert args.official_sha == UPSTREAM
+assert len(args.kinora_sha) == 40 and all(c in "0123456789abcdef" for c in args.kinora_sha)
+assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == args.kinora_sha
+assert subprocess.check_output(["git", "-C", ".comparison-reference", "rev-parse", "HEAD"],
+                               text=True).strip() == args.official_sha
+out = Path(args.output)
+out.mkdir(parents=True, exist_ok=False)
+origins = {"official": "http://127.0.0.1:4202", "kinora": "http://127.0.0.1:4201"}
+scheme = "dark" if args.case == "dark" else "light"
+forced = args.case == "forced"
+required_cases=["official","kinora"]
+required_states=["rest","held","focus","keyboard"] if forced else ["rest","held","focus","keyboard","pull","released"]
+# Every state retains the actual viewport and the exact unscaled crop. The
+# untouched original scene and Kinora-only Pause are separate, not pair counts.
+required_artifacts=[f"{side}-{state}{suffix}.png" for side in required_cases
+                    for state in (*required_states,"original-rest") for suffix in ("","-viewport")]
+required_artifacts += [f"{state}-side-by-side.png" for state in required_states]
+required_artifacts += ["kinora-pause.png","kinora-pause-viewport.png"]
+report = {
+    "classification": "Actual hosted Play optical/interaction evidence, no superiority or release claim",
+    "officialSha": args.official_sha, "kinoraSha": args.kinora_sha,
+    "case": args.case, "viewport": [1440, 900], "deviceScale": 1,
+    "scope": "Original Button demo Play vs first-party Lab source optical Play. Pause is Kinora-only; official Play demo has no application callback.",
+    "requiredCases":required_cases,"requiredCaptures":required_states,"requiredComparisons":required_states,
+    "requiredArtifactFiles":required_artifacts,"completedCases":[],"completedComparisons":[],
+    "executionComplete":False,"complete":False,"passed":False,
+    "sceneEvidence":"original-rest is captured before any backdrop CSS; ordinary paired evidence uses explicit normalized background colour only; forced evidence is not normalized",
+    "cases": {}, "failures": [],
+}
+def checkpoint():
+    temporary=out/"play-comparison-report.json.tmp"
+    temporary.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    temporary.replace(out/"play-comparison-report.json")
+
+checkpoint()
+
+KNOWN_BLOCKED = {
+    "https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap": "upstream remote fonts blocked",
+    "https://v.akalan.dev/_v/s.js": "upstream telemetry blocked",
+    "https://api.github.com/repos/bilalgursen/liquid-glass": "upstream repository widget blocked",
+}
+
+# The renderer deliberately counter-scales its canvas during upstream pull.
+# DPR must match the canvas's actual CSS layout dimensions, not its transformed rect.
+SAMPLE = r"""e=>{
+ const s=getComputedStyle(e),r=e.getBoundingClientRect();
+ const rect=b=>({left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height});
+ const visible=n=>{for(let p=n;p&&p instanceof Element;p=p.parentElement){
+   const z=getComputedStyle(p);if(z.display==='none'||z.visibility==='hidden'||+z.opacity===0)return false;
+ }return true};
+ const c=e.querySelector(':scope > canvas');
+ const result={ready:e.hasAttribute('data-glass-ready'),host:e.hasAttribute('data-glass-host'),
+  pulling:e.getAttribute('data-lab-pulling'),pullX:e.style.getPropertyValue('--kp-lab-pull-x'),
+  pullY:e.style.getPropertyValue('--kp-lab-pull-y'),translate:s.translate,scale:s.scale,
+  transform:s.transform,rect:rect(r),background:s.backgroundColor,border:s.borderColor,
+  color:s.color,outline:s.outlineStyle,outlineWidth:s.outlineWidth,outlineOffset:s.outlineOffset,
+  focus:e===document.activeElement&&e.matches(':focus-visible'),active:e.matches(':active'),
+  canvasPresent:!!c,canvasVisible:!!c&&visible(c),paint:null};
+ if(!c||!visible(c)||c.width*c.height>2000000||!c.width||!c.height)return result;
+ const cs=getComputedStyle(c),q=c.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);
+ const ew=Math.max(2,Math.round(parseFloat(cs.width)*dpr)),eh=Math.max(2,Math.round(parseFloat(cs.height)*dpr));
+ result.canvas={width:c.width,height:c.height,expectedWidth:ew,expectedHeight:eh,rect:rect(q)};
+ if(c.width!==ew||c.height!==eh||(c.width===300&&c.height===150)||q.width<=0||q.height<=0)return result;
+ const ctx=c.getContext('2d');if(!ctx)return result;
+ const data=ctx.getImageData(0,0,c.width,c.height).data;
+ let hash=2166136261,count=0,l=c.width,t=c.height,rr=-1,b=-1;
+ for(let i=0;i<data.length;i++){
+   hash=Math.imul(hash^data[i],16777619);
+   if(i%4===3&&data[i]){const px=(i-3)/4,x=px%c.width,y=Math.floor(px/c.width);
+     count++;l=Math.min(l,x);t=Math.min(t,y);rr=Math.max(rr,x);b=Math.max(b,y)}
+ }
+ if(!count)return result;
+ const sx=q.width/c.width,sy=q.height/c.height;
+ result.paint={hash:hash>>>0,count,width:c.width,height:c.height,alpha:{left:q.left+l*sx,
+   top:q.top+t*sy,right:q.left+(rr+1)*sx,bottom:q.top+(b+1)*sy}};
+ return result;
+}"""
+
+def signature(v):
+    # Real optical bytes plus actual transformed host bounds; no invented pixels.
+    rr=v["rect"]
+    return (v["ready"], v["paint"] and (v["paint"]["hash"],v["paint"]["count"],
+            v["paint"]["width"],v["paint"]["height"]),
+            tuple(round(rr[k],2) for k in ("left","top","right","bottom")),
+            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"])
+
+def settle(page, control, *, optical, native_required=False):
+    previous=None; equal=0; seen=None
+    for _ in range(90):
+        seen=control.evaluate(SAMPLE)
+        admitted=(seen["ready"] and seen["host"] and bool(seen["paint"])) if optical else (
+            not native_required or not seen["canvasVisible"] and not seen["ready"])
+        now=signature(seen)
+        if not admitted: equal=0;previous=None
+        elif now==previous: equal+=1
+        else: equal=1;previous=now
+        if equal>=3:return {"equalSamples":equal,**seen}
+        page.wait_for_timeout(100)
+    raise AssertionError(f"actual button presentation did not settle: {seen}")
+
+def crop(page, control, name, *, optical, native_required=False, stage=None):
+    frame=settle(page,control,optical=optical,native_required=native_required)
+    rr=frame["rect"];l,t,r,b=[rr[k] for k in ("left","top","right","bottom")]
+    if frame["paint"]:
+        aa=frame["paint"]["alpha"];l=min(l,aa["left"]);t=min(t,aa["top"])
+        r=max(r,aa["right"]);b=max(b,aa["bottom"])
+    if frame["focus"]:
+        pad=max(0,float(frame["outlineWidth"].removesuffix("px"))+
+                  float(frame["outlineOffset"].removesuffix("px")))+1
+        l-=pad;t-=pad;r+=pad;b+=pad
+    import math
+    bounds=(math.floor(l),math.floor(t),math.ceil(r),math.ceil(b))
+    assert 0<=bounds[0]<bounds[2]<=1440 and 0<=bounds[1]<bounds[3]<=900, f"actual crop clipped: {bounds}"
+    # Upstream section clips its children. Keep only truly wholly contained optical captures.
+    if stage is not None:
+        clip=stage.evaluate("""e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();
+          return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,x:s.overflowX,y:s.overflowY}}""")
+        if clip["x"] in ("hidden","clip"):
+            assert l>=clip["left"] and r<=clip["right"], f"stage clips actual optical width {clip}"
+        if clip["y"] in ("hidden","clip"):
+            assert t>=clip["top"] and b<=clip["bottom"], f"stage clips actual optical height {clip}"
+    full=out/(name+"-viewport.png")
+    page.screenshot(path=str(full),animations="allow")
+    after=control.evaluate(SAMPLE)
+    assert signature(after)==signature(frame),"actual presentation changed during screenshot"
+    with Image.open(full) as image:
+        assert image.size==(1440,900)
+        image.crop(bounds).save(out/(name+".png"))
+    return {"bounds":bounds,"frame":frame}
+
+def observed(control):
+    return control.evaluate("e=>e.__playEvidence.events.slice()")
+
+def events_since(control,n,kind):
+    return [x for x in observed(control)[n:] if x["type"]==kind and x["trusted"]]
+
+def center(control):
+    b=control.bounding_box()
+    assert b and b["width"]>=44 and b["height"]>=44, f"actual hit target too small: {b}"
+    return b,b["x"]+b["width"]/2,b["y"]+b["height"]/2
+
+def focus_tab(page,control):
+    # Real pointer activation has already focused the button in ordinary browsers.
+    # Leave it using Shift+Tab, then re-enter using the actual Tab order.
+    if control.evaluate("e=>e===document.activeElement"):page.keyboard.press("Shift+Tab")
+    for _ in range(140):
+        if control.evaluate("e=>e===document.activeElement"):break
+        page.keyboard.press("Tab")
+    f=control.evaluate(SAMPLE)
+    assert f["focus"] and f["outline"] not in ("none","hidden") and float(f["outlineWidth"].removesuffix("px"))>=2, f
+    return f
+
+def run_case(browser,side):
+    record={"captures":{},"blockedExternal":[],"expectedBlockedExternal":[],"pageErrors":[],"functional":False}
+    report["cases"][side]=record
+    checkpoint()
+    context=browser.new_context(viewport={"width":1440,"height":900},device_scale_factor=1,
+        color_scheme=scheme,forced_colors="active" if forced else "none",
+        reduced_motion="no-preference",service_workers="block",locale="en-GB")
+    def route(req):
+        u=urlparse(req.request.url)
+        origin=f"{u.scheme}://{u.netloc}"
+        if origin==origins[side] or u.scheme in ("data","blob","about"):req.continue_()
+        else:
+            if side=="official" and req.request.url in KNOWN_BLOCKED:
+                record["expectedBlockedExternal"].append({"url":req.request.url,"classification":KNOWN_BLOCKED[req.request.url]})
+            else:record["blockedExternal"].append(req.request.url)
+            req.abort("blockedbyclient")
+    context.route("**/*",route)
+    def websocket(ws):
+        u=urlparse(ws.url);expected=urlparse(origins[side])
+        if u.scheme=="ws" and u.netloc==expected.netloc:ws.connect_to_server()
+        else:
+            record["blockedExternal"].append(ws.url)
+            ws.close(code=1008,reason="external WebSocket forbidden")
+    context.route_web_socket("**/*",websocket)
+    if side=="official":
+        context.add_init_script(f"try{{localStorage.setItem('liquid-glass-theme','{scheme}')}}catch{{}}")
+    page=context.new_page()
+    page.on("pageerror",lambda e:record["pageErrors"].append(str(e)))
+    try:
+        page.goto(origins[side]+("/light-lab" if side=="official" else "/prism-controls-lab.html"),
+                  wait_until="domcontentloaded",timeout=60000)
+        if side=="official":
+            stage=page.locator("section").filter(has=page.get_by_role("heading",name="Button",exact=True))
+            stage.wait_for(state="attached",timeout=45000)
+            assert stage.count()==1
+            control=stage.get_by_role("button",name="Play",exact=True)
+        else:
+            theme="light" if scheme=="light" else "dim-charcoal"
+            page.get_by_label("Lab theme").select_option(theme)
+            page.get_by_label("Material tier").select_option("full")
+            page.get_by_label("Play optics").select_option("source-template")
+            page.get_by_label("Optical stage").select_option("preset")
+            page.get_by_label("Play visual").select_option("aligned")
+            page.get_by_label("Try Play mouse pull").check()
+            page.wait_for_function("(choice)=>document.documentElement.dataset.prismAppearanceChoice===choice",arg=theme)
+            if not forced:
+                page.wait_for_function("""()=>{const r=document.documentElement,s=getComputedStyle(r);
+                   return r.dataset.prismAppearanceChoice&&r.dataset.materialStyle==='optical'&&
+                   s.getPropertyValue('--material-playbackControls-tier-effective').trim()==='full'&&
+                   s.getPropertyValue('--material-playbackControls-filter-effective').trim()!=='none'}""",timeout=10000)
+            stage=page.locator('[data-sample="play"]')
+            control=stage.get_by_role("button",name="Play",exact=True)
+        control.wait_for(state="visible",timeout=45000)
+        assert control.count()==1
+        control.scroll_into_view_if_needed()
+        assert control.evaluate("e=>e instanceof HTMLButtonElement&&!e.disabled"), "not an active native Play button"
+        if side=="kinora":assert control.get_attribute("data-lab-source-play") is not None
+        record["theme"]=page.evaluate("""()=>({scheme:getComputedStyle(document.documentElement).colorScheme,
+          forced:matchMedia('(forced-colors: active)').matches,theme:document.documentElement.dataset.theme,
+          material:document.documentElement.dataset.materialStyle,choice:document.documentElement.dataset.prismAppearanceChoice})""")
+        assert record["theme"]["forced"] is forced
+        if side=="kinora":assert record["theme"]["choice"]==theme, record["theme"]
+        else:assert record["theme"]["theme"]==scheme and record["theme"]["scheme"]==scheme, record["theme"]
+        record["actualControl"]=control.aria_snapshot()
+        record["actualStageBefore"]=stage.evaluate("e=>({background:getComputedStyle(e).backgroundColor,texture:getComputedStyle(e).backgroundImage})")
+        # Capture the genuine source scene before any stage CSS normalization.
+        # This separately retained pair of files is not an additional matched state.
+        optical=not forced
+        native_required=forced and side=="kinora"
+        original_box,_,_=center(control)
+        page.mouse.move(max(1,original_box["x"]-16),max(1,original_box["y"]-16))
+        record["originalScene"]={"classification":"unmodified genuine source stage, before CSS normalization",
+                                 "capture":crop(page,control,side+"-original-rest",optical=optical,native_required=native_required,stage=stage)}
+        checkpoint()
+        # Normalize backdrop colour only; retain each genuine source's own grid/texture and button.
+        # Forced colors uses the browser/OS palette unaltered.
+        if not forced:
+            color="#e7e9ee" if scheme=="light" else "#20242a"
+            stage.evaluate("""(e,c)=>{e.style.setProperty('background-color',c,'important');
+               e.style.setProperty('--glass-surface',c);window.dispatchEvent(new Event('resize'))}""",color)
+            rgb="rgb(231, 233, 238)" if scheme=="light" else "rgb(32, 36, 42)"
+            page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[stage.element_handle(),rgb])
+        record["actualStageAfter"]=stage.evaluate("e=>({background:getComputedStyle(e).backgroundColor,texture:getComputedStyle(e).backgroundImage})")
+        # Passive observation only. No callback, activation, style or state is fabricated.
+        control.evaluate("""e=>{const events=[];Object.defineProperty(e,'__playEvidence',{value:{events}});
+           for(const type of ['pointerdown','pointermove','pointerup','click','keydown']){
+             e.addEventListener(type,ev=>events.push({type:ev.type,trusted:ev.isTrusted,detail:ev.detail??null,
+               x:ev.clientX??null,y:ev.clientY??null,key:ev.key??null,pointerType:ev.pointerType??null}),{capture:true,passive:true});
+           }}""")
+        count=(lambda:int(page.locator('p[aria-label="Play activations"]').inner_text().strip())) if side=="kinora" else (lambda:sum(1 for e in observed(control) if e["type"]=="click" and e["trusted"]))
+        status=(lambda:page.get_by_role("status",name="Playback status").inner_text().strip()) if side=="kinora" else (lambda:None)
+        record["initialStatus"]=status()
+        assert count()==0
+        if side=="kinora":assert record["initialStatus"]=="No action yet"
+        record["pairedSceneClassification"]="original forced-colors scene (no normalization)" if forced else "explicitly normalized backdrop colour; genuine source texture and button retained"
+        if forced and side=="official":
+            record["forcedClassification"]="Original upstream forced-colors rendering observed as-is; no assumption of native fallback"
+        base,xx,yy=center(control)
+        # Capture rest away from the button but inside the visible viewport.
+        page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
+        record["captures"]["rest"]=crop(page,control,side+"-rest",optical=optical,native_required=native_required,stage=stage)
+        page.mouse.move(xx,yy)
+        hover=settle(page,control,optical=optical,native_required=native_required)
+        start=len(observed(control))
+        page.mouse.down()
+        assert count()==0 and events_since(control,start,"pointerdown"),"real press must not activate early"
+        record["captures"]["held"]=crop(page,control,side+"-held",optical=optical,native_required=native_required,stage=stage)
+        assert count()==0,"held frame activated before release"
+        if optical:
+            assert hover["paint"]["hash"]!=record["captures"]["held"]["frame"]["paint"]["hash"],"true held optical raster unchanged"
+        page.mouse.up()
+        assert len(events_since(control,start,"click"))==1,"actual native pointer click missing or duplicated"
+        assert count()==1
+        if side=="kinora":assert status()=="Playing"
+        page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
+        settle(page,control,optical=optical,native_required=native_required)
+        focus_tab(page,control)
+        record["captures"]["focus"]=crop(page,control,side+"-focus",optical=optical,native_required=native_required,stage=stage)
+        start=len(observed(control));page.keyboard.press("Enter")
+        assert any(e["key"]=="Enter" for e in events_since(control,start,"keydown"))
+        clicks=events_since(control,start,"click")
+        assert len(clicks)==1 and clicks[0]["detail"]==0 and count()==2,"native keyboard activation failed"
+        if side=="kinora":assert status()=="Playing"
+        record["captures"]["keyboard"]=crop(page,control,side+"-keyboard",optical=optical,native_required=native_required,stage=stage)
+        if not forced:
+            b,x,y=center(control);dx=18
+            assert dx>=8 and x+dx<b["x"]+b["width"]-4,"pull must remain inside original native bounds"
+            page.mouse.move(x,y);before=settle(page,control,optical=True);start=len(observed(control));prior=count()
+            page.mouse.down();page.mouse.move(x+dx,y,steps=5)
+            page.wait_for_function("""e=>e.__playEvidence.events.some(v=>v.trusted&&v.type==='pointermove')""",
+                                   arg=control.element_handle())
+            moves=events_since(control,start,"pointermove")
+            assert any(e["pointerType"]=="mouse" and abs(e["x"]-x)>=8 for e in moves),"no genuine mouse pull from original target"
+            if side=="kinora":
+                page.wait_for_function("e=>e.getAttribute('data-lab-pulling')==='true'&&Math.abs(parseFloat(e.style.getPropertyValue('--kp-lab-pull-x'))) > 0",
+                                       arg=control.element_handle())
+            record["captures"]["pull"]=crop(page,control,side+"-pull",optical=True,stage=stage)
+            pulled=record["captures"]["pull"]["frame"]
+            assert count()==prior and pulled["paint"]["hash"]!=before["paint"]["hash"],"hold/pull activation or optical evidence failed"
+            assert abs(pulled["rect"]["left"]-before["rect"]["left"])>0.5 or pulled["translate"]!=before["translate"],"actual pull did not move native host"
+            page.mouse.up()
+            # Native upstream demo has no app callback; record its actual click semantics.
+            if side=="kinora":
+                assert count()==prior and status()=="Playing","completed drag activated the Kinora action"
+                assert control.get_attribute("data-lab-pulling") is None
+            record["drag"]={"originalBounds":b,"dx":dx,"trustedMoves":moves,"before":prior,
+                           "after":count(),"trustedNativeClicks":events_since(control,start,"click"),
+                           "appActivationSuppressed":count()==prior if side=="kinora" else None}
+            page.mouse.move(max(1,b["x"]-16),max(1,b["y"]-16))
+            released=settle(page,control,optical=True)
+            def midpoint(rect,axis):
+                return (rect[axis]+rect[{"left":"right","top":"bottom"}[axis]])/2
+            resting=record["captures"]["rest"]["frame"]["rect"]
+            assert all(abs(midpoint(released["rect"],axis)-midpoint(before["rect"],axis))<=1 for axis in ("left","top")) and all(abs(released["rect"][axis]-resting[axis])<=1 for axis in ("width","height")),"pull did not return to actual resting position/size"
+            record["captures"]["released"]=crop(page,control,side+"-released",optical=True,stage=stage)
+            # Next separate genuine click must not be swallowed by drag suppression.
+            prior=count();control.click();assert count()==prior+1
+        record["events"]=observed(control)
+        record["finalPlayCount"]=count()
+        if side=="kinora":
+            pause=page.get_by_role("group",name="Playback actions",exact=True).get_by_role("button",name="Pause",exact=True)
+            assert pause.count()==1
+            pause.scroll_into_view_if_needed()
+            assert pause.evaluate("e=>e instanceof HTMLButtonElement&&!e.disabled")
+            prior=count();pause.click();assert status()=="Paused" and count()==prior
+            record["pause"]={"classification":"Kinora-only actual separate Pause fixture, no upstream pair",
+                             "capture":crop(page,pause,"kinora-pause",optical=False),"status":status()}
+        record["functional"]=True
+    except Exception as exc:
+        record["failure"]=repr(exc);record["traceback"]=traceback.format_exc(limit=6)
+        report["failures"].append({"side":side,"failure":repr(exc)})
+        try:page.screenshot(path=str(out/(side+"-failure.png")),animations="allow",timeout=12000)
+        except Exception:pass
+    finally:
+        if record["blockedExternal"]:report["failures"].append({"side":side,"blockedExternal":record["blockedExternal"]})
+        if record["pageErrors"]:report["failures"].append({"side":side,"pageErrors":record["pageErrors"]})
+        context.close()
+
+def compose(state):
+    a=out/("official-"+state+".png");b=out/("kinora-"+state+".png")
+    if not a.is_file() or not b.is_file():
+        report["failures"].append({"missingPair":state});return
+    with Image.open(a).convert("RGB") as left,Image.open(b).convert("RGB") as right:
+        w=max(left.width,right.width,260);h=max(left.height,right.height)
+        board=Image.new("RGB",(2*w+48,h+60),"#20242a");draw=ImageDraw.Draw(board)
+        draw.text((16,12),"Liquid Glass (reference)",fill="white")
+        draw.text((w+32,12),"Kinora (first-party)",fill="white")
+        board.paste(left,(16+(w-left.width)//2,38));board.paste(right,(w+32+(w-right.width)//2,38))
+        board.save(out/(state+"-side-by-side.png"))
+
+try:
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000)
+        report["browserVersion"]=browser.version
+        for side in required_cases:
+            run_case(browser,side)
+            report["completedCases"].append(side)
+            checkpoint()
+        for state in required_states:
+            compose(state)
+            report["completedComparisons"].append(state)
+            checkpoint()
+        browser.close()
+        report["executionComplete"]=True
+except Exception as exc:
+    report["failures"].append({"runnerFailure":repr(exc),"traceback":traceback.format_exc(limit=5)})
+report["complete"]=bool(
+    report["executionComplete"] and report["completedCases"]==required_cases and
+    report["completedComparisons"]==required_states and set(report["cases"])==set(required_cases) and
+    all(record.get("functional") is True and set(record["captures"])==set(required_states)
+        and record.get("originalScene",{}).get("capture") for record in report["cases"].values()) and
+    "pause" not in report["cases"]["official"] and report["cases"]["kinora"].get("pause",{}).get("capture") and
+    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 36) and
+    {p.name for p in out.glob("*.png")}==set(required_artifacts) and
+    all((out/file).is_file() and (out/file).stat().st_size>0 for file in required_artifacts)
+)
+if not report["complete"]:
+    report["failures"].append({"incompleteComparisonGroup":args.case})
+report["passed"]=report["complete"] and not report["failures"]
+checkpoint()
+print(json.dumps({"cases":len(report["cases"]),"complete":report["complete"],"passed":report["passed"],
+                  "failures":report["failures"],"classification":report["classification"]}))
+raise SystemExit(0 if report["passed"] else 1)

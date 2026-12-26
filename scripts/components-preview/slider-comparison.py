@@ -17,6 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", required=True)
 parser.add_argument("--official-sha", required=True)
 parser.add_argument("--kinora-sha", required=True)
+parser.add_argument("--scheme", required=True, choices=("light", "dark", "forced"))
 args = parser.parse_args()
 
 assert args.official_sha == OFFICIAL_SHA, "wrong pinned Liquid Glass source"
@@ -39,6 +40,17 @@ origins = {
     "kinora": "http://127.0.0.1:4201",
 }
 labels = {"official": "Brightness", "kinora": "Subtitle opacity"}
+scheme, forced = ("light", True) if args.scheme == "forced" else (args.scheme, False)
+case_prefix = scheme + ("-forced" if forced else "")
+required_cases = [f"{case_prefix}-{side}" for side in ("official", "kinora")]
+required_states = ["value-40", "focus", "held-drag", "released"]
+required_captures = ["native-initial", *required_states]
+required_artifacts = [
+    f"{case}-{state}{suffix}.png"
+    for case in required_cases
+    for state in required_captures
+    for suffix in ("", "-viewport")
+] + [f"{case_prefix}-{state}-side-by-side.png" for state in required_states]
 report = {
     "classification": "actual hosted Slider comparison evidence; not superiority or release acceptance",
     "officialSha": actual_official,
@@ -48,9 +60,29 @@ report = {
     "matchedValue": 40,
     "labels": labels,
     "labelSemantics": "different sample wording; compare range-control rendering only",
+    "comparisonGroup": args.scheme,
+    "requiredCases": required_cases,
+    "requiredCaptures": required_captures,
+    "requiredComparisons": required_states,
+    "requiredArtifactFiles": required_artifacts,
+    "completedCases": [],
+    "completedComparisons": [],
+    "executionComplete": False,
+    "complete": False,
+    "passed": False,
     "cases": {},
     "failures": [],
 }
+
+
+def checkpoint():
+    # Cancellation must leave a readable receipt, never a partial JSON file.
+    temporary = out / "comparison-report.json.tmp"
+    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(out / "comparison-report.json")
+
+
+checkpoint()
 
 
 def raf2(page):
@@ -472,19 +504,37 @@ try:
             headless=True, chromium_sandbox=True, timeout=25000
         )
         report["browserVersion"] = browser.version
-        for scheme, forced in (("light", False), ("dark", False), ("light", True)):
-            for which in ("official", "kinora"):
-                case(browser, scheme, forced, which)
-            for state in ("value-40", "focus", "held-drag", "released"):
-                compose(scheme, forced, state)
+        for which, case_name in zip(("official", "kinora"), required_cases, strict=True):
+            case(browser, scheme, forced, which)
+            report["completedCases"].append(case_name)
+            checkpoint()
+        for state in required_states:
+            compose(scheme, forced, state)
+            report["completedComparisons"].append(state)
+            checkpoint()
         browser.close()
+        report["executionComplete"] = True
 except Exception as exc:
-    report["failures"].append({"runnerFailure": str(exc)})
+    report["failures"].append({"runnerFailure": repr(exc), "traceback": traceback.format_exc(limit=6)})
 
-(out / "comparison-report.json").write_text(json.dumps(report, indent=2) + "\n")
+report["complete"] = bool(
+    report["executionComplete"] and report["completedCases"] == required_cases and
+    report["completedComparisons"] == required_states and set(report["cases"]) == set(required_cases) and
+    all(record.get("functional") is True and set(record["captures"]) == set(required_captures)
+        for record in report["cases"].values()) and
+    len(set(required_artifacts)) == len(required_artifacts) == 24 and
+    all((out / file).is_file() and (out / file).stat().st_size > 0 for file in required_artifacts)
+)
+if not report["complete"]:
+    report["failures"].append({"incompleteComparisonGroup": args.scheme})
+report["passed"] = report["complete"] and not report["failures"]
+checkpoint()
 print(json.dumps({
+    "group": args.scheme,
     "cases": len(report["cases"]),
+    "complete": report["complete"],
+    "passed": report["passed"],
     "failures": report["failures"],
     "classification": report["classification"],
 }))
-raise SystemExit(1 if report["failures"] else 0)
+raise SystemExit(0 if report["passed"] else 1)

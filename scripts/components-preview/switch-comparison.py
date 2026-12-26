@@ -15,6 +15,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", required=True)
 parser.add_argument("--official-sha", required=True)
 parser.add_argument("--kinora-sha", required=True)
+parser.add_argument("--scheme", required=True, choices=("light", "dark", "forced"))
 args = parser.parse_args()
 
 assert args.official_sha == UPSTREAM
@@ -27,12 +28,34 @@ assert subprocess.check_output(
 out = Path(args.output)
 out.mkdir(parents=True, exist_ok=False)
 origins = {"official": "http://127.0.0.1:4202", "kinora": "http://127.0.0.1:4201"}
+scheme, forced = ("light", True) if args.scheme == "forced" else (args.scheme, False)
+case_prefix = scheme + ("-forced" if forced else "")
+required_cases = [f"{case_prefix}-official", f"{case_prefix}-kinora", f"{case_prefix}-kinora-compact"]
+required_states = ["unchecked", "checked", "focus", "keyboard", "pressed"]
+# Compact unchecked is the real initial/keyboard capture, as in the original
+# operator. The two setting samples have distinct checked/unchecked frames.
+required_artifacts = [
+    f"{case}-{state}{suffix}.png"
+    for case in required_cases
+    for state in (["initial", "checked", "focus", "keyboard", "pressed"] if case.endswith("-compact")
+                  else ["initial", *required_states])
+    for suffix in ("", "-viewport")
+] + [f"{case_prefix}-{state}-side-by-side.png" for state in required_states]
 report = {
     "classification": "actual hosted Switch evidence; no superiority or release acceptance",
     "officialSha": args.official_sha,
     "kinoraSha": args.kinora_sha,
     "viewport": [1440, 900],
     "deviceScale": 1,
+    "comparisonGroup": args.scheme,
+    "requiredCases": required_cases,
+    "requiredComparisons": required_states,
+    "requiredArtifactFiles": required_artifacts,
+    "completedCases": [],
+    "completedComparisons": [],
+    "executionComplete": False,
+    "complete": False,
+    "passed": False,
     "textDifference": {
         "official": ["Notifications", "Banners and sounds"],
         "kinoraSetting": ["Subtitles", "Captions and audio descriptions"],
@@ -41,6 +64,17 @@ report = {
     "cases": {},
     "failures": [],
 }
+
+
+def checkpoint():
+    # Keep the last complete JSON document readable if the runner is cancelled.
+    # Only the final successful execution may change the incomplete flags.
+    temporary = out / "switch-comparison-report.json.tmp"
+    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(out / "switch-comparison-report.json")
+
+
+checkpoint()
 
 KNOWN_BLOCKED = {
     "https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap":
@@ -448,17 +482,30 @@ try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000)
         report["browserVersion"]=browser.version
-        for scheme,forced in (("light",False),("dark",False),("light",True)):
-            run_case(browser,scheme,forced,"official","setting")
-            run_case(browser,scheme,forced,"kinora","setting")
-            run_case(browser,scheme,forced,"kinora","compact")
-            for state in ("unchecked","checked","focus","keyboard","pressed"):
-                compose(scheme,forced,state)
+        for (side, kind), case_name in zip((("official", "setting"), ("kinora", "setting"), ("kinora", "compact")), required_cases, strict=True):
+            run_case(browser, scheme, forced, side, kind)
+            report["completedCases"].append(case_name)
+            checkpoint()
+        for state in required_states:
+            compose(scheme, forced, state)
+            report["completedComparisons"].append(state)
+            checkpoint()
         browser.close()
+        report["executionComplete"] = True
 except Exception as exc:
     report["failures"].append({"runnerFailure":repr(exc),"traceback":traceback.format_exc(limit=5)})
 
-(out/"switch-comparison-report.json").write_text(json.dumps(report,indent=2)+"\n")
-print(json.dumps({"cases":len(report["cases"]),"failures":report["failures"],
-                  "classification":report["classification"]}))
-raise SystemExit(1 if report["failures"] else 0)
+report["complete"] = bool(
+    report["executionComplete"] and report["completedCases"] == required_cases and
+    report["completedComparisons"] == required_states and set(report["cases"]) == set(required_cases) and
+    all(record["functional"] and all(state in record["captures"] for state in required_states)
+        for record in report["cases"].values()) and
+    all((out / file).is_file() and (out / file).stat().st_size > 0 for file in required_artifacts)
+)
+if not report["complete"]:
+    report["failures"].append({"incompleteComparisonGroup": args.scheme})
+report["passed"] = report["complete"] and not report["failures"]
+checkpoint()
+print(json.dumps({"group": args.scheme, "cases": len(report["cases"]), "complete": report["complete"],
+                  "passed": report["passed"], "failures": report["failures"], "classification": report["classification"]}))
+raise SystemExit(0 if report["passed"] else 1)
