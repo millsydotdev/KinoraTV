@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, TimeoutError
-from switch_system_palette import computed_rgba, opaque_rgb, composite_over_opaque, solid_gradient_color
+from switch_system_palette import computed_rgba, opaque_rgb, composite_over_opaque, solid_gradient_color, forced_compact_transition
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 parser = argparse.ArgumentParser()
@@ -404,48 +404,120 @@ def actual_role_pixels(path,geometry,optical,system_palette):
 
 def capture(page, wrapper, control, name, *, optical):
     wrapper.scroll_into_view_if_needed()
-    before=switch_role_geometry(control)
-    system_palette=independent_forced_palette(page,name) if before is not None and before['forced'] else None
-    # The temporary independent palette element has already been removed.
-    settled=stable_visual(page,control,wrapper,optical=optical)
-    # A held true lens can cover the exposed rail; its own genuine moving
-    # raster remains checked independently. Palette witnesses are resting
-    # states, plus the forced native indicator while pressed.
-    geometry=switch_role_geometry(control)
-    if geometry is not None and name.endswith('-pressed') and not geometry['forced']:geometry=None
-    rect = wrapper.evaluate("""w=>{
-      const r=w.getBoundingClientRect(),c=w.querySelector('canvas');
-      let l=r.left,t=r.top,x=r.right,y=r.bottom;
+    assert wrapper.count()==control.count()==1, 'capture must begin with exactly one current switch owner'
+    w=wrapper.element_handle()
+    native=control.element_handle()
+    pin=w.evaluate_handle("""(w,native)=>{
+      const stage=w.closest('[data-sample]')||w.closest('section');
+      const canvas=w.querySelector('canvas');
+      if(!w.isConnected||!native.isConnected||!w.contains(native)||!stage?.isConnected)throw Error('switch capture owner missing');
+      const owners=[w,native,stage,canvas].filter(Boolean);
+      const pin={w,native,stage,canvas,retired:false};
+      pin.inspect=records=>{
+        if(records.some(r=>[...r.removedNodes].some(node=>owners.some(owner=>node===owner||node.contains(owner)))))pin.retired=true;
+      };
+      pin.observer=new MutationObserver(pin.inspect);
+      pin.observer.observe(document.documentElement,{subtree:true,childList:true});
+      return pin;
+    }""",arg=native)
+    read_extent = """(pin,requireOptics)=>{
+      const {w,native,stage,canvas:c}=pin;
+      pin.inspect(pin.observer.takeRecords());
+      if(pin.retired||!w.isConnected||!native.isConnected||!stage.isConnected||!w.contains(native)||
+        (w.closest('[data-sample]')||w.closest('section'))!==stage||w.querySelector('canvas')!==c||
+        (c&&!c.isConnected))throw Error('pinned switch capture owner retired');
+      const roleControls=[...(w.matches('[role=switch]')?[w]:[]),...w.querySelectorAll('[role=switch]')];
+      if(roleControls.length!==1||roleControls[0]!==native)throw Error('pinned native switch is no longer unique');
+      const box=e=>{const q=e.getBoundingClientRect();return {left:q.left,top:q.top,right:q.right,bottom:q.bottom}};
+      const r=w.getBoundingClientRect();
+      let l=r.left,t=r.top,x=r.right,y=r.bottom,raw=null;
+      const curChecked=native instanceof HTMLInputElement?native.checked:native.getAttribute('aria-checked')==='true';
       if(c&&c.width>0&&c.height>0&&!(c.width===300&&c.height===150)&&getComputedStyle(c).display!=='none'&&getComputedStyle(c).visibility!=='hidden'&&getComputedStyle(c.parentElement).display!=='none'){
         const q=c.getBoundingClientRect(),ctx=c.getContext('2d');
-        if(ctx&&c.width>0&&c.height>0)try{
+        if(ctx){
           const p=ctx.getImageData(0,0,c.width,c.height).data;
-          let a=c.width,b=c.height,d=-1,f=-1;
-          for(let j=0;j<c.height;j++)for(let i=0;i<c.width;i++)
-            if(p[(j*c.width+i)*4+3]>0){a=Math.min(a,i);b=Math.min(b,j);d=Math.max(d,i);f=Math.max(f,j)}
-          if(d>=a&&f>=b){const sx=q.width/c.width,sy=q.height/c.height;
+          let a=c.width,b=c.height,d=-1,f=-1,count=0,h=2166136261;
+          for(let i=0;i<p.length;i++){
+            h=Math.imul(h^p[i],16777619);
+            if(i%4===3&&p[i]>0){const j=(i-3)/4,px=j%c.width,py=Math.floor(j/c.width);
+              a=Math.min(a,px);b=Math.min(b,py);d=Math.max(d,px);f=Math.max(f,py);count++;}
+          }
+          if(count){const sx=q.width/c.width,sy=q.height/c.height;
             l=Math.min(l,q.left+a*sx);t=Math.min(t,q.top+b*sy);
-            x=Math.max(x,q.left+(d+1)*sx);y=Math.max(y,q.top+(f+1)*sy)}
-        }catch{}
+            x=Math.max(x,q.left+(d+1)*sx);y=Math.max(y,q.top+(f+1)*sy);
+            raw={width:c.width,height:c.height,count,hash:h>>>0,box:box(c),rgba:Array.from(p)};
+          }
+        }
       }
+      if(requireOptics&&!raw)throw Error('actual switch canvas paint bounds unavailable');
       const face=w.matches('.kp-switch,[role=switch]')?w:w.querySelector('.kp-setting-switch-track,.kp-switch')||w.querySelector('[role=switch]');
       if(face){const z=face.getBoundingClientRect();
         const s=getComputedStyle(face),pad=parseFloat(s.outlineOffset||'0')+parseFloat(s.outlineWidth||'0')+1;
         l=Math.min(l,z.left-pad);t=Math.min(t,z.top-pad);x=Math.max(x,z.right+pad);y=Math.max(y,z.bottom+pad)}
-      return {x:Math.floor(l),y:Math.floor(t),width:Math.ceil(x)-Math.floor(l),height:Math.ceil(y)-Math.floor(t)}
-    }""")
-    assert rect['width']>0 and rect['height']>0 and rect['x']>=0 and rect['y']>=0 and rect['x']+rect['width']<=1440 and rect['y']+rect['height']<=900, f'actual control clipping: {rect}'
-    full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
-    with Image.open(full) as frame:frame.crop((rect['x'],rect['y'],rect['x']+rect['width'],rect['y']+rect['height'])).save(out/(name+'.png'))
-    assert checked(control) is settled["checked"],"checked state changed during actual capture"
-    receipt={"rect":rect,"settled":settled}
-    if geometry is not None:
-        assert switch_role_geometry(control)==geometry,"actual native role geometry changed during screenshot"
-        latest=stable_visual(page,control,wrapper,optical=optical)
-        assert latest==settled,"actual role raster changed during screenshot"
-        assert switch_role_geometry(control)==geometry,"actual native role geometry changed after raster"
-        receipt["rolePixels"]=actual_role_pixels(full,geometry,optical,system_palette)
-    return receipt
+      const faces=[...w.querySelectorAll('.kp-setting-switch-track,.kp-setting-switch-thumb,.kp-switch-track,.kp-switch-thumb,span[aria-hidden=true]')].map(n=>{
+        const b=n.getBoundingClientRect(),s=getComputedStyle(n);
+        return {x:b.x-r.x,y:b.y-r.y,width:b.width,height:b.height,transform:s.transform,background:s.backgroundColor,visibility:s.visibility,display:s.display,opacity:s.opacity,backgroundImage:s.backgroundImage};
+      });
+      const fs=face&&getComputedStyle(face),ns=getComputedStyle(native);
+      const roleCss=['--role-primary-action','--role-primary-action-ink','--switch-track-off','--switch-track-off-ink'].map(k=>ns.getPropertyValue(k).trim());
+      return {rect:{x:Math.floor(l),y:Math.floor(t),width:Math.ceil(x)-Math.floor(l),height:Math.ceil(y)-Math.floor(t)},
+        specimen:stage.matches('[data-sample="setting-switch"]')?box(stage):null,
+        stageBox:box(stage),wrapperBox:box(w),nativeBox:box(native),checked:curChecked,
+        active:document.activeElement===native,focusVisible:native.matches(':focus-visible'),
+        held:native.getAttribute('data-held'),disabled:native.matches(':disabled')||native.getAttribute('aria-disabled')==='true',
+        outline:fs?[fs.outlineColor,fs.outlineStyle,fs.outlineWidth,fs.outlineOffset,fs.boxShadow]:null,
+        roleCss,canvasPresent:!!c,raw,faces};
+    }"""
+    def exact_frame():
+        # Browser snapshot is synchronous: the byte array and geometry came
+        # from one actual pinned frame, without yielding to asynchronous Web
+        # Crypto. Python hashes precisely those returned RGBA bytes.
+        frame=pin.evaluate(read_extent,arg=optical)
+        raw=frame['raw']
+        if raw is not None:
+            rgba=raw.pop('rgba')
+            assert type(rgba) is list and len(rgba)==raw['width']*raw['height']*4 and all(type(v) is int and 0<=v<=255 for v in rgba), 'invalid exact pinned RGBA'
+            pixels=bytes(rgba)
+            assert sum(v>0 for v in pixels[3::4])==raw['count']>0
+            raw['sha256']=sha256(pixels).hexdigest()
+        return frame
+    try:
+        before=switch_role_geometry(native)
+        system_palette=independent_forced_palette(page,name) if before is not None and before['forced'] else None
+        settled=stable_visual(page,native,w,optical=optical)
+        geometry=switch_role_geometry(native)
+        if geometry is not None and name.endswith('-pressed') and not geometry['forced']:geometry=None
+        current=exact_frame()
+        assert current['checked'] is settled['checked'], 'pinned switch changed after readiness'
+        raw=current['raw']
+        if settled['kind']=='actual-2d-raster':
+            assert raw is not None and all(raw[k]==settled[k] for k in ('hash','width','height','count')), 'current actual raster changed after readiness'
+        else:
+            assert raw is None and [{k:face[k] for k in ('x','y','width','height','transform','background','visibility')} for face in current['faces']]==settled['faces'], 'current CSS fallback changed after readiness'
+        rect=current['rect']
+        specimen=current['specimen']
+        if specimen is not None:
+            assert rect['x']>=specimen['left'] and rect['y']>=specimen['top'] and rect['x']+rect['width']<=specimen['right'] and rect['y']+rect['height']<=specimen['bottom'], (
+                f'actual setting control painted extent crosses its original specimen: {current}')
+        assert rect['width']>0 and rect['height']>0 and rect['x']>=0 and rect['y']>=0 and rect['x']+rect['width']<=1440 and rect['y']+rect['height']<=900, f'actual control clipping: {rect}'
+        full=out/(name+'-viewport.png')
+        page.screenshot(path=str(full),animations='allow')
+        # No later settling: a different, even subsequently stable frame
+        # cannot qualify this screenshot.
+        assert exact_frame()==current, 'actual pinned switch paint or geometry changed during screenshot'
+        if geometry is not None:
+            assert switch_role_geometry(native)==geometry, 'actual native role geometry changed during screenshot'
+        with Image.open(full) as frame:frame.crop((rect['x'],rect['y'],rect['x']+rect['width'],rect['y']+rect['height'])).save(out/(name+'.png'))
+        receipt={"rect":rect,"settled":settled,"exactFrame":current,"specimen":specimen,
+            "viewportSha256":sha256(full.read_bytes()).hexdigest()}
+        if geometry is not None:
+            receipt["rolePixels"]=actual_role_pixels(full,geometry,optical,system_palette)
+        return receipt
+    finally:
+        pin.evaluate("pin=>pin.observer.disconnect()")
+        pin.dispose()
+        native.dispose()
+        w.dispose()
 
 
 def focus_check(control):
@@ -597,6 +669,11 @@ def run_case(browser, scheme, forced, side, kind="setting"):
         if optical:
             assert checked_frame["hash"]!=unchecked_frame["hash"],"opposite real switch states returned unchanged pixels"
             assert record["captures"]["keyboard"]["settled"]["hash"]!=unchecked_frame["hash"],"keyboard returned unchanged unchecked pixels"
+        elif kind=="compact" and forced and side=="kinora":
+            # Canvas base color is deliberately invariant. The actual exposed
+            # Highlight gradient and native thumb are independently rastered.
+            record["forcedCompactTransition"]=forced_compact_transition(
+                record["captures"]["initial-unchecked"],record["captures"]["checked"],record["captures"]["keyboard"])
         elif kind=="compact":assert checked_frame["faces"]!=unchecked_frame["faces"],"compact checked/unchecked geometry and colors unchanged"
         if side=="kinora":
             for state in ("checked","unchecked"):

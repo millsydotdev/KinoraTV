@@ -21,6 +21,8 @@ on:
       - 'package-lock.json'
       - 'vite.config.ts'
       - '.nvmrc'
+      - 'src/components/vendor/liquid-glass-slider/**'
+      - 'src/components/Icon.tsx'
   workflow_dispatch:
 permissions:
   contents: read

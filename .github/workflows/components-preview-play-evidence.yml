@@ -16,6 +16,13 @@ on:
       - 'src/styles/**'
       - 'src/index.css'
       - 'src/App.css'
+      - 'src/components/vendor/liquid-glass-slider/**'
+      - 'prism-controls-lab.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+      - 'src/components/Icon.tsx'
   workflow_dispatch:
 permissions:
   contents: read

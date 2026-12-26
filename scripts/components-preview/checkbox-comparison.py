@@ -40,6 +40,18 @@ def theme_receipt(page):
 def typography_receipt(page,wrapper):
     return wrapper.evaluate("""e=>({fontFamily:getComputedStyle(e).fontFamily,faces:[...document.fonts].map(f=>({family:f.family,status:f.status}))})""")
 
+def assert_cap_inside_label(capture, state, xs, ys):
+    # Use the frame-bound opaque lens, excluding translucent shadow.
+    label, source = capture['wrapper'], capture['opaqueSource']
+    rect = source['rect']
+    for axis, start, size, pixels in (('x','left','width',xs), ('y','top','height',ys)):
+        scale = rect[size] / source[size]
+        low = rect[start] + min(pixels) * scale
+        high = rect[start] + (max(pixels) + 1) * scale
+        assert label[axis] <= low < high <= label[axis] + label[size], (
+            f'{state} opaque cap outside native label on {axis}: {low}..{high} vs {label}')
+
+
 def crop_actual(page,wrapper,name):
     page.wait_for_timeout(250)
     wrapper.scroll_into_view_if_needed()
@@ -364,6 +376,11 @@ def case(browser,scheme,forced,which):
             page.keyboard.press('Tab')
         assert control.evaluate('e=>e===document.activeElement'), 'checkbox not reached in native Tab sequence'
         record['captures']['focus']=crop_actual(page,wrapper,name+'-focus')
+        if which=='kinora':
+            label=record['captures']['focus']['wrapper']
+            ring=record['captures']['focus']['face']
+            assert label['x'] <= ring['left'] < ring['right'] <= label['x']+label['width'], 'focus ring outside label width'
+            assert label['y'] <= ring['top'] < ring['bottom'] <= label['y']+label['height'], 'focus ring outside label height'
         record['focusVisible']=control.evaluate("e=>{const face=e instanceof HTMLInputElement?e.parentElement?.querySelector('.ds-checkbox-box'):e;const s=face&&getComputedStyle(face);return {matches:e.matches(':focus-visible'),outline:s?.outlineStyle??null,width:s?.outlineWidth??null,color:s?.outlineColor??null,shadow:s?.boxShadow??null}}")
         assert record['focusVisible']['matches'] and record['focusVisible']['outline']!='none' and float((record['focusVisible']['width'] or '0px').removesuffix('px'))>=2, 'actual visible focus outline missing'
         page.keyboard.press('Space');wait_checked(page,control,True,'Space check')
@@ -399,9 +416,12 @@ def case(browser,scheme,forced,which):
                     points=[(x,y) for y,row in enumerate(source['rows']) for x,pixel in enumerate(row) if pixel=='1']
                     assert points, f'no fully painted {state} cap'
                     xs,ys=zip(*points)
+                    assert_cap_inside_label(capture, state, xs, ys)
                     return [(max(xs)-min(xs)+1)*source['rect']['width']/source['width'],
                             (max(ys)-min(ys)+1)*source['rect']['height']/source['height']]
                 opaque_rest,opaque_held=opaque_dimensions('unchecked'),opaque_dimensions('pressed')
+                opaque_dimensions('focus')
+                opaque_dimensions('checked')
                 record['opaquePressFootprint']={'rest':opaque_rest,'held':opaque_held}
                 dx,dy=(opaque_held[i]-opaque_rest[i] for i in (0,1))
                 assert dx>0 and dy>dx, f'actual opaque cap must lift more vertically than horizontally: {record["opaquePressFootprint"]}'

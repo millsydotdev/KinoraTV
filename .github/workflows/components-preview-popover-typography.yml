@@ -1,0 +1,123 @@
+name: Components Preview Popover Repository Typography Supplement
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-popover-typography.yml'
+      - 'scripts/components-preview/popover-typography*'
+      - 'scripts/components-preview/popover_typography.py'
+      - 'scripts/components-preview/run-popover-typography-isolated.sh'
+      - 'src/components/Icon.tsx'
+      - 'src/components/vendor/liquid-glass-slider/**'
+      - 'src/vendor/liquid-glass-source/**'
+      - 'prism-controls-lab.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+      - 'scripts/components-preview/popover-comparison.py'
+      - 'src/components/prism-controls/**'
+      - 'src/components/OpticalSearchLayer*'
+      - 'src/components/design-system/**'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/index.css'
+      - 'src/App.css'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-popover-typography-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-popover-typography:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: google/fonts
+          ref: d50d12f162efc7bde4ce60f64b03949c56c9f317
+          path: .comparison-fonts
+          persist-credentials: false
+          sparse-checkout: |
+            ofl/calsans
+            ofl/geist
+            ofl/geistmono
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify exact pristine tracked source before dependency installation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(git -C .comparison-fonts rev-parse HEAD)" = d50d12f162efc7bde4ce60f64b03949c56c9f317
+          for checkout in . .comparison-reference .comparison-fonts; do
+            git -C "$checkout" diff --quiet --no-ext-diff --
+            git -C "$checkout" diff --cached --quiet --no-ext-diff --
+            test -z "$(git -C "$checkout" status --porcelain --untracked-files=no)"
+          done
+      - name: Install exact source dependencies without install scripts
+        run: |
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install bounded browser review dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/popover-preflight"
+          # The Ubuntu 22.04 runner defaults to Python 3.10. Pillow 13 requires >=3.11.
+          # Use the documented runner tool cache, not an implicit system interpreter.
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/popover-preflight/python-version.txt"
+          "$python" -m venv "$RUNNER_TEMP/popover-review"
+          "$RUNNER_TEMP/popover-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/popover-preflight/python-install.log"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/popover-chromium" "$RUNNER_TEMP/popover-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/popover-preflight/browser-install.log"
+      - name: Verify exact source fonts and pure evidence guard
+        run: |
+          "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-typography.test.py
+      - name: Compare controlled repository-TTF glyphs and current raster with no network interface
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Privilege is used only to create a fresh network namespace and
+          # activate its sole loopback link. Permanently discard privilege
+          # and all supplemental groups before any repository/dependency code.
+          sudo /usr/bin/unshare --net --fork /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash -c '
+            set -euo pipefail
+            [[ "$1" =~ ^[1-9][0-9]*$ && "$2" =~ ^[1-9][0-9]*$ ]]
+            /usr/sbin/ip link set lo up
+            test "$(/usr/sbin/ip -o link show | /usr/bin/cut -d: -f2 | /usr/bin/xargs)" = lo
+            test -z "$(/usr/sbin/ip -4 route show default)"
+            test -z "$(/usr/sbin/ip -6 route show default)"
+            exec /usr/bin/setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /usr/bin/env -i EXPECTED_UID="$1" EXPECTED_GID="$2" PATH="$3" HOME="$4" RUNNER_TEMP="$5" PLAYWRIGHT_BROWSERS_PATH="$5/popover-chromium" GITHUB_SHA="$6" GITHUB_RUN_ID="$7" GITHUB_RUN_ATTEMPT="$8" HOST_NET_NS="$9" /usr/bin/bash scripts/components-preview/run-popover-typography-isolated.sh
+          ' -- "$(id -u)" "$(id -g)" "$PATH" "$HOME" "$RUNNER_TEMP" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$(readlink /proc/self/ns/net)"
+      - name: Independently rehash current variant raster and glyph receipts
+        run: |
+          "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-comparison.py --verify-typography "$RUNNER_TEMP/popover-evidence" --kinora-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Retain actual comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: popover-typography-repository-ttf-${{ github.sha }}-desktop-light-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/popover-preflight/
+            ${{ runner.temp }}/popover-evidence/
+            ${{ runner.temp }}/kinora-popover.log
+            ${{ runner.temp }}/official-popover.log
+          retention-days: 7
+          if-no-files-found: error

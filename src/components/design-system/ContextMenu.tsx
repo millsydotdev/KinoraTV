@@ -16,6 +16,39 @@ export function placeAnchoredActionMenu(anchor:Pick<DOMRect,'left'|'top'|'width'
   return {x:clamp(centerX,minX,maxX-width),y:clamp(y,minY,maxY-height)}
 }
 
+type MenuViewport={left:number;top:number;width:number;height:number;layoutWidth:number}
+function readSubmenuViewport():MenuViewport{
+  if(typeof window==='undefined')return {left:0,top:0,width:0,height:0,layoutWidth:0}
+  const viewport=window.visualViewport
+  return {left:viewport?.offsetLeft??0,top:viewport?.offsetTop??0,
+    width:viewport?.width??(document.documentElement.clientWidth||window.innerWidth),
+    height:viewport?.height??window.innerHeight,layoutWidth:window.innerWidth}
+}
+function submenuLimits(viewport:MenuViewport){
+  return {width:Math.max(0,Math.min(292,viewport.width-16)),height:Math.max(0,viewport.height-16)}
+}
+function placeMeasuredSubmenu(anchor:DOMRect,width:number,height:number,root:{x:number;y:number},compact:boolean,viewport:MenuViewport){
+  const minX=viewport.left+8,minY=viewport.top+8,maxX=viewport.left+viewport.width-8,maxY=viewport.top+viewport.height-8
+  const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(n,Math.max(min,max)))
+  const fitsRight=anchor.right+4+width<=maxX
+  const x=compact?root.x:fitsRight?anchor.right+4:anchor.left-width-4
+  return {x:clamp(x,minX,maxX-width),y:clamp(compact?root.y:anchor.top-6,minY,maxY-height)}
+}
+/** Scroll only the actual owning submenu, never the containing document. */
+function revealSubmenuItem(panel:HTMLElement,item:HTMLElement){
+  if(!panel.contains(item)||item.closest('[role="menu"]')!==panel)return
+  const bounds=panel.getBoundingClientRect(),row=item.getBoundingClientRect()
+  const top=bounds.top+panel.clientTop,bottom=top+panel.clientHeight
+  if(panel.clientHeight<=0||row.height<=0)return
+  if(row.top<top||row.height>panel.clientHeight)panel.scrollTop+=row.top-top
+  else if(row.bottom>bottom)panel.scrollTop+=row.bottom-bottom
+}
+function focusSubmenuItem(panel:HTMLElement,item:HTMLElement|null|undefined){
+  if(!item||!panel.contains(item))return
+  item.focus({preventScroll:true})
+  if(document.activeElement===item)revealSubmenuItem(panel,item)
+}
+
 export interface ContextMenuItem {
   id: string
   label: string
@@ -63,8 +96,12 @@ export function ContextMenu({
   panelElementRef?:(node:HTMLDivElement|null)=>void
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
-  const assignRootPanel=useCallback((node:HTMLDivElement|null)=>{menuRef.current=node;panelElementRef?.(node)},[panelElementRef])
+  const [rootPanel,setRootPanel]=useState<HTMLDivElement|null>(null)
+  const assignRootPanel=useCallback((node:HTMLDivElement|null)=>{menuRef.current=node;setRootPanel(node);panelElementRef?.(node)},[panelElementRef])
   const submenuRef = useRef<HTMLDivElement>(null)
+  const [submenuPanel,setSubmenuPanel]=useState<HTMLDivElement|null>(null)
+  const assignSubmenuPanel=useCallback((node:HTMLDivElement|null)=>{submenuRef.current=node;setSubmenuPanel(node)},[])
+  const lastMenuFocus=useRef<{scope:'root'|'submenu';node:HTMLElement;panel:HTMLDivElement;parentId:string|null}|null>(null)
   const itemsRef = useRef(items)
   const onCloseRef = useRef(onClose)
   const anchorPlacementRef=useRef(anchorPlacement)
@@ -84,18 +121,50 @@ export function ContextMenu({
   const [position, setPosition] = useState({ x, y })
   const [anchorViewport,setAnchorViewport]=useState<{width:number;height:number}|null>(null)
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
+  const activeSubmenuItem=openSubmenuId?items.find((item):item is ContextMenuItem=>item!=='separator'&&item.id===openSubmenuId&&!item.disabled&&Boolean(item.children?.length)):undefined
+  const activeSubmenuId=activeSubmenuItem?.id??null
+  const previousCompact=useRef(compactMedia)
   const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [submenuViewport,setSubmenuViewport]=useState(readSubmenuViewport)
+  // Re-read the actual visual viewport on each open and follow both zoom/
+  // keyboard resize and pan offsets. Root anchored behavior remains separate.
+  useLayoutEffect(()=>{
+    if(!open)return
+    const update=()=>{
+      const next=readSubmenuViewport()
+      setSubmenuViewport(old=>old.left===next.left&&old.top===next.top&&old.width===next.width&&old.height===next.height&&old.layoutWidth===next.layoutWidth?old:next)
+    }
+    update()
+    const viewport=window.visualViewport
+    window.addEventListener('resize',update)
+    viewport?.addEventListener('resize',update)
+    viewport?.addEventListener('scroll',update)
+    return ()=>{window.removeEventListener('resize',update);viewport?.removeEventListener('resize',update);viewport?.removeEventListener('scroll',update)}
+  },[open])
   itemsRef.current = items
   onCloseRef.current = onClose
   // Hover can change the submenu while the root retains the exact focused
   // element. Retire the query at the committed transition, not by restarting
   // the open-menu listener or moving focus.
   useLayoutEffect(() => {
-    if (openSubmenuIdRef.current !== openSubmenuId) {
-      openSubmenuIdRef.current = openSubmenuId
+    if (openSubmenuIdRef.current !== activeSubmenuId) {
+      openSubmenuIdRef.current = activeSubmenuId
       typeaheadRef.current?.reset()
     }
-  }, [openSubmenuId])
+    if(open&&openSubmenuId&&!activeSubmenuId){
+      focusSubmenuOnOpenRef.current=false
+      pendingParentFocusRef.current=null
+      setOpenSubmenuId(null)
+      const previous=lastMenuFocus.current,current=document.activeElement,menu=menuRef.current
+      // The exact child occurrence was removed or its parent disabled.
+      // Do not pull a newly focused exterior control into the root.
+      if(previous?.scope==='submenu'&&previous.parentId===openSubmenuId&&menu&&
+        (current===document.body||current===null||!current.isConnected||previous.panel.contains(current))){
+        const fallback=menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+        fallback?.focus({preventScroll:true})
+      }
+    }
+  }, [open,openSubmenuId,activeSubmenuId])
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -119,7 +188,7 @@ export function ContextMenu({
     observer?.observe(menu)
     if(anchorPlacement)observer?.observe(anchorPlacement.element)
     return () => {window.removeEventListener('resize', positionMenu);if(anchorPlacement)window.removeEventListener('scroll',positionMenu,true);viewport?.removeEventListener('resize',positionMenu);viewport?.removeEventListener('scroll',positionMenu);observer?.disconnect()}
-  }, [open, x, y, anchorPlacement])
+  }, [open, x, y, anchorPlacement,rootPanel])
 
   useLayoutEffect(() => {
     if (openSubmenuId || !pendingParentFocusRef.current) return
@@ -129,27 +198,64 @@ export function ContextMenu({
   }, [openSubmenuId])
 
   useLayoutEffect(() => {
-    if (!openSubmenuId || !menuRef.current || !submenuRef.current) return
-    const menu = menuRef.current
-    const submenu = submenuRef.current
+    if (!open || !activeSubmenuId || !rootPanel || !submenuPanel || rootPanel!==menuRef.current || submenuPanel!==submenuRef.current) return
+    const menu = rootPanel
+    const submenu = submenuPanel
+    const parentBtn=menu.querySelector<HTMLButtonElement>(`[data-menu-item-id="${CSS.escape(activeSubmenuId)}"]`)
+    if(!parentBtn||parentBtn.disabled)return
+    let observing=true
+    const current=()=>observing&&openSubmenuIdRef.current===activeSubmenuId&&menuRef.current===menu&&submenuRef.current===submenu&&
+      menu.isConnected&&submenu.isConnected&&parentBtn.isConnected&&!parentBtn.disabled&&menu.querySelector(`[data-menu-item-id="${CSS.escape(activeSubmenuId)}"]`)===parentBtn
     const positionSubmenu = () => {
-      const parentBtn = menu.querySelector<HTMLElement>(`[data-menu-item-id="${CSS.escape(openSubmenuId)}"]`)
-      if (!parentBtn) return
+      if(!current())return
+      // Inline border-box limits are already committed before this effect.
       const anchor = parentBtn.getBoundingClientRect()
       const subRect = submenu.getBoundingClientRect()
-      const fitsRight = anchor.right + subRect.width + 10 <= window.innerWidth
-      const nextX = compactMedia ? position.x : fitsRight ? anchor.right + 4 : Math.max(8, anchor.left - subRect.width - 4)
-      const nextY = Math.min(Math.max(8, compactMedia ? position.y : anchor.top - 6), Math.max(8, window.innerHeight - subRect.height - 8))
-      setSubmenuPos(prev => prev.x === nextX && prev.y === nextY ? prev : { x: nextX, y: nextY })
+      const limits=submenuLimits(submenuViewport)
+      const next=placeMeasuredSubmenu(anchor,Math.min(subRect.width,limits.width),Math.min(subRect.height,limits.height),position,compactMedia,submenuViewport)
+      // Native layout reads and queued React updater execution are separate
+      // boundaries. A retired callback must not publish into a newer same-ID pane.
+      if(!current())return
+      setSubmenuPos(prev => !current()||(prev.x===next.x&&prev.y===next.y)?prev:next)
+      const focused=document.activeElement
+      if(current()&&focused instanceof HTMLElement&&submenu.contains(focused))revealSubmenuItem(submenu,focused)
     }
     positionSubmenu()
-    window.addEventListener('resize', positionSubmenu)
+    const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(positionSubmenu):null
+    observer?.observe(submenu)
+    observer?.observe(parentBtn)
+    menu.addEventListener('scroll',positionSubmenu)
     if (focusSubmenuOnOpenRef.current) {
       focusSubmenuOnOpenRef.current = false
-      submenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+      focusSubmenuItem(submenu,submenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
     }
-    return () => window.removeEventListener('resize', positionSubmenu)
-  }, [openSubmenuId, position.x, position.y, compactMedia])
+    return ()=>{observing=false;observer?.disconnect();menu.removeEventListener('scroll',positionSubmenu)}
+  }, [open,activeSubmenuId,activeSubmenuItem,rootPanel,submenuPanel,position.x,position.y,compactMedia,submenuViewport])
+  useLayoutEffect(()=>{
+    if(!open||!activeSubmenuId){previousCompact.current=compactMedia;return}
+    if(!rootPanel||!submenuPanel||rootPanel!==menuRef.current||submenuPanel!==submenuRef.current)return
+    const crossed=compactMedia&&!previousCompact.current
+    previousCompact.current=compactMedia
+    const current=document.activeElement,previous=lastMenuFocus.current
+    const focusVacant=current===document.body||current===null||!current.isConnected
+    const crossingOwner=crossed&&previous?.scope==='root'&&previous.panel===rootPanel&&
+      rootPanel.contains(previous.node)&&(rootPanel.contains(current)||focusVacant)
+    const retiredChild=previous?.scope==='submenu'&&previous.parentId===activeSubmenuId&&
+      (!previous.node.isConnected||!submenuPanel.contains(previous.node)||previous.node.matches(':disabled'))&&
+      (focusVacant||current===previous.node)
+    if(!crossingOwner&&!retiredChild)return
+    // A new panel/child occurrence may replace a focused element. Resolve
+    // from its actual current native children, never use the retired node.
+    const priorId=retiredChild?previous.node.getAttribute('data-submenu-item-id'):null
+    const replacement=priorId?submenuPanel.querySelector<HTMLElement>(`[data-submenu-item-id="${CSS.escape(priorId)}"]:not([disabled])`):null
+    focusSubmenuItem(submenuPanel,replacement??submenuPanel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
+  },[open,activeSubmenuId,activeSubmenuItem,rootPanel,submenuPanel,compactMedia])
+  // Geometry can move after measurement. Preserve exact focused child (if
+  // still in this submenu) and reveal it in the new scrollable bounds.
+  useLayoutEffect(()=>{
+    const panel=submenuRef.current,item=document.activeElement
+    if(open&&openSubmenuId&&panel&&item instanceof HTMLElement)revealSubmenuItem(panel,item)
+  },[open,openSubmenuId,submenuPos,submenuViewport])
 
   useEffect(() => {
     if (!open) {
@@ -159,7 +265,24 @@ export function ContextMenu({
     const trigger = anchorPlacementRef.current?.element ?? document.activeElement as HTMLElement | null
     const menu = menuRef.current
     const typeahead = typeaheadRef.current!
+    const noteFocus=(target:EventTarget|null)=>{
+      const root=menuRef.current,child=submenuRef.current
+      if(target instanceof HTMLElement&&child?.contains(target))lastMenuFocus.current={scope:'submenu',node:target,panel:child,parentId:openSubmenuIdRef.current}
+      else if(target instanceof HTMLElement&&root?.contains(target))lastMenuFocus.current={scope:'root',node:target,panel:root,parentId:null}
+      else lastMenuFocus.current=null
+    }
+    const focusIn=(event:FocusEvent)=>{noteFocus(event.target);typeahead.focusChanged(event)}
+    const focusOut=(event:FocusEvent)=>{
+      const previous=lastMenuFocus.current
+      if(event.relatedTarget!==null&&event.relatedTarget!==document.body){noteFocus(event.relatedTarget);return}
+      // Native inert/removal can blur before the next layout effect. A plain
+      // blur to body must not retain authority for a later unrelated resize.
+      queueMicrotask(()=>{if(lastMenuFocus.current===previous)noteFocus(document.activeElement)})
+    }
+    document.addEventListener('focusin',focusIn)
+    document.addEventListener('focusout',focusOut)
     menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+    noteFocus(document.activeElement)
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
       if (!menuRef.current?.contains(target) && !submenuRef.current?.contains(target) && !anchorPlacementRef.current?.element.contains(target)) onCloseRef.current()
@@ -197,7 +320,7 @@ export function ContextMenu({
           e.preventDefault()
           e.stopPropagation()
           if (openSubmenuIdRef.current === entry.id && activeSubmenu) {
-            activeSubmenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+            focusSubmenuItem(activeSubmenu,activeSubmenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
             return
           }
           focusSubmenuOnOpenRef.current = true
@@ -213,7 +336,7 @@ export function ContextMenu({
       }
 
       const scope = inSubmenu && activeSubmenu ? activeSubmenu : activeRoot
-      if (typeahead.handle(e, scope, inSubmenu ? openSubmenuIdRef.current : null)) return
+      if (typeahead.handle(e, scope, inSubmenu ? openSubmenuIdRef.current : null, inSubmenu ? item=>focusSubmenuItem(scope,item) : undefined)) return
       const menuItems = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
       if (menuItems.length === 0) return
       const current = menuItems.indexOf(document.activeElement as HTMLElement)
@@ -227,11 +350,12 @@ export function ContextMenu({
       }
       e.preventDefault()
       e.stopPropagation()
-      menuItems[next]?.focus()
+      if(inSubmenu)focusSubmenuItem(scope,menuItems[next])
+      else menuItems[next]?.focus()
     }
     const onScroll = (e: Event) => {
-      const target = e.target as Node | null
-      if(target&&(menu?.contains(target)||submenuRef.current?.contains(target)))return
+      const target=e.target,root=menuRef.current,child=submenuRef.current
+      if(target instanceof Node&&((root?.isConnected&&root.contains(target))||(child?.isConnected&&child.contains(target))))return
       const anchor=anchorPlacementRef.current?.element
       if(anchor?.isConnected){
         const rect=anchor.getBoundingClientRect(),vp=window.visualViewport
@@ -244,15 +368,18 @@ export function ContextMenu({
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
-    document.addEventListener('focusin', typeahead.focusChanged)
     window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey)
-      document.removeEventListener('focusin', typeahead.focusChanged)
+      document.removeEventListener('focusin',focusIn)
+      document.removeEventListener('focusout',focusOut)
+      const active=document.activeElement,previous=lastMenuFocus.current
+      const ownedFocus=menuRef.current?.contains(active)||submenuRef.current?.contains(active)||previous?.panel.contains(active)
+      lastMenuFocus.current=null
       typeahead.reset()
       window.removeEventListener('scroll', onScroll, true)
-      if (menu?.contains(document.activeElement) || submenuRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
+      if (ownedFocus || active === document.body) {
         trigger?.focus({ preventScroll: true })
       }
     }
@@ -260,10 +387,6 @@ export function ContextMenu({
 
   if (!open || typeof document === 'undefined') return null
   const portalTarget = portalContainer?.isConnected ? portalContainer : document.body
-
-  const activeSubmenuItem = openSubmenuId
-    ? items.find((item): item is ContextMenuItem => item !== 'separator' && item.id === openSubmenuId && Boolean(item.children?.length))
-    : undefined
 
   return createPortal((
     <>
@@ -286,7 +409,7 @@ export function ContextMenu({
               return <div key={`sep-${idx}`} className="ds-context-sep" role="separator" />
             }
             const hasChildren = Boolean(item.children && item.children.length > 0)
-            const isSubOpen = hasChildren && openSubmenuId === item.id
+            const isSubOpen = hasChildren && activeSubmenuId === item.id
             return (
               <button
                 key={item.id}
@@ -305,7 +428,8 @@ export function ContextMenu({
                 onClick={() => {
                   if (hasChildren) {
                     if (mediaCard && openSubmenuIdRef.current === item.id) {
-                      submenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)')?.focus({ preventScroll: true })
+                      const panel=submenuRef.current
+                      if(panel)focusSubmenuItem(panel,panel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
                     } else if (mediaCard) focusSubmenuOnOpenRef.current = true
                     setOpenSubmenuId(item.id)
                     return
@@ -326,11 +450,13 @@ export function ContextMenu({
 
       {activeSubmenuItem?.children && (
         <div
-          ref={submenuRef}
+          ref={assignSubmenuPanel}
           className={`ds-context-menu ds-context-submenu material-surface${mediaCard ? ' is-media-card-menu' : ''}`}
           data-material-surface="submenu"
           data-input-scope={inputScope}
-          style={{ left: `${submenuPos.x}px`, top: `${submenuPos.y}px` }}
+          style={{ left: `${submenuPos.x}px`, top: `${submenuPos.y}px`,
+            minWidth:Math.min(192,submenuLimits(submenuViewport).width),maxWidth:submenuLimits(submenuViewport).width,maxHeight:submenuLimits(submenuViewport).height }}
+          onFocusCapture={event=>{if(event.target instanceof HTMLElement)revealSubmenuItem(event.currentTarget,event.target)}}
           role="menu"
           aria-label={`${activeSubmenuItem.label} submenu`}
         >
@@ -350,6 +476,7 @@ export function ContextMenu({
                   key={sub.id}
                   type="button"
                   role="menuitem"
+                  data-submenu-item-id={sub.id}
                   disabled={sub.disabled}
                   className={`ds-context-item ${sub.destructive ? 'is-destructive' : ''}`}
                   onClick={() => {

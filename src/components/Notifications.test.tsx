@@ -59,6 +59,53 @@ describe('unified toast and notification provider', () => {
     expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') || '[]').some((n: { message: string }) => n.message === 'Saved settings')).toBe(true)
   })
 
+  it('routes explicit localized and neutral outcomes through real icons, legacy glass classes and the correct live lane', async () => {
+    function SeverityHarness() {
+      const toast = useToast()
+      return <>
+        <button id="explicit-error" onClick={() => toast('No se pudo guardar', { level: 'error', action: { label: 'Retry', run: () => { actionRuns += 1 } } })}>Error</button>
+        <button id="explicit-success" onClick={() => toast('Error log saved', { level: 'success' })}>Success</button>
+        <button id="explicit-warning" onClick={() => toast('Storage is read-only', { level: 'warning' })}>Warning</button>
+        <button id="explicit-info" onClick={() => toast('Saved receipt pending', { level: 'info' })}>Info</button>
+        <button id="legacy-action" onClick={() => toast('Saved settings', { label: 'Undo', run: () => { actionRuns += 1 } })}>Legacy action</button>
+        <button id="legacy-error" onClick={() => toast('Could not save')}>Legacy error</button>
+      </>
+    }
+    await act(async () => root.render(<NotificationProvider><ToastProvider><SeverityHarness /></ToastProvider></NotificationProvider>))
+    const polite = host.querySelector<HTMLDivElement>('[data-notification-announcer="polite"]')!
+    const assertive = host.querySelector<HTMLDivElement>('[data-notification-announcer="assertive"]')!
+    const tick = async (ms: number) => { await act(async () => vi.advanceTimersByTime(ms)) }
+    const cases = [
+      ['explicit-error', 'No se pudo guardar', 'error', 'circle-x', 'Retry'],
+      ['explicit-success', 'Error log saved', 'success', 'check', null],
+      ['explicit-warning', 'Storage is read-only', 'warning', 'alert-triangle', null],
+      ['explicit-info', 'Saved receipt pending', 'info', 'info-circle', null],
+      ['legacy-action', 'Saved settings', 'success', 'check', 'Undo'],
+      ['legacy-error', 'Could not save', 'error', 'circle-x', null],
+    ] as const
+    for (const [id, message, level, icon, action] of cases) {
+      expect([polite.textContent, assertive.textContent]).toEqual(['', ''])
+      await act(async () => host.querySelector<HTMLButtonElement>('#' + id)!.click())
+      const row = [...host.querySelectorAll<HTMLElement>('.toast')].find(node => node.querySelector('.kinora-notice-message')?.textContent === message)!
+      expect(row.classList.contains('toast-' + level)).toBe(true)
+      expect(row.classList.contains('kinora-notice-' + level)).toBe(true)
+      expect(row.querySelector('.kinora-notice-icon[aria-hidden="true"] svg.tabler-icon-' + icon)).not.toBeNull()
+      expect(row.querySelector('[aria-live], [role="alert"], [role="status"]')).toBeNull()
+      expect(row.matches('[aria-live], [role="alert"], [role="status"]')).toBe(false)
+      expect(row.querySelector('button')?.textContent ?? null).toBe(action)
+      const history = JSON.parse(localStorage.getItem('kinora.notifications.v1') ?? '[]')
+      expect(history[0]).toMatchObject({ message, level, toastStyle: 'legacy' })
+      await tick(100)
+      expect([polite.textContent, assertive.textContent]).toEqual(level === 'error' ? ['', 'Kinora. ' + message] : ['Kinora. ' + message, ''])
+      expect(host.querySelector('[data-notification-announcer="polite"]')).toBe(polite)
+      expect(host.querySelector('[data-notification-announcer="assertive"]')).toBe(assertive)
+      if (action) await act(async () => row.querySelector<HTMLButtonElement>('button')!.click())
+      await tick(1200)
+    }
+    expect(actionRuns).toBe(2)
+    expect([polite.textContent, assertive.textContent]).toEqual(['', ''])
+  })
+
   it('keeps the dismissible history modal under Drawer appearance rather than the live toast role', async () => {
     await renderProviders()
     await act(async () => host.querySelector<HTMLButtonElement>('#send-pausable')!.click())
@@ -113,6 +160,50 @@ describe('unified toast and notification provider', () => {
     expect(host.querySelector('.ds-notif-drawer')).toBeNull()
     expect(reservation()).toBe('0px')
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('marks only standard native choices for the surface light without changing action or dismiss ownership', async () => {
+    let standardRuns = 0
+    function ChoiceHarness() {
+      const notifications = useNotifications()
+      const toast = useToast()
+      return <>
+        <button id="standard-choice" onClick={() => notifications.push('Event created', 'Friday', {
+          level: 'info', duration: 6000, inAppOnly: true,
+          action: { label: 'Undo standard', run: () => { standardRuns += 1 } },
+        })}>Notify standard</button>
+        <button id="legacy-choice" onClick={() => toast('Legacy saved', { label: 'Legacy Undo', run: () => { actionRuns += 1 } })}>Notify legacy</button>
+      </>
+    }
+    await act(async () => root.render(<NotificationProvider><ToastProvider><ChoiceHarness /></ToastProvider></NotificationProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('#standard-choice')!
+    await act(async () => { trigger.focus(); trigger.click() })
+    const standard = host.querySelector<HTMLElement>('.ds-toast')!
+    const action = standard.querySelector<HTMLButtonElement>('.ds-toast-action-btn')!
+    const dismiss = standard.querySelector<HTMLButtonElement>('.ds-toast-close-btn')!
+    expect([...standard.querySelectorAll('[data-glass-pick]')]).toEqual([action, dismiss])
+    for (const choice of [action, dismiss]) {
+      expect(choice.hasAttribute('data-glass-skip')).toBe(true)
+      expect(choice.type).toBe('button')
+      expect(choice.disabled).toBe(false)
+    }
+    expect(standard.querySelector('.ds-toast-content')?.hasAttribute('data-glass-pick')).toBe(false)
+    await act(async () => { action.focus(); action.click() })
+    expect(standardRuns).toBe(1)
+    expect(host.querySelector('.ds-toast')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    await act(async () => { trigger.focus(); trigger.click() })
+    const next = host.querySelector<HTMLButtonElement>('.ds-toast-close-btn')!
+    await act(async () => { next.focus(); next.click() })
+    expect(standardRuns).toBe(1)
+    expect(host.querySelector('.ds-toast')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    await act(async () => host.querySelector<HTMLButtonElement>('#legacy-choice')!.click())
+    const legacy = host.querySelector<HTMLElement>('.toast')!
+    expect(legacy.querySelector('[data-glass-pick]')).toBeNull()
+    expect(legacy.querySelector('button')?.hasAttribute('data-glass-skip')).toBe(true)
+    await act(async () => legacy.querySelector<HTMLButtonElement>('button')!.click())
+    expect(actionRuns).toBe(1)
   })
 
   it('runs an action once and removes it from persisted notification history', async () => {

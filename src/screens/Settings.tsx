@@ -1,5 +1,5 @@
 import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -18,8 +18,8 @@ import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP
 import { useClientSync } from '../lib/clientSync'
 import { externalAgentEndpointIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, publishAppearanceTokens, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
-import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, publishAppearanceTokenTransaction, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readBackdropFilterSupport, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { mergeLibraryBackup, readPortableLibraryBackup } from '../lib/backupLibraryRestore'
 import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
@@ -39,6 +39,7 @@ import { loadBingeSettings, saveBingeSettings } from '../lib/bingeMode'
 import { GenreArtworkSettings } from '../components/GenreArtworkSettings'
 import { Group, Row } from './settings/SettingsPrimitives'
 import { SettingsThemeChoices } from './settings/SettingsThemeChoices'
+import { useAppearanceMediaState } from './settings/useAppearanceMediaState'
 import { CastingSettings } from './settings/SettingsCastingSection'
 import { About, LabsSection, NotificationsSection, PrivacySection, ShortcutsSection } from './settings/SettingsSystemSections'
 import type { GlassLayerOptions } from '../vendor/liquid-glass/glass-layer'
@@ -744,15 +745,22 @@ function SettingsLayoutChoices({ layout, view, apply }: {
   )
 }
 
+function productMaterial(profile: 'spatial' | 'classic', tier: MaterialConfig['values']['tier']): MaterialConfig {
+  const material = profile === 'spatial' ? defaultSpatialMaterial : classicMaterial
+  return { ...material, values: { ...material.values, tier } }
+}
+
 /** Keep the full real preset palette on its own decorative token owner.
  * Layout publication is synchronous before paint; native button ownership
  * remains with the surrounding Appearance preset button. */
 function AppearancePresetPreview({ spatial, tokens }: { spatial: boolean; tokens: Record<string, string> }) {
   const preview = useRef<HTMLSpanElement>(null)
   const owned = useRef<ReadonlySet<string>>(new Set<string>())
+  // Even if resolver inputs are memoized, the physical declaration can
+  // change independently. Recheck the real preview on every committed render.
   useLayoutEffect(() => {
     if (preview.current) owned.current = publishAppearancePresetPreview(preview.current, tokens, owned.current)
-  }, [tokens])
+  })
   return (
     <span ref={preview} className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true">
       <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
@@ -835,10 +843,32 @@ function AppearanceSection({
   }, [])
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
-  const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
-  const resolvedMaterial = resolveMaterial(prefs.material, readMaterialEnvironment(prefs.reduceTransparency))
-  const resolvedGeometry = resolveGeometry(prefs.geometry)
+  const { systemTheme, forcedColors, increasedContrast, systemReducedTransparency } = useAppearanceMediaState()
+  // Local My Looks name, focus, list and notification updates do not change
+  // Appearance input. Resolve immutable input only when that input changes.
+  // Actual media subscriptions update these primitive values even when the
+  // optical layer stays null. Resolver memoization never freezes OS constraints.
+  const { theme, accent, customAccent, appearance, material, geometry } = prefs
+  const materialReducedTransparency = Boolean(prefs.reduceTransparency || systemReducedTransparency)
+  const backdropFilterSupported = readBackdropFilterSupport()
+  const materialEnvironment = useMemo(() => ({
+    reducedTransparency: materialReducedTransparency, forcedColors, increasedContrast, backdropFilterSupported,
+  }), [materialReducedTransparency, forcedColors, increasedContrast, backdropFilterSupported])
+  const resolvedAppearance = useMemo(() => resolveAppearance({ theme, themeMode: currentThemeMode, systemTheme, accent, customAccent, appearance }),
+    [theme, currentThemeMode, systemTheme, accent, customAccent, appearance])
+  const resolvedMaterial = useMemo(() => resolveMaterial(material, materialEnvironment), [material, materialEnvironment])
+  const resolvedGeometry = useMemo(() => resolveGeometry(geometry), [geometry])
+  const presetPreviews = useMemo(() => THEME_PRESETS.filter((item) => item.profile).map((item) => {
+    const spatial = item.profile === 'spatial'
+    const inheritSpatial = spatial && material.preset !== 'matte'
+    const preview = resolveAppearance({
+      theme: item.theme, accent: inheritSpatial ? accent : item.accent,
+      customAccent: inheritSpatial ? customAccent : item.accentHex,
+      appearance: spatial ? (inheritSpatial ? appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
+    })
+    const previewMaterial = resolveMaterial(inheritSpatial ? material : productMaterial(item.profile!, material.values.tier), materialEnvironment)
+    return { item, spatial, tokens: { ...preview.tokens, ...previewMaterial.tokens } }
+  }), [accent, customAccent, appearance, material, materialEnvironment])
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
@@ -858,8 +888,9 @@ function AppearanceSection({
     const apply = (config: AppearanceLookSettings) => {
       const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
       const effectiveSystemTheme = scheme ? (scheme.matches ? 'dark' : 'light') : systemTheme
-      applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, effectiveSystemTheme)
-      const applyTokens = (tokens: Record<string, string>) => publishAppearanceTokens(root, tokens)
+      const palette = resolveAppearance({ theme: config.theme, accent: config.accent, customAccent: config.customAccent,
+        appearance: config.appearance, themeMode: config.themeMode, systemTheme: effectiveSystemTheme })
+      if (root.dataset.theme !== palette.theme) root.dataset.theme = palette.theme
       const geometry = resolveGeometry(config.geometry)
       const typography = resolveTypography(config.typography, textSize)
       const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -874,10 +905,8 @@ function AppearanceSection({
       root.dataset.materialTier = material.effective.tier
       root.dataset.materialCapability = !environment.backdropFilterSupported ? 'unsupported' : material.effective.tier === 'solid' ? 'solid' : 'backdrop'
       root.dataset.materialAccessibilityFallback = environment.reducedTransparency || environment.forcedColors || environment.increasedContrast ? 'active' : 'inactive'
-      applyTokens(geometry.tokens)
-      applyTokens(typography.tokens)
-      applyTokens(motion.tokens)
-      applyTokens(material.tokens)
+      publishAppearanceTokenTransaction(root, { ...palette.tokens, ...geometry.tokens,
+        ...typography.tokens, ...motion.tokens, ...material.tokens })
     }
     // Track the newest committed saved appearance, but don't restore it between draft renders.
     restoreSavedPreview.current = () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
@@ -1048,11 +1077,6 @@ function AppearanceSection({
     }
     reader.readAsText(file)
   }
-  const withRequestedTier = (material: MaterialConfig, tier: MaterialConfig['values']['tier']): MaterialConfig => ({
-    ...material, values: { ...material.values, tier },
-  })
-  const productMaterial = (profile: 'spatial' | 'classic', tier: MaterialConfig['values']['tier']) =>
-    withRequestedTier(profile === 'spatial' ? defaultSpatialMaterial : classicMaterial, tier)
   const applyAppearance = (profile: 'spatial' | 'classic') => {
     const preset = THEME_PRESETS.find((item) => item.profile === profile)!
     setDraft((current) => ({
@@ -1117,17 +1141,10 @@ function AppearanceSection({
           </div>
         </div>
         <div className="appearance-product-presets" data-tour-protect="appearance-presets">
-          {THEME_PRESETS.filter((item) => item.profile).map((item) => {
+          {presetPreviews.map(({ item, spatial, tokens }) => {
             const active = productPresetActive(item.profile!)
-            const spatial = item.profile === 'spatial'
-            const preview = resolveAppearance({
-              theme: item.theme, accent: spatial && prefs.material.preset !== 'matte' ? prefs.accent : item.accent,
-              customAccent: spatial && prefs.material.preset !== 'matte' ? prefs.customAccent : item.accentHex,
-              appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
-            })
-            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
-              <AppearancePresetPreview spatial={spatial} tokens={{ ...preview.tokens, ...material.tokens }} />
+              <AppearancePresetPreview spatial={spatial} tokens={tokens} />
               <span className="appearance-product-copy"><strong>{item.name}</strong><span>{item.description}</span></span>
               <span className="appearance-product-action">{active ? 'Preview selected' : 'Preview look'}</span>
             </button>

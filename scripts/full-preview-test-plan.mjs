@@ -4,11 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {spawnSync} from 'node:child_process'
-import {ISOLATED_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,planRelated,readRelatedAuthority} from './related-test-plan.mjs'
+import {ISOLATED_FILE,GUIDE_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,planRelated,readRelatedAuthority} from './related-test-plan.mjs'
 
 const PREVIEW_REF='refs/heads/components-preview'
 export const PREVIEW_ORIGIN='https://github.com/millsydotdev/KinoraTV.git'
-export const GUIDE_FILE='src/screens/GuideFlows.test.tsx'
+export {GUIDE_FILE} from './related-test-plan.mjs'
 const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 export function previewPushCommit(input){
   const rows=input.trim().split(/\r?\n/).filter(Boolean)

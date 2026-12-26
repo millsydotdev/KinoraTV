@@ -4,7 +4,7 @@ import { scaleOptics } from '../vendor/liquid-glass-slider/draw'
 import { pressedLens,sliderOptics,stepSpring,saturate,type Spring } from '../vendor/liquid-glass-slider/physics'
 import { contrast,safeHex } from '../../lib/theme'
 
-const DESIGN_BOX=100, CAP=1.2, REST_BEND=.55, SWELL=1.18
+const DESIGN_BOX=100, CAP=1.2, REST_BEND=.64, SWELL=1.24
 const width=48, height=56, centerX=width/2, centerY=height/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
 /** The face stays 22 CSS pixels; the optical press lifts vertically like a
  * curved cap rather than spreading sideways into its associated label. */
@@ -45,10 +45,10 @@ function materialPoles(palette:Palette,on:boolean){
  * controlled vertical face unchanged there; the glyph stays a separate
  * foreground ink. No square or cap-shaped seam. */
 export function checkboxCapFieldGeometry(hx:number,hy:number){
-  const radius=Math.min(hx,hy)*.72
+  const radius=Math.min(hx,hy)*.77
   return [
-    {x:-.76*hx,y:-.36*hy,radius},
-    {x:.76*hx,y:.36*hy,radius},
+    {x:-.82*hx,y:-.44*hy,radius},
+    {x:.82*hx,y:.44*hy,radius},
   ] as const
 }
 /** All finish colours are derived from the actual owner's role tokens. The
@@ -66,6 +66,21 @@ export function checkboxBoundaryInk(role:string,surface:string){
   }
   return endpoint
 }
+/** The actual captured neutral rim retained excess contrast (6.49 light,
+ * 8.82 dark). Bring its valid role pigment towards the current surface,
+ * never below the existing 5.5 design headroom (or the best achievable
+ * neutral endpoint). This is not a replacement theme or a fixed white rim. */
+export function checkboxSatinBoundaryInk(role:string,surface:string){
+  const boundary=checkboxBoundaryInk(role,surface)
+  const target=Math.min(5.5,contrast(boundary,surface))
+  let best=boundary
+  for(let step=1;step<=128;step++){
+    const candidate=mixTone(boundary,surface,step/128)
+    if(contrast(candidate,surface)<target)break
+    best=candidate
+  }
+  return best
+}
 export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
   const poles=materialPoles(palette,on)
   if(on)return {frostAtRest:Math.max(.04,Math.min(.13,tint*.11)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
@@ -77,11 +92,11 @@ export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
   // failed all twelve actual opaque radial contrast strips in both themes.
   const bright=saturate((surfaceLuminance(palette.surface)-.35)/.45)
   const neutral=mixTone(palette.surface,palette.well,.30)
-  const boundary=checkboxBoundaryInk(palette.edge,palette.surface)
-  return {frostAtRest:.39+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.035),
+  const boundary=checkboxSatinBoundaryInk(palette.edge,palette.surface)
+  return {frostAtRest:.31+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.035),
     frostEdge:boundary,frostShoulder:(2.15+.15*bright)/unit,opaqueShoulder:true,
-    top:mixTone(neutral,poles.bright,.23-.08*bright),bottom:mixTone(neutral,poles.dark,.15),
-    glow:mixTone(neutral,poles.bright,.44),shade:mixTone(neutral,poles.dark,.30)}
+    top:mixTone(neutral,poles.bright,.31-.07*bright),bottom:mixTone(neutral,poles.dark,.20),
+    glow:mixTone(neutral,poles.bright,.54),shade:mixTone(neutral,poles.dark,.38)}
 }
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
@@ -138,7 +153,7 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
         const lobes=checkboxCapFieldGeometry(lens.hx*unit,lens.hy*unit)
         const tones=[finish.glow,finish.shade] as const
         bg.save()
-        bg.globalAlpha=.72
+        bg.globalAlpha=on ? .72 : .82
         for(const [index,lobe] of lobes.entries()){
           const x=centerX+lobe.x,y=centerY+lobe.y,tone=tones[index]!
           const spot=bg.createRadialGradient(x,y,0,x,y,lobe.radius)

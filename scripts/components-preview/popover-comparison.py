@@ -158,7 +158,7 @@ def readiness(value,opened,official,forced):
         return value['kinoraMaterial']=='popover' and value['kinoraPositioned']=='true' and value['kinoraState']=='open' and value['layerStyle']['opacity']=='1' and value['layerStyle']['visibility']=='visible' and (forced or value['layerStyle']['backdrop'] not in ('none',''))
     return value['targetStyle']['visibility']=='visible' and value['targetStyle']['opacity']=='1'
 
-def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case):
+def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case,typography=None,material_trace=None):
     opened=panel is not None
     # Require three consecutive actual stable observations before capturing
     # once; never choose a prettier screenshot from repeated attempts.
@@ -168,9 +168,17 @@ def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,sta
         assert time.monotonic()<deadline,f'{case} {state}: actual material/geometry did not settle'
         value=snapshot(scene,trigger,panel,official)
         assert time.monotonic()<deadline,'material receipt arrived after deadline'
-        if readiness(value,opened,official,forced):
+        ready=readiness(value,opened,official,forced)
+        if ready:
             stable=stable+1 if value==previous else 0
         else:stable=0
+        if material_trace is not None:
+            # Bounded diagnostic samples, never admitted frames.
+            row={'ready':bool(ready),'stable':stable,'changed':[key for key in value if previous is None or value[key]!=previous[key]],
+                 'expanded':value['expanded'],'panel':value['panel'],'trigger':value['trigger'],'layer':value['layerStyle'],'canvas':value['canvas'],
+                 'fallback':value['officialFallback'],'arriving':value['officialArriving'],'listOpacity':value['officialListOpacity'],'document':value['document']}
+            material_trace.append(row)
+            if len(material_trace)>12:del material_trace[1]
         previous=value
         if stable<2:page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
     assert value['document']['forced']==forced
@@ -223,9 +231,20 @@ def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,sta
     diagnostics=out/'diagnostics';diagnostics.mkdir(exist_ok=True)
     pending=diagnostics/f'{case}-{state}-unadmitted-viewport.png'
     pending_scene=diagnostics/f'{case}-{state}-unadmitted-scene.png'
-    page.screenshot(path=str(pending),animations='allow')
-    current=snapshot(scene,trigger,panel,official)
-    assert current==value,f'{case} {state}: current painted frame/DOM/geometry changed across screenshot'
+    pin=typography.pin(trigger,panel) if typography else None
+    try:
+        font_before=typography.labels(trigger,panel) if typography else None
+        page.screenshot(path=str(pending),animations='allow')
+        current=snapshot(scene,trigger,panel,official)
+        assert current==value,f'{case} {state}: current painted frame/DOM/geometry changed across screenshot'
+        if typography:
+            assert typography.labels(trigger,panel)==font_before,'actual glyph font/DOM owner changed across raster'
+            assert pin.evaluate('p=>p.finish()'),'actual text owner changed during raster attribution'
+            value['typography']=font_before
+    finally:
+        if pin:
+            pin.evaluate('p=>p.cancel()')
+            pin.dispose()
     # The contextual crop retains the actual visible scene, anchor, panel and
     # painted extent. The underlying viewport remains the primary evidence.
     parts=[value['scene'],*required]
@@ -242,6 +261,7 @@ def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,sta
     value['contextualCrop']=crop
     value['viewportSha256']=digest(file)
     value['sceneSha256']=digest(out/f'{case}-{state}-scene.png')
+    if typography:value['typographyRaster']={'viewportSha256':value['viewportSha256'],'sceneSha256':value['sceneSha256']}
     value['paintedExtentClipped']=False
     value['materialClassification']='forced-color actual accessibility state' if forced else 'official painted canvas' if official else 'first-party CSS material; not WebGL equivalence'
     return value
@@ -356,17 +376,19 @@ def outside_action(page,scene,trigger,panel,mobile,original):
     else:page.mouse.click(point['x'],point['y'])
     return point
 
-def case(browser,case_name,group,out,report):
+def case(browser,case_name,group,out,report,font_fixture=None):
     width,height,scheme,forced,mobile=GROUPS[group];official=case_name=='official';matched=case_name=='kinora-matched';original=case_name=='kinora-original'
     origin=ORIGINS['official' if official else 'kinora']
     title='Playback options' if original else 'Remind me'
     initial='Show sample options' if original else 'Remind me'
     chosen='Remember' if original else 'In an hour'
     receipt={'captures':{},'blockedExternal':[],'expectedBlockedExternal':[],'pageErrors':[],'consoleErrors':[],'functional':False}
+    if font_fixture:receipt['fontResponses']=[]
     report['cases'][case_name]=receipt
     persist_report(out,report)
     ctx=browser.new_context(viewport={'width':width,'height':height},device_scale_factor=1,color_scheme=scheme,forced_colors='active' if forced else 'none',reduced_motion='no-preference',is_mobile=mobile,has_touch=mobile,service_workers='block')
     def route(rt):
+        if font_fixture and official and font_fixture.fulfill(rt,receipt['fontResponses']):return
         u=urlparse(rt.request.url)
         if f'{u.scheme}://{u.netloc}'==origin or u.scheme in ('data','blob','about'):rt.continue_()
         else:
@@ -382,6 +404,10 @@ def case(browser,case_name,group,out,report):
     if official:ctx.add_init_script(f"try{{localStorage.setItem('liquid-glass-theme','{scheme}')}}catch{{}}")
     page=ctx.new_page();page.on('pageerror',lambda e:receipt['pageErrors'].append(str(e)));page.on('console',lambda m:receipt['consoleErrors'].append(m.text) if m.type=='error' else None)
     try:
+        typography=None
+        if font_fixture:
+            from popover_typography import TypographySession
+            typography=TypographySession(ctx,page,official)
         page.goto(origin+('/docs/popover' if official else '/prism-controls-lab.html'),wait_until='domcontentloaded',timeout=60000)
         if official:
             first=page.get_by_role('button',name=initial,exact=True).and_(page.locator('[data-glass-host]'))
@@ -412,11 +438,48 @@ def case(browser,case_name,group,out,report):
             assert page.get_by_role('dialog',name=title,exact=True).count()==1,'actual unique accessible dialog missing'
             return panel
         def cap(state,panel=None):
-            actual=capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case_name)
+            trace=[]
+            try:
+                actual=capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case_name,typography,trace)
+            except Exception:
+                receipt['failedMaterialObservation']={'state':state,'samples':trace}
+                raise
             receipt['captures'][state]=actual
             persist_report(out,report)
         closed();cap('closed')
-        hit_action(page,trigger,mobile);panel=opened();cap('open',panel)
+        # Passive native initial-action diagnostic: no injected click,
+        # focus, scroll or repeat may repair a failed first action.
+        pointer_trace=trigger.evaluate_handle("""e=>{
+          const rows=[],rect=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
+          const label=n=>n instanceof Element?{tag:n.tagName,role:n.getAttribute('role'),popup:n.getAttribute('aria-haspopup'),text:(n.textContent||'').trim().slice(0,80)}:null;
+          const sample=(phase,event)=>{if(rows.length>=96)return;const r=e.getBoundingClientRect(),x=event&&'clientX' in event?event.clientX:r.x+r.width/2,y=event&&'clientY' in event?event.clientY:r.y+r.height/2;
+           const hit=document.elementFromPoint(x,y),target=event&&event.target;
+           rows.push({phase,type:event?.type||null,trusted:event?.isTrusted??null,pointerType:event?.pointerType??null,pointerId:event?.pointerId??null,button:event?.button??null,
+            x,y,scrollX,scrollY,rect:rect(e),connected:e.isConnected,expanded:e.getAttribute('aria-expanded'),target:label(target),targetOwns:target instanceof Node&&(target===e||e.contains(target)),
+            hit:label(hit),hitOwns:!!hit&&(hit===e||e.contains(hit)),focus:label(document.activeElement)})};
+          const types=['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','mousedown','mouseup','click','focusin','focusout','scroll'];
+          const listener=event=>{sample('capture',event);queueMicrotask(()=>sample('after-dispatch',event))};
+          for(const type of types)window.addEventListener(type,listener,{capture:true,passive:true});
+          return {rows,sample,stop:()=>{for(const type of types)window.removeEventListener(type,listener,true)}};
+        }""")
+        initial_action_finished=False
+        try:
+            pointer_trace.evaluate("t=>t.sample('before-action',null)")
+            hit_action(page,trigger,mobile)
+            pointer_trace.evaluate("t=>t.sample('after-action',null)")
+            panel=opened();cap('open',panel)
+            initial_action_finished=True
+        finally:
+            try:
+                receipt['initialPointerTrace']=pointer_trace.evaluate("t=>{t.sample('terminal',null);t.stop();return t.rows}")
+                pointer_trace.dispose()
+            except Exception as trace_error:
+                receipt['initialPointerTraceFailure']=repr(trace_error)
+                # Do not replace the original action/material failure with a
+                # secondary diagnostic error. A positive action still needs
+                # a successful diagnostic read; never silently pass.
+                if initial_action_finished:raise
+            persist_report(out,report)
         action=exact_handle(page.get_by_role('dialog',name=title,exact=True).get_by_role('button',name=chosen,exact=True),'actual selection')
         hit_action(page,action,mobile);closed(expect_focus=not mobile)
         if original:assert card.get_by_role('status').inner_text()=='Remembered','first-party callback missing'
@@ -473,8 +536,12 @@ def compose(out,admitted):
                 draw=ImageDraw.Draw(canvas);draw.text((8,8),'Liquid Glass - source',fill='white');draw.text((width+24,8),'Kinora - first party',fill='white')
                 canvas.paste(left,(8,34));canvas.paste(right,(width+24,34));canvas.save(dest/f'{state}-{kind}-side-by-side.png')
 
-def verify_group(root,sha,run_id,attempt,group,expected_complete=True):
+def verify_group(root,sha,run_id,attempt,group,expected_complete=True,typography=False):
     report=json.loads((root/'comparison-report.json').read_text())
+    assert ('typographyVariant' in report) is typography,'fallback/typography receipts must not be interchanged'
+    if typography:
+        from popover_typography import verify_typography
+        verify_typography(root,report)
     assert report['officialSha']==OFFICIAL and report['kinoraSha']==sha and report['group']==group
     assert report['runId']==run_id and report['runAttempt']==attempt and report['complete'] is expected_complete and report['trackedCleanBefore'] is True and report['trackedCleanAfter'] is True and not report['failures']
     assert set(report['cases'])==set(CASES)
@@ -523,11 +590,16 @@ def verify_group(root,sha,run_id,attempt,group,expected_complete=True):
                 assert pair.crop((w+24,34,w+24+right.width,34+right.height)).tobytes()==right.tobytes(),'right first-party pixels changed'
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--output');p.add_argument('--official-sha');p.add_argument('--kinora-sha',required=True);p.add_argument('--group',choices=GROUPS);p.add_argument('--run-id',required=True);p.add_argument('--run-attempt',required=True);p.add_argument('--verify-aggregate')
+    p=argparse.ArgumentParser();p.add_argument('--output');p.add_argument('--official-sha');p.add_argument('--kinora-sha',required=True);p.add_argument('--group',choices=GROUPS);p.add_argument('--run-id',required=True);p.add_argument('--run-attempt',required=True);p.add_argument('--verify-aggregate');p.add_argument('--repository-fonts');p.add_argument('--verify-typography')
     a=p.parse_args();assert len(a.kinora_sha)==40 and all(c in '0123456789abcdef' for c in a.kinora_sha)
     global Image,ImageDraw
     from PIL import Image,ImageDraw
+    if a.verify_typography:
+        assert not a.repository_fonts and not a.verify_aggregate
+        verify_group(Path(a.verify_typography),a.kinora_sha,a.run_id,a.run_attempt,'desktop-light',typography=True)
+        print('Exact current repository-TTF Popover evidence verified; no CDN or superiority claim.');return
     if a.verify_aggregate:
+        assert not a.repository_fonts
         dest=Path(a.verify_aggregate)
         expected={f'popover-comparison-{a.kinora_sha}-{g}-attempt-{a.run_attempt}' for g in GROUPS}
         assert {x.name for x in dest.iterdir()}==expected
@@ -542,23 +614,34 @@ def main():
     report={'classification':'actual source/material/functional evidence only; no automatic superiority or release acceptance','officialSha':OFFICIAL,'kinoraSha':a.kinora_sha,'group':a.group,'runId':a.run_id,'runAttempt':a.run_attempt,'cases':{},'failures':[],'complete':False,'trackedCleanBefore':False,'trackedCleanAfter':False,
             'referenceDifference':'official reminder icons and morph canvas vs first-party text actions and Appearance CSS. Original first-party playback sample is separate; no normalized stage.'}
     persist_report(out,report)
+    fixture=None
     try:
         exact_sources(a.kinora_sha);report['trackedCleanBefore']=True;persist_report(out,report)
+        if a.repository_fonts:
+            from popover_typography import FontFixture,MANIFEST,CLASSIFICATION
+            assert a.group=='desktop-light','supplement is one bounded independent group'
+            fixture=FontFixture(a.repository_fonts,out)
+            report['typographyVariant']=CLASSIFICATION;report['fontSource']=MANIFEST
+            report['classification']='Controlled same-family repository-TTF actual glyph/raster evidence; original fallback comparison unchanged; no CDN equivalence or superiority.'
+            persist_report(out,report)
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000)
             report['browserVersion']=browser.version
-            for name in CASES:case(browser,name,a.group,out,report)
+            for name in CASES:case(browser,name,a.group,out,report,fixture)
             browser.close()
         compose(out,not report['failures'])
     except Exception as exc:report['failures'].append(repr(exc))
-    try:exact_sources(a.kinora_sha);report['trackedCleanAfter']=True
+    try:
+        exact_sources(a.kinora_sha)
+        if fixture:fixture.check()
+        report['trackedCleanAfter']=True
     except Exception as exc:report['failures'].append('tracked source postcheck failed: '+repr(exc))
     persist_report(out,report)
     if set(report['inventory'])!=expected_pngs():report['failures'].append('incomplete exact PNG inventory')
     if not report['failures']:
         # Validate the complete inventory while the durable report is still
         # incomplete. Only a successful validator can atomically publish GO.
-        try:verify_group(out,a.kinora_sha,a.run_id,a.run_attempt,a.group,expected_complete=False);report['complete']=True
+        try:verify_group(out,a.kinora_sha,a.run_id,a.run_attempt,a.group,expected_complete=False,typography=bool(a.repository_fonts));report['complete']=True
         except Exception as exc:report['failures'].append('final evidence verification: '+repr(exc))
     persist_report(out,report)
     print(json.dumps({'group':a.group,'cases':len(report['cases']),'failures':report['failures'],'pngs':len(report['inventory'])}))

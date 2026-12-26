@@ -87,3 +87,29 @@ def focus_edge_witness(before,after,old,new,scroll_before,scroll_after):
                 else:current=0
             lines.append({"edge":edge,"y":row,"longestContiguous":longest,"range":best,"adjacentStable":stable})
     return {"qualified":any(row["adjacentStable"] and row["longestContiguous"]>=8 for row in lines),"lines":lines,"adjacent":adjacent}
+
+def verify_lab_view_receipt(case,origin,choice,effective):
+    """Current operator's actual mount/Appearance/Tab evidence, not a claim
+    that the isolated scene is the ordinary Lab's original raster."""
+    for isolated,key in ((False,"ordinaryLab"),(True,"isolatedLab")):
+        mount=case[key]
+        assert mount["url"]==origin+"/prism-controls-lab.html"+("?study=input" if isolated else "")
+        assert mount["study"]==("input" if isolated else None)
+        assert mount["mainCount"]==mount["studyCount"]==1
+        assert mount["emailNative"] and mount["submitNative"] and mount["clearNative"]
+        assert mount["selectCount"]==(2 if isolated else 6)
+        assert mount["otherSamples"]==([0,0,0] if isolated else [1,1,1])
+        assert (mount["directChildren"]==3) if isolated else mount["ordinaryPosition"] is True
+    expected={"current":True,"choice":choice,"selectedTheme":choice,"selectedTier":"full",
+              "requestedTier":"full","effectiveTier":effective,"effectiveToken":effective}
+    captures=case["captures"]
+    for receipt in captures.values():
+        assert receipt["native"]["appearance"]==expected and receipt["after"]["appearance"]==expected
+    empty=captures["original-empty"]["native"]
+    focus=captures["keyboard-focus"]["native"]
+    entry=case["nativeTabEntry"]
+    assert empty["owner"] and entry["owner"] and focus["owner"]
+    assert not empty["focused"] and entry["focused"] and entry["focusVisible"] and focus["focused"] and focus["focusVisible"]
+    assert empty["scroll"]==entry["scroll"]==focus["scroll"]
+    assert same_rect(empty["form"],entry["form"],.01) and same_rect(empty["form"],focus["form"],.01)
+    assert entry["appearance"]==expected

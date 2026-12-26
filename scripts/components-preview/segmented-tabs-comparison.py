@@ -221,16 +221,52 @@ def main():
             wait_selected(page,group,side,"Week")
             capture(page,group,side,"rest","Week",False,forced,report,out,viewport,checkpoint)
             month=targets["Month"];r=month.bounding_box();assert r
+            # Passive evidence only. Do not re-scroll during a press, force
+            # focus, dispatch synthetic events, or retry a failed pointer path.
+            # The initial real press has previously displaced the whole
+            # upstream Range offscreen while the native button retained focus.
+            pointer_trace=group.evaluate_handle("""e=>{
+             const month=[...e.children].find(n=>n.textContent.trim()==='Month'&&['radio','tab'].includes(n.getAttribute('role')));
+             if(!month)throw Error('Missing exact Month owner');
+             const rows=[],rect=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
+             const label=n=>n instanceof Element?{tag:n.tagName,role:n.getAttribute('role'),text:(n.textContent||'').trim().slice(0,80)}:null;
+             const sample=(phase,event)=>{if(rows.length>=96)return;const r=month.getBoundingClientRect(),x=event&&'clientX' in event?event.clientX:r.x+r.width/2,y=event&&'clientY' in event?event.clientY:r.y+r.height/2;
+              const hit=document.elementFromPoint(x,y),target=event&&event.target;
+              rows.push({phase,type:event?.type||null,trusted:event?.isTrusted??null,button:event?.button??null,pointerId:event?.pointerId??null,buttons:event?.buttons??null,
+               x,y,scrollX,scrollY,viewport:{width:innerWidth,height:innerHeight},group:rect(e),month:rect(month),connected:e.isConnected&&month.isConnected,
+               focused:label(document.activeElement),focusIsMonth:document.activeElement===month,hit:label(hit),hitIsMonth:!!hit&&(hit===month||month.contains(hit)),
+               target:label(target),targetIsMonth:target instanceof Node&&(target===month||month.contains(target)),moving:e.hasAttribute('data-glass-moving')})};
+             const types=['pointerdown','mousedown','focusin','focusout','scroll','pointerup','mouseup','click','pointercancel'];
+             const listener=event=>{sample('capture',event);queueMicrotask(()=>sample('after-dispatch',event))};
+             for(const type of types)window.addEventListener(type,listener,{capture:true,passive:true});
+             return {rows,sample,stop:()=>{for(const type of types)window.removeEventListener(type,listener,true)}};
+            }""")
+            def pointer_checkpoint(phase):
+                rec["pointerTrace"]=pointer_trace.evaluate("(t,phase)=>{t.sample(phase,null);return t.rows}",phase)
+                checkpoint()
             x=r["x"]+r["width"]/2;y=r["y"]+r["height"]/2
             assert month.evaluate("(e,p)=>{const h=document.elementFromPoint(p[0],p[1]);return !!h&&(h===e||e.contains(h))}",[x,y])
-            page.mouse.move(x,y);page.mouse.down()
             try:
-                wait_selected(page,group,side,"Week")
-                capture(page,group,side,"held","Week",True,forced,report,out,viewport,checkpoint)
+                pointer_checkpoint("before-move")
+                page.mouse.move(x,y)
+                pointer_checkpoint("before-down")
+                # Mouse hover may itself alter the live position. Keep the
+                # original coordinate and refuse displacement, not a new hit.
+                assert month.evaluate("(e,p)=>{const h=document.elementFromPoint(p[0],p[1]);return !!h&&(h===e||e.contains(h))}",[x,y]),"Actual pointer target moved before down"
+                page.mouse.down()
+                try:
+                    pointer_checkpoint("after-down")
+                    wait_selected(page,group,side,"Week")
+                    capture(page,group,side,"held","Week",True,forced,report,out,viewport,checkpoint)
+                finally:
+                    page.mouse.up()
+                    pointer_checkpoint("after-up")
+                page.mouse.move(0,0)
+                wait_selected(page,group,side,"Month")
             finally:
-                page.mouse.up()
-            page.mouse.move(0,0)
-            wait_selected(page,group,side,"Month")
+                pointer_checkpoint("terminal")
+                pointer_trace.evaluate("t=>t.stop()")
+                pointer_trace.dispose()
             capture(page,group,side,"selected","Month",False,forced,report,out,viewport,checkpoint)
             if forced:
                 rest=rec["captures"]["rest"];chosen=rec["captures"]["selected"]

@@ -17,3 +17,11 @@
   text-align: center;
   white-space: nowrap;
 }
+
+/* Visible provenance can wrap on narrow, enlarged-text Lab surfaces. */
+.age-rating-source-labelled {
+  flex-shrink:1;
+  max-inline-size:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}

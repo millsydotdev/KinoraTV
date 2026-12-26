@@ -180,11 +180,15 @@ function valueToken(property: MaterialProperty, value: number): string {
   return String(cssNumber(value))
 }
 
+export function readBackdropFilterSupport(): boolean {
+  const css = typeof CSS === 'undefined' ? undefined : CSS
+  return !!css && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
+}
+
 export function readMaterialEnvironment(reduceTransparencyPreference = false): MaterialEnvironment {
   const media = typeof window === 'undefined' ? undefined : window.matchMedia
   const matches = (query: string) => media?.call(window, query).matches ?? false
-  const css = typeof CSS === 'undefined' ? undefined : CSS
-  const backdropFilterSupported = !!css && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
+  const backdropFilterSupported = readBackdropFilterSupport()
   return {
     reducedTransparency: reduceTransparencyPreference || matches('(prefers-reduced-transparency: reduce)'),
     forcedColors: matches('(forced-colors: active)'),

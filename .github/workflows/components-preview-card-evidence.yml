@@ -1,0 +1,136 @@
+name: Components Preview Card Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-card-evidence.yml'
+      - 'scripts/components-preview/card-comparison.py'
+      - 'scripts/components-preview/test_card_comparison.py'
+      - 'src/components/TechnicalBadges*'
+      - 'src/components/prism-controls/**'
+      - 'src/components/OpticalSearchLayer*'
+      - 'src/vendor/liquid-glass-source/**'
+      - 'src/components/design-system/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/index.css'
+      - 'src/App.css'
+      - 'src/components/vendor/liquid-glass-slider/**'
+      - 'prism-controls-lab.html'
+      - 'src/components/Icon.tsx'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-card-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-card-scheme:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [light, dark, forced]
+        width: [390, 1440]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies without install scripts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test -z "$(git -C .comparison-reference status --porcelain --untracked-files=no)"
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install bounded browser review dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/card-preflight"
+          # The Ubuntu 22.04 runner defaults to Python 3.10. Pillow 13 requires >=3.11.
+          # Use the documented runner tool cache, not an implicit system interpreter.
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/card-preflight/python-version.txt"
+          "$python" -m venv "$RUNNER_TEMP/card-review"
+          "$RUNNER_TEMP/card-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/card-preflight/python-install.log"
+          "$RUNNER_TEMP/card-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/card-preflight/browser-install.log"
+      - name: Verify independent Card evidence math
+        run: |
+          cd scripts/components-preview
+          "$RUNNER_TEMP/card-review/bin/python" -m unittest test_card_comparison.py
+      - name: Compare genuine official and first-party controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-card.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-card.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/light-lab >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/card-review/bin/python" scripts/components-preview/card-comparison.py --output "$RUNNER_TEMP/card-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --scheme "${{ matrix.scheme }}" --width "${{ matrix.width }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Retain actual comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: card-comparison-${{ github.sha }}-${{ matrix.scheme }}-${{ matrix.width }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/card-preflight/
+            ${{ runner.temp }}/card-evidence/
+            ${{ runner.temp }}/kinora-card.log
+            ${{ runner.temp }}/official-card.log
+          retention-days: 7
+          if-no-files-found: error
+  # Preserve one aggregate required check; no skipped, cancelled, or failed group can pass.
+  compare-card:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-card-scheme
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all six independent comparison groups
+        env:
+          MATRIX_RESULT: ${{ needs.compare-card-scheme.result }}
+        run: test "$MATRIX_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: card-comparison-${{ github.sha }}-*-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/card-aggregate
+          merge-multiple: false
+      - name: Independently verify all exact reports, source identity and PNG bytes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" -m venv "$RUNNER_TEMP/card-aggregate-python"
+          "$RUNNER_TEMP/card-aggregate-python/bin/pip" install Pillow==13.0.0
+          "$RUNNER_TEMP/card-aggregate-python/bin/python" scripts/components-preview/card-comparison.py --verify-aggregate "$RUNNER_TEMP/card-aggregate" --kinora-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"

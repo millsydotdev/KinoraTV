@@ -154,7 +154,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
       const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
 
       if (format === 'other') {
-        toast('Kinora Reader does not support this format yet.')
+        toast('Kinora Reader does not support this format yet.', { level: 'warning' })
         return
       }
 
@@ -191,15 +191,15 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, onCatalogCo
           if (downloaded) {
             onDownloadStarted?.(entry, downloaded)
             toast(`Download started: ${entry.title}`, {
-              label: 'View Downloads',
-              run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+              level: 'info',
+              action: { label: 'View Downloads', run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')) },
             })
             return
           }
-          toast(`Could not start download for ${entry.title}.`, retryDownload)
+          toast(`Could not start download for ${entry.title}.`, { level: 'error', action: retryDownload })
           return
         } catch (err) {
-          toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
+          toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, { level: 'error', action: retryDownload })
           return
         }
       }

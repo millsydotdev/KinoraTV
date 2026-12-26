@@ -450,6 +450,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                   type="button"
                   className="ds-toast-action-btn"
                   data-glass-skip
+                  data-glass-pick=""
                   onClick={event => { rememberExit(event, t.id); runAction(t.id) }}
                 >
                   {t.action.label}
@@ -459,6 +460,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
                 type="button"
                 className="ds-toast-close-btn"
                 data-glass-skip
+                data-glass-pick=""
                 aria-label="Dismiss toast"
                 onClick={event => { rememberExit(event, t.id); dismissToast(t.id) }}
               >

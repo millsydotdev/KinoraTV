@@ -71,7 +71,7 @@ import {
 
 import { createAdapting, readLevels } from './glass-adapt'
 import { FROSTED, faceOf, frameOf, labelsOn, useGlassSurface, type GlassLook, type GlassSurface } from './glass-surface'
-import { boundedFixedPressLift,fixedOpticalPressScale,fixedPressTransmission } from './fixed-press-lift'
+import { boundedFixedPressLift,fixedOpticalPressScale,fixedPressTransmission,fixedPressShoulder,type PressShoulder } from './fixed-press-lift'
 
 export type GlassMaterial = 'clear' | 'tinted'
 export type GlassDroplet = 'none' | 'apart' | 'merged'
@@ -130,6 +130,9 @@ export type GlassOptics = {
   rimShine?: number
   /** Opt-in clear liquid face: reduce own tint and central blur by this bounded share at actual full press. Never removes over-text protection. */
   pressTransmission?: number
+  /** Opt-in held shoulder for a clear fixed edge lens: bounded refraction,
+   * inner shading and rim clarity. Does not increase face or pointer light. */
+  pressShoulder?: PressShoulder
   /** Light on the glass, all of it (default 1). */
   light?: number
   /** × the rim light (default 1) and × its line's thickness (default 1). */
@@ -1131,6 +1134,9 @@ export function GlassLayer({
         // How much its own colour covers it. (A face has none; under the kit's light its rim mirrors as much as glass so covered would.)
         const transmission = clear && !face && !over && !swell
           ? fixedPressTransmission(o?.pressTransmission ?? 0,pc) : 1
+        const shoulder = fixedPressShoulder(o?.pressShoulder,pc,
+          fixedLift>0 && clear && !face && !over && !swell && !hasDroplet && !frame &&
+          (o?.bendMode === undefined || o.bendMode === 'edge'))
         const own = clamp(darkGlass ? (o?.dark?.tint ?? tint) : tint) * transmission
         if (face?.kitLight !== undefined) face.kitLight = own
         // The engine scales the shadow with the light too; divide it back out, so they tune apart.
@@ -1196,7 +1202,7 @@ export function GlassLayer({
             rim: o.rim,
             rimWidth: o.rimWidth,
             fresnel: o.fresnel,
-            inner: o.inner,
+            inner: shoulder.innerShade === 1 ? o.inner : (o.inner ?? 1) * shoulder.innerShade,
             reflection: o.reflection,
             caustic: o.caustic,
             mirror: o.mirror,
@@ -1390,11 +1396,11 @@ export function GlassLayer({
                   if (kept && shifted) movedAt = now
                   return again || recoloured || shifted
                 },
-                refract: lerp(44, 37, pc) * Math.max(0, o?.refraction ?? 1),
+                refract: lerp(44, 37, pc) * Math.max(0, o?.refraction ?? 1) * shoulder.refraction,
                 magnify: Math.max(0, o?.magnify ?? 0),
                 dispersion: Math.max(0, o?.dispersion ?? 0.12),
                 blurCenter: Math.max(0, o?.clearBlur ?? 0.35) * transmission,
-                blurEdge: Math.max(0, o?.clearBlurEdge ?? 2.2),
+                blurEdge: Math.max(0, o?.clearBlurEdge ?? 2.2) * shoulder.rimBlur,
                 frost: face ? 0 : own,
                 blur: face ? (face.frost ?? FROSTED.frost) : blur * transmission,
                 blurMix: o?.frostMix,

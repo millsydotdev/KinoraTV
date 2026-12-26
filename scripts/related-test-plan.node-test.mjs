@@ -4,21 +4,25 @@ import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 import {spawnSync} from 'node:child_process'
-import {ISOLATED_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,planRelated,verifyRelatedReport,relatedChildEnv,readRelatedAuthority,assertDiscoveredTracked} from './related-test-plan.mjs'
+import {ISOLATED_FILE,GUIDE_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,planRelated,verifyRelatedReport,relatedChildEnv,readRelatedAuthority,assertDiscoveredTracked} from './related-test-plan.mjs'
 const root=path.resolve('fixture-root')
-const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts',SETUP_FILE]
+const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts',SETUP_FILE,GUIDE_FILE]
 test('related inventory isolates only observed expensive files, keeps all selected once and regular preview workers bounded',()=>{
   assert.equal(PREVIEW_REGULAR_WORKERS,2)
-  const p=planRelated(root,files,[ISOLATED_FILE,SETUP_FILE,'src/A.test.ts'])
-  assert.deepEqual(p.files,[ISOLATED_FILE,SETUP_FILE,'src/A.test.ts'].sort())
+  const p=planRelated(root,files,[ISOLATED_FILE,GUIDE_FILE,SETUP_FILE,'src/A.test.ts'])
+  assert.deepEqual(p.files,[ISOLATED_FILE,GUIDE_FILE,SETUP_FILE,'src/A.test.ts'].sort())
   assert.deepEqual(p.groups,[{name:'settings-honesty-isolated',workers:1,files:[ISOLATED_FILE]},
+    {name:'guide-flows-isolated',workers:1,files:[GUIDE_FILE]},
     {name:'setup-isolated',workers:1,files:[SETUP_FILE]},
     {name:'remaining-related',workers:2,files:['src/A.test.ts']}])
   assert.deepEqual(planRelated(root,files,['src/B.test.ts']).groups,[{name:'remaining-related',workers:2,files:['src/B.test.ts']}])
   assert.deepEqual(planRelated(root,files,[SETUP_FILE]).groups,[{name:'setup-isolated',workers:1,files:[SETUP_FILE]}])
+  assert.deepEqual(planRelated(root,files,[GUIDE_FILE]).groups,[{name:'guide-flows-isolated',workers:1,files:[GUIDE_FILE]}])
+  assert.deepEqual(planRelated(root,files.filter(file=>file!==GUIDE_FILE),[]).groups.flatMap(group=>group.files).sort(),files.filter(file=>file!==GUIDE_FILE).sort())
   const fullFallback=planRelated(root,files,[])
   assert.deepEqual(fullFallback.files,[...files].sort())
   assert.deepEqual(fullFallback.groups.flatMap(group=>group.files).sort(),[...files].sort())
+  assert.deepEqual(fullFallback.groups.find(group=>group.name==='guide-flows-isolated'),{name:'guide-flows-isolated',workers:1,files:[GUIDE_FILE]})
   assert.equal(fullFallback.groups.find(group=>group.name==='setup-isolated')?.workers,1)
   assert.equal(fullFallback.groups.find(group=>group.name==='remaining-related')?.workers,2)
   for(const related of [[files[0],files[0]],['src/unknown.test.ts'],['../outside.test.ts']])assert.throws(()=>planRelated(root,files,related))

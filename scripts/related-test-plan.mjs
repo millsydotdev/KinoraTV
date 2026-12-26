@@ -3,6 +3,7 @@
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 export const ISOLATED_FILE = 'src/screens/SettingsHonesty.test.tsx'
+export const GUIDE_FILE = 'src/screens/GuideFlows.test.tsx'
 export const SETUP_FILE = 'src/screens/Setup.test.tsx'
 // The local four-worker preview has timed out on two different unchanged
 // full-application journeys (Setup and Home). Bound only this preview gate's
@@ -27,12 +28,17 @@ export function planRelated(root,full,related){
   // converting an uncertain empty discovery into a green hook.
   const files=selected.length?selected:all
   const isolated=files.filter(file=>file===ISOLATED_FILE)
+  const guide=files.filter(file=>file===GUIDE_FILE)
   const setup=files.filter(file=>file===SETUP_FILE)
-  const regular=files.filter(file=>file!==ISOLATED_FILE&&file!==SETUP_FILE)
+  const regular=files.filter(file=>file!==ISOLATED_FILE&&file!==GUIDE_FILE&&file!==SETUP_FILE)
   // Setup's genuine full application mount/appearance preview has hit its
   // unchanged 20s test deadline under parallel contention; run that whole
   // discovered file in its own process, without changing its assertions.
+  // GuideFlows' actual unchanged XMLTV reminder and deep pagination tests
+  // also hit their existing 5s deadline under the two-worker related gate.
+  // Isolate the entire discovered file, exactly as the full preview gate.
   const groups=[...(isolated.length?[{name:'settings-honesty-isolated',workers:1,files:isolated}]:[]),
+    ...(guide.length?[{name:'guide-flows-isolated',workers:1,files:guide}]:[]),
     ...(setup.length?[{name:'setup-isolated',workers:1,files:setup}]:[]),
     ...(regular.length?[{name:'remaining-related',workers:PREVIEW_REGULAR_WORKERS,files:regular}]:[])]
   if(JSON.stringify(unique(groups.flatMap(g=>g.files),'Related partition'))!==JSON.stringify(files))throw Error('Related partition incomplete')

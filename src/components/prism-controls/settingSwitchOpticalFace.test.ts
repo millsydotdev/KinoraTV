@@ -145,9 +145,13 @@ it('uses the native host held geometry with bounded current-theme pigment and co
       expect(released.hy*2).toBe(rest.h)
       expect(pressed.hx*2).toBeCloseTo(held.w)
       expect(pressed.hy*2).toBeCloseTo(held.h)
-      expect(pressed).toEqual({...sharedPressed,frost:face.frostAtHold})
-      expect(pressed.frost).toBeGreaterThanOrEqual(.40)
-      expect(pressed.frost).toBeLessThanOrEqual(.53)
+      expect(pressed).toEqual({...sharedPressed,frost:face.frostAtHold,
+        inner:sharedPressed.inner+.035,topRefl:sharedPressed.topRefl+.06,
+        rim:sharedPressed.rim+.13,caustic:sharedPressed.caustic+.045,
+        shadowOpacity:sharedPressed.shadowOpacity+.020,
+        shadowSoftness:sharedPressed.shadowSoftness+5,shadowOffset:sharedPressed.shadowOffset+3})
+      expect(pressed.frost).toBeGreaterThanOrEqual(.18)
+      expect(pressed.frost).toBeLessThanOrEqual(.32)
       expect(pressed.frost).toBeLessThan(released.frost)
       expect(pressed.hx).toBeGreaterThan(released.hx)
       expect(pressed.refract).toBeGreaterThan(released.refract)
@@ -172,4 +176,24 @@ it('softens the larger light setting rail without changing the compact role, ret
     expect(contrast(face.center,local)).toBeGreaterThanOrEqual(4.5)
     expect(face.shoulderPx).toBe(0)
   }
+})
+
+
+it('keeps the full light setting rail neutral across unrelated custom source tints',()=>{
+  const rails=new Set<string>()
+  for(const environmentTint of ['#02b070','#e50914','#275bdf','#e8a33a']){
+    const {tokens}=resolveAppearance({theme:'light',accent:'custom',customAccent:'#06b6d4',
+      appearance:{environmentTint,accentDistribution:'immersive',accentIntensity:1}})
+    const rail=tokens['--setting-switch-track-off']!
+    rails.add(rail)
+    const channels=[1,3,5].map(i=>Number.parseInt(rail.slice(i,i+2),16))
+    expect(Math.max(...channels)-Math.min(...channels)).toBeLessThanOrEqual(12)
+    expect(contrast(rail,'#f7f9fc')).toBeGreaterThanOrEqual(5)
+    expect(contrast(rail,tokens['--setting-switch-track-off-ink']!)).toBeGreaterThanOrEqual(4.5)
+    const face=resolveSettingSwitchFace({track:rail,accent:tokens['--role-primary-action']!,
+      text:tokens['--text-primary']!,surface:tokens['--surface-1']!,position:0,tint:.8})
+    expect(contrast(face.center,rail)).toBeGreaterThanOrEqual(4.5)
+    expect(face.shoulderPx).toBe(0)
+  }
+  expect(rails.size).toBe(1)
 })

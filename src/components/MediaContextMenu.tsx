@@ -113,7 +113,7 @@ export function MediaContextMenu({
     icon: 'link',
     run: () => {
       const link = detailUrl ? `${window.location.origin}${detailUrl}` : playUrl ? `${window.location.origin}${playUrl}` : itemRef
-      void writeClipboardText(link).then((copied) => toast(copied ? 'Link copied to clipboard' : 'Could not access clipboard'))
+      void writeClipboardText(link).then((copied) => toast(copied ? 'Link copied to clipboard' : 'Could not access clipboard', { level: copied ? 'success' : 'error' }))
     },
   }, {
     id: 'diagnostics',

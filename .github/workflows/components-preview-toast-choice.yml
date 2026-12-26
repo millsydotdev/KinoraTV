@@ -1,0 +1,126 @@
+name: Components Preview Toast Choice Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-toast-choice.yml'
+      - 'scripts/components-preview/toast-choice-comparison.py'
+      - 'scripts/components-preview/test_toast_choice_comparison.py'
+      - 'scripts/components-preview/component_evidence_receipts.py'
+      - 'src/components/Notifications*'
+      - 'src/components/OpticalNotificationLayer*'
+      - 'src/components/OpticalSearchLayer*'
+      - 'src/components/prism-controls/**'
+      - 'src/vendor/liquid-glass-source/**'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/components/vendor/liquid-glass-slider/**'
+      - 'prism-controls-lab.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+      - 'src/components/Icon.tsx'
+      - 'src/components/design-system/**'
+      - 'src/index.css'
+      - 'src/App.css'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-toast-choice-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-toast-choice-group:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [light, dark, forced, reduced]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact dependencies without install scripts
+        run: |
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install qualified browser tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/toast-choice-preflight"
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/toast-choice-preflight/python-version.txt"
+          "$python" -m venv "$RUNNER_TEMP/toast-choice-review"
+          "$RUNNER_TEMP/toast-choice-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/toast-choice-preflight/python-install.log"
+          "$RUNNER_TEMP/toast-choice-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/toast-choice-preflight/browser-install.log"
+      - name: Verify exact raw choice geometry witness
+        working-directory: scripts/components-preview
+        run: '"$RUNNER_TEMP/toast-choice-review/bin/python" -B -m unittest test_toast_choice_comparison.py'
+      - name: Capture real current native choice light and fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-toast-choice.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-toast-choice.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/docs/toast >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/toast-choice-review/bin/python" -B scripts/components-preview/toast-choice-comparison.py --output "$RUNNER_TEMP/toast-choice-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --case "${{ matrix.case }}" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Retain actual current attempt evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: toast-choice-${{ github.sha }}-${{ matrix.case }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/toast-choice-preflight/
+            ${{ runner.temp }}/toast-choice-evidence/
+            ${{ runner.temp }}/kinora-toast-choice.log
+            ${{ runner.temp }}/official-toast-choice.log
+          retention-days: 7
+          if-no-files-found: error
+  compare-toast-choice:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-toast-choice-group
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all four groups
+        env:
+          MATRIX_RESULT: ${{ needs.compare-toast-choice-group.result }}
+        run: test "$MATRIX_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: toast-choice-${{ github.sha }}-*-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/toast-choice-groups
+          merge-multiple: false
+      - name: Independently verify current four groups and actual pixel crops
+        run: |
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" -m venv "$RUNNER_TEMP/toast-choice-aggregate"
+          "$RUNNER_TEMP/toast-choice-aggregate/bin/pip" install Pillow==13.0.0
+          "$RUNNER_TEMP/toast-choice-aggregate/bin/python" -B scripts/components-preview/toast-choice-comparison.py --verify-root "$RUNNER_TEMP/toast-choice-groups" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"

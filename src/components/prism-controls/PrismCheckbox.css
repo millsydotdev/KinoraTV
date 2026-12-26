@@ -5,6 +5,8 @@
 .kp-checkbox .ds-checkbox-input-container{flex:none;margin:0;}
 .kp-checkbox .ds-checkbox-box{position:relative;box-sizing:border-box;inline-size:26px;block-size:26px;border-radius:30%;flex:none;transition:background-color .15s ease,border-color .15s ease;}
 .kp-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate){border-color:var(--text-secondary)}
+/* Keep the expanding cap and its 3px offset + 2px focus ring inside the native label. */
+.kp-checkbox[data-kp-optical="true"] .ds-checkbox-label{padding-inline-start:5px;}
 .kp-checkbox[data-kp-optical="true"] .ds-checkbox-box{inline-size:22px;block-size:22px;}
 .kp-checkbox[data-kp-optical="true"] .ds-checkbox-dash{inline-size:12px;block-size:2.5px;}
 .kp-checkbox .ds-checkbox-content{min-inline-size:0;overflow-wrap:anywhere;}

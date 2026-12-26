@@ -100,6 +100,35 @@ class SliderValueEvidence(unittest.TestCase):
         self.assertLessEqual(self.clock(), 2.5)
         self.assertEqual(len(self.checkpoints), 1)
 
+    def test_timeout_preserves_actual_native_aria_disagreement(self):
+        def snapshots():
+            if len(self.reads) == 1:
+                self.clock.sleep(2.336)
+                return [{"browserElapsedMs": ms, "native": sample(41, text="40")} for ms in (2, 53, 104)]
+            self.clock.sleep(self.reads[-1] / 1000)
+            raise FixtureTimeout("last read timed out")
+
+        with self.assertRaisesRegex(ValueAdmissionFailure, "protocol-timeout; observed native-aria-text-mismatch") as failure:
+            self.batched_admit(snapshots)
+        transition = failure.exception.transition
+        self.assertEqual(transition["outcome"], "protocol-timeout")
+        self.assertEqual(transition["ariaTextMismatch"]["native"], "41")
+        self.assertEqual(transition["ariaTextMismatch"]["ariaText"], "40")
+        self.assertFalse(transition["admitted"])
+        self.assertEqual(len(self.reads), 2)
+        self.assertAlmostEqual(self.clock(), 2.5)
+        self.assertEqual(self.record["captures"], {})
+
+    def test_late_stale_text_is_not_current_evidence(self):
+        def snapshots():
+            self.clock.sleep(2.501)
+            return [{"browserElapsedMs": ms, "native": sample(41, text="40")} for ms in (2, 53, 104)]
+
+        with self.assertRaises(ValueAdmissionFailure) as failure:
+            self.batched_admit(snapshots)
+        self.assertEqual(failure.exception.transition["observed"], "no-current-sample")
+        self.assertNotIn("ariaTextMismatch", failure.exception.transition)
+
     def test_protocol_timeout_no_samples_diagnostic_never_counts_as_admitted(self):
         def timeout():
             self.clock.sleep(2.5)
@@ -110,6 +139,7 @@ class SliderValueEvidence(unittest.TestCase):
         transition = raised.exception.transition
         self.assertEqual(transition["outcome"], "protocol-timeout")
         self.assertEqual(transition["samples"], [])
+        self.assertEqual(transition["observed"], "no-current-sample")
         self.assertEqual(len(self.reads), 1)
         self.assertFalse(transition["admitted"])
         self.assertEqual(transition["budgetMs"], 2500)

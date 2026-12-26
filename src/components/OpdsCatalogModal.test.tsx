@@ -410,18 +410,18 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     })
 
     expect(startDownload).toHaveBeenCalledTimes(1)
-    expect(toast).toHaveBeenCalledWith('Could not start download for Book epub.', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
-    const retry = toast.mock.calls.find(([message]) => message === 'Could not start download for Book epub.')?.[1]?.run
+    expect(toast).toHaveBeenCalledWith('Could not start download for Book epub.', expect.objectContaining({ level: 'error', action: expect.objectContaining({ label: 'Retry', run: expect.any(Function) }) }))
+    const retry = toast.mock.calls.find(([message]) => message === 'Could not start download for Book epub.')?.[1]?.action?.run
     await act(async () => retry?.())
     expect(startDownload).toHaveBeenCalledTimes(2)
-    expect(toast).toHaveBeenCalledWith('Download started: Book epub', expect.objectContaining({ label: 'View Downloads' }))
+    expect(toast).toHaveBeenCalledWith('Download started: Book epub', expect.objectContaining({ level: 'info', action: expect.objectContaining({ label: 'View Downloads' }) }))
   })
 
-  it('offers retry when the native OPDS download command throws', async () => {
+  it.each(['Native queue unavailable', 'No se pudo iniciar la descarga'])('offers an explicit error and retry when the native OPDS download throws: %s', async message => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
       { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
+    startDownload.mockRejectedValueOnce(new Error(message)).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
@@ -431,8 +431,8 @@ describe('OPDS catalogue browse and acquisition flow', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn'))[0]?.click()
     })
 
-    expect(toast).toHaveBeenCalledWith('Native queue unavailable', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
-    const retry = toast.mock.calls.find(([message]) => message === 'Native queue unavailable')?.[1]?.run
+    expect(toast).toHaveBeenCalledWith(message, expect.objectContaining({ level: 'error', action: expect.objectContaining({ label: 'Retry', run: expect.any(Function) }) }))
+    const retry = toast.mock.calls.find(([candidate]) => candidate === message)?.[1]?.action?.run
     await act(async () => retry?.())
     expect(startDownload).toHaveBeenCalledTimes(2)
   })

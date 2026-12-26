@@ -270,13 +270,24 @@ export function resolveAppearance(input: AppearanceInput) {
   // Choose the darkest actual supplied surface/text role, not a fixed black
   // or an unrelated accent. Both the semantic fallback and lens sample it.
   const switchTrackOff = [surface2, env.text, surface].sort((a, b) => luminance(a) - luminance(b))[0]!
-  // The full setting switch is a materially larger control than the compact
-  // indicator. Soften its neutral rail towards the look's actual brightest
-  // supplied role, while preserving an independently readable pale thumb.
-  // Do not change the verified compact role or introduce an accent colour.
-  const settingRailLight = [surface2, env.text, surface].sort((a, b) => luminance(b) - luminance(a))[0]!
-  const settingRailCandidate = theme === 'light' ? mixOklch(switchTrackOff, settingRailLight, 0.34) : switchTrackOff
-  const settingSwitchTrackOff = contrast(settingRailCandidate, '#f7f9fc') >= 4.5 ? settingRailCandidate : switchTrackOff
+  // The larger setting switch has its own neutral material role. On light
+  // surfaces derive it from the untinted environment's light/dark endpoints,
+  // not the accent-tinted supporting surface (which can impart a green cast).
+  // Keep a luminance margin for the actual pearl lens and never change the
+  // existing compact indicator or checked action role.
+  const settingRailNeutral = (value: string) => fromOklch({ ...toOklch(value), c: 0.008 })
+  const settingRailLow = settingRailNeutral(env.text)
+  const settingRailHigh = settingRailNeutral(env.surface)
+  let settingSwitchTrackOff = switchTrackOff
+  if (theme === 'light') {
+    for (let step = 48; step >= 0; step--) {
+      const candidate = mixOklch(settingRailLow, settingRailHigh, step / 100)
+      if (contrast(candidate, '#f7f9fc') >= 5) {
+        settingSwitchTrackOff = candidate
+        break
+      }
+    }
+  }
   const focusBase = mixOklch(accent, env.text, 1 - roleInfluence.focus)
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
@@ -415,6 +426,72 @@ export function publishAppearanceTokens(el: HTMLElement, tokens: Record<string, 
       style.setProperty(name, value)
     }
   }
+}
+
+/** A complete Settings preview changes many custom properties at once. Some
+ * CSSOM implementations serialize the whole inline declaration per property.
+ * Admit one atomic publication only for a fully witnessed simple custom
+ * declaration; preserve exact foreign declaration slices, order and priority.
+ * Unqualified/shared standard CSS uses the original property-by-property path. */
+export function publishAppearanceTokenTransaction(el: HTMLElement, tokens: Record<string, string>) {
+  const ordinary = () => publishAppearanceTokens(el, tokens)
+  const style = el.style
+  const before = style.cssText
+  const raw = el.getAttribute('style') ?? ''
+  // Never normalize another writer's raw declaration, even if its effective
+  // CSSOM appears equivalent. The ordinary writer retains its own behavior.
+  if (raw !== before) return ordinary()
+  const validName = (name: string) => /^--[A-Za-z0-9-]+$/.test(name)
+  const validValue = (value: string) => value.length > 0 && value === value.trim() &&
+    !/[\\;{}!\u0000-\u001f]/.test(value) && !value.includes('/*') && !value.includes('*/')
+  const requested = new Map(Object.entries(tokens))
+  if ([...requested].some(([name, value]) => !validName(name) || !validValue(value))) return ordinary()
+  const rows: Array<{ name: string; value: string; priority: string; bytes: string }> = []
+  const names = new Set<string>()
+  if (before) {
+    if (!before.endsWith(';')) return ordinary()
+    for (const bytes of before.slice(0, -1).split('; ')) {
+      const match = /^(--[A-Za-z0-9-]+): (.+)$/.exec(bytes)
+      if (!match) return ordinary()
+      const [, name, declaration] = match
+      if (!name || !declaration || names.has(name)) return ordinary()
+      const priority = declaration.endsWith(' !important') ? 'important' : ''
+      const value = priority ? declaration.slice(0, -' !important'.length) : declaration
+      if (!validValue(value) || style.getPropertyValue(name) !== value || style.getPropertyPriority(name) !== priority)
+        return ordinary()
+      names.add(name)
+      rows.push({ name, value, priority, bytes: bytes + ';' })
+    }
+  }
+  if (style.length !== rows.length) return ordinary()
+
+  // Keep every physically witnessed unowned/unchanged declaration verbatim
+  // and in its prior position. Missing requested names append in order.
+  const next = rows.map(row => {
+    const value = requested.get(row.name)
+    return value === undefined || (value === row.value && row.priority === '') ? row :
+      { name: row.name, value, priority: '', bytes: row.name + ': ' + value + ';' }
+  })
+  for (const [name, value] of requested) if (!names.has(name))
+    next.push({ name, value, priority: '', bytes: name + ': ' + value + ';' })
+  const candidate = next.map(row => row.bytes).join(' ')
+  if (candidate === before) return
+
+  // Real same-document CSSOM validates the full candidate, not a hand parser
+  // or a cached palette. It must round-trip all bytes, values and priorities.
+  const probe = el.ownerDocument.createElement('span')
+  probe.style.cssText = candidate
+  if (probe.style.cssText !== candidate || probe.style.length !== next.length ||
+      next.some(row => probe.style.getPropertyValue(row.name) !== row.value ||
+        probe.style.getPropertyPriority(row.name) !== row.priority)) return ordinary()
+  if (style.cssText !== before || (el.getAttribute('style') ?? '') !== raw) return ordinary()
+  style.cssText = candidate
+  // No previous declaration is restored on uncertainty: a newer external
+  // owner must not be overwritten. Revert only to the existing owned-token
+  // writer if the live CSSOM did not publish the checked candidate exactly.
+  if (style.cssText !== candidate || (el.getAttribute('style') ?? '') !== candidate ||
+      style.length !== next.length || next.some(row => style.getPropertyValue(row.name) !== row.value ||
+        style.getPropertyPriority(row.name) !== row.priority)) ordinary()
 }
 
 export function applyThemeTokensToElement(el: HTMLElement, theme: ThemeName, accent: AccentName | 'custom', customAccent: string, appearance?: Partial<AppearanceConfig>, themeMode?: ThemeMode, systemTheme?: 'dark' | 'light') {

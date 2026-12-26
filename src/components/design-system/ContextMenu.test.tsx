@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextMenu } from './ContextMenu'
 import { getTopOverlay } from '../../lib/overlayFocus'
@@ -153,6 +154,265 @@ describe('ContextMenu', () => {
       expect(document.activeElement).toBe(parent)
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    }
+  })
+
+  it.each([false,true])('fits a tall actual submenu to the reduced visual viewport and scrolls its focused owner (compact=%s)',async compact=>{
+    const savedViewport=Object.getOwnPropertyDescriptor(window,'visualViewport')
+    const savedWidth=window.innerWidth
+    const viewport=Object.assign(new EventTarget(),{offsetLeft:90,offsetTop:120,width:210,height:180})
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport})
+    Object.defineProperty(window,'innerWidth',{configurable:true,value:compact?390:800})
+    const rect=(left:number,top:number,width:number,height:number):DOMRect=>({x:left,y:top,left,top,width,height,right:left+width,bottom:top+height,toJSON:()=>({})} as DOMRect)
+    const bounds=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+      if(this.classList.contains('ds-context-submenu'))return rect(parseFloat(this.style.left)||0,parseFloat(this.style.top)||0,
+        Math.min(292,parseFloat(this.style.maxWidth)||292),Math.min(600,parseFloat(this.style.maxHeight)||600))
+      const panel=this.closest<HTMLElement>('.ds-context-submenu')
+      if(panel&&this.getAttribute('role')==='menuitem'){
+        const index=[...panel.querySelectorAll('[role="menuitem"]')].indexOf(this)
+        const box=panel.getBoundingClientRect()
+        return rect(box.left+1,box.top+1+index*44-panel.scrollTop,box.width-2,44)
+      }
+      if(this.getAttribute('data-menu-item-id')==='more')return rect(260,252,36,44)
+      return rect(0,0,216,260)
+    })
+    const onClose=vi.fn(),run=vi.fn()
+    const children=Array.from({length:12},(_,i)=>({id:'child-'+i,label:i===11?'Zulu last':'Child '+i,run}))
+    const key=(value:string)=>act(()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true})))
+    try{
+      await act(async()=>root.render(<ContextMenu open x={350} y={280} items={[{id:'more',label:'More actions',children}]} onClose={onClose}
+        {...(compact?{mediaCardLabel:'Media options'}:{})}/>))
+      const parent=document.querySelector<HTMLButtonElement>('[data-menu-item-id="more"]')!
+      if(compact)await act(async()=>parent.click())
+      else {
+        await act(async()=>parent.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,relatedTarget:document.body})))
+        expect(document.activeElement).toBe(parent)
+        key('ArrowRight')
+      }
+      const panel=document.querySelector<HTMLElement>('.ds-context-submenu')!
+      expect(panel).not.toBeNull()
+      Object.defineProperty(panel,'clientHeight',{configurable:true,get:()=>Math.max(0,panel.getBoundingClientRect().height-2)})
+      Object.defineProperty(panel,'clientTop',{configurable:true,value:1})
+      const rows=[...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      const last=rows[rows.length-1]!
+      const assertBounds=()=>{
+        const box=panel.getBoundingClientRect()
+        expect(panel.style.minWidth).toBe(Math.min(192,viewport.width-16)+'px')
+        expect(panel.style.maxWidth).toBe(Math.min(292,viewport.width-16)+'px')
+        expect(panel.style.maxHeight).toBe(viewport.height-16+'px')
+        expect(box.left).toBeGreaterThanOrEqual(viewport.offsetLeft+8)
+        expect(box.top).toBeGreaterThanOrEqual(viewport.offsetTop+8)
+        expect(box.right).toBeLessThanOrEqual(viewport.offsetLeft+viewport.width-8)
+        expect(box.bottom).toBeLessThanOrEqual(viewport.offsetTop+viewport.height-8)
+      }
+      const assertLastVisible=()=>{
+        expect(document.activeElement).toBe(last)
+        const box=panel.getBoundingClientRect(),row=last.getBoundingClientRect()
+        expect(panel.scrollTop).toBeGreaterThan(0)
+        expect(row.top).toBeGreaterThanOrEqual(box.top+panel.clientTop)
+        expect(row.bottom).toBeLessThanOrEqual(box.top+panel.clientTop+panel.clientHeight)
+      }
+      assertBounds();key('End');assertLastVisible()
+      expect(run).not.toHaveBeenCalled()
+      key('Home');expect(panel.scrollTop).toBe(0)
+      key('z');assertLastVisible()
+      // The same focused row must remain visible and the panel has smaller
+      // actual border-box constraints after reduced viewport resize and pan.
+      act(()=>{viewport.width=162;viewport.height=132;viewport.dispatchEvent(new Event('resize'))})
+      assertBounds();assertLastVisible()
+      act(()=>{viewport.offsetLeft=34;viewport.offsetTop=176;viewport.dispatchEvent(new Event('scroll'))})
+      assertBounds();assertLastVisible()
+      key('Escape')
+      expect(document.querySelector('.ds-context-submenu')).toBeNull()
+      expect(document.activeElement).toBe(parent)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+    }finally{
+      await act(async()=>root.render(null))
+      bounds.mockRestore()
+      if(savedViewport)Object.defineProperty(window,'visualViewport',savedViewport)
+      else Reflect.deleteProperty(window,'visualViewport')
+      Object.defineProperty(window,'innerWidth',{configurable:true,value:savedWidth})
+    }
+  })
+
+  it('retires an exact removed or disabled parent and never reopens a reinserted same-ID submenu',async()=>{
+    const outside=()=>host.querySelector<HTMLButtonElement>('[aria-label="Outside"]')!
+    const onClose=vi.fn()
+    const parentEntry=(disabled=false)=>({id:'owner',label:'Owner',disabled,children:[{id:'child',label:'Child'}]})
+    const render=(mode:'present'|'missing'|'disabled')=>act(()=>root.render(<>
+      <button aria-label="Outside">Outside</button>
+      <ContextMenu open x={20} y={20} onClose={onClose} items={[
+        ...(mode==='missing'?[]:[parentEntry(mode==='disabled')]),
+        {id:'safe',label:'Safe action'},
+      ]}/>
+    </>))
+    const parent=()=>document.querySelector<HTMLButtonElement>('[data-menu-item-id="owner"]')!
+    const child=()=>document.querySelector<HTMLButtonElement>('.ds-context-submenu [data-submenu-item-id="child"]')!
+    const safe=()=>document.querySelector<HTMLButtonElement>('[data-menu-item-id="safe"]')!
+    const key=(value:string)=>act(()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true})))
+    const openChild=()=>{act(()=>parent().focus());key('ArrowRight');expect(document.activeElement).toBe(child())}
+    render('present');openChild()
+    const oldParent=parent(),oldChild=child(),oldPanel=oldChild.closest('.ds-context-submenu')!
+    render('missing')
+    expect(oldParent.isConnected).toBe(false);expect(oldChild.isConnected).toBe(false);expect(oldPanel.isConnected).toBe(false)
+    expect(document.querySelector('.ds-context-submenu')).toBeNull();expect(document.activeElement).toBe(safe())
+    render('present')
+    expect(parent()).not.toBe(oldParent);expect(parent().getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('.ds-context-submenu')).toBeNull()
+    openChild();expect(child()).not.toBe(oldChild)
+    render('disabled')
+    expect(parent().disabled).toBe(true);expect(parent().getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('.ds-context-submenu')).toBeNull();expect(document.activeElement).toBe(safe())
+    render('present');openChild()
+    act(()=>outside().focus());render('missing')
+    expect(document.activeElement).toBe(outside());expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('rebinds the committed same-parent submenu when its child or portal is replaced',async()=>{
+    const first=document.createElement('div'),second=document.createElement('div');document.body.append(first,second)
+    const viewportSaved=Object.getOwnPropertyDescriptor(window,'visualViewport')
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:Object.assign(new EventTarget(),{offsetLeft:0,offsetTop:0,width:800,height:600})})
+    const rect=(left:number,top:number,width:number,height:number):DOMRect=>({x:left,y:top,left,top,width,height,right:left+width,bottom:top+height,toJSON:()=>({})} as DOMRect)
+    const bounds=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+      if(this.getAttribute('data-menu-item-id')==='owner')return rect(120,180-(this.closest<HTMLElement>('[role="menu"]')?.scrollTop??0),40,44)
+      if(this.classList.contains('ds-context-submenu'))return rect(parseFloat(this.style.left)||0,parseFloat(this.style.top)||0,192,120)
+      return rect(0,0,216,260)
+    })
+    const onClose=vi.fn(),run=vi.fn()
+    const render=(portal:HTMLElement,id:string)=>act(()=>root.render(<ContextMenu open x={20} y={20} onClose={onClose}
+      portalContainer={portal} items={[{id:'owner',label:'Owner',children:[{id,label:'Child '+id,run}]},
+        ...Array.from({length:24},(_,i)=>({id:'other-'+i,label:'Other '+i}))]}/>))
+    const key=(value:string)=>act(()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true})))
+    try{
+      render(first,'initial')
+      const parent=first.querySelector<HTMLButtonElement>('[data-menu-item-id="owner"]')!
+      act(()=>parent.focus());key('ArrowRight')
+      const old=first.querySelector<HTMLButtonElement>('.ds-context-submenu [role="menuitem"]')!
+      expect(document.activeElement).toBe(old)
+      render(first,'replacement')
+      const replacement=first.querySelector<HTMLButtonElement>('.ds-context-submenu [role="menuitem"]')!
+      expect(old.isConnected).toBe(false);expect(document.activeElement).toBe(replacement)
+      render(second,'replacement')
+      const current=second.querySelector<HTMLButtonElement>('.ds-context-submenu [role="menuitem"]')!
+      expect(replacement.isConnected).toBe(false);expect(document.activeElement).toBe(current)
+      expect(current).not.toBe(replacement);expect(current.textContent).toBe('Child replacement')
+      const currentRoot=second.querySelector<HTMLElement>('.ds-context-menu:not(.ds-context-submenu)')!
+      const currentPanel=second.querySelector<HTMLElement>('.ds-context-submenu')!
+      Object.defineProperty(currentRoot,'clientHeight',{configurable:true,value:260})
+      Object.defineProperty(currentRoot,'scrollHeight',{configurable:true,value:1000})
+      expect(currentRoot.scrollHeight).toBeGreaterThan(currentRoot.clientHeight)
+      expect(currentPanel.style.top).toBe('174px')
+      // A non-bubbling native-style scroll travels through the real new root
+      // capture path and the current parent's local positioning listener.
+      act(()=>{currentRoot.scrollTop=50;currentRoot.dispatchEvent(new Event('scroll'))})
+      expect(second.querySelector('.ds-context-submenu')).toBe(currentPanel)
+      expect(currentPanel.style.top).toBe('124px')
+      expect(onClose).not.toHaveBeenCalled();expect(document.activeElement).toBe(current)
+      key('Escape')
+      expect(second.querySelector('.ds-context-submenu')).toBeNull()
+      expect(document.activeElement).toBe(second.querySelector('[data-menu-item-id="owner"]'))
+      expect(run).not.toHaveBeenCalled();expect(onClose).not.toHaveBeenCalled()
+    }finally{
+      act(()=>root.render(null));bounds.mockRestore();first.remove();second.remove()
+      if(viewportSaved)Object.defineProperty(window,'visualViewport',viewportSaved)
+      else Reflect.deleteProperty(window,'visualViewport')
+    }
+  })
+
+  it('rejects disconnected and measurement-retired observer publications across a genuine same-ID submenu reopen',async()=>{
+    const saved=Object.getOwnPropertyDescriptor(globalThis,'ResizeObserver')
+    const viewportSaved=Object.getOwnPropertyDescriptor(window,'visualViewport')
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:Object.assign(new EventTarget(),{offsetLeft:0,offsetTop:0,width:800,height:600})})
+    const observers:Array<{callback:()=>void;targets:Element[];retired:boolean}>=[]
+    class HeldObserver{
+      private receipt:{callback:()=>void;targets:Element[];retired:boolean}
+      constructor(callback:()=>void){this.receipt={callback,targets:[],retired:false};observers.push(this.receipt)}
+      observe(target:Element){this.receipt.targets.push(target)}
+      disconnect(){this.receipt.retired=true}
+    }
+    Object.defineProperty(globalThis,'ResizeObserver',{configurable:true,writable:true,value:HeldObserver})
+    const rect=(left:number,top:number,width:number,height:number):DOMRect=>({x:left,y:top,left,top,width,height,right:left+width,bottom:top+height,toJSON:()=>({})} as DOMRect)
+    let parentX=100,retireDuringMeasure:(()=>void)|null=null
+    const nativeBounds=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
+      if(this.getAttribute('data-menu-item-id')==='owner'){
+        const x=parentX,retire=retireDuringMeasure
+        retireDuringMeasure=null;retire?.()
+        return rect(x,100,40,44)
+      }
+      if(this.classList.contains('ds-context-submenu'))return rect(parseFloat(this.style.left)||0,parseFloat(this.style.top)||0,192,120)
+      return rect(0,0,216,200)
+    })
+    const onClose=vi.fn()
+    const render=(open:boolean)=>root.render(<ContextMenu open={open} x={20} y={20} onClose={onClose}
+      items={[{id:'owner',label:'Owner',children:[{id:'child',label:'Child'}]}]}/>)
+    const parent=()=>document.querySelector<HTMLButtonElement>('[data-menu-item-id="owner"]')!
+    const panel=()=>document.querySelector<HTMLElement>('.ds-context-submenu')!
+    const press=(key:string)=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}))
+    const openChild=()=>{parent().focus();press('ArrowRight')}
+    const observerFor=(node:HTMLElement)=>observers.filter(x=>!x.retired&&x.targets.includes(node)).at(-1)!
+    try{
+      act(()=>render(true));act(openChild)
+      const old=panel(),oldObserver=observerFor(old),oldLeft=old.style.left
+      expect(oldObserver).toBeTruthy()
+      act(()=>press('Escape'));expect(oldObserver.retired).toBe(true)
+      parentX=230;act(openChild)
+      const next=panel(),nextObserver=observerFor(next),nextLeft=next.style.left
+      expect(next).not.toBe(old);expect(nextLeft).not.toBe(oldLeft)
+      act(()=>oldObserver.callback())
+      expect(panel()).toBe(next);expect(panel().style.left).toBe(nextLeft)
+      // A still-current observer begins a native measurement. The measurement
+      // synchronously retires the exact panel and opens a fresh same-ID owner.
+      // Its old sampled x must never overwrite the new pane's actual placement.
+      parentX=350
+      retireDuringMeasure=()=>{
+        flushSync(()=>render(false))
+        parentX=160
+        flushSync(()=>render(true))
+        flushSync(openChild)
+      }
+      act(()=>nextObserver.callback())
+      const current=panel()
+      expect(nextObserver.retired).toBe(true);expect(next.isConnected).toBe(false)
+      expect(current).not.toBe(next)
+      expect(parseFloat(current.style.left)).toBe(204)
+      expect(document.activeElement).toBe(current.querySelector('[role="menuitem"]'));expect(onClose).not.toHaveBeenCalled()
+    }finally{
+      act(()=>root.render(null));nativeBounds.mockRestore()
+      if(saved)Object.defineProperty(globalThis,'ResizeObserver',saved)
+      else Reflect.deleteProperty(globalThis,'ResizeObserver')
+      if(viewportSaved)Object.defineProperty(window,'visualViewport',viewportSaved)
+      else Reflect.deleteProperty(window,'visualViewport')
+    }
+  })
+
+  it('crosses the actual compact layout-width threshold with a pointer-open child and never steals exterior focus',async()=>{
+    const savedViewport=Object.getOwnPropertyDescriptor(window,'visualViewport'),savedWidth=window.innerWidth
+    const viewport=Object.assign(new EventTarget(),{offsetLeft:0,offsetTop:0,width:800,height:600})
+    Object.defineProperty(window,'visualViewport',{configurable:true,value:viewport})
+    const resize=(width:number)=>act(()=>{Object.defineProperty(window,'innerWidth',{configurable:true,value:width});viewport.width=width;window.dispatchEvent(new Event('resize'));viewport.dispatchEvent(new Event('resize'))})
+    const onClose=vi.fn()
+    const outside=()=>host.querySelector<HTMLButtonElement>('[aria-label="Outside"]')!
+    const parent=()=>document.querySelector<HTMLButtonElement>('[data-menu-item-id="owner"]')!
+    const submenu=()=>document.querySelector<HTMLElement>('.ds-context-submenu')!
+    const pointerOpen=()=>act(()=>{parent().focus();parent().dispatchEvent(new MouseEvent('mouseover',{bubbles:true,relatedTarget:document.body}))})
+    const key=(value:string)=>act(()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true})))
+    try{
+      act(()=>root.render(<><button aria-label="Outside">Outside</button><ContextMenu open x={20} y={20} mediaCardLabel="Media options" onClose={onClose}
+        items={[{id:'owner',label:'Owner',children:[{id:'child',label:'Child'}]}]}/></>))
+      pointerOpen();expect(submenu()).not.toBeNull();expect(document.activeElement).toBe(parent())
+      resize(390)
+      expect(parent().closest('[role="menu"]')?.getAttribute('aria-hidden')).toBe('true')
+      expect(document.activeElement).toBe(submenu().querySelector('[data-submenu-item-id="child"]'))
+      key('Escape');expect(document.activeElement).toBe(parent())
+      resize(800);pointerOpen()
+      act(()=>outside().focus());resize(390)
+      expect(document.activeElement).toBe(outside());expect(onClose).not.toHaveBeenCalled()
+    }finally{
+      act(()=>root.render(null))
+      if(savedViewport)Object.defineProperty(window,'visualViewport',savedViewport)
+      else Reflect.deleteProperty(window,'visualViewport')
+      Object.defineProperty(window,'innerWidth',{configurable:true,value:savedWidth})
     }
   })
 

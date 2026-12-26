@@ -9,6 +9,7 @@ import { PrismSelect, PrismSlider, PrismTabs } from './PrismSelection'
 import { PrismAccordion, PrismCounter, PrismProgress } from './PrismDisclosure'
 import { PrismSlideToConfirmStudy } from './PrismSlideToConfirm'
 import { DateTimeReelStudy } from './DateTimeReelStudy'
+import { PrismCarouselComparison } from './PrismCarouselComparison'
 import { LabOverlayFamilies } from './LabOverlayFamilies'
 import { LabCustomFamilies } from './LabCustomFamilies'
 import { LabAsyncActionStudy } from './LabAsyncActionStudy'
@@ -97,14 +98,28 @@ function Lab() {
     for (const media of queries) media.addEventListener('change', update)
     return () => { for (const media of queries) media.removeEventListener('change', update) }
   }, [theme, tier, reduceTransparency, customAppearance, contentOpticalStudy])
+  const appearanceControls = <>
+    <label>Lab theme <select value={theme} onChange={event => setTheme(event.currentTarget.value)}>
+      {labAppearanceChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+    </select></label>
+    <label>Material tier <select value={tier} onChange={event => setTier(event.currentTarget.value as MaterialTier)}>
+      <option value="full">Full (optical diagnostic)</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
+    </select></label>
+  </>
+  if (new URLSearchParams(window.location.search).get('study') === 'input') {
+    return (
+      <main className="kp-lab" data-study="input">
+        <header><h1>Input study</h1></header>
+        <div className="kp-lab-settings">{appearanceControls}</div>
+        <LabInputStudy />
+      </main>
+    )
+  }
   return (
     <main className="kp-lab">
       <header><p>Kinora design system</p><h1>Controls lab</h1><p>First-party component candidates. No release integration.</p></header>
-      <div className="kp-lab-settings"><label>Lab theme <select value={theme} onChange={event => setTheme(event.currentTarget.value)}>
-        {labAppearanceChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-      </select></label><label>Material tier <select value={tier} onChange={event => setTier(event.currentTarget.value as MaterialTier)}>
-        <option value="full">Full (optical diagnostic)</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
-      </select></label><label><input type="checkbox" checked={contentOpticalStudy} disabled={tier!=='full'||theme==='kinora-classic'||theme==='custom-roles'} onChange={event=>setContentOpticalStudy(event.currentTarget.checked)} /> Explicit content optics study (Lab only)</label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
+      <div className="kp-lab-settings">{appearanceControls}
+      <label><input type="checkbox" checked={contentOpticalStudy} disabled={tier!=='full'||theme==='kinora-classic'||theme==='custom-roles'} onChange={event=>setContentOpticalStudy(event.currentTarget.checked)} /> Explicit content optics study (Lab only)</label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
         <option value="ltr">Left to right</option><option value="rtl">Right to left</option>
       </select></label><label>Play optics <select value={playOptics} onChange={event => setPlayOptics(event.currentTarget.value)}>
         <option value="standard">V4 standard</option><option value="trial">V5 local optics trial</option><option value="source-template">Upstream source optical study</option>
@@ -254,6 +269,7 @@ function Lab() {
       <LabCustomFamilies />
       <MediaAccordionStudy />
       <GroupedActionsStudy />
+      <PrismCarouselComparison />
       <PrismCard aria-labelledby="kp-lab-role-swatches" data-sample="role-swatches">
         <h2 id="kp-lab-role-swatches">Appearance role swatches</h2>
         <PrismButton variant="primary" onClick={() => setAction('Role action selected')}>Sample primary action</PrismButton>

@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, type ReactNode } from 'react'
-import { NotificationContext, NotificationProvider } from './Notifications'
+import { NotificationContext, NotificationProvider, type NotificationLevel } from './Notifications'
 
 type ToastAction = { label: string; run: () => void }
 export interface ToastOptions {
   action?: ToastAction
   dedupeKey?: string
   duration?: number
+  /** Explicit outcome severity; avoid inferring localized or mixed messages. */
+  level?: NotificationLevel
 }
 export type ToastPush = (message: string, actionOrOptions?: ToastAction | ToastOptions) => void
 
@@ -27,7 +29,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         : lower.includes('added') || lower.includes('saved') || lower.includes('ready') || lower.includes('updated')
           ? 'success'
           : 'info'
-    notifications.push('Kinora', message, { level, action, dedupeKey, duration, inAppOnly: true, toastStyle: 'legacy' })
+    const options = isAction ? undefined : actionOrOptions as ToastOptions | undefined
+    notifications.push('Kinora', message, { level: options?.level ?? level, action, dedupeKey, duration, inAppOnly: true, toastStyle: 'legacy' })
   }, [notifications])
 
   if (!notifications) {

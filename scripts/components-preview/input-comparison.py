@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original-scene native Input comparison. No superiority, optical parity or release claim."""
+"""Original official and isolated first-party actual Input comparison. No superiority, optical parity or release claim."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
-from input_receipt_policy import box, exact_crop, same_rect, stable_snapshot, focus_edge_witness, verify_png_inventory, png_dimensions
+from input_receipt_policy import box, exact_crop, same_rect, stable_snapshot, focus_edge_witness, verify_png_inventory, png_dimensions, verify_lab_view_receipt
 from playwright.sync_api import sync_playwright
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
@@ -89,11 +89,11 @@ def main():
     width=args.width;height=900 if width==1440 else 844
     scheme="dark" if args.group=="dark" else "light"
     forced=args.group=="forced";rtl=args.group=="rtl"
-    report={"classification":"Original-scene actual Input geometry and interaction evidence only; optical parity and superiority not adjudicated",
+    report={"classification":"Original official scene and isolated first-party actual Input geometry/interaction; ordinary Lab mount structurally checked; optical parity and superiority not adjudicated",
       "officialSha":UPSTREAM,"officialDemoBlob":DEMO_BLOB,"officialComponentBlob":COMPONENT_BLOB,"kinoraSha":args.kinora_sha,
       "runId":__import__("os").environ.get("GITHUB_RUN_ID"),"attempt":__import__("os").environ.get("GITHUB_RUN_ATTEMPT"),
       "group":args.group,"viewport":[width,height],"directionStudy":"explicit document direction, not a localized translation" if rtl else "unaltered original direction",
-      "scene":"unmodified original official hero and first-party Lab scenes; no background normalization, no synthetic markup",
+      "scene":"original official hero and dedicated first-party Input view (ordinary Lab mount also checked); no background normalization, no synthetic markup",
       "scope":"Official hero deliberately has no Clear; separate first-party native clear study is not paired. No real subscription or external data.",
       "cases":{},"pairs":{},"failures":[],"files":{},"diagnosticFiles":{},"dimensions":{},"sourceCleanBefore":True,"sourceCleanAfter":False,"complete":False,"passed":False}
     def checkpoint():
@@ -139,6 +139,37 @@ def main():
     def assert_box(r,name,minwidth=1,minheight=1):
         box(r,width,height,minwidth,minheight)
 
+    def check_lab_mount(page, isolated):
+        main=page.locator("main.kp-lab")
+        assert main.count()==1
+        study=main.locator(':scope > [data-sample="input-native-form"]')
+        study.wait_for(state="visible",timeout=45000)
+        assert page.locator('[data-sample="input-native-form"]').count()==study.count()==1
+        form=study.get_by_role("form",name="Local email sample",exact=True)
+        assert form.count()==1
+        email=form.locator('input[type=email][name=email][required]')
+        submit=form.get_by_role("button",name="Subscribe",exact=True)
+        clear=study.locator('[data-sample="input-native-clear"]').get_by_role("textbox",name="Collection name",exact=True)
+        assert email.count()==submit.count()==clear.count()==1
+        native={"emailNative":email.evaluate("e=>e instanceof HTMLInputElement&&e.type==='email'&&e.name==='email'&&e.required&&!!e.form"),
+                "submitNative":submit.evaluate("e=>e instanceof HTMLButtonElement&&e.type==='submit'&&!!e.form"),
+                "clearNative":clear.evaluate("e=>e instanceof HTMLInputElement&&e.type==='text'")}
+        for name in ("Lab theme","Material tier"):
+            assert main.get_by_role("combobox",name=name,exact=True).count()==1
+            assert main.get_by_role("combobox",name=name,exact=True).is_visible()
+        receipt={"url":page.url,"study":main.get_attribute("data-study"),"mainCount":main.count(),"studyCount":study.count(),
+                 "selectCount":main.locator(".kp-lab-settings select").count(),"directChildren":main.locator(":scope > *").count(),**native,
+                 "otherSamples":[main.locator(selector).count() for selector in ('[data-sample="play"]','#kp-lab-controls','[data-sample="segmented-tabs"]')],
+                 "ordinaryPosition":study.evaluate("""e=>!e.closest('.kp-lab-samples') &&
+                   e.previousElementSibling?.getAttribute('aria-labelledby')==='kp-lab-controls' &&
+                   e.nextElementSibling?.querySelector('h2')?.textContent==='Selection controls'""") if not isolated else None}
+        assert receipt["url"]==ORIGINS["kinora"]+"/prism-controls-lab.html"+("?study=input" if isolated else "")
+        assert receipt["study"]==("input" if isolated else None)
+        assert all(native.values()) and receipt["selectCount"]==(2 if isolated else 6)
+        assert receipt["otherSamples"]==([0,0,0] if isolated else [1,1,1])
+        assert receipt["directChildren"]==3 if isolated else receipt["ordinaryPosition"] is True
+        return receipt
+
     def run_case(browser,side):
         record={"captures":{},"events":[],"expectedBlockedExternal":[],"blockedExternal":[],"pageErrors":[],"functional":False}
         report["cases"][side]=record;checkpoint()
@@ -163,10 +194,20 @@ def main():
             route_path="/docs/input" if side=="official" else "/prism-controls-lab.html"
             page.goto(ORIGINS[side]+route_path,wait_until="domcontentloaded",timeout=60000)
             if side=="kinora":
-                page.get_by_label("Lab theme").select_option("spatial-glass" if scheme=="dark" else "light")
-                page.get_by_label("Material tier").select_option("full")
-                page.wait_for_function("(choice)=>document.documentElement.dataset.prismAppearanceChoice===choice",
-                  arg="spatial-glass" if scheme=="dark" else "light",timeout=5000)
+                record["ordinaryLab"]=check_lab_mount(page,False)
+                page.goto(ORIGINS[side]+route_path+"?study=input",wait_until="domcontentloaded",timeout=60000)
+                record["isolatedLab"]=check_lab_mount(page,True)
+                checkpoint()
+                choice="spatial-glass" if scheme=="dark" else "light"
+                effective="solid" if forced else "full"
+                theme_select=page.get_by_role("combobox",name="Lab theme",exact=True)
+                tier_select=page.get_by_role("combobox",name="Material tier",exact=True)
+                theme_select.select_option(choice)
+                tier_select.select_option("full")
+                page.wait_for_function("""({choice,effective})=>{const root=document.documentElement;
+                  return root.dataset.prismAppearanceChoice===choice&&root.dataset.materialTier===effective&&
+                    root.style.getPropertyValue('--material-tier').trim()==='full'&&root.style.getPropertyValue('--material-tier-effective-global').trim()===effective}""",
+                  arg={"choice":choice,"effective":effective},timeout=5000)
                 stage=page.locator('[data-sample="input-native-form"]')
                 form_locator=stage.locator("form")
             else:
@@ -180,6 +221,27 @@ def main():
             node,form,host,label,submit=[x.element_handle(timeout=5000) for x in (field,form_locator,host_locator,label_locator,submit_locator)]
             assert all((node,form,host,label,submit))
             actor={"node":node,"form":form,"host":host,"label":label,"submit":submit}
+            if side=="kinora":
+                appearance_actor={"main":page.locator('main.kp-lab[data-study="input"]').element_handle(timeout=5000),
+                  "stage":stage.element_handle(timeout=5000),"theme":theme_select.element_handle(timeout=5000),
+                  "tier":tier_select.element_handle(timeout=5000),"form":form}
+                assert all(appearance_actor.values())
+                expected_appearance={"current":True,"choice":choice,"selectedTheme":choice,"selectedTier":"full",
+                  "requestedTier":"full","effectiveTier":effective,"effectiveToken":effective}
+                def appearance_now():
+                    actual=page.evaluate("""({main,stage,theme,tier,form})=>{
+                      const root=document.documentElement,selects=main.querySelectorAll('.kp-lab-settings select');
+                      return {current:main.isConnected&&stage.isConnected&&theme.isConnected&&tier.isConnected&&form.isConnected&&
+                        document.querySelectorAll('main.kp-lab').length===1&&document.querySelector('main.kp-lab[data-study="input"]')===main&&
+                        main.querySelectorAll(':scope > [data-sample="input-native-form"]').length===1&&main.querySelector(':scope > [data-sample="input-native-form"]')===stage&&
+                        selects.length===2&&selects[0]===theme&&selects[1]===tier&&stage.querySelectorAll('form').length===1&&stage.querySelector('form')===form,
+                        choice:root.dataset.prismAppearanceChoice,selectedTheme:theme.value,selectedTier:tier.value,
+                        requestedTier:root.style.getPropertyValue('--material-tier').trim(),effectiveTier:root.dataset.materialTier,
+                        effectiveToken:root.style.getPropertyValue('--material-tier-effective-global').trim()};
+                    }""",arg=appearance_actor)
+                    assert actual==expected_appearance,actual
+                    return actual
+                appearance_now()
             page.evaluate("""({node,form,host,label,submit})=>{
               const owners=new Set();for(const el of [node,form,host,label,submit])for(let e=el;e;e=e.parentNode)owners.add(e);
               let retired=false;const inspect=records=>{for(const r of records)for(const n of r.removedNodes)if(owners.has(n)||[...owners].some(e=>n.contains?.(e)))retired=true};
@@ -189,7 +251,7 @@ def main():
             if rtl:
                 # Explicit layout study only; no component-specific geometry or styling mutation.
                 page.evaluate("()=>document.documentElement.dir='rtl'")
-            form.scroll_into_view_if_needed(timeout=5000)
+            if side=="official":form.scroll_into_view_if_needed(timeout=5000)
             page.wait_for_function("()=>document.fonts.status==='loaded'",timeout=15000)
             if side=="official" and not forced:
                 page.wait_for_function("""e=>{const c=e.querySelector('canvas');if(!c||!e.hasAttribute('data-glass-ready'))return false;const s=getComputedStyle(c),d=Math.min(devicePixelRatio||1,2);return c.width===Math.max(2,Math.round(parseFloat(s.width)*d))&&c.height===Math.max(2,Math.round(parseFloat(s.height)*d))&&!(c.width===300&&c.height===150)&&c.getBoundingClientRect().width>0&&c.getBoundingClientRect().height>0}""",arg=host,timeout=15000)
@@ -211,6 +273,7 @@ def main():
             }""",arg={"form":form,"node":node})
             def read():
                 s=page.evaluate(SAMPLE,arg=actor)
+                s["appearance"]=appearance_now() if side=="kinora" else None
                 assert s["owner"] and s["required"] and s["name"]=="email" and s["labelText"]=="Email" and not s["disabled"] and not s["readOnly"],s
                 assert s["documentWidth"]==s["documentClientWidth"] and s["bodyWidth"]<=s["documentClientWidth"]<=width and s["viewport"]==[width,height],s
                 assert_box(s["form"],"actual complete native form")
@@ -221,7 +284,7 @@ def main():
                 if side=="official" and not forced:assert s["ready"] and s["canvasCurrent"] and s["paint"],"official actual canvas not observable at current CSS size"
                 return s
             RECT_KEYS=("field","host","label","submit","form")
-            STATE_KEYS=("owner","bodyWidth","documentWidth","documentClientWidth","viewport","scroll","value","valid","missing","mismatch",
+            STATE_KEYS=("owner","appearance","bodyWidth","documentWidth","documentClientWidth","viewport","scroll","value","valid","missing","mismatch",
               "focused","focusVisible","ariaInvalid","descriptions","submitText","inputHit","submitHit","labelHit","materialTokens",
               "paint","fieldStyle","hostStyle","labelStyle","canvasPresent","canvasVisible","canvasCurrent")
             error_find="""({form,message,node,submit,exact})=>{
@@ -286,10 +349,24 @@ def main():
                 checkpoint();return before
             empty=snap("original-empty");assert empty["value"]=="" and empty["missing"]
             # Focus the actual native input with real Tab travel, not DOM focus.
-            for _ in range(240):
-                if page.evaluate("e=>document.activeElement===e",arg=node):break
+            if side=="kinora":
+                tier=appearance_actor["tier"]
+                for _ in range(2):
+                    if tier.evaluate("e=>document.activeElement===e"):break
+                    page.keyboard.press("Tab")
+                assert tier.evaluate("e=>e.isConnected&&document.activeElement===e"),"Tab did not reach exact selected Material tier"
+                appearance_now()
                 page.keyboard.press("Tab")
+                assert page.evaluate("e=>document.activeElement===e",arg=node),"Expected Material tier → Email"
+                entry=read()
+                assert entry["focusVisible"] and entry["scroll"]==empty["scroll"] and same_rect(entry["form"],empty["form"],.01),entry
+                record["nativeTabEntry"]=entry
+            else:
+                for _ in range(240):
+                    if page.evaluate("e=>document.activeElement===e",arg=node):break
+                    page.keyboard.press("Tab")
             focus=snap("keyboard-focus");assert focus["focused"] and focus["focusVisible"]
+            if side=="kinora":assert focus["scroll"]==entry["scroll"]==empty["scroll"] and same_rect(focus["form"],entry["form"],.01) and same_rect(focus["form"],empty["form"],.01)
             record["focusMaterialChanged"]=any(focus[k]!=empty[k] for k in ("hostStyle","fieldStyle"))
             with Image.open(out/f"{side}-original-empty-viewport.png").convert("RGB") as before,Image.open(out/f"{side}-keyboard-focus-viewport.png").convert("RGB") as after:
                 record["focusEdgeWitness"]=focus_edge_witness(before,after,empty["host"],focus["host"],empty["scroll"],focus["scroll"])
@@ -325,7 +402,6 @@ def main():
                 clear_node=clear_field.element_handle(timeout=5000)
                 clear_owner=clear_scope.element_handle(timeout=5000)
                 clear_host=clear_field.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' ds-input-container ')][1]").element_handle(timeout=5000)
-                clear_owner.scroll_into_view_if_needed(timeout=5000)
                 clear_button=clear_scope.get_by_role("button",name="Clear input",exact=True)
                 clear_actor={"scope":clear_owner,"node":clear_node,"host":clear_host}
                 page.evaluate("""({scope,node,host})=>{let retired=false;const fixed=new Set();for(const el of [scope,node,host])for(let n=el;n;n=n.parentNode)fixed.add(n);
@@ -340,6 +416,7 @@ def main():
                       value:node.value,focused:node===document.activeElement,buttonFocused:!!b&&b===document.activeElement,
                       scope:rect(scope),field:rect(node),host:rect(host),button:q,hit:!!b&&(p===b||b.contains(p)),
                       direction:getComputedStyle(node).direction,scroll:[scrollX,scrollY],bodyWidth:document.body.scrollWidth,documentWidth:document.documentElement.scrollWidth,clientWidth:document.documentElement.clientWidth};}""",arg=clear_actor)
+                    row["appearance"]=appearance_now()
                     assert row["owner"] and row["direction"]==("rtl" if rtl else "ltr") and row["documentWidth"]==row["clientWidth"] and row["bodyWidth"]<=row["clientWidth"],row
                     for k in ("scope","field","host"):assert_box(row[k],k,44 if k=="field" else 1,44 if k=="field" else 1)
                     return row
@@ -357,7 +434,7 @@ def main():
                         return row
                     before=read_clear()
                     rect_keys=("scope","field","host")+ (("button",) if button else ())
-                    state_keys=("owner","value","focused","buttonFocused","hit","direction","scroll","bodyWidth","documentWidth","clientWidth")
+                    state_keys=("owner","appearance","value","focused","buttonFocused","hit","direction","scroll","bodyWidth","documentWidth","clientWidth")
                     def validate():
                         after=read_clear();assert stable_snapshot(before,after,rect_keys=rect_keys,state_keys=state_keys),{"before":before,"after":after}
                         return after
@@ -426,6 +503,7 @@ def main():
             expected[f"{state}-side-by-side.png"]=(2*max(left[0],right[0])+48,max(left[1],right[1])+58)
             assert report["pairs"][state]==report["files"][f"{state}-side-by-side.png"]
         verify_png_inventory(out,expected,report["files"])
+        verify_lab_view_receipt(report["cases"]["kinora"],ORIGINS["kinora"],"spatial-glass" if scheme=="dark" else "light","solid" if forced else "full")
         report["complete"]=report["sourceCleanAfter"] and set(report["cases"])=={"official","kinora"} and set(report["pairs"])==set(STATES) and all(report["cases"][side]["functional"] for side in ("official","kinora"))
     except Exception as exc:report["failures"].append({"inventory":repr(exc)})
     # Retain any unqualified diagnostic bytes independently, never counted.

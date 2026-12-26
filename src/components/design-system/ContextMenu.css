@@ -19,6 +19,15 @@
 .ds-context-submenu {
   z-index: calc(var(--z-toast, 260) + 1);
   min-width: min(192px, calc(100vw - 16px));
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.ds-context-submenu .ds-context-label,
+.ds-context-submenu .ds-context-shortcut {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .ds-context-header {

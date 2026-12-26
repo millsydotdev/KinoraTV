@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
-import { checkboxBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish } from './OpticalCheckboxCap'
+import { checkboxBoundaryInk,checkboxSatinBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish } from './OpticalCheckboxCap'
 import { contrast } from '../../lib/theme'
 import { pressedLens,stepSpring,refractedSampleSurface } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -80,7 +80,7 @@ test('optical neutral satin has an independent visible SDF shoulder through pres
   const bright={well:'#e7edf3',fill:'#e8a33a',ink:'#111318',edge:'#565d70',surface:'#eff1f5'}
   for(const palette of [dark,light,bright]){
     const off=checkboxCapFinish(palette,false,.75)
-    expect(off.frostEdge).toBe(checkboxBoundaryInk(palette.edge,palette.surface))
+    expect(off.frostEdge).toBe(checkboxSatinBoundaryInk(palette.edge,palette.surface))
     expect(contrast(off.frostEdge,palette.surface)).toBeGreaterThanOrEqual(5.5)
     expect(off.opaqueShoulder).toBe(true)
     expect(off).not.toHaveProperty('sampleSurface')
@@ -99,6 +99,7 @@ test('optical neutral satin has an independent visible SDF shoulder through pres
     const expanded=pressedLens(spring.x,rest,held,off.frostAtRest)
     expect(expanded.hx).toBeGreaterThan(initial.hx)
     expect(expanded.hy-initial.hy).toBeGreaterThan(expanded.hx-initial.hx)
+    expect((expanded.hy-initial.hy)*.22).toBeGreaterThan(3)
     expect(initial.frost).toBeGreaterThan(0)
     expect(expanded.frost).toBe(0)
     for(let i=0;i<180;i++)stepSpring(spring,0,18,.9,1/60)
@@ -162,5 +163,23 @@ test('checkbox boundary derives from the actual role and arbitrary current surfa
     const ink=checkboxBoundaryInk(role,surface)
     const maxNeutral=Math.max(contrast('#000000',surface),contrast('#ffffff',surface))
     expect(contrast(ink,surface)).toBeGreaterThanOrEqual(Math.min(5.5,maxNeutral))
+  }
+})
+
+// Excessively strong neutral roles remain identifiable without one flat
+// high-contrast ring. Both light and dark, and a custom coloured surface,
+// use exactly their own pigments and preserve the prior contrast headroom.
+test('satin checkbox quiets excess neutral contrast without sacrificing the boundary floor',()=>{
+  for(const [role,surface] of [['#10141d','#eef0f5'],['#eef0f5','#20242a'],['#e9d9ab','#3c351e']] as const){
+    const original=checkboxBoundaryInk(role,surface)
+    const satin=checkboxSatinBoundaryInk(role,surface)
+    expect(contrast(satin,surface)).toBeGreaterThanOrEqual(5.5)
+    expect(contrast(satin,surface)).toBeLessThan(contrast(original,surface))
+    expect(satin).not.toBe(original)
+    expect(satin).not.toBe(surface)
+  }
+  for(const [role,surface] of [['#e1e3e8','#e7e9ee'],['#31363a','#20242a'],['#777777','#777777']] as const){
+    const boundary=checkboxBoundaryInk(role,surface)
+    expect(contrast(checkboxSatinBoundaryInk(role,surface),surface)).toBeGreaterThanOrEqual(Math.min(5.5,contrast(boundary,surface)))
   }
 })

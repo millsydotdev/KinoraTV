@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { applyThemeTokensToElement, publishAppearanceTokens, resolveAppearance } from './theme'
+import { applyThemeTokensToElement, publishAppearanceTokens, publishAppearanceTokenTransaction, resolveAppearance } from './theme'
 import { defaultSpatialMaterial, resolveMaterial } from './material'
 import { defaultGeometry, resolveGeometry } from './geometry'
 import { defaultTypography, resolveTypography } from './typography'
@@ -52,6 +52,47 @@ describe('actual inline Appearance token publication', () => {
       expect(style.getPropertyPriority('--unrelated-inline-owner')).toBe('important')
       for (const [name, value] of Object.entries(next)) expect(style.getPropertyValue(name)).toBe(value)
     } finally { write.mockRestore() }
+  })
+
+  it('publishes one checked live complete declaration while preserving exact independent root owners', () => {
+    const element = document.createElement('div')
+    const style = element.style
+    const env = { backdropFilterSupported: true, reducedTransparency: false, forcedColors: false, increasedContrast: false }
+    const initial: Record<string, string> = { ...resolveAppearance({ theme: 'dark', accent: 'red', customAccent: '#e50d24' }).tokens,
+      ...resolveGeometry(defaultGeometry).tokens, ...resolveTypography(defaultTypography, 'standard').tokens,
+      ...resolveMotion(defaultMotion, {}).tokens, ...resolveMaterial(defaultSpatialMaterial, env).tokens }
+    const next: Record<string, string> = { ...initial, ...resolveMaterial({ ...defaultSpatialMaterial, values: { ...defaultSpatialMaterial.values, tier: 'lightweight' } }, env).tokens }
+    style.cssText = Object.entries(initial).map(([name,value]) => name+': '+value+';').join(' ')
+    style.setProperty('--audio-bar-height', '47px')
+    style.setProperty('--side-w', 'calc(20px + 4px)', 'important')
+    style.setProperty('--accent', '#000000', 'important')
+    const foreign = style.cssText.split('; ').filter(row=>row.startsWith('--audio-bar-height:')||row.startsWith('--side-w:'))
+    const write = vi.spyOn(style, 'setProperty')
+    const mutations = new MutationObserver(() => {})
+    mutations.observe(element, { attributes: true, attributeFilter: ['style'] })
+    try {
+      publishAppearanceTokenTransaction(element, next)
+      expect(write).not.toHaveBeenCalled()
+      expect(mutations.takeRecords()).toHaveLength(1)
+      for (const [name,value] of Object.entries(next)) {
+        expect(style.getPropertyValue(name)).toBe(value)
+        expect(style.getPropertyPriority(name)).toBe('')
+      }
+      expect(style.cssText.split('; ').filter(row=>row.startsWith('--audio-bar-height:')||row.startsWith('--side-w:'))).toEqual(foreign)
+      expect(style.getPropertyPriority('--side-w')).toBe('important')
+      publishAppearanceTokenTransaction(element, next)
+      expect(mutations.takeRecords()).toHaveLength(0)
+      // Foreign normal style is not within the transaction's admitted
+      // declaration grammar. Ordinary publication updates only owned names.
+      style.setProperty('color','green','important')
+      style.setProperty('--accent','#010203','important')
+      write.mockClear()
+      mutations.takeRecords()
+      publishAppearanceTokenTransaction(element, next)
+      expect(write.mock.calls).toEqual([['--accent',next['--accent']]])
+      expect(style.getPropertyValue('color')).toBe('green')
+      expect(style.getPropertyPriority('color')).toBe('important')
+    } finally { mutations.disconnect();write.mockRestore() }
   })
 
   it('keeps the actual theme resolver receipt and repairs external live color ownership', () => {

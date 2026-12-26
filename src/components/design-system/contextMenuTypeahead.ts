@@ -53,7 +53,7 @@ export function createContextMenuTypeahead() {
     if (expectedFocus === null || event.target !== expectedFocus) reset()
   }
 
-  function handle(event: KeyboardEvent, scope: HTMLElement, submenuId: string | null): boolean {
+  function handle(event: KeyboardEvent, scope: HTMLElement, submenuId: string | null, focusItem:(element:HTMLElement)=>void=element=>element.focus()): boolean {
     if (event.isComposing || event.keyCode === 229) { reset(); return false }
     if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.getModifierState('AltGraph') ||
         Array.from(event.key).length !== 1 || /[\s\p{C}]/u.test(event.key)) return false
@@ -92,7 +92,7 @@ export function createContextMenuTypeahead() {
     event.stopPropagation()
     if (match && match !== focus) {
       expectedFocus = match
-      try { match.focus() } finally { expectedFocus = null }
+      try { focusItem(match) } finally { expectedFocus = null }
       if (search === admitted && document.activeElement === match) admitted.focus = match
       else reset()
     }

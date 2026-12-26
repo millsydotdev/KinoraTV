@@ -1865,6 +1865,84 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Evening Cinema (Copy)')
   }, 20_000)
 
+  it('refreshes the mounted Appearance preview from real media-query change events while optics stay disabled', async () => {
+    // Use actual DOM MediaQueryList/EventTarget objects. Happy DOM does not
+    // implement every OS preference (contrast/transparency), so the authored
+    // device fixture changes only the four live matches getters. The real
+    // Settings subscription, resolver, CSSOM publication and render run.
+    const queries = ['(prefers-color-scheme: dark)', '(forced-colors: active)', '(prefers-contrast: more)', '(prefers-reduced-transparency: reduce)']
+    const values = new Map(queries.map((query) => [query, false]))
+    const nativeMatch = window.matchMedia.bind(window)
+    const lists = new Map(queries.map((query) => {
+      const media = nativeMatch(query)
+      Object.defineProperty(media, 'matches', { configurable: true, get: () => values.get(query) === true })
+      return [query, media] as const
+    }))
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => lists.get(query) ?? nativeMatch(query))
+    const listeners = queries.map((query) => {
+      const list = lists.get(query)!
+      const originalAdd = list.addEventListener.bind(list)
+      const add = vi.spyOn(list, 'addEventListener')
+      const remove = vi.spyOn(list, 'removeEventListener')
+      return { query, list, add, remove, originalAdd }
+    })
+    // Change the initial scheme during actual listener registration without
+    // dispatching an event. Initial post-registration sync must catch it.
+    const schemeListener = listeners[0]!
+    schemeListener.add.mockImplementation((...args) => {
+      values.set(schemeListener.query, true)
+      return Reflect.apply(schemeListener.originalAdd, schemeListener.list, args)
+    })
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs,
+      themeMode: 'system', reduceTransparency: false,
+      material: { ...defaultPrefs.material, values: { ...defaultPrefs.material.values, tier: 'lightweight' } },
+    }))
+    await mountAppearanceHonesty()
+    const stored = localStorage.getItem('kinora.prefs.v2')
+    expect(stored).not.toBeNull()
+    const mini = document.querySelector<HTMLElement>('.settings-mini-preview-box')!
+    const spatial = document.querySelector<HTMLElement>('.appearance-product-preset.is-spatial .appearance-preview')!
+    const stage = document.querySelector('.appearance-studio-stage-panel small')!
+    expect(mini.dataset.theme).toBe('dark')
+    expect(spatial.style.getPropertyValue('--material-tier')).toBe('lightweight')
+    expect(spatial.style.getPropertyValue('--material-tier-effective-global')).toBe('lightweight')
+    expect(stage.textContent).toContain('lightweight')
+    expect(document.querySelector('.appearance-stage-scenes[data-glass-host]')).toBeNull()
+    const change = async (query: string, value: boolean) => {
+      values.set(query, value)
+      await act(async () => { lists.get(query)!.dispatchEvent(new Event('change')) })
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(stored)
+      expect(document.querySelector('.appearance-draft-bar')?.textContent).toContain('Current profile appearance')
+      expect(document.querySelector('.appearance-product-preset.is-spatial .appearance-preview')).toBe(spatial)
+      expect(document.querySelector('.settings-mini-preview-box')).toBe(mini)
+    }
+    await change(queries[0]!, false)
+    expect(mini.dataset.theme).toBe('light')
+    await change(queries[0]!, true)
+    expect(mini.dataset.theme).toBe('dark')
+    for (const query of queries.slice(1)) {
+      await change(query, true)
+      expect(spatial.style.getPropertyValue('--material-tier')).toBe('lightweight')
+      expect(spatial.style.getPropertyValue('--material-tier-effective-global')).toBe('solid')
+      expect(stage.textContent).toContain('solid')
+      await change(query, false)
+      expect(spatial.style.getPropertyValue('--material-tier-effective-global')).toBe('lightweight')
+      expect(stage.textContent).toContain('lightweight')
+    }
+    await act(async () => root!.unmount())
+    root = null
+    for (const { add, remove } of listeners) {
+      const callbacks = add.mock.calls.filter(([event]) => event === 'change').map(([, callback]) => callback)
+      expect(callbacks).toHaveLength(1)
+      expect(remove.mock.calls.some(([event, callback]) => event === 'change' && callback === callbacks[0])).toBe(true)
+    }
+    for (const { query, list } of listeners) {
+      values.set(query, !values.get(query))
+      await act(async () => list.dispatchEvent(new Event('change')))
+    }
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(stored)
+  }, 20_000)
+
   it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
     await renderSettingsLocalMediaFlow('/settings/appearance')
     const tier = [...document.querySelectorAll<HTMLSelectElement>('select')].find((control) => control.closest('label')?.textContent?.startsWith('Performance tier'))!

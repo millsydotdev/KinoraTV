@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from input_receipt_policy import box, exact_crop, stable_snapshot, focus_edge_witness, verify_png_inventory, sha
+from input_receipt_policy import box, exact_crop, stable_snapshot, focus_edge_witness, verify_png_inventory, sha, verify_lab_view_receipt
 
 def rect(l,t,r,b):return {"left":l,"top":t,"right":r,"bottom":b,"width":r-l,"height":b-t}
 
@@ -54,5 +54,33 @@ class InputReceiptPolicy(unittest.TestCase):
             with self.assertRaises(AssertionError):verify_png_inventory(root,expected,hashes)
             extra.unlink();b.unlink()
             with self.assertRaises(AssertionError):verify_png_inventory(root,expected,hashes)
+
+    def test_exact_ordinary_and_isolated_mount_native_tab_and_material_receipt(self):
+        import copy
+        origin="http://127.0.0.1:4201"
+        ordinary={"url":origin+"/prism-controls-lab.html","study":None,"mainCount":1,"studyCount":1,
+                  "emailNative":True,"submitNative":True,"clearNative":True,"selectCount":6,
+                  "otherSamples":[1,1,1],"directChildren":10,"ordinaryPosition":True}
+        isolated={**ordinary,"url":origin+"/prism-controls-lab.html?study=input","study":"input","selectCount":2,
+                  "otherSamples":[0,0,0],"directChildren":3,"ordinaryPosition":None}
+        appearance={"current":True,"choice":"light","selectedTheme":"light","selectedTier":"full",
+                    "requestedTier":"full","effectiveTier":"solid","effectiveToken":"solid"}
+        empty={"owner":True,"focused":False,"focusVisible":False,"scroll":[0,0],"form":rect(1,2,80,90),"appearance":appearance}
+        focus={**empty,"focused":True,"focusVisible":True}
+        case={"ordinaryLab":ordinary,"isolatedLab":isolated,"nativeTabEntry":focus,
+              "captures":{"original-empty":{"native":empty,"after":empty},"keyboard-focus":{"native":focus,"after":focus},
+                          "clear-ready":{"native":{"appearance":appearance},"after":{"appearance":appearance}}}}
+        verify_lab_view_receipt(case,origin,"light","solid")
+        for mutation in (
+            lambda c:c["ordinaryLab"].update(selectCount=2),
+            lambda c:c["isolatedLab"].update(url=origin+"/prism-controls-lab.html"),
+            lambda c:c["isolatedLab"].update(clearNative=False),
+            lambda c:c["nativeTabEntry"].update(scroll=[0,1]),
+            lambda c:c["captures"]["keyboard-focus"]["native"].update(form=rect(1,3,80,91)),
+            lambda c:c["captures"]["clear-ready"]["after"]["appearance"].update(effectiveToken="full"),
+        ):
+            wrong=copy.deepcopy(case)
+            mutation(wrong)
+            with self.assertRaises(AssertionError):verify_lab_view_receipt(wrong,origin,"light","solid")
 
 if __name__=="__main__":unittest.main()

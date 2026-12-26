@@ -366,11 +366,23 @@ void main() {
   if (uFrostShoulder > 0.0) {
     float shoulder = 1.0 - smoothstep(uFrostShoulder, uFrostShoulder + (1.2 / uUnit), max(-dist, 0.0));
     float shoulderFrost = mix(uFrost, min(1.0, uFrost * 1.75), uEnclosedBackdrop);
-    // An admitted off-state checkbox uses a full-pigment inner core. Its
-    // opacity is independent of the press frost, so the silhouette is not
-    // washed away by the bright pointer light or fading frost. A smooth inner
-    // taper still exposes the curved lens and retains AA at the real SDF edge.
-    glass = mix(glass, uFrostEdge, shoulder * mix(shoulderFrost, 1.0, uOpaqueFrostShoulder));
+    // An admitted off-state checkbox uses a solid-pigment outer core. Its
+    // outer coverage is independent of press frost, so the true silhouette
+    // stays defined under pointer light. The inner part can reveal the
+    // curved lens; the actual SDF edge and AA are unchanged.
+    // Only the neutral checkbox requests an opaque shoulder. Its outer
+    // edge retains the full contrast-qualified pigment. Across the inner
+    // shoulder smoothly expose a little of the *actual* refracted light,
+    // especially towards the upper-facing cap, rather than paint a flat
+    // constant band over the bevel. The original nonopaque Switch/Slider
+    // shoulder stays byte-for-byte equivalent in its arithmetic.
+    float shoulderCoverage = mix(shoulderFrost, 1.0, uOpaqueFrostShoulder);
+    if (uOpaqueFrostShoulder > 0.5) {
+      float inward = smoothstep(0.0, uFrostShoulder, max(-dist, 0.0));
+      float reveal = inward * (0.08 + 0.10 * up + 0.04 * facing);
+      shoulderCoverage *= 1.0 - reveal;
+    }
+    glass = mix(glass, uFrostEdge, shoulder * shoulderCoverage);
   }
 
   // The edge of the lens, one pixel soft

@@ -4,7 +4,7 @@ import { BulkActionBar, Drawer, Pagination, RadioGroup, SectionHeading } from '.
 import { EmptyState, ErrorState, RefreshStatusPill, SaveIndicator, SkeletonCard, SkeletonRail, type SaveStatusState } from '../design-system/Feedback'
 import { Tooltip } from '../design-system/Tooltip'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../TechnicalBadges'
-import { AgeRatingBadge } from '../AgeRatingBadge'
+import { AgeRatingBadge, ratingSystemFromSource } from '../AgeRatingBadge'
 import { RemoteHintBar } from '../RemoteHintBar'
 import type { ResolvedInputProfile } from '../../lib/inputManager'
 import './labCustomFamilies.css'
@@ -65,9 +65,19 @@ export function LabCustomFamilies(){
     <PrismCard data-sample="technical-badges"><h2>Technical badges</h2><p>Authored source and current-stream labels, not decoded measurement.</p>
       <TechnicalBadgeGroup><TechnicalBadge format="4K" context="source"/><TechnicalBadge format="HDR10" context="source"/><TechnicalBadge format="5.1" context="stream"/><TechnicalBadge format="HEVC" context="stream"/><TechnicalBadge format="AD"/><TechnicalBadge format="Live"/><TechnicalBadge format="Rec"/><TechnicalBadge format="Catch-up"/></TechnicalBadgeGroup>
     </PrismCard>
-    <PrismCard data-sample="age-rating"><h2>Age rating labels</h2><p>Neutral source metadata labels, no certification mark.</p>
-      <TechnicalBadgeGroup><AgeRatingBadge rating="PG-13" system="mpa"/><AgeRatingBadge rating="TV-MA" system="tv"/><AgeRatingBadge rating="15" system="auto"/></TechnicalBadgeGroup>
-      <p>BBFC rating omitted until the appropriate usage terms permit it; not falsely attributed.</p>
+    <PrismCard data-sample="age-rating"><h2>Age rating labels</h2><p>Authored demonstration inputs, not provider data or official certification. Neutral text reports the explicitly supplied authority only.</p>
+      <TechnicalBadgeGroup>
+        <AgeRatingBadge rating="PG-13" system={ratingSystemFromSource('MPAA')} showSourceLabel/>
+        <AgeRatingBadge rating="TV-MA" system={ratingSystemFromSource('US TV Parental Guidelines')} showSourceLabel/>
+        <AgeRatingBadge rating="15" system={ratingSystemFromSource(null)} showSourceLabel/>
+      </TechnicalBadgeGroup>
+      <p>Restricted or unrecognized explicit source authorities are withheld. Matching code spelling does not establish a territory.</p>
+      <TechnicalBadgeGroup>
+        <AgeRatingBadge rating="15" system={ratingSystemFromSource('BBFC')} showSourceLabel/>
+        <AgeRatingBadge rating="15" system={ratingSystemFromSource('unknown')} showSourceLabel/>
+        <AgeRatingBadge rating="12A" system={ratingSystemFromSource(null)} showSourceLabel/>
+      </TechnicalBadgeGroup>
+      <p>BBFC licensing is not established. No authority marks or unsupported neutral substitutes appear.</p>
     </PrismCard>
     <PrismCard data-sample="remote-hints"><h2>Remote and gamepad hints</h2>
       <label>Controller profile <select value={profile} onChange={e=>setProfile(e.currentTarget.value as ResolvedInputProfile)}>

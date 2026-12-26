@@ -29,6 +29,38 @@ describe('actual decorative preset CSSOM publication', () => {
     } finally { write.mockRestore(); index.mockRestore() }
   })
 
+  it('rechecks one actual serialized declaration for unchanged full palettes and still repairs live drift', () => {
+    const element = document.createElement('span')
+    const env = { backdropFilterSupported: true, reducedTransparency: false, forcedColors: false, increasedContrast: false }
+    const colors = resolveAppearance({ theme: 'dark', accent: 'red', customAccent: '#e50d24' }).tokens
+    const tokens = { ...colors, ...resolveMaterial(defaultSpatialMaterial, env).tokens }
+    const owned = publishAppearancePresetPreview(element, tokens, new Set())
+    const read = vi.spyOn(element.style, 'getPropertyValue')
+    const priority = vi.spyOn(element.style, 'getPropertyPriority')
+    const write = vi.spyOn(element.style, 'setProperty')
+    try {
+      const prior = element.style.cssText
+      const unchanged = publishAppearancePresetPreview(element, { ...tokens }, owned)
+      expect(unchanged.size).toBe(owned.size)
+      expect(element.style.cssText).toBe(prior)
+      expect(read).not.toHaveBeenCalled()
+      expect(priority).not.toHaveBeenCalled()
+      expect(write).not.toHaveBeenCalled()
+      // The same requested palette no longer has the same physical CSSOM.
+      element.style.setProperty('--accent', '#010203', 'important')
+      element.style.setProperty('--foreign-appearance-owner', 'gold', 'important')
+      read.mockClear(); priority.mockClear(); write.mockClear()
+      const repaired = publishAppearancePresetPreview(element, tokens, unchanged)
+      expect(repaired.size).toBe(owned.size)
+      expect(read).toHaveBeenCalled()
+      expect(write).toHaveBeenCalledWith('--accent', tokens['--accent'])
+      expect(element.style.getPropertyValue('--accent')).toBe(tokens['--accent'])
+      expect(element.style.getPropertyPriority('--accent')).toBe('')
+      expect(element.style.getPropertyValue('--foreign-appearance-owner')).toBe('gold')
+      expect(element.style.getPropertyPriority('--foreign-appearance-owner')).toBe('important')
+    } finally { read.mockRestore(); priority.mockRestore(); write.mockRestore() }
+  })
+
   it('repairs exact owned drift and removes only retired owned values without replacing an independent inline owner', () => {
     const element = document.createElement('span')
     const owned = publishAppearancePresetPreview(element, { '--one': 'red', '--two': 'blue', '--third': 'green' }, new Set())

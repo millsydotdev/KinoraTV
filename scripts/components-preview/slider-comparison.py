@@ -472,10 +472,12 @@ def case(browser, scheme, forced, which):
             page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[section,rgb],timeout=5000)
             record['normalizedBackdrop']=section.evaluate("e=>getComputedStyle(e).backgroundColor")
             record["normalizedOptical"]=optical_receipt(page,which,control,wrapper,forced)
-        for _ in range(180):
-            if value_of(control)["focused"]:break
+        for tabs in range(181):
+            if value_of(control)["focused"]:
+                record["tabsToRange"] = tabs
+                break
+            assert tabs < 180, 'slider not reached by real Tab'
             page.keyboard.press("Tab")
-        assert value_of(control)["focused"],'slider not reached by real Tab'
         if which == "kinora" and initial["value"] != 40:
             page.keyboard.press("Home")
             for _ in range(8):
@@ -506,12 +508,9 @@ def case(browser, scheme, forced, which):
         # Focus evidence uses the genuine Tab sequence and the component's
         # actual focus-visible styling, not a scripted class or synthetic ring.
         page.keyboard.press("Tab")
-        if not value_of(control)["focused"]:
-            for _ in range(120):
-                page.keyboard.press("Tab")
-                if value_of(control)["focused"]:
-                    break
-        assert value_of(control)["focused"], "native Tab did not reach slider"
+        assert not value_of(control)["focused"], "Tab did not leave the range"
+        page.keyboard.press("Shift+Tab")
+        record["focusReturn"] = wait_value(control,40,"Shift+Tab return",which=which,record=record,require_focus=True)
         record["focus"] = focus_receipt(which,control,track)
         record["captures"]["focus"] = capture(page,control,wrapper,track,name+"-focus",optical=optical)
 

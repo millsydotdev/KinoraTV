@@ -83,7 +83,8 @@ class ValueAdmissionFailure(AssertionError):
         latest = transition["samples"][-1] if transition["samples"] else None
         super().__init__(
             f"{transition['operation']}: expected {transition['expected']}; "
-            f"{transition['outcome']}; no three current coherent samples by 2500ms; last {latest}"
+            f"{transition['outcome']}; observed {transition['observed']}; "
+            f"no three current coherent samples by 2500ms; last {latest}"
         )
 
 
@@ -194,6 +195,24 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
             transition["outcome"] = "semantic-mismatch"
         else:
             transition["outcome"] = "insufficient-consecutive-samples"
+    # A final transport timeout cannot erase earlier native/ARIA disagreement.
+    # Classify only observations received on time from the current owner.
+    current = [row for row in transition["samples"] if row["withinDeadline"]
+               and row["native"].get("pinCurrent") is True]
+    observed = "no-current-sample" if not current else "insufficient-consecutive-samples"
+    if any(not row["coherent"] for row in current):
+        observed = "semantic-mismatch"
+    for row in reversed(current):
+        native = row["native"]
+        raw, text = native.get("valueRaw"), native.get("ariaText")
+        if (native.get("connected") is True and native.get("native") is True
+                and native.get("value") == native.get("valueAsNumber") == expected
+                and raw == str(expected) and text is not None
+                and text != (raw if which == "official" else raw + "%")):
+            observed = "native-aria-text-mismatch"
+            transition["ariaTextMismatch"] = {"elapsedMs": row["elapsedMs"], "native": raw, "ariaText": text}
+            break
+    transition["observed"] = observed
     checkpoint()
     raise ValueAdmissionFailure(transition)
 

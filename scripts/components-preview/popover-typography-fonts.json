@@ -1,0 +1,41 @@
+{
+  "classification": "Controlled repository-TTF variant; not original CDN CSS, subsets, historical typography or superiority.",
+  "repository": "https://github.com/google/fonts",
+  "commit": "d50d12f162efc7bde4ce60f64b03949c56c9f317",
+  "tree": "6e59a7197457d8a20d821236693636737b17eb6d",
+  "officialCssBlob": "174d0ac0a4d59ccee3ab6fcdb829e9ebb2f5af9a",
+  "cssSha256": "14cf81ea2c68b4e1646cf5f2302fa12486e62c91d3498b90bdfdbed0d98a261a",
+  "fonts": {
+    "calsans": {
+      "font": "ofl/calsans/CalSans[GEOM,SHRP,opsz,wght].ttf",
+      "blob": "76102a1a4f3d33300237126200066517c2348871",
+      "bytes": 756388,
+      "sha256": "d6d89f5501e22d9bb7ad7b72870e3eac7458b95852625e8de29820c0a6aa5ae5",
+      "notice": "ofl/calsans/OFL.txt",
+      "noticeBlob": "700a010b1f10875c02c036e084e7b47096fc49cc",
+      "noticeBytes": 4381,
+      "noticeSha256": "f524c75cf03ff7554b96d9b9417081dcab3b4a8ee73c1fae215fb8c79a475030"
+    },
+    "geist": {
+      "font": "ofl/geist/Geist[wght].ttf",
+      "blob": "f63f0afc6390323715972b6645115485f37cc9f4",
+      "bytes": 169056,
+      "sha256": "73894e0448cae90a92b6c2f8732b7bb9acb7b94c418bff559dad4a18e1de9659",
+      "notice": "ofl/geist/OFL.txt",
+      "noticeBlob": "61f6f4b7853081236aec6407f2dd3c7170997f84",
+      "noticeBytes": 4387,
+      "noticeSha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    },
+    "geistmono": {
+      "font": "ofl/geistmono/GeistMono[wght].ttf",
+      "blob": "173867dce0580ea751e4b9c558740d34f20ce549",
+      "bytes": 171948,
+      "sha256": "d00e590b8eb3a59acc329b2d044fd143ae935090b7da33199ebee27cc7de8196",
+      "notice": "ofl/geistmono/OFL.txt",
+      "noticeBlob": "61f6f4b7853081236aec6407f2dd3c7170997f84",
+      "noticeBytes": 4387,
+      "noticeSha256": "1781d2806a07d91c4edf4740b88449fab7d0eadad53f7c351b94cd4d4eb8c00f"
+    }
+  },
+  "cssBytes": 1367
+}

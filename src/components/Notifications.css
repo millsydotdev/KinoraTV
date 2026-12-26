@@ -571,6 +571,21 @@
   .ds-toast-stack .kinora-glass-notice button { min-width: 44px; min-height: 44px; }
 }
 
+/* Standard notification actions keep the same native touch target in solid,
+   reduced-transparency and forced-color modes as in optical mode. Legacy
+   compact app feedback keeps its separate existing geometry. */
+.ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-action-btn {
+  box-sizing: border-box;
+  min-inline-size: 60px;
+  min-block-size: 44px;
+}
+.ds-toast-stack .ds-toast.kinora-glass-notice > .ds-toast-close-btn {
+  box-sizing: border-box;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  flex: none;
+}
+
 /* V8 Lab-only Toast material/action candidate; source remains unapproved pending capped runtime. */
 /*
  * V7 removes Lab material overlays and leaves GlassLayer's pinned optical
@@ -637,6 +652,22 @@
   :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid'])
     .ds-toast-stack .kinora-glass-notice button.ds-toast-action-btn:not(.ds-toast-close-btn):active::before {
     background: color-mix(in srgb, var(--glass-interactive) 72%, var(--accent-soft) 28%);
+  }
+
+  /* A qualified optical standard toast paints the choice's native pointer/
+     key light in its own GlassLayer. Match the pinned upstream action's
+     translucent current-colour pill rather than placing an opaque second
+     material over that real light. The native button and fallback retain
+     the existing geometry, focus ring and Appearance-resolved text colour. */
+  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-mode='tv']):not([data-motion='reduce'])
+    .ds-toast-stack .ds-toast.kinora-glass-notice[data-glass-host][data-glass-ready] > button.ds-toast-action-btn[data-glass-pick]::before {
+    border-color: transparent;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    box-shadow: none;
+  }
+  :root:not([data-transparency='reduced']):not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-mode='tv']):not([data-motion='reduce'])
+    .ds-toast-stack .ds-toast.kinora-glass-notice[data-glass-host][data-glass-ready] > button.ds-toast-action-btn[data-glass-pick]:is(:hover,:active)::before {
+    background: color-mix(in srgb, currentColor 15%, transparent);
   }
 }
 

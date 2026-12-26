@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgeRatingBadge } from './AgeRatingBadge'
+import { AgeRatingBadge, ratingSystemFromSource } from './AgeRatingBadge'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -44,6 +44,26 @@ describe('AgeRatingBadge', () => {
   it.each(['12A', 'TV-999', 'UNRATED-CUSTOM', '', '8.9', '15+', 'TV MA?'])('does not invent a rating for %s', (rating) => {
     act(() => root.render(<AgeRatingBadge rating={rating} />))
     expect(host.innerHTML).toBe('')
+  })
+
+  it('keeps exact explicit source systems separate from an unreported territory in the visible Lab label',()=>{
+    act(()=>root.render(<>
+      <AgeRatingBadge rating="PG-13" system={ratingSystemFromSource('MPAA')} showSourceLabel/>
+      <AgeRatingBadge rating="TV-MA" system={ratingSystemFromSource('US TV Parental Guidelines')} showSourceLabel/>
+      <AgeRatingBadge rating="15" system={ratingSystemFromSource(null)} showSourceLabel/>
+    </>))
+    const badges=[...host.querySelectorAll('.age-rating-source-labelled')]
+    expect(badges.map(badge=>badge.textContent)).toEqual([
+      'Source US MPA rating: PG-13','Source US TV rating: TV-MA','Source rating (territory/authority not reported): 15',
+    ])
+    expect(badges.map(badge=>badge.getAttribute('aria-label'))).toEqual(badges.map(badge=>badge.textContent))
+    expect(host.querySelector('img,svg')).toBeNull()
+    act(()=>root.render(<>
+      <AgeRatingBadge rating="15" system={ratingSystemFromSource('BBFC')} showSourceLabel/>
+      <AgeRatingBadge rating="15" system={ratingSystemFromSource('unknown')} showSourceLabel/>
+      <AgeRatingBadge rating="12A" system={ratingSystemFromSource(null)} showSourceLabel/>
+    </>))
+    expect(host.querySelector('.age-rating-badge')).toBeNull()
   })
 
   it('does not treat a TV code as an MPA movie rating', () => {

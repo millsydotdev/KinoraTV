@@ -9,6 +9,10 @@
 .kp-lab h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: 0 1rem; }
 .kp-lab select { margin-inline-start: .5rem; min-block-size: 44px; }
 .kp-lab { font-family: var(--font, system-ui, sans-serif); }
+.kp-lab[data-study="input"] { grid-template-columns: minmax(0, 1fr); }
+.kp-lab[data-study="input"] .kp-lab-settings label { min-inline-size: 0; }
+.kp-lab[data-study="input"] .kp-lab-settings select { max-inline-size: calc(100% - .5rem); }
+.kp-lab[data-study="input"] form { grid-template-columns: minmax(0, 1fr); }
 .kp-lab-samples { display: flex; flex-wrap: wrap; gap: .75rem; }
 .kp-lab-stage {
   inline-size: 290px;
@@ -25,6 +29,16 @@
   background-color: var(--surface-1);
   background-image: var(--kp-lab-tint), var(--kp-lab-grid-x), var(--kp-lab-grid-y);
 }
+/* The native setting's held lens projects beyond its track. Reserve real
+   scene area on both sides instead of showing a slice of the page backdrop
+   beside the convex cap. The actual component dimensions remain unchanged. */
+.kp-lab-stage[data-sample='setting-switch'] {
+  box-sizing: border-box;
+  inline-size: 350px;
+  padding-inline: 28px;
+  padding-block: 12px;
+}
+.kp-lab-stage[data-sample='setting-switch'] .kp-setting-switch { justify-self: center; }
 .kp-lab h1, .kp-lab h2 { font-family: var(--font-brand, var(--font)); }
 .kp-lab-settings { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
 .kp-lab-settings select {
@@ -84,6 +98,14 @@
       background: var(--surface-selected);
     }
   }
+}
+
+/* Only the explicit source Play specimen needs room beyond its fixed native
+ * hit box: genuine held optics reached 81px below centre in the previous
+ * 130px stage, crossing into the adjacent Lab gap. Leave the original stage
+ * texture and the control's 64px native geometry alone. */
+.kp-lab-optical-stage[data-sample='play']:has(> .kp-button[data-lab-source-play][data-glass-host]) {
+  min-block-size: 192px;
 }
 
 /* Comparator stage only: a controlled neutral illustration, never a component palette. */

@@ -51,12 +51,13 @@ function MenuStudy(){
 }
 
 function DialogStudy(){
-  const [open,setOpen]=useState(false),[value,setValue]=useState(''),[result,setResult]=useState('Not applied')
+  const [open,setOpen]=useState(false),[value,setValue]=useState(''),[committed,setCommitted]=useState(''),[result,setResult]=useState('Not applied')
+  const closeDialog=()=>{setValue(committed);setOpen(false)}
   return <PrismCard data-sample="dialog"><h2>Dialog</h2>
-    <PrismButton onClick={()=>setOpen(true)}>Review playback options</PrismButton>
-    <Modal isOpen={open} onClose={()=>setOpen(false)} title="Playback preferences" description="Preview only" className="study-dialog"
-      footer={<PrismButtonGroup aria-label="Dialog actions"><PrismButton onClick={()=>setOpen(false)}>Cancel</PrismButton>
-        <PrismButton variant="primary" onClick={()=>{setResult(value||'Applied');setOpen(false)}}>Apply</PrismButton></PrismButtonGroup>}>
+    <PrismButton onClick={()=>{setValue(committed);setOpen(true)}}>Review playback options</PrismButton>
+    <Modal isOpen={open} onClose={closeDialog} title="Playback preferences" description="Preview only" className="study-dialog"
+      footer={<PrismButtonGroup aria-label="Dialog actions"><PrismButton onClick={closeDialog}>Cancel</PrismButton>
+        <PrismButton variant="primary" onClick={()=>{setCommitted(value);setResult(value||'Applied');setOpen(false)}}>Apply</PrismButton></PrismButtonGroup>}>
       <PrismInput aria-label="Playback preference name" value={value} onChange={e=>setValue(e.currentTarget.value)} />
     </Modal><output>{result}</output>
   </PrismCard>

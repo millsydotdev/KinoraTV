@@ -56,7 +56,7 @@ export function resolveSettingSwitchFace({track,accent,text,surface,position,tin
     // A full hold must retain enough current-role pigment to remain legible
     // against the refracted rail. Its center and edge still sample the actual
     // shared optics, not a second painted cap.
-    frostAtHold:.40+.09*shoulder+.04*clamp(tint),
+    frostAtHold:.18+.10*shoulder+.04*clamp(tint),
   }
 }
 
@@ -71,9 +71,17 @@ export function resolveSettingSwitchLens(press:number,rest:{w:number;h:number},h
   const transition=p*p*(3-2*p)
   const atRest=1-transition
   return {...lens,frost:lens.frost+face.frostAtHold*transition,
-    inner:lens.inner+.022*atRest,
-    topRefl:lens.topRefl+.08*atRest,
-    shadowOpacity:lens.shadowOpacity+.018*atRest,
+    inner:lens.inner+.022*atRest+.035*transition,
+    topRefl:lens.topRefl+.08*atRest+.06*transition,
+    // Keep the actual refracting face open while giving its curved boundary
+    // more directional Fresnel/caustic definition and a soft lower contact
+    // shadow. These are the existing physical shader uniforms, not a CSS
+    // duplicate face or a second outline; rest and native geometry are intact.
+    rim:lens.rim+.13*transition,
+    caustic:lens.caustic+.045*transition,
+    shadowOpacity:lens.shadowOpacity+.018*atRest+.020*transition,
+    shadowSoftness:lens.shadowSoftness+5*transition,
+    shadowOffset:lens.shadowOffset+3*transition,
   }
 }
 
