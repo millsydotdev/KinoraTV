@@ -47,6 +47,7 @@ vi.mock('../lib/native', async (original) => {
     openLocalMediaFolder: vi.fn().mockResolvedValue(true),
     getLocalMediaCatalogue: vi.fn().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 }),
     getStorageVolumesInfo: vi.fn().mockResolvedValue(null),
+    dvrGetStorageInfo: vi.fn().mockResolvedValue(null),
   }
 })
 
@@ -97,6 +98,7 @@ beforeEach(() => {
   vi.mocked(native.openLocalMediaFolder).mockReset()
   vi.mocked(native.openLocalMediaFolder).mockResolvedValue(true)
   vi.mocked(native.getLocalMediaCatalogue).mockReset().mockResolvedValue({ movies: [], series: [], totalMediaBytes: 0 })
+  vi.mocked(native.dvrGetStorageInfo).mockReset().mockResolvedValue(null)
   vi.mocked(native.getStorageVolumesInfo).mockReset().mockResolvedValue({
     volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
     percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
@@ -2099,6 +2101,177 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     if(scenario==='native-storage') expect((control as HTMLButtonElement).disabled).toBe(true) // no folders in fixture
     expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
     expect(keys.map(key=>localStorage.getItem(key))).toEqual(before)
+    expect(native.setPlatformMode).not.toHaveBeenCalled()
+    expect(native.startRemoteServer).not.toHaveBeenCalled()
+  })
+
+  // Deliberately hold native-shaped read receipts at the IPC boundary.
+  // Real renderer search/focus must remain on the exact owner across
+  // completion or refusal, without rewriting the route to a prerequisite.
+  it.each(['resolved', 'refused'] as const)('keeps the native data-directory deep link when its read is %s', async (outcome) => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    let finish!: (value: Awaited<ReturnType<typeof native.getAppInfo>>) => void
+    let refuse!: (reason: unknown) => void
+    vi.mocked(native.getAppInfo).mockReturnValue(new Promise((resolve,reject) => { finish=resolve; refuse=reject }))
+    await renderSettingsLocalMediaFlow('/settings/privacy')
+    const scope=document.querySelector('.settings-nav-col')!
+    const input=scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Active data directory')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    const result=[...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(button=>button.getAttribute('aria-label')==='Active data directory')!
+    expect(result).toBeDefined()
+    await act(async()=>result.click())
+    await settle()
+    const target=document.getElementById('set-active-data-directory')!
+    const route='/settings/about?highlight=set-active-data-directory'
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(route)
+    expect(document.activeElement).toBe(target)
+    expect(target.textContent).toContain('Reading data directory')
+    const before=localStorage.getItem('kinora.prefs.v2')
+    await act(async()=>{
+      if(outcome==='resolved') finish({name:'Kinora',version:'0.6.0',profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0',commitHash:'test-commit',dataDir:'/test/fixture-only'})
+      else refuse(new Error('Build information unavailable'))
+    })
+    await settle()
+    expect(document.getElementById(target.id)).toBe(target)
+    expect(document.activeElement).toBe(target)
+    expect(target.textContent).toContain(outcome==='resolved'?'/test/fixture-only':'Unavailable')
+    expect(target.textContent).not.toContain('Reading data directory')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(route)
+    expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+  })
+
+  it.each(['resolved', 'refused'] as const)('keeps the native disk-usage deep link when its read is %s', async (outcome) => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    let finish!: (value: Awaited<ReturnType<typeof native.dvrGetStorageInfo>>) => void
+    let refuse!: (reason: unknown) => void
+    vi.mocked(native.dvrGetStorageInfo).mockReturnValue(new Promise((resolve,reject)=>{ finish=resolve;refuse=reject }))
+    await renderSettingsLocalMediaFlow('/settings/privacy')
+    const scope=document.querySelector('.settings-nav-col')!
+    const input=scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Disk usage')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    const result=[...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(button=>button.getAttribute('aria-label')==='Disk usage')!
+    expect(result).toBeDefined()
+    await act(async()=>result.click())
+    await settle()
+    const target=document.getElementById('set-disk-usage')!
+    const route='/settings/dvr?highlight=set-disk-usage'
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(route)
+    expect(document.activeElement).toBe(target)
+    expect(target.textContent).toContain('Checking storage space')
+    expect(target.textContent).not.toContain('GB used')
+    const before=localStorage.getItem('kinora.prefs.v2')
+    await act(async()=>{
+      if(outcome==='resolved') finish({storagePath:'/test/recordings',totalDiskBytes:10*1024**3,availableDiskBytes:7*1024**3,usedByRecordingsBytes:2*1024**3,recordingCount:1,isLowDisk:false})
+      else refuse(new Error('Storage telemetry unavailable'))
+    })
+    await settle()
+    expect(document.getElementById(target.id)).toBe(target)
+    expect(document.activeElement).toBe(target)
+    expect(target.textContent).toContain(outcome==='resolved'?'2.0 GB used · 7.0 GB free':'Storage space unavailable')
+    expect(target.textContent).not.toContain('Checking storage space')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(route)
+    expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+  })
+
+  it.each(['client','standalone','refused','route-retired','explicit-close'] as const)('defers the cold Client deep link until the exact platform receipt is %s', async (scenario) => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    if(scenario==='refused') localStorage.setItem('kinora.platform.mode.v1','client') // stale native hint, not authority
+    const groupKey='kinora.settings.group.server-companion-sync-architecture'
+    if(scenario==='client'||scenario==='route-retired')localStorage.setItem(groupKey,'false')
+    let finish!: (value: Awaited<ReturnType<typeof native.getPlatformMode>>) => void
+    vi.mocked(native.getPlatformMode).mockReturnValue(new Promise(resolve=>{finish=resolve}))
+    await renderSettingsLocalMediaFlow('/settings/privacy')
+    const scope=document.querySelector('.settings-nav-col')!
+    const input=scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Server TLS fingerprint')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    const option=[...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(node=>node.getAttribute('aria-label')==='Server TLS fingerprint')!
+    expect(option).toBeDefined()
+    await act(async()=>option.click())
+    await settle()
+    const direct='/settings/data?highlight=settings-server-fingerprint'
+    const fallback='/settings/data?highlight=set-platform-operating-mode&requested=settings-server-fingerprint'
+    const location=()=>document.querySelector('[data-testid="settings-location"]')?.textContent
+    expect(location()).toBe(direct)
+    expect(document.querySelector('[data-settings-awaiting]')?.textContent).toContain('Reading current platform mode')
+    expect(document.activeElement).toBe(document.querySelector('[data-settings-awaiting]'))
+    expect(document.getElementById('settings-server-fingerprint')).toBeNull()
+    expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
+    const before=localStorage.getItem('kinora.prefs.v2')
+    const group=document.querySelector<HTMLElement>('#collapsible-settings-group-server-companion-sync-architecture')!
+    const trigger=group.querySelector<HTMLButtonElement>('.collapsible-trigger')!
+    if(scenario==='client'||scenario==='route-retired')expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    if(scenario==='explicit-close'){
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      await act(async()=>{trigger.focus();trigger.click()})
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    }
+    if(scenario==='route-retired'){
+      const appearance=[...scope.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')].find(node=>node.textContent?.trim()==='Appearance')!
+      expect(appearance).toBeDefined()
+      await act(async()=>appearance.click())
+      await settle()
+      expect(location()).toBe('/settings/appearance')
+    }
+    const receipt=(mode:'standalone'|'client')=>({mode,serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0})
+    await act(async()=>finish(scenario==='refused'?null:receipt(scenario==='standalone'?'standalone':'client')))
+    await settle();await settle()
+    if(scenario==='client'){
+      expect(location()).toBe(direct)
+      const target=document.getElementById('settings-server-fingerprint') as HTMLInputElement
+      expect(target.value).toBe('')
+      expect(document.activeElement).toBe(target)
+      expect(target.closest('[inert]')).toBeNull()
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      expect(localStorage.getItem(groupKey)).toBe('true')
+      expect(document.querySelector('[data-settings-awaiting]')).toBeNull()
+    } else if(scenario==='explicit-close'){
+      expect(location()).toBe(direct)
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(document.getElementById('settings-server-fingerprint')?.closest('[inert]')).not.toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      expect(document.querySelector('.settings-center-col [role="status"]')?.textContent).not.toContain('This setting shortcut is no longer available')
+      expect(localStorage.getItem(groupKey)).toBe('false')
+      await act(async()=>trigger.click())
+      expect(document.getElementById('settings-server-fingerprint')?.closest('[inert]')).toBeNull()
+    } else if(scenario==='route-retired'){
+      expect(location()).toBe('/settings/appearance')
+      expect(document.getElementById('settings-server-fingerprint')).toBeNull()
+    } else {
+      expect(location()).toBe(fallback)
+      expect(document.activeElement).toBe(document.getElementById('set-platform-operating-mode'))
+      expect(document.querySelector('[data-settings-requested="settings-server-fingerprint"]')?.textContent).toContain('is not currently available')
+      expect(document.getElementById('settings-server-fingerprint')).toBeNull()
+      if(scenario==='refused'){
+        expect(document.getElementById('set-platform-operating-mode')?.textContent).toContain('Current native operating mode is unavailable')
+        expect(localStorage.getItem('kinora.platform.mode.v1')).toBe('client')
+        vi.mocked(native.getPlatformMode).mockResolvedValue(receipt('client'))
+        const retry=[...document.querySelectorAll<HTMLButtonElement>('#set-platform-operating-mode button')].find(node=>node.textContent==='Retry mode read')!
+        expect(retry).toBeDefined()
+        await act(async()=>retry.click())
+        await settle();await settle()
+        expect(location()).toBe(fallback)
+        const notice=document.querySelector('[data-settings-requested="settings-server-fingerprint"]')!
+        expect(notice.textContent).toContain('is now available')
+        const open=notice.querySelector('button')!
+        expect(open.textContent).toBe('Open setting')
+        await act(async()=>open.click())
+        await settle()
+        expect(location()).toBe(direct)
+        expect(document.activeElement).toBe(document.getElementById('settings-server-fingerprint'))
+      }
+    }
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
     expect(native.setPlatformMode).not.toHaveBeenCalled()
     expect(native.startRemoteServer).not.toHaveBeenCalled()
   })

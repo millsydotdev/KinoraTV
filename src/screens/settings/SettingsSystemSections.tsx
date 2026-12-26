@@ -315,32 +315,33 @@ function useBuildInfo(): BuildInfoState {
 function BuildRow({ state }: { state: BuildInfoState }) {
   const appDisplayName = isStaging() ? 'Kinora Staging' : 'Kinora'
   const envLabel = isStaging() ? 'Staging' : isProduction() ? 'Production' : 'Development'
-
-  if (state === 'loading') return <Row title={appDisplayName}><span className="muted">Reading build details…</span></Row>
-  if ('error' in state) return <Row title={appDisplayName} hint={state.error}><span className="pending-tag">Unavailable</span></Row>
-  if (!state.info) {
-    const releaseMaturity = getBundledBuildMaturity(APP_VERSION, 'preview')
-    return (
-      <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${releaseMaturity}. App updates are unavailable in a browser preview. Native revision and data directory are not available here.`}>
-        <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
-      </Row>
-    )
-  }
-  const { name, version, profile, os, arch, tauriVersion, commitHash, dataDir } = state.info
-  const effectiveName = name || appDisplayName
-  const releaseMaturity = getBundledBuildMaturity(version, profile)
-  const devBuildNotice = profile === 'debug' ? ' [Source / Development Build]' : ''
-  const commitText = commitHash ? ` Commit: ${commitHash.slice(0, 7)}.` : ' Commit: unavailable.'
+  const native = inNativeShell()
+  const info = state === 'loading' || 'error' in state ? null : state.info
+  const buildRow = state === 'loading'
+    ? <Row title={appDisplayName}><span className="muted">Reading build details…</span></Row>
+    : 'error' in state
+      ? <Row title={appDisplayName} hint={state.error}><span className="pending-tag">Unavailable</span></Row>
+      : !info
+        ? native
+          ? <Row title={appDisplayName}><span className="pending-tag">Build details unavailable</span></Row>
+          : <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${getBundledBuildMaturity(APP_VERSION, 'preview')}. App updates are unavailable in a browser preview. Native revision and data directory are not available here.`}>
+              <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
+            </Row>
+        : <Row title={info.name || appDisplayName} hint={`Native shell: Tauri ${info.tauriVersion} on ${info.os} (${info.arch}). Release maturity: ${getBundledBuildMaturity(info.version, info.profile)}.${info.commitHash ? ` Commit: ${info.commitHash.slice(0, 7)}.` : ' Commit: unavailable.'} Build mode: ${envLabel}.`}>
+            <span className="muted tnum">v{info.version} ({info.profile}) [{envLabel}]{info.profile === 'debug' ? ' [Source / Development Build]' : ''}</span>
+          </Row>
+  // Native information can arrive after a search opens this route. Keep
+  // the exact focusable owner mounted while its receipt is pending/refused.
   return (
     <>
-      <Row title={effectiveName} hint={`Native shell: Tauri ${tauriVersion} on ${os} (${arch}). Release maturity: ${releaseMaturity}.${commitText} Build mode: ${envLabel}.`}>
-        <span className="muted tnum">v{version} ({profile}) [{envLabel}]{devBuildNotice}</span>
-      </Row>
-      <Row title="Active data directory" hint="Storage location for sources, cached guides, and credentials.">
-        {dataDir
-          ? <span className="muted tnum" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>{dataDir}</span>
-          : <span className="muted">Unavailable</span>}
-      </Row>
+      {buildRow}
+      {(native || info) && (
+        <Row title="Active data directory" hint="Storage location for sources, cached guides, and credentials.">
+          {info?.dataDir
+            ? <span className="muted tnum" style={{ fontSize: '0.8125rem', wordBreak: 'break-all' }}>{info.dataDir}</span>
+            : <span className="muted" role="status">{state === 'loading' ? 'Reading data directory…' : 'Unavailable'}</span>}
+        </Row>
+      )}
     </>
   )
 }

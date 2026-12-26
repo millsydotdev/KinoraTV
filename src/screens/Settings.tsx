@@ -483,23 +483,95 @@ export function Settings() {
   const requestedSetting = requested && SETTING_DIRECT_LINKS.find((item) => item.section === activeSectionId && item.rowId === requested && item.fallbackRowId === highlight)
   const activeGroupLabel = sectionGroups.find((group) => (group.ids as readonly string[]).includes(activeSectionId))?.label ?? 'Settings'
   const [unavailableShortcut, setUnavailableShortcut] = useState<string | null>(null)
-  useEffect(() => {
+  const [availableRequestedKey, setAvailableRequestedKey] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    const owner = contentRef.current
+    if (!requestedSetting || !owner) return
+    const inspect = () => {
+      const target = document.getElementById(requestedSetting.rowId)
+      setAvailableRequestedKey(target && owner.contains(target) ? location.key : null)
+    }
+    inspect()
+    const observer = new MutationObserver(inspect)
+    observer.observe(owner, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [requestedSetting, location.key])
+  useLayoutEffect(() => {
     if (!highlight || !activeSectionMeta) return
-    const frame = requestAnimationFrame(() => {
+    const settingsContent = contentRef.current
+    if (!settingsContent) return
+    let frame = 0
+    let observer: MutationObserver | null = null
+    let deferredInteraction = false
+    let listening = false
+    const pendingOwner = () => [...settingsContent.querySelectorAll<HTMLElement>('[data-settings-awaiting]')]
+      .find(node => node.dataset.settingsAwaiting?.split(' ').includes(highlight))
+    // Pointer/keyboard/wheel/touch capture records real intent before scroll
+    // happens (a raw scroll event can also be fired by route restoration).
+    const intentEvents = ['pointerdown','keydown','wheel','touchstart','focusin'] as const
+    const trackInteraction = (event: Event) => {
+      if (!event.isTrusted) return
+      if (event.type === 'focusin' && (event.target === pendingOwner() || event.target === document.getElementById(highlight))) return
+      deferredInteraction = true
+    }
+    const beginWait = () => {
+      if (listening) return
+      listening = true
+      for (const type of intentEvents) document.addEventListener(type, trackInteraction, {capture:true,passive:true})
+      const status = pendingOwner()
+      // The initiating search's capture phase already finished before the
+      // route layout commit. Give its exact pending status focus now so the
+      // shell's automatic route restore cannot displace a real user intent.
+      if (status) {
+        status.focus({preventScroll:true})
+        status.scrollIntoView({block:'center',behavior:'instant'})
+      }
+    }
+    const retireWait = () => {
+      observer?.disconnect()
+      observer = null
+      if (listening) for (const type of intentEvents) document.removeEventListener(type, trackInteraction, true)
+      listening = false
+    }
+    const resolve = () => {
       let target = document.getElementById(highlight)
-      const settingsContent = contentRef.current
-      if (!settingsContent) return
       const indexed = SETTING_DIRECT_LINKS.find((item) => item.section === activeSectionId && item.rowId === highlight)
-      if ((!target || !settingsContent.contains(target)) && indexed?.fallbackRowId) {
+      if ((!target || !settingsContent.contains(target)) && indexed?.fallbackRowId && pendingOwner()) {
+        // A native owner explicitly reports that its real capability read
+        // has not settled. Do not replace the requested URL with a guess.
+        if (!observer) {
+          observer = new MutationObserver(() => {
+            const actual = document.getElementById(highlight)
+            if (pendingOwner() && (!actual || !settingsContent.contains(actual))) return
+            cancelAnimationFrame(frame)
+            frame = requestAnimationFrame(resolve)
+          })
+          observer.observe(settingsContent, { childList: true, subtree: true })
+          beginWait()
+        }
+        return
+      }
+      retireWait()
+      if ((!target || !settingsContent.contains(target)) && indexed?.fallbackRowId && !deferredInteraction) {
         navigate(`/settings/${activeSectionId}?highlight=${encodeURIComponent(indexed.fallbackRowId)}&requested=${encodeURIComponent(highlight)}`, { replace: true })
+        return
+      }
+      if (target && settingsContent.contains(target) && (deferredInteraction ||
+          target.closest<HTMLElement>('[data-deferred-reveal-cancelled]')?.dataset.deferredRevealCancelled === highlight)) {
+        // An intentional interruption is not a missing capability. Keep
+        // the user's current position; the exact setting still exists.
+        setUnavailableShortcut(null)
         return
       }
       if (!target || !settingsContent.contains(target) || target.closest('[inert]')) {
         setUnavailableShortcut(location.key)
-        if (focusContent) settingsContent.focus()
+        if (focusContent && !deferredInteraction) settingsContent.focus()
         return
       }
       setUnavailableShortcut(null)
+      // Navigation, click or keyboard interaction while waiting must not
+      // cause a late focus/scroll jump into an asynchronously mounted form.
+      if (deferredInteraction) return
       if (target.matches(':disabled')) target = target.closest<HTMLElement>('.set-row,.settings-toggle-row') ?? target
       // Reveal only the native disclosures that contain the actual setting.
       // Some items sit inside both a workspace and a detailed control group.
@@ -511,8 +583,14 @@ export function Settings() {
       if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
       target.focus({ preventScroll: true })
       target.scrollIntoView({ behavior: 'instant', block: 'center' })
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    const initial = document.getElementById(highlight)
+    if ((!initial || !settingsContent.contains(initial)) && pendingOwner()) beginWait()
+    frame = requestAnimationFrame(resolve)
+    return () => {
+      cancelAnimationFrame(frame)
+      retireWait()
+    }
   }, [highlight, activeSectionMeta, activeSectionId, focusContent, location.key, navigate])
 
   const searchWords = settingQueryWords(settingsSearch)
@@ -587,7 +665,11 @@ export function Settings() {
                 <p className="settings-header-desc">{activeSectionMeta?.blurb ?? 'Choose a Settings category or search for an option.'}</p>
               </div>
             </div>
-            {requestedSetting && <p className="faint" role="status" data-settings-requested={requestedSetting.rowId}>{requestedSetting.label} is not currently available. {requestedSetting.dependency} The prerequisite is shown here; no setting was changed.</p>}
+            {requestedSetting && <p className="faint" role="status" data-settings-requested={requestedSetting.rowId}>
+              {availableRequestedKey === location.key
+                ? <>{requestedSetting.label} is now available. <button type="button" className="btn btn-secondary btn-small" onClick={() => navigate(`/settings/${activeSectionId}?highlight=${encodeURIComponent(requestedSetting.rowId)}`)}>Open setting</button></>
+                : <>{requestedSetting.label} is not currently available. {requestedSetting.dependency} The prerequisite is shown here; no setting was changed.</>}
+            </p>}
             {activeSectionMeta && highlight && unavailableShortcut === location.key && (
               <p className="faint" role="status">This setting shortcut is no longer available here.</p>
             )}
@@ -2295,11 +2377,13 @@ function DvrSection() {
         <Row title="Storage directory" hint="Local directory where HLS recordings (.m3u8 and .ts segments) are saved.">
           <code style={{ fontSize: '0.82rem' }}>{cfg.storagePath}</code>
         </Row>
-        {storage && (
+        {nativeDvr && (
           <Row title="Disk usage" hint="Space currently used by recordings and available free disk capacity.">
-            <span className="muted">
-              {(storage.usedByRecordingsBytes / (1024 * 1024 * 1024)).toFixed(1)} GB used · {(storage.availableDiskBytes / (1024 * 1024 * 1024)).toFixed(1)} GB free
-            </span>
+            {storage && store.dvrAvailability === 'available' ? (
+              <span className="muted">
+                {(storage.usedByRecordingsBytes / (1024 * 1024 * 1024)).toFixed(1)} GB used · {(storage.availableDiskBytes / (1024 * 1024 * 1024)).toFixed(1)} GB free
+              </span>
+            ) : <span className="muted" role="status">{store.dvrAvailability === 'checking' ? 'Checking storage space…' : 'Storage space unavailable'}</span>}
           </Row>
         )}
         <Row title="Maximum storage allocation" hint="Total disk space DVR recordings are allowed to use before cleanup runs." htmlFor="dvr-max-storage">
@@ -3221,6 +3305,8 @@ function DataSection() {
   const [traktModalOpen, setTraktModalOpen] = useState(false)
   const supportsRemoteModes = inNativeShell()
   const [platformMode, setPlatformModeState] = useState<PlatformMode>('standalone')
+  const [platformRead, setPlatformRead] = useState<'pending'|'confirmed'|'unavailable'>(supportsRemoteModes ? 'pending' : 'confirmed')
+  const [platformReadVersion, setPlatformReadVersion] = useState(0)
   const clientSync = useClientSync()
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
@@ -3232,21 +3318,27 @@ function DataSection() {
 
   useEffect(() => {
     let active = true
-    getPlatformMode().then((info) => {
-      if (active && info) {
+    getPlatformMode(supportsRemoteModes).then((info) => {
+      if (!active) return
+      if (info && ['standalone','server','client'].includes(info.mode)) {
         setPlatformModeState(info.mode)
         if (info.serverUrl) setServerTargetUrl((prev) => prev || info.serverUrl || '')
-      } else if (active) {
-        const saved = localStorage.getItem('kinora.platform.mode.v1')
-        if (saved === 'standalone' || saved === 'server' || saved === 'client') {
-          setPlatformModeState(saved)
-        }
+        setPlatformRead('confirmed')
+      } else if (supportsRemoteModes) {
+        // A local preference is not a receipt from an unavailable native
+        // operating mode. Do not mount pairing controls for that old value.
+        setPlatformRead('unavailable')
+      } else {
+        setPlatformModeState('standalone')
+        setPlatformRead('confirmed')
       }
+    }).catch(() => {
+      if (active) setPlatformRead(supportsRemoteModes ? 'unavailable' : 'confirmed')
     })
     return () => {
       active = false
     }
-  }, [])
+  }, [platformReadVersion, supportsRemoteModes])
 
   useLayoutEffect(() => () => {
     const reader = currentBackupReader.current
@@ -3561,19 +3653,24 @@ function DataSection() {
         </Row>
       </Group>
 
-      <Group title="Server, Companion & Sync Architecture">
+      {platformRead === 'pending' && (
+        <p className="muted" role="status" tabIndex={-1} data-preserve-route-focus data-deferred-reveal-wait-owner data-settings-awaiting="set-server-connection settings-server-address settings-server-pin settings-server-fingerprint">Reading current platform mode…</p>
+      )}
+      <Group title="Server, Companion & Sync Architecture" deferredRevealIds={['set-server-connection','settings-server-address','settings-server-pin','settings-server-fingerprint']}>
         <Row title="Platform Operating Mode" hint={supportsRemoteModes
-            ? 'Configure whether Kinora operates independently, acts as a home server, or connects to an existing server.'
+            ? platformRead === 'unavailable' ? 'Current native operating mode is unavailable. Retry before changing modes or pairing.'
+              : 'Configure whether Kinora operates independently, acts as a home server, or connects to an existing server.'
             : 'Kinora works independently in this browser. Server and client modes require the Kinora desktop app.'}>
           <div style={{ display: 'flex', gap: '8px' }}>
             {(['standalone', 'server', 'client'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
-                className={`btn ${platformMode === m ? 'btn-primary' : 'btn-ghost'} btn-small`}
-                disabled={!supportsRemoteModes && m !== 'standalone'}
+                className={`btn ${platformRead === 'confirmed' && platformMode === m ? 'btn-primary' : 'btn-ghost'} btn-small`}
+                disabled={platformRead !== 'confirmed' || (!supportsRemoteModes && m !== 'standalone')}
+                aria-pressed={platformRead === 'confirmed' && platformMode === m}
                 onClick={async () => {
-                  if (!supportsRemoteModes && m !== 'standalone') return
+                  if (platformRead !== 'confirmed' || (!supportsRemoteModes && m !== 'standalone')) return
                   const previousMode = platformMode
                   const updated = await setPlatformMode(m, m === 'client' ? (serverTargetUrl.trim() || undefined) : undefined)
                   if (!updated || updated.mode !== m) {
@@ -3607,11 +3704,16 @@ function DataSection() {
                 {m}
               </button>
             ))}
+            {platformRead === 'unavailable' && <button type="button" className="btn btn-secondary btn-small" onClick={() => {
+              setPlatformRead('pending')
+              setPlatformReadVersion(value => value + 1)
+            }}>Retry mode read</button>}
           </div>
         </Row>
         <Row
           id="set-connected-devices-hub"
           title={
+            platformRead !== 'confirmed' ? 'Operating mode unconfirmed' :
             platformMode === 'server'
               ? 'Kinora Server Active'
               : platformMode === 'client'
@@ -3619,6 +3721,7 @@ function DataSection() {
               : 'Standalone Media Center'
           }
           hint={
+            platformRead !== 'confirmed' ? 'Current native mode has not been confirmed.' :
             platformMode === 'server'
               ? 'Serving media sources, streaming services, and remote control access to connected smart TVs, phones, tablets, and authorized AI agents.'
               : platformMode === 'client'
@@ -3630,7 +3733,7 @@ function DataSection() {
             <Icon name="remote" size={16} />Connected Devices Hub
           </button>
         </Row>
-        {platformMode === 'client' && (
+        {platformRead === 'confirmed' && platformMode === 'client' && (
           <Row
             title="Server Connection"
             hint={

@@ -301,6 +301,111 @@ try {
     ok('first run shows nothing fictional', !(await text()).includes('Northlight One'))
     await go('/settings/appearance'); await clickText('.settings-theme-option-card', 'Light'); await wait(300)
     ok('theme set to Light', (await js('return document.documentElement.dataset.theme')) === 'light')
+    // Search is an actual user navigation: no synthetic input event or
+    // direct dashboard route is used to admit either requested setting.
+    // Check real native receipts without printing the private path or raw IPC.
+    const settingsSearch = '.settings-nav-col input[aria-label="Find a setting"]'
+    const prefsBeforeSearch = await js(`return JSON.stringify(window.__kinora_store?.prefs)`)
+    assert.ok(typeof prefsBeforeSearch==='string'&&JSON.parse(prefsBeforeSearch)?.themeMode,'A real active profile preference receipt is required')
+    async function submitNativeSettingSearch(label) {
+      await pointerClickSel(settingsSearch)
+      await wd('POST', `${S}/actions`, {actions:[{type:'key',id:'settings-search-202',actions:[...label].flatMap(value=>[{type:'keyDown',value},{type:'keyUp',value}])}]})
+      assert.ok(await until(`document.querySelector(${JSON.stringify(settingsSearch)})?.value===${JSON.stringify(label)}&&document.querySelector('.settings-nav-col .settings-search-result')?.getAttribute('aria-label')===${JSON.stringify(label)}`), 'Exact native setting search result')
+      await pressKey('\uE007')
+    }
+    async function openNativeSetting(label, section, id, fallback) {
+      await submitNativeSettingSearch(label)
+      const target=fallback??id
+      const expected='/settings/'+section+'?highlight='+target+(fallback?'&requested='+id:'')
+      assert.ok(await until(`(()=>{const e=document.getElementById(${JSON.stringify(target)});if(!e||document.activeElement!==e||location.pathname+location.search!==${JSON.stringify(expected)}||e.closest('[inert]')||Boolean(document.querySelector('.settings-center-col [data-settings-requested]'))!==${Boolean(fallback)})return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight})()`), 'Native search retained exact visible focus and requested route')
+    }
+    await openNativeSetting('Active data directory','about','set-active-data-directory')
+    assert.ok(typeof process.env.XDG_DATA_HOME==='string'&&process.env.XDG_DATA_HOME.startsWith('/'),'Disposable native data home required')
+    assert.ok(await until(`document.querySelector('#set-active-data-directory .set-control')?.textContent?.startsWith(${JSON.stringify(process.env.XDG_DATA_HOME+'/')})`),'Actual disposable data directory receipt settled')
+    const exactDataDirectory=await jsAsync(`const done=arguments[arguments.length-1],home=arguments[0];window.__TAURI_INTERNALS__.invoke('app_info',{}).then(info=>{const e=document.getElementById('set-active-data-directory');done(typeof info?.dataDir==='string'&&info.dataDir.startsWith(home+'/')&&e?.querySelector('.set-control')?.textContent===info.dataDir&&e===document.activeElement)}).catch(()=>done(false))`,process.env.XDG_DATA_HOME)
+    ok('native Settings search opens the actual disposable data directory without fallback', exactDataDirectory===true)
+    if(exactDataDirectory===true)await capture('settings-202-native-data-directory.png')
+    await openNativeSetting('Disk usage','dvr','set-disk-usage')
+    assert.ok(await until(`document.querySelector('#set-disk-usage .set-control')?.textContent?.includes(' GB used')`),'Actual native disk telemetry settled')
+    const diskReceipt=await jsAsync(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('dvr_get_storage_info',{}).then(info=>{const e=document.getElementById('set-disk-usage'),m=e?.querySelector('.set-control')?.textContent?.match(/([0-9.]+) GB used · ([0-9.]+) GB free/);done(!!m&&Number.isFinite(info?.usedByRecordingsBytes)&&Number.isFinite(info?.availableDiskBytes)&&Number(m[1])===Number((info.usedByRecordingsBytes/1024**3).toFixed(1))&&Math.abs(Number(m[2])-info.availableDiskBytes/1024**3)<=0.15&&e===document.activeElement)}).catch(()=>done(false))`)
+    ok('native Settings search opens actual DVR disk telemetry without fallback',diskReceipt===true)
+    ok('native Settings search does not mutate active preferences',(await js(`return JSON.stringify(window.__kinora_store?.prefs)`))===prefsBeforeSearch)
+    if(diskReceipt===true)await capture('settings-202-native-disk-usage.png')
+    // Actual isolated native mode receipt, not a paired device or external
+    // connection. Temporarily choose Client without an address or pairing,
+    // then restore the original verified Standalone mode before other tests.
+    const readIdleMode = expected => jsAsync(`const done=arguments[arguments.length-1],expected=arguments[0];window.__TAURI_INTERNALS__.invoke('get_platform_mode',{}).then(info=>done(info?.mode===expected&&info.serverUrl===null&&info.isServerActive===false&&info.trustedDevicesCount===0&&info.activeConnections===0)).catch(()=>done(false))`,expected)
+    assert.equal(await readIdleMode('standalone'),true,'Fresh disposable Standalone mode only')
+    await openNativeSetting('Server TLS fingerprint','data','settings-server-fingerprint','set-platform-operating-mode')
+    ok('native search reaches the actual Standalone prerequisite without enabling Client',await readIdleMode('standalone')&&await js(`return document.querySelector('[data-settings-requested="settings-server-fingerprint"]')?.textContent.includes('is not currently available')===true&&document.getElementById('settings-server-fingerprint')===null`))
+    await capture('settings-202-native-client-prerequisite.png')
+    const clientButton='#set-platform-operating-mode .set-control button:nth-child(3)'
+    const standaloneButton='#set-platform-operating-mode .set-control button:nth-child(1)'
+    try {
+      assert.equal(await js(`const e=document.querySelector(arguments[0]);return e?.textContent.trim()==='client'&&!e.disabled`,clientButton),true)
+      await pointerClickSel(clientButton)
+      assert.ok(await until(`document.querySelector('[data-settings-requested="settings-server-fingerprint"] button')?.textContent==='Open setting'&&document.getElementById('settings-server-fingerprint')`),'Verified Client mode mounted the requested control')
+      assert.equal(await readIdleMode('client'),true,'Client mode only, no active server or pairing')
+      await pointerClickSel('[data-settings-requested="settings-server-fingerprint"] button')
+      const exactClient=await until(`(()=>{const f=document.getElementById('settings-server-fingerprint'),a=document.getElementById('settings-server-address'),p=document.getElementById('settings-server-pin'),b=[...document.querySelectorAll('#set-server-connection button')].find(el=>el.textContent.trim()==='Connect');return location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&document.activeElement===f&&f?.value===''&&a?.value===''&&p?.value===''&&b?.disabled&&!document.querySelector('[data-settings-requested]')})()`)
+      ok('native exact Client fingerprint opens through its available prerequisite with no pairing',!!exactClient&&await readIdleMode('client'))
+      if(exactClient)await capture('settings-202-native-client-fingerprint.png')
+      // Prove the cold direct link across a different real route while
+      // the exact owning disclosure remains persistently collapsed.
+      const groupTrigger='#collapsible-settings-group-server-companion-sync-architecture .collapsible-trigger'
+      assert.ok(await until(`document.querySelector(${JSON.stringify(groupTrigger)})?.getAttribute('aria-expanded')==='true'`),'Client owning group expanded')
+      await pointerClickSel(groupTrigger)
+      assert.ok(await until(`document.querySelector(${JSON.stringify(groupTrigger)})?.getAttribute('aria-expanded')==='false'&&localStorage.getItem('kinora.settings.group.server-companion-sync-architecture')==='false'`),'Actual persisted collapsed Client group')
+      const privacy=await wd('POST',`${S}/element`,{using:'xpath',value:'//nav[@aria-label="Settings sub navigation"]//button[contains(normalize-space(.),"Privacy & Security")]'})
+      await wd('POST',`${S}/element/${privacy['element-6066-11e4-a52e-4f735466cecf']??privacy.ELEMENT}/click`,{})
+      assert.ok(await until(`location.pathname==='/settings/privacy'`),'Actual Settings category navigation away from Client')
+      await openNativeSetting('Server TLS fingerprint','data','settings-server-fingerprint')
+      ok('native cold Client search opens the previously collapsed exact owning group',await js(`return document.querySelector(arguments[0])?.getAttribute('aria-expanded')==='true'&&localStorage.getItem('kinora.settings.group.server-companion-sync-architecture')==='true'&&document.activeElement===document.getElementById('settings-server-fingerprint')&&!document.activeElement.closest('[inert]')`,groupTrigger)&&await readIdleMode('client'))
+      await capture('settings-202-native-client-cold-disclosure.png')
+      // The real native mode command still runs unchanged. Hold only its
+      // first actual result at the test boundary, so genuine intervening
+      // WebDriver input is observed while the direct link is still pending.
+      await pointerClickSel(groupTrigger)
+      assert.ok(await until(`document.querySelector(${JSON.stringify(groupTrigger)})?.getAttribute('aria-expanded')==='false'`),'Actual collapsed group before intervention')
+      const privacyAgain=await wd('POST',`${S}/element`,{using:'xpath',value:'//nav[@aria-label="Settings sub navigation"]//button[contains(normalize-space(.),"Privacy & Security")]'})
+      await wd('POST',`${S}/element/${privacyAgain['element-6066-11e4-a52e-4f735466cecf']??privacyAgain.ELEMENT}/click`,{})
+      assert.ok(await until(`location.pathname==='/settings/privacy'`),'Actual navigation for intervened cold link')
+      const heldInstalled=await js(`const i=window.__TAURI_INTERNALS__,original=i?.invoke;if(typeof original!=='function'||window.__kinora202Hold)return false;let release;const gate=new Promise(resolve=>{release=resolve});const abort=new AbortController();const probe={calls:0,ready:false,events:[]};function wrapper(command,...args){const result=original.call(this,command,...args);if(command!=='get_platform_mode'||probe.calls!==0)return result;probe.calls++;return Promise.resolve(result).then(value=>{probe.ready=value?.mode==='client'&&value.serverUrl===null&&value.isServerActive===false;return gate.then(()=>value)})}i.invoke=wrapper;if(i.invoke!==wrapper)return false;for(const type of ['wheel','pointerdown','focusin'])document.addEventListener(type,event=>{if(event.isTrusted&&probe.events.length<20)probe.events.push({type,search:event.target===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')})},{capture:true,signal:abort.signal});probe.restore=()=>{release();abort.abort();if(i.invoke!==wrapper)return false;i.invoke=original;return i.invoke===original};window.__kinora202Hold=probe;return true`)
+      assert.equal(heldInstalled,true,'Exact native receipt delay boundary installed')
+      try {
+        await submitNativeSettingSearch('Server TLS fingerprint')
+        assert.ok(await until(`location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&window.__kinora202Hold?.calls===1&&window.__kinora202Hold.ready&&document.activeElement===document.querySelector('[data-settings-awaiting]')&&document.getElementById('settings-server-fingerprint')===null`),'Real native Client receipt held and exact pending status focused')
+        const wheelPlan=await js(`const e=document.querySelector('[data-settings-awaiting]'),r=e?.getBoundingClientRect();if(!r)return null;const x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),hit=document.elementFromPoint(x,y);return hit&&e.contains(hit)?{x,y}:null`)
+        assert.ok(wheelPlan,'Actual pending status wheel hit')
+        await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'settings-202-wheel-pointer',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y}]}]})
+        await wd('POST',`${S}/actions`,{actions:[{type:'wheel',id:'settings-202-wheel',actions:[{type:'scroll',duration:100,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y,deltaX:0,deltaY:80}]}]})
+        assert.ok(await until(`window.__kinora202Hold.events.some(event=>event.type==='wheel')`),'Actual trusted wheel while real receipt held')
+        await pointerClickSel(settingsSearch)
+        assert.ok(await until(`document.activeElement===document.querySelector(${JSON.stringify(settingsSearch)})&&window.__kinora202Hold.events.some(event=>event.type==='pointerdown'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='focusin'&&event.search)`),'Actual trusted intervening search focus before receipt release')
+      } finally {
+        assert.equal(await js(`return window.__kinora202Hold?.restore()===true`),true,'Exact native invocation restored and held real receipt released')
+      }
+      const retiredDirect=await until(`(()=>{const f=document.getElementById('settings-server-fingerprint'),g=document.querySelector(${JSON.stringify(groupTrigger)});return location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&f?.closest('[inert]')&&g?.getAttribute('aria-expanded')==='false'&&document.activeElement===document.querySelector(${JSON.stringify(settingsSearch)})&&!document.querySelector('[data-settings-awaiting]')&&localStorage.getItem('kinora.settings.group.server-companion-sync-architecture')==='false'})()`)
+      ok('real intervening wheel and pointer focus prevent deferred native reveal/focus steal',!!retiredDirect&&await readIdleMode('client'))
+      if(retiredDirect)await capture('settings-202-native-intervened-search.png')
+      await js(`delete window.__kinora202Hold;return true`)
+    } finally {
+      // Cleanup is not a search acceptance shortcut. Return to the visible
+      // mode controls and deliberately restore the original isolated mode.
+      await go('/settings/data')
+      const cleanupTrigger='#collapsible-settings-group-server-companion-sync-architecture .collapsible-trigger'
+      assert.ok(await until(`(()=>{const e=document.querySelector(${JSON.stringify(cleanupTrigger)}),r=e?.getBoundingClientRect();return e?.querySelector('.collapsible-title')?.textContent.trim()==='Server, Companion & Sync Architecture'&&!e.disabled&&!e.closest('[inert]')&&r?.width>0&&r.height>0})()`),'Actual native mode disclosure present for cleanup')
+      if(await js(`return document.querySelector(arguments[0])?.getAttribute('aria-expanded')==='false'`,cleanupTrigger)) {
+        // The intervention intentionally persisted a collapsed owner.
+        // Open that real disclosure with a trusted pointer before cleanup.
+        await pointerClickSel(cleanupTrigger)
+      }
+      assert.ok(await until(`(()=>{const g=document.querySelector(${JSON.stringify(cleanupTrigger)}),e=document.querySelector(${JSON.stringify(standaloneButton)}),r=e?.getBoundingClientRect();return g?.getAttribute('aria-expanded')==='true'&&e?.textContent.trim()==='standalone'&&!e.disabled&&!e.closest('[inert]')&&r?.width>0&&r.height>0})()`),'Standalone cleanup control visible and non-inert')
+      await pointerClickSel(standaloneButton)
+      assert.ok(await until(`document.querySelector(${JSON.stringify(standaloneButton)})?.getAttribute('aria-pressed')==='true'&&document.getElementById('settings-server-fingerprint')===null`),'Standalone cleanup settled')
+      assert.equal(await readIdleMode('standalone'),true,'Original disposable native mode restored; no pairing or server')
+    }
+    ok('native connected-settings search preserves actual prefs and restores original mode',(await js(`return JSON.stringify(window.__kinora_store?.prefs)`))===prefsBeforeSearch&&await readIdleMode('standalone'))
     ok('credentials in an address are refused', /username and password/.test(await addUrl('https://alice:pw@playlists.example/list.m3u')))
     const privateAddress = 'http://10.1.2.3/list.m3u'
     const privateResult = await addUrl(privateAddress)

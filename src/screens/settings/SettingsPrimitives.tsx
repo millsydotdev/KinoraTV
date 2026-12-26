@@ -40,7 +40,7 @@ export function Row({
   )
 }
 
-export function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
+export function Group({ title, children, defaultOpen = true, deferredRevealIds }: { title: string; children: ReactNode; defaultOpen?: boolean; deferredRevealIds?: readonly string[] }) {
   const [params] = useSearchParams()
   const location = useLocation()
   const highlight = params.get('highlight')
@@ -51,7 +51,7 @@ export function Group({ title, children, defaultOpen = true }: { title: string; 
       title={title}
       defaultOpen={defaultOpen}
       inertWhenCollapsed
-      revealTarget={highlight ? { id: highlight, request: location.key } : undefined}
+      revealTarget={highlight ? { id: highlight, request: location.key, deferredOwner: deferredRevealIds?.includes(highlight) } : undefined}
       persistKey={`kinora.settings.group.${slug}`}
       className="set-group"
     >
