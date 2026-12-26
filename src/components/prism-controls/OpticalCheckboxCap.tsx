@@ -7,16 +7,35 @@ import { contrast,safeHex } from '../../lib/theme'
 const DESIGN_BOX=100, CAP=1.2, REST_BEND=.55, SWELL=1.18
 const size=48, center=size/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
 const markScale=box/26
-type Palette={well:string;fill:string;ink:string;edge:string}
+type Palette={well:string;fill:string;ink:string;edge:string;surface:string}
 function mixTone(from:string,to:string,amount:number){
   return '#'+[1,3,5].map(i=>Math.round(parseInt(from.slice(i,i+2),16)*(1-amount)+parseInt(to.slice(i,i+2),16)*amount).toString(16).padStart(2,'0')).join('')
+}
+/** Constrain small pigment variations to the existing role-pair contrast.
+ * A user tone that already just meets the threshold is left exactly as-is. */
+function pigmentTone(palette:Palette,toward:string,amount:number){
+  const candidate=mixTone(palette.fill,toward,amount)
+  return contrast(candidate,palette.ink)>=Math.min(4.5,contrast(palette.fill,palette.ink))?candidate:palette.fill
+}
+function surfaceLuminance(hex:string){
+  const [r=0,g=0,b=0]=[1,3,5].map(i=>{
+    const c=parseInt(hex.slice(i,i+2),16)/255
+    return c<=.04045?c/12.92:((c+.055)/1.055)**2.4
+  })
+  return .2126*r+.7152*g+.0722*b
 }
 /** All finish colours are derived from the actual owner's role tokens. The
  * smooth shoulder is part of the lens SDF, never a separate fixed-size ring. */
 export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
   if(on)return {frostAtRest:Math.max(.05,Math.min(.18,tint*.16)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
-    top:palette.fill,bottom:palette.fill}
-  return {frostAtRest:.36+.12*saturate(tint),frostCenter:mixTone(palette.well,palette.edge,.07),frostEdge:palette.edge,frostShoulder:1.15/unit,
+    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.06),bottom:pigmentTone(palette,palette.well,.1)}
+  // The measured light presentation needs MORE edge contrast, not a paler
+  // endpoint. Broaden the existing SDF taper and increase neutral frost on
+  // brighter actual surfaces, without weakening the resolved shoulder ink.
+  // The existing press simulation still fades that frost/shoulder to zero.
+  const bright=saturate((surfaceLuminance(palette.surface)-.35)/.45)
+  return {frostAtRest:.36+.12*saturate(tint)+.14*bright,frostCenter:mixTone(palette.well,palette.edge,.07),
+    frostEdge:palette.edge,frostShoulder:(1.35+.2*bright)/unit,
     top:mixTone(palette.well,palette.edge,.16),bottom:mixTone(palette.well,palette.edge,.035)}
 }
 function paletteFor(owner:HTMLElement):Palette|null{
@@ -26,7 +45,7 @@ function paletteFor(owner:HTMLElement):Palette|null{
   const surface=read('--glass-surface')??read('--surface')
   const secondary=read('--text-secondary'),primary=read('--text-primary')
   const edge=surface&&secondary&&primary&&contrast(secondary,surface)<3&&contrast(primary,surface)>contrast(secondary,surface)?primary:secondary??primary
-  return well&&fill&&ink&&edge?{well,fill,ink,edge}:null
+  return well&&fill&&ink&&edge&&surface?{well,fill,ink,edge,surface}:null
 }
 
 /** Actual existing shared WebGL optical engine, a first-party square cap over
@@ -56,13 +75,13 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
       // still refracts the backdrop and applies its genuine rim and shadow.
       const substrate=2*lens.hy*unit*.96
       roundRect(bg,center-substrate/2,center-substrate/2,substrate,substrate,substrate*.3)
-      if(finish&&!on){
+      if(finish){
         const satin=bg.createLinearGradient(0,center-substrate/2,0,center+substrate/2)
         satin.addColorStop(0,finish.top)
         satin.addColorStop(.55,finish.frostCenter)
         satin.addColorStop(1,finish.bottom)
         bg.fillStyle=satin
-      }else bg.fillStyle=finish?.top??tokens.track
+      }else bg.fillStyle=tokens.track
       bg.fill()
       if(palette&&on){
         fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
@@ -72,6 +91,10 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
       }
       return {...lens,x:center/unit,y:center/unit,radius:radiusInDesignUnits*(lens.hy/(DESIGN_BOX/2)),stretchX:1,stretchY:1,shiftX:0,
         ...(finish?{frostCenter:finish.frostCenter,frostEdge:finish.frostEdge,frostShoulder:finish.frostShoulder}:{}),
+        // The checked pigment is an enclosed glass cap, not a hole exposing
+        // page colour. Use that exact base only for transparent refracted
+        // samples inside the lens, never the surrounding output/shadow.
+        ...(finish?.sampleSurface?{sampleSurface:finish.sampleSurface}:{}),
       }
     },
   },key)

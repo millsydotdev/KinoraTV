@@ -67,9 +67,17 @@ export type LensState = {
   shiftX: number
   frostCenter?: string
   frostEdge?: string
+  /** Optional enclosed pigment backing for transparent refracted samples only. */
+  sampleSurface?: string
   /** Optional resting-frost contrasting shoulder in this lens's design units. */
   frostShoulder?: number
   visible?: boolean
+}
+
+/** Default views continue using the actual CSS surface; enclosed pigment is
+ * opt-in and validated separately on every frame, never cached as page colour. */
+export function refractedSampleSurface(override:string|undefined,surface:string,fallback:string){
+  return override&&/^#[0-9a-f]{6}$/i.test(override)?override:surface.startsWith('#')?surface:fallback
 }
 
 export type GlassOptics = {

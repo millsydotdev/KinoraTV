@@ -9,7 +9,7 @@
 // backend, the shader as a TSL node graph), and this draws the same pixels: FRAGMENT is the GLSL
 // three made of that graph, statement for statement, with its variables given names.
 import { HANDED_ON, LIGHT, stepSpring, type Spring } from './engine-adapter'
-import type { LensState } from './physics'
+import { refractedSampleSurface,type LensState } from './physics'
 import { glassTokens, hexToRgb, type GlassThemeName, type GlassTokens } from './tokens'
 
 export type GlassViewSpec = {
@@ -858,7 +858,9 @@ async function createRuntime() {
     setVec3(u.frostEdge, lens.frostEdge ?? tokens.frostEdge)
     // What the glass sits on (a card, the page) comes from CSS so nested glass matches it.
     if (refresh || !v.surface) v.surface = getComputedStyle(v.canvas).getPropertyValue('--glass-surface').trim() || tokens.surface
-    setVec3(u.surface, v.surface.startsWith('#') ? v.surface : tokens.surface)
+    // Enclosed pigment caps may substitute only the transparent part of
+    // refracted samples. The shader's outer base/alpha remains untouched.
+    setVec3(u.surface,refractedSampleSurface(lens.sampleSurface,v.surface,tokens.surface))
     u.lensOn = lens.visible === false ? 0 : 1
     u.fgHide = spec.fgUnderLens ?? 0
     v.lensX = lens.x

@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import statistics
 import subprocess
 import traceback
 from pathlib import Path
@@ -74,6 +75,52 @@ def crop_actual(page,wrapper,name):
         assert 0<=x<xr<=img.width and 0<=y<yb<=img.height, f'visible control or painted optics clipped: {(x,y,xr,yb)} on {img.size}'
         img.crop((x,y,xr,yb)).save(out/(name+'.png'))
     return {'wrapper':rect,'crop':[x,y,xr,yb],**bounds}
+
+def measured_checkbox_contrast(scheme, which, record, expected_ink):
+    """A bounded real screenshot witness for the known 22px Kinora control.
+
+    Twelve radial probes sample the actual visible cap and adjacent scene.
+    For the checked glyph, sample the original mark's rising central stroke
+    against neighboring clear interior. This is a regression witness, not a
+    claim about every pixel, theme, locale, or full WCAG compliance.
+    """
+    def lum(rgb):
+        values=[v/255 for v in rgb]
+        linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in values]
+        return sum(a*b for a,b in zip(linear,(.2126,.7152,.0722)))
+    def contrast(a,b):
+        low,high=sorted((lum(a),lum(b)))
+        return (high+.05)/(low+.05)
+    def sample(state):
+        f=record['captures'][state]['face']
+        cx=round((f['left']+f['right'])/2)
+        cy=round((f['top']+f['bottom'])/2)
+        path=out/f'{scheme}-{which}-{state}-viewport.png'
+        with Image.open(path) as original:
+            return original.convert('RGB'),cx,cy
+    assert expected_ink.startswith('#') and len(expected_ink)==7, f'actual role ink not hex: {expected_ink}'
+    ink=tuple(int(expected_ink[i:i+2],16) for i in (1,3,5))
+    unchecked,cx,cy=sample('unchecked')
+    with unchecked as image:
+        assert 20<=cx<image.width-20 and 20<=cy<image.height-20
+        probes=[]
+        for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+            for shift in (-2,0,2):
+                adjacent=image.getpixel((cx+dx*17+dy*shift,cy+dy*17+dx*shift))
+                ring=[image.getpixel((cx+dx*d+dy*shift,cy+dy*d+dx*shift)) for d in range(10,14)]
+                probes.append(max(contrast(adjacent,pixel) for pixel in ring))
+    checked_image,cx,cy=sample('checked')
+    with checked_image as image:
+        assert 20<=cx<image.width-20 and 20<=cy<image.height-20
+        mark=[image.getpixel((cx+x,cy+y)) for x in (1,2,3,4) for y in (-2,-1,0,1,2)]
+        face=[image.getpixel((cx+x,cy+y)) for x in (-5,0,5) for y in (-8,-7,-6)]
+        actual_glyph=min(mark,key=lambda pixel:sum((a-b)**2 for a,b in zip(pixel,ink)))
+        glyph_diff=max(abs(a-b) for a,b in zip(actual_glyph,ink))
+        a,b=sorted((lum(actual_glyph),statistics.median(map(lum,face))))
+        glyph_contrast=(b+.05)/(a+.05)
+    return {'offRadialPeakRatios':probes,'offMedian':statistics.median(probes),
+            'glyphRoleInk':ink,'glyphActualPixel':actual_glyph,'glyphChannelDelta':glyph_diff,
+            'checkedGlyphContrast':glyph_contrast,'minimumWitness':3.0}
 
 def optical_receipt(page,which,control,wrapper,forced):
     if which=='kinora':
@@ -220,6 +267,12 @@ def case(browser,scheme,forced,which):
             record['measuredPressFootprint']={'rest':[rest['right']-rest['left'],rest['bottom']-rest['top']], 'held':[held['right']-held['left'],held['bottom']-held['top']]}
             if which=='kinora':assert record['measuredPressFootprint']['held'][0]>record['measuredPressFootprint']['rest'][0] and record['measuredPressFootprint']['held'][1]>record['measuredPressFootprint']['rest'][1], f'held cap did not expand: {record["measuredPressFootprint"]}'
         if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
+        if which=='kinora' and not forced and record['visualEvidenceType']=='optical-ready':
+            ink=wrapper.evaluate("e=>getComputedStyle(e).getPropertyValue('--role-primary-action-ink').trim()")
+            witness=measured_checkbox_contrast(scheme,which,record,ink)
+            record['actualRasterContrastWitness']=witness
+            assert witness['glyphChannelDelta']<=20 and witness['checkedGlyphContrast']>=3, f'actual checked glyph contrast/ink failed: {witness}'
+            assert witness['offMedian']>=3, f'actual unchecked cap boundary contrast failed: {witness}'
     except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
     finally:
         if record['pageErrors']:report['failures'].append({'case':name,'pageErrors':record['pageErrors']})
