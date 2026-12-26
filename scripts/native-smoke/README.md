@@ -101,7 +101,7 @@ never run the chain against a live profile.
 export KINORA_SMOKE_DIR=/tmp/kinora-smoke
 bash scripts/native-smoke/make-fixtures.sh                     # rebuild each day: guide times are relative
 python3 scripts/native-smoke/server.py $KINORA_SMOKE_DIR/fx 18765 $KINORA_SMOKE_DIR/fixture.log &
-npm run dev &                                                  # dev phases load the UI from Vite
+VITE_KINORA_NATIVE_SMOKE_PLATFORM_READ=1 npm run dev &         # disposable dev smoke only; opt in to exact read-receipt pause
 (cd src-tauri && cargo build --features loopback-fixtures)     # dev phases fetch 127.0.0.1 fixtures
 
 S=scripts/native-smoke/run.sh
@@ -129,6 +129,12 @@ a new temporary profile when the executable, drivers, fixture server and Vite ar
 temporary profile and driver log path are printed. If prerequisites are unavailable, the report
 says `NOT RUN` for Gate 5 even if Gates 0-4 pass. Invalid phase names fail before starting a driver
 or creating a profile.
+
+The `fresh` development phase requires the explicit Vite opt-in above to hold one actual
+native operating-mode read receipt (Standalone or Client) while exercising focus ownership.
+The read is never substituted, the immutable Tauri invoke bridge is untouched, and the pause
+automatically releases after 20 seconds or exact cancel. Ordinary development and production
+builds do not expose this probe; packaged release verification uses the release phases.
 
 The wrapper waits up to 30 seconds for each required HTTP service before launching the driver.
 Set `KINORA_SMOKE_READY_TIMEOUT_S` to change that startup wait independently of the test runtime

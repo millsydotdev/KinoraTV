@@ -47,7 +47,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-start_owned_vite "$E/vite.log" initial-host-vite
+VITE_KINORA_NATIVE_SMOKE_PLATFORM_READ=1 start_owned_vite "$E/vite.log" initial-host-vite
 for phase in fresh playback guide; do
   kill -0 "$fixture_pid"
   kill -0 "$vite_pid"

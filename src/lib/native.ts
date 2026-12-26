@@ -1,6 +1,7 @@
 // The typed boundary between React and the Rust shell (src-tauri/src/lib.rs). In a plain browser
 // (Vite dev server, Vitest) there is no shell, so calls resolve to null instead of failing.
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { createDevNativePlatformReceiptProbe } from './devNativePlatformReceipt'
 export { isTauri }
 import packageInfo from '../../package.json'
 import type { ProgrammeArtworkOrigin } from '../data/types'
@@ -4039,6 +4040,15 @@ export async function renameTrustedDevice(deviceId: string, newName: string): Pr
   }
 }
 
+// The native IPC bridge is immutable. An explicitly opted-in Vite development
+// smoke build may pause only the actual strict read receipt, never replace it.
+// Production/staging builds and ordinary dev sessions expose no probe.
+const devPlatformReceiptProbe = import.meta.env.DEV && import.meta.env.VITE_KINORA_NATIVE_SMOKE_PLATFORM_READ === '1' &&
+  typeof window !== 'undefined' && isTauri() ? createDevNativePlatformReceiptProbe(true) : null
+if (devPlatformReceiptProbe) Object.defineProperty(window, '__kinora_dev_platform_mode_receipt_probe', {
+  value: devPlatformReceiptProbe.control,
+})
+
 export async function getPlatformMode(strict = false): Promise<PlatformModeInfo | null> {
   if (!isTauri()) {
     return {
@@ -4050,7 +4060,8 @@ export async function getPlatformMode(strict = false): Promise<PlatformModeInfo 
     }
   }
   try {
-    return await invoke<PlatformModeInfo>('get_platform_mode')
+    const receipt = await invoke<PlatformModeInfo>('get_platform_mode')
+    return strict && devPlatformReceiptProbe ? await devPlatformReceiptProbe.hold(receipt) : receipt
   } catch {
     if (strict) throw new Error('Could not read platform mode.')
     return null
