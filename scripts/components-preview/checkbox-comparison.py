@@ -52,11 +52,30 @@ def optical_receipt(page,which,control,wrapper,forced):
             except TimeoutError:pass
         page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         return wrapper.evaluate("e=>{const face=e.querySelector('.ds-checkbox-box'), cap=e.querySelector('.kp-checkbox-optical-cap'),canvas=cap?.querySelector('canvas')||cap,mark=e.querySelector('.kp-checkbox-native-mark'); const style=n=>n&&getComputedStyle(n); return {host:e.getAttribute('data-glass-host'),faceReady:face?.hasAttribute('data-glass-ready')??false,capReady:cap?.getAttribute('data-glass-ready')??null,canvasVisibility:style(canvas)?.visibility??null,canvasDisplay:style(canvas)?.display??null,canvasWidth:canvas?.width??null,canvasHeight:canvas?.height??null,markDisplay:style(mark)?.display??null,markVisibility:style(mark)?.visibility??null,face:face&&{width:face.getBoundingClientRect().width,height:face.getBoundingClientRect().height}}}")
-    if not forced:
-        try:page.wait_for_function("e=>{const c=e.querySelector('canvas');return !!c&&c.width>2&&c.height>2&&getComputedStyle(c).visibility!=='hidden'}",arg=control.element_handle(),timeout=12000)
-        except TimeoutError:pass
+    # The upstream has an SSR canvas with the browser's default 300×150
+    # backing store. The actual runtime lazily attaches a 2D presentation
+    # context, resizes to round(CSS size * capped DPR), then paints pixels.
+    # Do not acquire a canvas context until the exact resize proves attachment.
+    read="""e=>{
+      const c=e.querySelector('canvas'),s=c&&getComputedStyle(c),r=e.getBoundingClientRect();
+      const css=c?.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);
+      const expectedWidth=css?Math.max(2,Math.round(css.width*dpr)):null;
+      const expectedHeight=css?Math.max(2,Math.round(css.height*dpr)):null;
+      const resized=!!c&&!(c.width===300&&c.height===150)&&c.width===expectedWidth&&c.height===expectedHeight&&expectedWidth>2&&expectedHeight>2;
+      const fallback=[...e.querySelectorAll('span[aria-hidden=true]')].some(n=>{const t=getComputedStyle(n),b=n.getBoundingClientRect();return t.visibility!=='hidden'&&t.display!=='none'&&b.width>0&&b.height>0});
+      let painted=false;
+      if(resized&&s.visibility!=='hidden'&&s.display!=='none'){
+        const ctx=c.getContext('2d');
+        if(ctx)try{const pixels=ctx.getImageData(0,0,c.width,c.height).data;for(let i=3;i<pixels.length;i+=4){if(pixels[i]>0){painted=true;break}}}catch{}
+      }
+      return {canvasVisibility:s?.visibility??null,canvasDisplay:s?.display??null,canvasWidth:c?.width??null,canvasHeight:c?.height??null,expectedWidth,expectedHeight,resized,painted,face:{width:r.width,height:r.height},fallbackVisible:fallback,ready:(resized&&painted)||(s?.visibility==='hidden'&&fallback)};
+    }"""
+    try:page.wait_for_function("e=>("+read+")(e).ready",arg=control.element_handle(),timeout=15000)
+    except TimeoutError as exc:raise AssertionError(f'official canvas/React runtime not ready: {control.evaluate(read)}') from exc
     page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    return control.evaluate("e=>{const c=e.querySelector('canvas'),s=c&&getComputedStyle(c),r=e.getBoundingClientRect();return {canvasVisibility:s?.visibility??null,canvasDisplay:s?.display??null,canvasWidth:c?.width??null,canvasHeight:c?.height??null,face:{width:r.width,height:r.height},fallbackVisible:!!e.querySelector('span[aria-hidden=true]')}}")
+    receipt=control.evaluate(read)
+    assert receipt['ready'],f'official canvas readiness retired: {receipt}'
+    return receipt
 
 def case(browser,scheme,forced,which):
     name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'expectedBlockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{}}
@@ -70,7 +89,8 @@ def case(browser,scheme,forced,which):
             # Abort every external request, including known font and telemetry.
             known={
                 'https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap':'upstream font CSS; system fallback, typography limited',
-                'https://v.akalan.dev/_v/s.js':'upstream telemetry; never loaded'}
+                'https://v.akalan.dev/_v/s.js':'upstream telemetry; never loaded',
+                'https://api.github.com/repos/bilalgursen/liquid-glass':'upstream repository stars widget; never loaded'}
             if which=='official' and rt.request.url in known:record['expectedBlockedExternal'].append({'url':rt.request.url,'classification':known[rt.request.url]})
             else:record['blockedExternal'].append(rt.request.url)
             rt.abort('blockedbyclient')
@@ -96,7 +116,10 @@ def case(browser,scheme,forced,which):
         assert isinstance(record['initialChecked'],bool),'checkbox needs a real native or explicit ARIA state'
         # Use actual optical readiness before displaying the genuine upstream native view.
         # Preserve the ordinary Kinora appearance even when Dense content is intentionally fallback.
-        if which=='official':record['initialOptical']=optical_receipt(page,which,control,wrapper,forced)
+        if which=='official':
+            record['initialOptical']=optical_receipt(page,which,control,wrapper,forced)
+            record['initialChecked']=checked(control)
+            assert record['initialChecked'] is True, 'actual official checkbox must start checked after renderer readiness'
         page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.screenshot(path=str(out/(name+'-native-viewport.png')))
         if not forced and which=='kinora':
@@ -127,6 +150,8 @@ def case(browser,scheme,forced,which):
             assert record['normalizedBackdrop']['background']==rgb and record['normalizedBackdrop']['glassSurface']==neutral, 'normalized stage must actually settle'
         record['backdrop']=wrapper.evaluate("e=>{const a=[];for(let p=e;p&&a.length<5;p=p.parentElement){const s=getComputedStyle(p);a.push({tag:p.tagName,background:s.backgroundColor,backgroundImageKind:s.backgroundImage==='none'?'none':s.backgroundImage.startsWith('url(')?'url':'gradient-or-other'})}return a}")
         if checked(control):
+            # Preserve actual initial checked rendering before any transition.
+            record['captures']['initial-checked']=crop_actual(page,wrapper,name+'-initial-checked')
             (wrapper if which=='kinora' else control).click();wait_checked(page,control,False,'initial real click')
         record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['unchecked']=crop_actual(page,wrapper,name+'-unchecked')
         # Reach the genuine keyboard target through the page's actual Tab order.
@@ -150,7 +175,7 @@ def case(browser,scheme,forced,which):
         record['functional']=True
         def optical_ready(receipt):
             visible=receipt.get('canvasVisibility')!='hidden' and receipt.get('canvasDisplay')!='none' and (receipt.get('canvasWidth') or 0)>2 and (receipt.get('canvasHeight') or 0)>2
-            return visible and (which=='official' or (receipt.get('faceReady') and receipt.get('capReady')=='true'))
+            return visible and ((receipt.get('resized') and receipt.get('painted')) if which=='official' else (receipt.get('faceReady') and receipt.get('capReady')=='true'))
         record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if optical_ready(record['opticalUnchecked']) and optical_ready(record['opticalChecked']) else 'fallback or readiness incomplete')
         if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
     except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
