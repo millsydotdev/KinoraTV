@@ -20,6 +20,12 @@ const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromiu
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
+const profileNegative = process.env.KINORA_GUIDE_PROFILE_NEGATIVE === '1'
+if (profileNegative) assert.ok(['mini-guide-midnight-077','guide-mixed-080'].includes(onlyScene),'Run the explicit unavailable-profile witness as a separate Guide scene')
+const mobileStatus = process.env.KINORA_062_GUIDE_STATUS === '1'
+if (mobileStatus) assert.ok(['guide','guide-unused-dates-062'].includes(onlyScene),'Run exact Retry and Match scenes independently')
+const cornerCountOnly=process.env.KINORA_062_GUIDE_COUNT_SCOPE==='10000'
+if(process.env.KINORA_062_GUIDE_COUNT_SCOPE){assert.ok(cornerCountOnly&&!mobileStatus,'Use exact separate 10000-channel corner scope');assert.equal(onlyScene,'guide')}
 const overviewScope = process.env.KINORA_C14_OVERVIEW_SCOPE
 if (overviewScope) {
   assert.ok(['red','green'].includes(overviewScope))
@@ -88,7 +94,7 @@ const scenes = onlyScene === nonseekScene ? [nonseekScene] :
   onlyScene === 'time' ? Object.keys(timeCases).filter(scene => !['listings-031', 'artwork-232', 'record-admission-089', guideFoldHourScene, ...guideTimeDraftScenes].includes(scene)) :
   [hubConfigScene, guideRecordingBadgeScene, sportsCatalogueScene, playerHubFocusScene, miniMidnightScene, interfaceBurstScene, interfaceFavouriteScene, interfaceLevelScene, guideLongGroupScene, guideCategoryKeysScene, guideRouteTuneScene, playerHubChannelOwnershipScene, guideBadgeScene, guideUnusedDatesScene, 'settings-continuity', 'track-attempt', 'guide', 'catch-up', 'tour-target', 'guide-residency', 'guide-mixed-080', 'guide-delayed-063', ...Object.keys(timeCases)].filter((scene) => scene === onlyScene ||
     (onlyScene === 'all' && scene !== hubConfigScene && scene !== guideRecordingBadgeScene && scene !== sportsCatalogueScene && scene !== playerHubFocusScene && scene !== interfaceBurstScene && scene !== interfaceFavouriteScene && scene !== interfaceLevelScene && scene !== miniMidnightScene && scene !== guideLongGroupScene && scene !== guideCategoryKeysScene && scene !== guideRouteTuneScene && scene !== playerHubChannelOwnershipScene && scene !== guideBadgeScene && scene !== guideUnusedDatesScene && scene !== 'settings-continuity' && scene !== 'track-attempt' && scene !== 'guide-residency' && scene !== 'guide-mixed-080' && scene !== 'guide-delayed-063' && !Object.hasOwn(timeCases, scene)))
-const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...(onlyScene === guideLongGroupScene ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
+const sizes = [[1440, 900], ...(onlyScene === sportsCatalogueScene ? [[1024,768],[1920,1080]] : (onlyScene === guideRecordingBadgeScene || onlyScene === hubConfigScene) ? [[1920,1080]] : []), ...((onlyScene === interfaceBurstScene || onlyScene === interfaceFavouriteScene || onlyScene === interfaceLevelScene) ? [] : [[390, 844]]), ...((onlyScene === guideLongGroupScene || mobileStatus || cornerCountOnly) ? [[320, 720]] : onlyScene === playerHubFocusScene ? [[667, 375]] : [])].filter(([width]) => onlyWidth === 0 || width === onlyWidth)
 assert.ok(scenes.length && sizes.length, 'Use all/guide/catch-up/tour-target/time/the named time case and one of 1440/390/320, or omit those options.')
 
 const output = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR ?? path.join(root, '.local/guide-catch-up'))
@@ -105,7 +111,7 @@ const { version } = JSON.parse(await fs.readFile(path.join(root, 'package.json')
 await fs.mkdir(output, { recursive: true })
 const report = {
   revision, sourceDiffSha256: sha(sourceDelta), distIndexSha256: sha(index),
-  engine: 'Chromium with authored Tauri IPC fixtures', runs: [], failures: [],
+  engine: 'Chromium with authored Tauri IPC fixtures', profileAuthorityScope: profileNegative ? 'explicit-missing-profile-negative' : 'authored-profile-positive', runs: [], failures: [],
 }
 
 const trackAssetPath='/__guide_qa/066/'
@@ -193,7 +199,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157 }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly }) {
   if(logo157){
     window.logo157=logo157
     window.logo157Errors=[]
@@ -232,7 +238,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const badges = scene === 'guide-catchup-badges-063'
   const longGroup = scene === 'guide-long-group-062'
   const routeTune = scene === 'interface-sound-level-220' || scene === 'interface-guide-favourite-220' || scene === 'guide-route-tune-107' || scene === 'player-hub-channel-owner-107' || scene === 'guide-category-keys-107' || scene === 'interface-feedback-burst-220'
-  const stations = Array.from({ length: (scene === 'guide-residency' || noRange || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
+  const stations = Array.from({ length: cornerCountOnly ? 10001 : (scene === 'guide-residency' || noRange || customTime || noOwnerDates || mixed || recordAdmission || delayedGuide || scene === 'listings-031' || scene === 'artwork-232' || badges || routeTune || longGroup || miniMidnight || hubFocus || sportsCatalogue || guideRecordingBadges) ? 3 : 122 }, (_, i) => ({
     key: 'replay-' + i, tvgId: noOwnerDates && i===2 ? null : 'rc-' + i, chno: i + 1,
     name: 'Fixture Replay Station ' + String(i).padStart(3, '0'),
     group: noOwnerDates && i===2 ? 'No XMLTV Owner' : sportsCatalogue ? (i === 1 ? 'News' : 'Sports') : longGroup && i === 0 ? longGuideGroup : routeTune && i === 1 ? 'Alternate QA' : 'Replay QA', logo: logo157 && i < 2 ? logo157[i] : scene === 'artwork-232' && i === 0 ? channelWideLogo ?? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQi0oFIgYIBQAWHgNVNNiBOgAAAABJRU5ErkJggg==' : null, language: null, country: null,
@@ -266,7 +272,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     fetchedAt: boot - 60_000, skipped: 0, duplicates: 0, warnings: [],
   }
   let phase = 'hold'
-  const requests = [], admissions = [], holds = []
+  const requests = [], admissions = [], holds = [], profileGuardRequests = []
   const residentHolds = new Map()
   let sportsReceipt = 'held'
   const sportsHold = []
@@ -281,7 +287,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   window.qa089Recording = { calls: [], release: null }
   let targetRound = 0, currentResidencyReads = 0
   window.guideFixture = {
-    target, requests, admissions, residencyCore: [day(0), day(1)], residencyPeak: 0,
+    target, requests, admissions, profileGuardRequests, residencyCore: [day(0), day(1)], residencyPeak: 0,
     release(next) { phase = next; holds.splice(0).forEach((resolve) => resolve()) },
     releaseResident(slot) {
       const resume = residentHolds.get(slot)
@@ -305,6 +311,21 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
       subtitle: null, desc: 'Locally authored catch-up fixture.', category: 'Fixture', episode: null,
     }
   }
+  // Current ProfileProvider refuses orphaned preferences without an exact
+  // admitted household registry. Seed only this new disposable browser
+  // context, using the same actual profile schema as the hosted visual gate.
+  // Never repair/recreate a registry on reload or in the explicit negative.
+  const ownerSeeded='kinora.guide-fixture-owner-seeded'
+  const firstOwnerSeed=!sessionStorage.getItem(ownerSeeded)
+  if(firstOwnerSeed){
+    if(localStorage.getItem('kinora.profiles.v1')!==null||localStorage.getItem('kinora.active_profile.v1')!==null||localStorage.getItem('kinora.prefs.v2')!==null)throw Error('Guide fixture context is not fresh')
+    if(!profileNegative){
+      localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored Guide fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+      localStorage.setItem('kinora.active_profile.v1','default')
+    }
+    sessionStorage.setItem(ownerSeeded,'1')
+  }
+  if(!profileNegative||firstOwnerSeed){
   localStorage.setItem('kinora.version.v1', version)
   localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
     version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['tv'],
@@ -339,6 +360,8 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
       step: 1, stepId: 'add-source', status: 'paused',
     }))
   }
+  if(profileNegative)sessionStorage.setItem('kinora.guide-fixture-orphan-prefs',localStorage.getItem('kinora.prefs.v2'))
+  }
   if(miniRetry) {
     window.d11MiniTrace={releases:[], clicks:[], mediaErrors:[]}
     document.addEventListener('click',event=>{
@@ -369,6 +392,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
     transformCallback: () => 0,
     convertFileSrc: (value) => value,
     async invoke(command, args = {}) {
+      if(profileNegative&&(/^(?:guide_|open_|close_stream|load_guide|fetch_guide|load_sources|read_saved_sources_receipt|fetch_playlist|read_playlist_file|stalker_|xtream_|dvr_)/.test(command)))profileGuardRequests.push(command)
       if (window.kinoraD11WindowInvoke && (command === 'plugin:window|is_fullscreen' || command === 'plugin:window|set_fullscreen')) {
         return window.kinoraD11WindowInvoke(command, args)
       }
@@ -710,6 +734,7 @@ async function checkGuideArtwork({page,touch,capture}) {
  const baselineLogo=await decode(logo)
  await press(listing)
  await panel.waitFor()
+ await press(panel.getByRole('button',{name:'More details',exact:true}))
  const baselineProgram=await decode(panelArt)
  assert.notEqual(baselineLogo.src,baselineProgram.src)
  const logoCustom=await draw(120,120,'#c64466')
@@ -743,6 +768,7 @@ async function checkGuideArtwork({page,touch,capture}) {
   assert.equal((await decode(logo)).src,wantedLogo)
   assert.equal(await listing.getAttribute('data-pid'),identity)
   await press(listing); await panel.waitFor()
+  await press(panel.getByRole('button',{name:'More details',exact:true}))
   assert.equal((await decode(panelArt)).src,wantedProgramme)
   await capture(label)
  }
@@ -1051,12 +1077,125 @@ async function checkRecordingAdmission({ page, hit, capture }) {
   return { calls }
 }
 
+async function assertMobileStatusReachable(page, action, fullText) {
+  await action.waitFor()
+  await action.scrollIntoViewIfNeeded()
+  const route=page.url()
+  const row=action.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " guide-row ")][1]')
+  await row.locator('.guide-channel-tune').focus()
+  await page.keyboard.press('Tab')
+  await page.waitForFunction(el=>document.activeElement===el,await action.elementHandle())
+  const geometry=await action.evaluate((el,fullText)=>{
+    const g=el.closest('.guide-scroll'),row=el.closest('.guide-row'),channel=row.querySelector('.guide-channel'),status=el.closest('.guide-noinfo'),label=status.querySelector('.guide-noinfo-label')
+    const r=e=>{const b=e.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height}}
+    const button=r(el),scroll=r(g),column=r(channel),text=r(label),visibleText=label.textContent,full=status.textContent.includes(fullText)
+    const points=[[button.left+2,button.top+2],[button.right-2,button.top+2],[button.left+2,button.bottom-2],[button.right-2,button.bottom-2],[(button.left+button.right)/2,(button.top+button.bottom)/2]]
+    const describe=node=>node?{tag:node.tagName,classes:[...node.classList].slice(0,12),role:node.getAttribute('role'),rect:r(node)}:null
+    const style=e=>{const c=getComputedStyle(e);return {display:c.display,position:c.position,zIndex:c.zIndex,visibility:c.visibility,opacity:c.opacity,pointerEvents:c.pointerEvents,overflowX:c.overflowX,overflowY:c.overflowY,fontSize:c.fontSize,lineHeight:c.lineHeight,minWidth:c.minWidth,minHeight:c.minHeight,padding:c.padding,boxSizing:c.boxSizing,whiteSpace:c.whiteSpace,flex:c.flex}}
+    const metrics=e=>({client:[e.clientWidth,e.clientHeight],scroll:[e.scrollWidth,e.scrollHeight],offset:[e.offsetWidth,e.offsetHeight],style:style(e)})
+    const hitPoints=points.map(([x,y])=>{const hit=document.elementFromPoint(x,y);return {x,y,owned:el.contains(hit),hit:describe(hit),stack:document.elementsFromPoint(x,y).slice(0,6).map(describe)}})
+    const range=document.createRange();range.selectNodeContents(label)
+    const textLineRects=[...range.getClientRects()].map(b=>({left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height}))
+    return {button,scroll,column,text,visibleText,full,focus:document.activeElement===el,hit:hitPoints.every(point=>point.owned),viewport:[innerWidth,innerHeight],left:g.scrollLeft,top:g.scrollTop,
+      fullTextWidth:label.scrollWidth<=label.clientWidth+1,fullTextHeight:label.scrollHeight<=label.clientHeight+1,
+      diagnostic:{hitPoints,buttonMetrics:metrics(el),labelMetrics:metrics(label),status:{rect:r(status),...metrics(status)},row:{rect:r(row),...metrics(row)},columnMetrics:metrics(channel),scrollMetrics:metrics(g),textLineRects,focus:describe(document.activeElement)}}
+  },fullText)
+  try {
+    assert.ok(geometry.button.width>=44&&geometry.button.height>=44&&geometry.focus&&geometry.hit&&geometry.full&&geometry.fullTextWidth&&geometry.fullTextHeight,'Complete accessible status and 44px action must remain visible and hit-owned')
+    assert.ok(geometry.button.left>=geometry.column.right-1&&geometry.button.right<=Math.min(geometry.scroll.right,geometry.viewport[0])+1&&geometry.text.left>=geometry.column.right-1&&geometry.text.right<=geometry.button.left+1)
+    assert.ok(geometry.button.top>=geometry.scroll.top&&geometry.button.bottom<=Math.min(geometry.scroll.bottom,geometry.viewport[1]))
+    assert.equal(page.url(),route)
+  } catch (error) {
+    // Refusal retains the actual post-focus geometry, not a second potentially
+    // different measurement taken after screenshot/scroll. No raw URLs or values.
+    error.guideStatusGeometry=geometry
+    console.error('062 Guide status geometry:', JSON.stringify(geometry))
+    throw error
+  }
+  return geometry
+}
+async function assertMobileGuideClock(page,hit,capture) {
+  await hit(page.getByRole('button',{name:'Jump to current time',exact:true}))
+  const receipt=await (await page.waitForFunction(()=>{
+    const g=document.querySelector('.guide-scroll'),corner=g?.querySelector('.guide-corner'),anchor=g?.querySelector('.guide-now-indicator'),label=anchor?.querySelector('.guide-now-label')
+    if(!g||!corner||!anchor||!label||getComputedStyle(anchor).visibility!=='visible')return false
+    const left=corner.getBoundingClientRect().right,right=g.getBoundingClientRect().left+g.clientLeft+g.clientWidth,b=label.getBoundingClientRect(),at=anchor.getBoundingClientRect().left
+    if(b.left<left-.5||b.right>right+.5||at<left||at>right||b.width<=0)return false
+    const stem=parseFloat(getComputedStyle(anchor).getPropertyValue('--now-stem-x'))
+    if(!Number.isFinite(stem)||Math.abs(b.left+stem-at)>.6)return false
+    const ticks=[...g.querySelectorAll('.tick-label')].map(e=>{const q=e.getBoundingClientRect();return {left:q.left,right:q.right,visible:getComputedStyle(e).visibility==='visible',hasMark:!!e.closest('.tick')?.querySelector('.tick-mark')}})
+    const fitting=ticks.filter(t=>t.left>=left&&t.right<=right&&t.right>t.left)
+    if(!fitting.length||fitting.some(t=>!t.visible)||ticks.some(t=>!t.hasMark||(t.visible&&(t.left<left-.5||t.right>right+.5))))return false
+    return {left,right,anchor:at,label:{left:b.left,right:b.right},stem,ticks,scroll:g.scrollLeft}
+  })).jsonValue()
+  await capture('062-mobile-clock-visible-true-anchor')
+  return receipt
+}
+// Count and caption must paint inside the actual sticky column. The full
+// screen-reader status remains separate from the visible exact count.
+async function assertGuideCornerCount(page,expected) {
+  const corner=page.locator('.guide-corner')
+  const count=corner.locator('.guide-corner-count')
+  await count.waitFor()
+  await page.waitForFunction(({expected})=>{
+    const e=document.querySelector('.guide-corner-count')
+    return e?.textContent?.trim()===String(expected)
+  },{expected})
+  const observed=await corner.evaluate(el=>{
+    const caption=el.querySelector('.guide-corner-caption'),count=el.querySelector('.guide-corner-count'),status=el.querySelector('.live-count-summary')
+    const scroll=el.closest('.guide-scroll'),head=el.closest('.guide-head')
+    const rect=e=>{const b=e.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height}}
+    const text=e=>{
+      const range=document.createRange();range.selectNodeContents(e)
+      const bounds=range.getBoundingClientRect(),style=getComputedStyle(e)
+      return {text:e.textContent.trim(),rect:rect(e),glyphs:{left:bounds.left,top:bounds.top,right:bounds.right,bottom:bounds.bottom,width:bounds.width,height:bounds.height},
+        font:{family:style.fontFamily,size:style.fontSize,lineHeight:style.lineHeight,weight:style.fontWeight},
+        visible:style.visibility==='visible'&&Number(style.opacity)>0&&style.display!=='none',
+        fitted:e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1}
+    }
+    return {corner:rect(el),head:rect(head),scroll:rect(scroll),caption:text(caption),count:text(count),status:status.textContent,
+      statusRole:status.getAttribute('role'),columnWidth:parseFloat(getComputedStyle(scroll).getPropertyValue('--col-w')),
+      scrollLeft:scroll.scrollLeft,viewport:[innerWidth,innerHeight],documentWidth:document.documentElement.scrollWidth}
+  })
+  const within=(a,b)=>a.left>=b.left-.6&&a.right<=b.right+.6&&a.top>=b.top-.6&&a.bottom<=b.bottom+.6&&a.width>0&&a.height>0
+  // Retain actual geometry even when the subsequent assertion fails.
+  console.log('Guide corner geometry: '+JSON.stringify(observed))
+  assert.equal(observed.count.text,String(expected))
+  assert.equal(observed.caption.text,'Channels')
+  assert.equal(observed.statusRole,'status')
+  assert.ok(observed.status.includes('of '+expected+' unique channels'),'Accessible exact channel count must remain available')
+  assert.ok(observed.count.visible&&observed.count.fitted&&observed.caption.visible&&observed.caption.fitted,'Visible label and exact count must not hide or clip')
+  assert.ok(within(observed.count.glyphs,observed.corner)&&within(observed.caption.glyphs,observed.corner),'Channel header glyphs must stay inside the sticky column, not the timeline')
+  const a=observed.count.glyphs,b=observed.caption.glyphs
+  assert.ok(a.right<=b.left+.6||b.right<=a.left+.6||a.bottom<=b.top+.6||b.bottom<=a.top+.6,'Channel label and count must not overlap')
+  assert.ok(Math.abs(observed.corner.width-observed.columnWidth)<=1&&Math.abs(observed.corner.height-observed.head.height)<=1)
+  assert.ok(observed.corner.left>=observed.scroll.left&&observed.corner.right<=observed.scroll.right&&observed.documentWidth<=observed.viewport[0]+1)
+  return observed
+}
+async function checkGuideLargeCorner({page,capture}) {
+  const before=await assertGuideCornerCount(page,10000)
+  await capture('062-exact-10000-channel-corner')
+  const slider=page.getByRole('slider',{name:'Move through the full day',exact:true})
+  await slider.focus()
+  await page.keyboard.press('End')
+  await page.waitForFunction(left=>{const e=document.querySelector('.guide-scroll');return e&&e.scrollLeft>0&&e.scrollLeft!==left&&Math.abs(e.scrollWidth-e.clientWidth-e.scrollLeft)<=2},before.scrollLeft)
+  assert.ok(await slider.evaluate(e=>document.activeElement===e),'Timeline navigation retains real keyboard focus')
+  const end=await assertGuideCornerCount(page,10000)
+  assert.equal(end.corner.left,before.corner.left)
+  assert.equal(end.corner.right,before.corner.right)
+  assert.equal(end.columnWidth,before.columnWidth)
+  assert.deepEqual((await receipt(page)).admissions,[],'Count inspection and timeline movement must not tune')
+  await capture('062-exact-10000-corner-timeline-end')
+  return {scope:'10000-channel-corner-only',before,end,admissions:[]}
+}
 async function checkGuide({ page, hit, capture }) {
   const channel = 'Fixture Replay Station 005'
   const row = page.getByRole('row').filter({ has: page.getByRole('button', { name: new RegExp(channel) }) })
   const status = (label) => row.locator('.guide-noinfo').getByText(label, { exact: true })
   const retry = row.getByRole('button', { name: 'Retry guide for ' + channel, exact: true })
   const rematch = row.getByRole('button', { name: 'Match ' + channel + ' to an XMLTV guide', exact: true })
+  const cornerInitial=await assertGuideCornerCount(page,121)
+  const clock=mobileStatus&&page.viewportSize().width<=640?await assertMobileGuideClock(page,hit,capture):null
   await hit(page.getByRole('button', { name: 'Previous day', exact: true }))
   await waitPastReceipt(page, 'pending', ['rc-5'])
   await status('Loading guide…').waitFor()
@@ -1065,7 +1204,11 @@ async function checkGuide({ page, hit, capture }) {
   await waitPastReceipt(page, 'omit', ['rc-0', 'rc-5'])
   await status('Guide request failed').waitFor()
   assert.equal(await rematch.count(), 0, 'an omitted receipt is not a settled guide mismatch')
+  const mobileRetry=mobileStatus&&page.viewportSize().width<=640?await assertMobileStatusReachable(page,retry,'Guide request failed'):null
   await retry.scrollIntoViewIfNeeded()
+  const cornerRetry=await assertGuideCornerCount(page,121)
+  assert.equal(cornerRetry.corner.left,cornerInitial.corner.left)
+  assert.equal(cornerRetry.corner.right,cornerInitial.corner.right)
   await capture('omitted-receipt')
   await release(page, 'empty')
   await hit(retry)
@@ -1076,7 +1219,8 @@ async function checkGuide({ page, hit, capture }) {
   assert.ok(exactPast(trace, 'empty', 'rc-5'), 'retry must read only the omitted owner')
   assert.deepEqual(trace.admissions, [])
   await capture('checked-empty')
-  return { trace }
+  const cornerReady=await assertGuideCornerCount(page,121)
+  return { trace,clock,mobileRetry,cornerInitial,cornerRetry,cornerReady }
 }
 
 // Observe actual Web Audio node timing. Do not synthesize test-side tones,
@@ -2235,6 +2379,72 @@ async function checkMiniGuideMidnight({ page, touch, hit, capture }) {
     assert.equal(after.src, start.src)
     return after
   }
+  if(process.env.KINORA_062_GUIDE_PREVIEW==='1'){
+    const inspect=page.getByRole('gridcell',{name:/^Authored midnight crossover 0,/})
+    const dialog=page.locator('dialog[open][data-input-scope="live-guide-programme"]')
+    await inspect.waitFor()
+    assert.equal(await inspect.count(),1)
+    const sourceBefore=(await receipt(page)).admissions
+    assert.deepEqual(sourceBefore,[{command:'open_stream',url:'https://fixture.invalid/rc-0.webm'}])
+    const before=await advancing()
+    await inspect.focus()
+    assert.equal(await inspect.evaluate(e=>e===document.activeElement),true)
+    assert.equal(await dialog.count(),0)
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await dialog.count(),0)
+    assert.equal(await inspect.evaluate(e=>e===document.activeElement),false)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(e=>e===document.activeElement,await inspect.elementHandle())
+    assert.equal(await dialog.count(),0)
+    const routeBefore=page.url()
+    const scroll=()=>page.locator('.guide-scroll').evaluate(e=>({left:e.scrollLeft,top:e.scrollTop}))
+    const originalScroll=await scroll()
+    const rect=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height,viewport:[innerWidth,innerHeight]}})
+    const originalCell=await rect(inspect)
+    await page.keyboard.press('Enter')
+    await dialog.getByRole('heading',{name:'Authored midnight crossover 0',exact:true}).waitFor()
+    await page.waitForFunction(()=>{const d=document.querySelector('dialog.guide-programme-preview[open]');return d&&Number(getComputedStyle(d).opacity)>.95})
+    assert.equal(await dialog.count(),1)
+    assert.equal(await dialog.evaluate(el=>el.classList.contains('guide-programme-preview')&&el.matches(':modal')),true)
+    const compact=await rect(dialog),cellAfter=await rect(inspect)
+    assert.ok(compact.width<=386&&compact.height<=482&&compact.left>=0&&compact.top>=0&&compact.right<=compact.viewport[0]+1&&compact.bottom<=compact.viewport[1]+1,'Actual compact overlay fits viewport')
+    assert.deepEqual(cellAfter,originalCell,'Compact opening must not reflow the actual guide cell')
+    assert.deepEqual(await scroll(),originalScroll,'Compact opening must not scroll the Guide')
+    assert.equal(await dialog.locator('.panel-time-pill').count(),1)
+    assert.equal(await dialog.locator('.panel-desc').count(),1)
+    assert.equal(await dialog.locator('.panel-art,.later').count(),0)
+    assert.equal(await dialog.getByRole('link',{name:'Open player',exact:true}).count(),1)
+    assert.deepEqual((await receipt(page)).admissions,sourceBefore)
+    const previewHandle=await dialog.elementHandle()
+    const selectedUrl=page.url()
+    await capture('062-actual-first-enter-compact')
+    await hit(dialog.getByRole('button',{name:'More details',exact:true}))
+    assert.equal(await dialog.evaluate((el,prior)=>el===prior&&el.classList.contains('sheet'),previewHandle),true)
+    assert.equal(page.url(),selectedUrl)
+    await capture('062-actual-same-dialog-full')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await page.waitForFunction(el=>document.activeElement===el,await inspect.elementHandle())
+    const expectedRoute=new URL(routeBefore),returnedRoute=new URL(page.url())
+    expectedRoute.searchParams.delete('focusChannel');returnedRoute.searchParams.delete('focusChannel')
+    assert.equal(returnedRoute.href,expectedRoute.href,'Back keeps all original route state except the restored focus channel')
+    assert.deepEqual(await scroll(),originalScroll)
+    const after=await advancing()
+    assert.ok(after.frames>before.frames)
+    assert.equal(after.src,before.src)
+    assert.deepEqual((await receipt(page)).admissions,sourceBefore)
+    if(touch){
+      await inspect.tap()
+      await dialog.getByRole('button',{name:'More details',exact:true}).waitFor()
+      assert.equal(await dialog.evaluate(el=>el.classList.contains('guide-programme-preview')),true)
+      await hit(dialog.getByRole('button',{name:'Back to guide',exact:true}))
+      await dialog.waitFor({state:'hidden'})
+      await page.waitForFunction(el=>document.activeElement===el,await inspect.elementHandle())
+      assert.deepEqual((await receipt(page)).admissions,sourceBefore)
+    }
+    await capture('062-guide-exact-restored-cell')
+    return {scope:'062-compact-first-actual-browser',compact,originalCell,before,after,touch,onlyAdmittedOriginal:true,physicalRemote:false}
+  }
   if (touch) await dock.tap({ position: { x: 10, y: 10 } })
   else await dock.hover()
   await page.waitForFunction(() => {
@@ -2614,6 +2824,8 @@ async function checkGuideCatchupBadges({ page, hit, capture }) {
   await page.keyboard.press('Escape')
   await details.waitFor({ state: 'hidden' })
   await hit(cell(1))
+  assert.equal(await details.getByRole('link', { name: 'Try Catch-up', exact: true }).count(),0)
+  await hit(details.getByRole('button',{name:'More details',exact:true}))
   await details.getByText('Catch-up window not reported by source', { exact: true }).waitFor()
   await details.getByRole('link', { name: 'Try Catch-up', exact: true }).waitFor()
   assert.equal(await details.getByRole('link', { name: 'Watch on Catch-up', exact: true }).count(), 0)
@@ -2892,6 +3104,25 @@ async function checkGuideNoOwnerDates({ page, hit, capture }) {
     .filter({ hasText: 'Fixture Replay Station ' + String(index).padStart(3, '0') })
   const warm = page.getByRole('gridcell', { name: /^Owned warm guide 2026-12-11 rc-0,/ })
   const noData = page.getByRole('row').filter({ has: station(2) }).getByText('No guide id; match it in Sources', { exact: true })
+  const noDataReady=async()=>{
+    if(page.viewportSize().width>640){await noData.waitFor();return}
+    const row=page.getByRole('row').filter({has:station(2)})
+    const match=row.getByRole('button',{name:'Match Fixture Replay Station 002 to an XMLTV guide',exact:true})
+    await noData.waitFor({state:'attached'})
+    if(!(await match.count())){await noData.waitFor();return}
+    assert.equal(await match.count(),1)
+    // Compact matching intentionally replaces visible long copy with a
+    // short label; keep exact original accessible text and prove that the
+    // corresponding actual visual status remains rendered, not just attached.
+    assert.equal(await noData.count(),1)
+    assert.ok(await noData.evaluate(e=>e.classList.contains('sr-only')&&!e.closest('[aria-hidden="true"]')&&!e.hidden&&getComputedStyle(e).visibility==='visible'))
+    const compact=row.locator('.guide-noinfo-label')
+    await compact.waitFor()
+    assert.equal(await compact.count(),1)
+    assert.equal(await compact.textContent(),'No guide ID')
+    assert.equal(await compact.getAttribute('aria-hidden'),'true')
+  }
+  let mobileMatch=null
   const afterRender = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const day = async (name, offset) => {
     await hit(page.getByRole('button', { name, exact: true }))
@@ -2914,11 +3145,26 @@ async function checkGuideNoOwnerDates({ page, hit, capture }) {
   await capture('original-warm-owned-programme')
   await category('No XMLTV Owner')
   await station(2).waitFor()
-  await noData.waitFor()
+  await noDataReady()
   assert.equal(await station(0).count(), 0)
   for (let offset=-2;offset>=-6;offset--) {
     await day('Previous day', offset)
-    await noData.waitFor()
+    await noDataReady()
+  }
+  if(mobileStatus&&page.viewportSize().width<=640){
+    const match=page.getByRole('button',{name:'Match Fixture Replay Station 002 to an XMLTV guide',exact:true})
+    mobileMatch=await assertMobileStatusReachable(page,match,'No guide id; match it in Sources')
+    await capture('062-mobile-match-reachable-before-click')
+    const before=await receipt(page),route=page.url()
+    await hit(match)
+    const dialog=page.locator('.epg-mapping-modal[role=dialog]')
+    await dialog.waitFor()
+    assert.ok((await dialog.textContent()).includes('Fixture Replay Station 002'))
+    await capture('062-mobile-match-exact-channel-dialog')
+    await hit(dialog.getByRole('button',{name:'Cancel',exact:true}))
+    await dialog.waitFor({state:'hidden'})
+    assert.equal(page.url(),route)
+    assert.deepEqual((await receipt(page)).admissions,before.admissions)
   }
   await capture('unbound-dates-no-guide-read')
   for (let offset=-5;offset<=-1;offset++) await day('Next day', offset)
@@ -2933,7 +3179,7 @@ async function checkGuideNoOwnerDates({ page, hit, capture }) {
     'the same checked member/date should remain warm after browsing dates with no readable owner')
   assert.deepEqual(final.admissions, [], 'category and date browsing must not open playback or mutate DVR')
   await capture(expected==='baseline'?'redundant-owner-read':'retained-owner-window')
-  return { expected, reads:[numWarmReads(initial),numWarmReads(swept),numWarmReads(final)], initial, swept, final }
+  return { mobileMatch,expected, reads:[numWarmReads(initial),numWarmReads(swept),numWarmReads(final)], initial, swept, final }
 }
 
 async function checkGuideResidency({ page, hit, capture, scene }) {
@@ -3002,7 +3248,13 @@ async function checkGuideResidency({ page, hit, capture, scene }) {
     await hit(provisional)
     const details = page.locator('dialog[open][data-input-scope="live-guide-programme"]')
     await details.getByText('Last available listing', { exact: true }).waitFor()
+    assert.equal(await details.evaluate(el=>el.classList.contains('guide-programme-preview')),true)
     assert.equal(await details.getByRole('button', { name: /watch|record|set reminder/i }).count(), 0)
+    assert.equal(await details.getByRole('link',{name:/watch|record/i}).count(),0)
+    const sameDialog=await details.elementHandle()
+    await hit(details.getByRole('button',{name:'More details',exact:true}))
+    assert.equal(await details.evaluate((el,original)=>el===original&&el.classList.contains('sheet'),sameDialog),true)
+    assert.equal(await details.getByRole('button',{name:/watch|record|set reminder/i}).count(),0)
     await capture('mixed-receipt-read-only')
     await hit(details.getByRole('button', { name: 'Retry listings', exact: true }))
     await targetPhase(3, 'held')
@@ -3558,6 +3810,7 @@ async function checkSettingsContinuity({page,touch,hit,capture}) {
    await hit(target)
    await programme.waitFor()
    await programme.getByRole('heading',{name:title,exact:true}).waitFor()
+   await hit(programme.getByRole('button',{name:'More details',exact:true}))
    const guideRole=await programme.evaluate(el=>({
      modal:el.matches(':modal'),material:el.dataset.materialSurface,sheet:el.classList.contains('sheet'),
      scrim:getComputedStyle(el,'::backdrop').backgroundColor,
@@ -3775,6 +4028,8 @@ try {
       const malformedRequested = new Promise(resolve=>{observeMalformed=resolve})
       const malformedHeld = new Promise(resolve=>{releaseMalformed=resolve})
       const assetAttempts=[]
+      const profileMediaRequests=[]
+      if(profileNegative)page.on('request',req=>{const pathname=new URL(req.url()).pathname;if(req.resourceType()==='media'||pathname.startsWith('/__guide_qa/'))profileMediaRequests.push({resourceType:req.resourceType(),ownedFixture:pathname.startsWith('/__guide_qa/')})})
       try {
         await context.route('**/*', async (route) => {
           const url = route.request().url()
@@ -3829,13 +4084,57 @@ try {
         const guideRoleOpacity=guideRole ? (touch ? .94 : .88) : null
         const logo157=process.env.KINORA_157_GUIDE_LOGO==='1' && scene==='artwork-232' ? ['data:image/png;base64,bm90IGEgcG5n','data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg=='] : null
         if(logo157) assert.equal(sha(await fs.readFile(path.join(dist,'index.html'))),report.distIndexSha256)
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157 })
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))
-        if (overviewScope || spacingAudit || numericZap || scene===nonseekScene || scene===guideFoldHourScene || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        if (cornerCountOnly || mobileStatus || overviewScope || spacingAudit || numericZap || scene===nonseekScene || scene===guideFoldHourScene || guideTimeDraftScenes.includes(scene) || scene === interfaceBurstScene || scene === interfaceFavouriteScene || scene === interfaceLevelScene) assert.equal(sha(await initialDocument.body()), report.distIndexSha256)
+        const authoredOwner=()=>page.evaluate(()=>({profiles:JSON.parse(localStorage.getItem('kinora.profiles.v1')??'null'),active:localStorage.getItem('kinora.active_profile.v1')}))
+        if(profileNegative){
+          assert.equal(sha(await initialDocument.body()),report.distIndexSha256)
+          const lock=page.locator('#profile-registry-recovery')
+          const heading=lock.getByRole('heading',{name:'Household profiles unavailable',exact:true})
+          const retry=lock.getByRole('button',{name:'Retry profile access',exact:true})
+          const orphan=await page.evaluate(()=>sessionStorage.getItem('kinora.guide-fixture-orphan-prefs'))
+          assert.ok(typeof orphan==='string'&&orphan.length>0&&JSON.parse(orphan).demoMode===false,'Exact authored orphan preference bytes must exist before the app lock')
+          const checkLocked=async(label,initialFocus)=>{
+            await heading.waitFor()
+            assert.equal(await lock.count(),1)
+            if(initialFocus)await page.waitForFunction(()=>document.activeElement?.id==='profile-registry-title')
+            assert.equal(await lock.evaluate(el=>el.contains(document.activeElement)),true,'Focus remains in the actual pre-profile lock')
+            assert.deepEqual(await authoredOwner(),{profiles:null,active:null})
+            assert.equal(await page.evaluate(()=>localStorage.getItem('kinora.prefs.v2')),orphan,'Locked state must not reset or rewrite exact orphan prefs')
+            assert.equal(await page.locator('audio,video,.player,.pip-dock-container,.guide-scroll,.guide-channel-tune').count(),0,'Actual dependent Guide/player/audio/video surfaces must never mount')
+            const current=await receipt(page)
+            assert.deepEqual(current.requests,[])
+            assert.deepEqual(current.admissions,[])
+            assert.deepEqual(await page.evaluate(()=>window.guideFixture.profileGuardRequests),[])
+            assert.deepEqual(profileMediaRequests,[])
+            assert.deepEqual(faults,[])
+            await capture(label)
+          }
+          await checkLocked('profile-authority-refused',true)
+          await page.keyboard.press('Tab')
+          assert.equal(await retry.evaluate(el=>el===document.activeElement),true)
+          await page.keyboard.press('Enter')
+          await lock.getByRole('status').filter({hasText:'Profiles are still unavailable after attempt 1. Your access remains locked.'}).waitFor()
+          assert.equal(await lock.getByRole('status').innerText(),'Profiles are still unavailable after attempt 1. Your access remains locked.')
+          await checkLocked('profile-authority-retry-refused',false)
+          const reloaded=await page.reload()
+          assert.equal(sha(await reloaded.body()),report.distIndexSha256)
+          await checkLocked('profile-authority-reload-refused',true)
+          report.runs.push({scene,width,height,scope:'explicit-missing-profile-negative',householdUnavailable:true,guideUnavailable:true,noAdmission:true,rawOrphanPrefsSha256:sha(Buffer.from(orphan)),retryStillLocked:true,reloadStillLocked:true,zeroGuideRequests:true,zeroMountedMedia:true})
+          continue
+        }
         if (scene !== 'tour-target' && scene !== sportsCatalogueScene && scene !== interfaceLevelScene) {
           await page.locator('.guide-channel-tune').filter({ hasText: 'Fixture Replay Station 000' }).waitFor()
+        }
+        assert.deepEqual(await authoredOwner(),{profiles:[{id:'default',name:'Authored Guide fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}],active:'default'},'Exact authored profile registry must remain admitted without reseeding')
+        if (cornerCountOnly) {
+          const run=await checkGuideLargeCorner({page,capture})
+          assert.deepEqual(faults, [], 'page error during exact large channel corner replay')
+          report.runs.push({scene,width,height,...run})
+          continue
         }
         if (spacingAudit) {
           const run = await checkSpacingDensity({page,touch,hit,capture})
@@ -3864,7 +4163,7 @@ try {
         assert.deepEqual(faults, [], 'page error during a Guide/Catch-Up workflow')
         report.runs.push({ scene, width, height, ...run })
       } catch (error) {
-        report.failures.push({ scene, width, height, error: String(error), stack: error.stack, faults, trace: await receipt(page).catch(() => null) })
+        report.failures.push({ scene, width, height, error: String(error), stack: error.stack, guideStatusGeometry: error.guideStatusGeometry ?? null, faults, trace: await receipt(page).catch(() => null) })
         await capture('failure').catch(() => {})
       } finally {
         releaseMalformed()

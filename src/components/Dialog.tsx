@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type CSSProperties, type RefObject } from 'react'
 import { Icon } from './Icon'
 
 function isBackdropPoint(dialog: HTMLDialogElement, target: EventTarget, x: number, y: number): boolean {
@@ -8,7 +8,7 @@ function isBackdropPoint(dialog: HTMLDialogElement, target: EventTarget, x: numb
 }
 
 /** Native <dialog> gives focus trapping, Escape-to-close and inert background for free. */
-export function Dialog({ open, onClose, title, children, notice, footer, variant = 'dialog', wide = false, describedBy, inputScope, closeDisabled = false }: {
+export function Dialog({ open, onClose, title, children, notice, footer, variant = 'dialog', wide = false, describedBy, inputScope, closeDisabled = false, className, style, dialogRef }: {
   open: boolean
   onClose: () => void
   title: ReactNode
@@ -20,8 +20,12 @@ export function Dialog({ open, onClose, title, children, notice, footer, variant
   describedBy?: string
   inputScope?: 'live-guide-programme' | 'live-guide-channel-context'
   closeDisabled?: boolean
+  className?: string
+  style?: CSSProperties
+  dialogRef?: RefObject<HTMLDialogElement | null>
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const internalRef = useRef<HTMLDialogElement>(null)
+  const ref = dialogRef ?? internalRef
   const backdropPress = useRef<{ pointerId: number; released: boolean } | null>(null)
   const titleId = useId()
 
@@ -43,12 +47,13 @@ export function Dialog({ open, onClose, title, children, notice, footer, variant
       d.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)')?.focus({ preventScroll: true })
     }
     if (!open && d.open) d.close()
-  }, [open])
+  }, [open, ref])
 
   return (
     <dialog
       ref={ref}
-      className={`${variant} material-surface${wide ? ' dialog-wide' : ''}`}
+      className={`${variant} material-surface${wide ? ' dialog-wide' : ''}${className ? ` ${className}` : ''}`}
+      style={style}
       data-material-surface={variant === 'sheet' ? 'drawer' : 'dialog'}
       aria-labelledby={titleId}
       aria-describedby={describedBy}

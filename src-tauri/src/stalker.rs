@@ -1178,12 +1178,17 @@ impl StalkerEngine {
                 let cmd_opt = item.get("cmd").and_then(|v| v.as_str());
 
                 if let (Some(id), Some(name), Some(cmd)) = (id_opt, name_opt, cmd_opt) {
-                    let poster = item
-                        .get("screenshot_uri")
-                        .or_else(|| item.get("poster"))
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.trim().is_empty())
-                        .map(|s| s.to_string());
+                    // A declared but empty/null/non-string screenshot must not
+                    // hide this same item's usable provider poster.
+                    let poster = ["screenshot_uri", "poster"]
+                        .iter()
+                        .find_map(|field| {
+                            item.get(*field)
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .map(str::to_owned);
 
                     let year = val_to_str(item.get("year"));
                     let category_id = val_to_str(item.get("category_id"));
@@ -2353,6 +2358,33 @@ mod tests {
         assert_eq!(vod.len(), 1);
         assert_eq!(vod[0].id, "77");
         assert_eq!(vod[0].year.as_deref(), Some("1927"));
+        assert_eq!(vod[0].poster.as_deref(), Some("/img/77.jpg"));
+    }
+
+    #[test]
+    fn keeps_same_item_provider_poster_when_screenshot_is_blank_or_not_text() {
+        let cases = [
+            (serde_json::json!("  "), Some("/poster.jpg")),
+            (serde_json::Value::Null, Some("/poster.jpg")),
+            (serde_json::json!({"not":"a URL"}), Some("/poster.jpg")),
+            (
+                serde_json::json!(" /screenshot.jpg "),
+                Some("/screenshot.jpg"),
+            ),
+        ];
+        for (screenshot, expected) in cases {
+            let input = serde_json::json!({"js":{"data":[{
+                "id":"same","name":"Owned fixture","cmd":"owned",
+                "screenshot_uri":screenshot,"poster":"  /poster.jpg  "
+            },{
+                "id":"other","name":"Other fixture","cmd":"other",
+                "screenshot_uri":null,"poster":" "
+            }]}});
+            let rows = StalkerEngine::parse_vod(&input.to_string());
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].poster.as_deref(), expected);
+            assert_eq!(rows[1].poster, None);
+        }
     }
 
     #[test]
@@ -2491,7 +2523,7 @@ mod tests {
                             serde_json::json!({"js":[{"id":"same","name":format!("Live {owner}"),"cmd":format!("cmd-live-{owner}"),"tv_genre_id":"1","logo":format!("{base}/logo-{owner}.png")}]})
                         }
                         "get_ordered_list" if params.get("p").map(String::as_str) == Some("1") => {
-                            serde_json::json!({"js":{"total_items":2,"max_page_items":1,"data":[{"id":"same","name":format!("VOD {owner}"),"cmd":format!("cmd-vod-{owner}"),"poster":format!("{base}/secret-token-{owner}.png")}]}})
+                            serde_json::json!({"js":{"total_items":2,"max_page_items":1,"data":[{"id":"same","name":format!("VOD {owner}"),"cmd":format!("cmd-vod-{owner}"),"screenshot_uri":if owner == "A" {serde_json::json!(" ")} else {serde_json::Value::Null},"poster":format!("{base}/secret-token-{owner}.png")}]}})
                         }
                         "get_ordered_list"
                             if !partial.load(AtomicOrdering::SeqCst) || owner != "A" =>
@@ -2586,6 +2618,12 @@ mod tests {
             assert_ne!(a.source.channels[0].tvg_id,b.source.channels[0].tvg_id);
             assert_eq!(a.source.channels[0].broadcast_role,Some(crate::m3u::BroadcastRole::Channel));
             assert_eq!(a.catalogue.vod[0].id,b.catalogue.vod[0].id);
+            for receipt in [&a, &b] {
+                assert!(receipt.catalogue.vod[0].has_poster);
+                let projection = serde_json::to_string(&receipt.catalogue).unwrap();
+                assert!(!projection.contains("secret-token"));
+                assert!(!projection.contains("cmd-vod"));
+            }
             let aa=owners.artwork_saved(&store,"pl-owner-a",a.catalogue.publication,StalkerArtworkRole::Poster,"same").await.unwrap().unwrap();
             let bb=owners.artwork_saved(&store,"pl-owner-b",b.catalogue.publication,StalkerArtworkRole::Poster,"same").await.unwrap().unwrap();
             let al=owners.artwork_saved(&store,"pl-owner-a",a.catalogue.publication,StalkerArtworkRole::Logo,"same").await.unwrap().unwrap();

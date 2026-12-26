@@ -1,7 +1,8 @@
+import { placeGuideProgrammePreview, type GuidePreviewPlacement } from '../lib/guideProgrammePreview'
 import { uiScrollBehavior } from '../lib/motion'
 import { recordingFinishPending } from '../lib/recordingPlayback'
 import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CHANNEL_GROUPS, GUIDE_DAYS, MIN, addDays, startOfDay } from '../data/channels'
 import { channelRef, recordingRef } from '../data/refs'
@@ -97,7 +98,7 @@ export function LiveTV() {
   const now = useNow(15_000)
   const store = useStore()
   const { activeStream, playbackState, pipMode, playStream, setPipMode, hasTimeshiftWindow, isTimeshiftDelayed } = useUniversalPlayback()
-  const { isKidsMode, activeProfile } = useProfiles()
+  const { isKidsMode, activeProfile, getProfileOwnershipSnapshot } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
   const [bouquetModalOpen, setBouquetModalOpen] = useState(false)
@@ -351,8 +352,19 @@ export function LiveTV() {
   const dayEnd = addDays(dayStart, 1)
   const guideFold = useMemo(() => findLocalClockFold(dayStart, dayEnd), [dayStart, dayEnd])
   const gridClock = useCallback((instant: number) => guideClockInFold(instant, prefs.timeFormat, guideFold), [guideFold, prefs.timeFormat])
-  const [selection, setSelection] = useState<{ programme: Programme; day: number } | null>(null)
-  const selected = selection?.programme ?? null
+  const selectionActor = JSON.stringify([profileId, activeProfile?.createdAt ?? null, getProfileOwnershipSnapshot()?.epoch ?? null])
+  type ProgrammeSelection = { programme: Programme; day: number; stage: 'preview' | 'details'; actor: string }
+  type ProgrammeReturn = { origin: HTMLElement | null; programmeId: string; channelId: string; actor: string; day: number; grid: boolean; scroll: { left: number; top: number } | null }
+  const [selection, setSelection] = useState<ProgrammeSelection | null>(null)
+  const selected = selection?.actor === selectionActor ? selection.programme : null
+  const programmePreview = selected !== null && selection?.stage === 'preview'
+  const programmeDetailsOpen = Boolean(selected && !programmePreview)
+  const programmeDialogRef = useRef<HTMLDialogElement>(null)
+  const programmeOriginRef = useRef<ProgrammeReturn | null>(null)
+  const localProgrammeSelectionRef = useRef<{ actor: string; programmeId: string; channelId: string } | null>(null)
+  const pendingSelectionReturn = useRef<ProgrammeReturn | null>(null)
+  const [previewPlacement, setPreviewPlacement] = useState<GuidePreviewPlacement | null>(null)
+  const expandProgramme = () => setSelection(current => current?.actor === selectionActor ? { ...current, stage: 'details' } : current)
   const programmeOpen = selected !== null
   useEffect(() => {
     if (!programmeOpen) return
@@ -369,9 +381,9 @@ export function LiveTV() {
   const setDrawerOpen = uiState?.setDrawerOpen
   useEffect(() => {
     if (!setDrawerOpen) return
-    setDrawerOpen('live-programme-sheet', Boolean(selected), 'right', 420)
+    setDrawerOpen('live-programme-sheet', programmeDetailsOpen, 'right', 420)
     return () => setDrawerOpen('live-programme-sheet', false)
-  }, [setDrawerOpen, selected])
+  }, [setDrawerOpen, programmeDetailsOpen])
   const [matchingChannel, setMatchingChannel] = useState<Channel | null>(null)
   useEffect(() => {
     if (!isEpgMappingEnabled) setMatchingChannel(null)
@@ -427,6 +439,17 @@ export function LiveTV() {
   const restoredChannelRef = useRef<string | null>(null)
   const restoredProgrammeRef = useRef<string | null>(null)
   const dismissedProgrammeRef = useRef<string | null>(null)
+  const priorSelectionActor = useRef(selectionActor)
+  useEffect(() => {
+    if (priorSelectionActor.current === selectionActor) return
+    priorSelectionActor.current = selectionActor
+    programmeOriginRef.current = null
+    localProgrammeSelectionRef.current = null
+    pendingSelectionReturn.current = null
+    setSelection(null)
+    restoredProgrammeRef.current = null
+    dismissedProgrammeRef.current = params.get('programme')
+  }, [selectionActor, params])
 
   const primeTimeHour = prefs.guidePrimeTimeHour
   const [customJumpDraft, setCustomJumpDraft] = useState<{ profileId: string; day: number; value: string } | null>(null)
@@ -694,9 +717,40 @@ export function LiveTV() {
   }, [colW, dayEnd, dayMinutes, dayStart, gridClock, ppm, scrollState.clientWidth])
 
   const shiftedLabelsRef = useRef<Set<HTMLElement>>(new Set())
+  const syncGuideHeaderLabels = useCallback(() => {
+    const container = scroller.current
+    if (!container) return
+    // The sticky channel column occludes the timeline's left edge. Keep
+    // real tick/now anchors intact and position only their painted labels.
+    const corner = container.querySelector<HTMLElement>('.guide-corner')
+    if (corner) {
+      const left = corner.getBoundingClientRect().right
+      const right = container.getBoundingClientRect().left + container.clientLeft + container.clientWidth
+      const ticks = container.querySelectorAll<HTMLElement>('.tick-label')
+      for (const tick of ticks) {
+        const bounds = tick.getBoundingClientRect()
+        tick.style.visibility = bounds.left >= left && bounds.right <= right ? '' : 'hidden'
+      }
+      const nowAnchor = container.querySelector<HTMLElement>('.guide-now-indicator')
+      const nowLabel = nowAnchor?.querySelector<HTMLElement>('.guide-now-label')
+      if (nowAnchor && nowLabel) {
+        const anchor = nowAnchor.getBoundingClientRect().left
+        const width = nowLabel.getBoundingClientRect().width
+        const visible = width > 0 && right - left >= width && anchor >= left && anchor <= right
+        nowAnchor.style.visibility = visible ? '' : 'hidden'
+        if (visible) {
+          const labelLeft = Math.max(left, Math.min(right - width, anchor - width / 2))
+          nowLabel.style.transform = `translateX(${labelLeft - anchor}px)`
+          nowAnchor.style.setProperty('--now-stem-x', `${anchor - labelLeft}px`)
+        }
+      }
+    }
+  }, [])
+
   const syncStraddlingLabels = useCallback((leftPx: number) => {
     const container = scroller.current
     if (!container) return
+    syncGuideHeaderLabels()
     const nextShifted = new Set<HTMLElement>()
     const nodes = container.querySelectorAll<HTMLElement>('.prog[data-p-left]')
     for (let i = 0; i < nodes.length; i++) {
@@ -723,7 +777,13 @@ export function LiveTV() {
       }
     }
     shiftedLabelsRef.current = nextShifted
-  }, [])
+  }, [syncGuideHeaderLabels])
+
+  // Synchronize after render and measurement, including clock/zoom changes,
+  // without turning each horizontal scroll pixel into a React render.
+  useLayoutEffect(() => {
+    syncGuideHeaderLabels()
+  })
 
   const onGridScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget
@@ -905,11 +965,15 @@ export function LiveTV() {
     if (!channel || !programme) return
 
     restoredProgrammeRef.current = key
-    setSelection({ programme, day: dayStart })
+    const localSelection = localProgrammeSelectionRef.current
+    if (!(localSelection?.actor === selectionActor && localSelection.programmeId === programmeId && localSelection.channelId === channelId)) {
+      programmeOriginRef.current = { origin: null, programmeId: programme.id, channelId: programme.channelId, actor: selectionActor, day: dayStart, grid: false, scroll: null }
+    }
+    setSelection({ programme, day: dayStart, stage: 'details', actor: selectionActor })
     setFocusId(programme.id)
     setFocusChannelId(channel.id)
     scrollToTime(programme.start, false)
-  }, [channels, dayStart, findChannel, params, rowH, store, visible])
+  }, [channels, dayStart, findChannel, params, rowH, selectionActor, store, visible])
 
   const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false, expected?: { identity: string; publication?: number }) => {
     const options = c.streamOptions?.length
@@ -1125,17 +1189,16 @@ export function LiveTV() {
     }
   })
 
-  const lastFocusedProgRef = useRef<HTMLElement | null>(null)
-  const pendingSelectionReturn = useRef<{ origin: HTMLElement | null; programmeId: string; channelId: string } | null>(null)
-
   const dismissProgramme = () => {
     // Native dialog.close() also fires after Tune or a day step already changed the route.
     // That late event must not replace the newer URL with a snapshot from the old drawer.
     if (!selected) return
     const oldProgramme = params.get('programme')
     if (oldProgramme) dismissedProgrammeRef.current = oldProgramme
-    pendingSelectionReturn.current = { origin: lastFocusedProgRef.current, programmeId: selected.id, channelId: selected.channelId }
-    lastFocusedProgRef.current = null
+    pendingSelectionReturn.current = programmeOriginRef.current?.actor === selectionActor ? programmeOriginRef.current :
+      { origin: null, programmeId: selected.id, channelId: selected.channelId, actor: selectionActor, day: dayStart, grid: false, scroll: null }
+    programmeOriginRef.current = null
+    localProgrammeSelectionRef.current = null
     setSelection(null)
     if (oldProgramme) {
       const next = new URLSearchParams(params)
@@ -1146,27 +1209,53 @@ export function LiveTV() {
 
   useEffect(() => {
     if (selected || !pendingSelectionReturn.current) return
+    let focusFrame = 0
     const frame = window.requestAnimationFrame(() => {
       const pending = pendingSelectionReturn.current
-      pendingSelectionReturn.current = null
-      if (!pending || getTopOverlay()) return
-      const origin = pending.origin?.isConnected && pending.origin !== document.body && !pending.origin.closest('dialog, [hidden], [inert]')
-        ? pending.origin : null
-      const channelRow = document.getElementById(`guide-row-${pending.channelId}`)
-      const row = channelRow && scroller.current?.contains(channelRow) ? channelRow : null
-      const cell = row && Array.from(row.querySelectorAll<HTMLElement>('button.prog[data-pid]'))
-        .find((button) => button.dataset.pid === pending.programmeId)
-      const channel = row?.querySelector<HTMLElement>('.guide-channel-tune')
-      const destination = origin ?? cell ?? channel ?? liveToolsTriggerRef.current
-      destination?.focus({ preventScroll: true })
+      if (!pending || pending.actor !== selectionActor || pending.day !== dayStart || getTopOverlay()) {
+        pendingSelectionReturn.current = null
+        return
+      }
+      const guide = scroller.current
+      const needsScroll = Boolean(pending.scroll && guide && (guide.scrollLeft !== pending.scroll.left || guide.scrollTop !== pending.scroll.top))
+      if (needsScroll && pending.scroll && guide) {
+        guide.scrollLeft = pending.scroll.left
+        guide.scrollTop = pending.scroll.top
+      }
+      const restoreFocus = () => {
+        if (pendingSelectionReturn.current !== pending || getTopOverlay()) return
+        pendingSelectionReturn.current = null
+        const channelRow = document.getElementById(`guide-row-${pending.channelId}`)
+        const row = channelRow && scroller.current?.contains(channelRow) ? channelRow : null
+        const validOrigin = pending.origin?.isConnected && pending.origin !== document.body && !pending.origin.closest('dialog, [hidden], [inert]')
+          && (!pending.grid || (row?.contains(pending.origin) && pending.origin.dataset.pid === pending.programmeId))
+        const cell = row && Array.from(row.querySelectorAll<HTMLElement>('button.prog[data-pid]'))
+          .find(button => button.dataset.pid === pending.programmeId)
+        const channel = row?.querySelector<HTMLElement>('.guide-channel-tune')
+        const destination = (validOrigin ? pending.origin : null) ?? cell ?? channel ?? liveToolsTriggerRef.current
+        destination?.focus({ preventScroll: true })
+      }
+      if (needsScroll) focusFrame = window.requestAnimationFrame(restoreFocus)
+      else restoreFocus()
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [selected])
+    return () => { window.cancelAnimationFrame(frame); window.cancelAnimationFrame(focusFrame) }
+  }, [selected, selectionActor, dayStart])
 
-  const select = (p: Programme, preserveReturnFocus = false, listingDay = dayStart) => {
+  const select = (p: Programme, preserveReturnFocus = false, listingDay = dayStart, gridOrigin?: HTMLButtonElement) => {
     dismissedProgrammeRef.current = null
-    if (!preserveReturnFocus) lastFocusedProgRef.current = document.activeElement as HTMLElement | null
-    setSelection({ programme: p, day: listingDay })
+    if (!preserveReturnFocus) {
+      const guide = scroller.current
+      programmeOriginRef.current = { origin: gridOrigin ?? (document.activeElement as HTMLElement | null), programmeId: p.id, channelId: p.channelId, actor: selectionActor, day: dayStart, grid: Boolean(gridOrigin),
+        scroll: gridOrigin && guide ? { left: guide.scrollLeft, top: guide.scrollTop } : null }
+    }
+    if (gridOrigin) {
+      // This exact selection already owns the cell: do not recenter from its own URL echo.
+      restoredChannelRef.current = `${dayStart}:${p.channelId}`
+      restoredProgrammeRef.current = `${dayStart}:${p.channelId}:${p.id}`
+      setPreviewPlacement(null)
+    }
+    localProgrammeSelectionRef.current = { actor: selectionActor, programmeId: p.id, channelId: p.channelId }
+    setSelection({ programme: p, day: listingDay, stage: gridOrigin ? 'preview' : 'details', actor: selectionActor })
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
     const next = new URLSearchParams(params)
@@ -1174,6 +1263,50 @@ export function LiveTV() {
     next.set('focusChannel', p.channelId)
     setParams(next, { replace: true })
   }
+
+  useLayoutEffect(() => {
+    if (!programmePreview) return
+    const origin = programmeOriginRef.current
+    const dialog = programmeDialogRef.current
+    const guide = scroller.current
+    if (!dialog || !origin || origin.actor !== selectionActor) return
+    const place = () => {
+      if (!dialog.open) return
+      const viewport = window.visualViewport
+      const bounds = { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0,
+        right: (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth),
+        bottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight) }
+      const anchor = origin.origin?.isConnected && guide?.contains(origin.origin) && origin.origin.dataset.pid === origin.programmeId
+        ? origin.origin.getBoundingClientRect() : null
+      const naturalHeight = Math.max(dialog.getBoundingClientRect().height, dialog.scrollHeight,
+        [...dialog.children].reduce((height, child) => height + (child as HTMLElement).scrollHeight, 2))
+      const guideRect = guide?.getBoundingClientRect()
+      const channelEdge = origin.origin?.closest('.guide-row')?.querySelector('.guide-channel-tune')?.getBoundingClientRect().right
+      const clip = guideRect ? { left: Math.max(guideRect.left, channelEdge ?? guideRect.left), top: guideRect.top, right: guideRect.right, bottom: guideRect.bottom } : null
+      const next = placeGuideProgrammePreview(bounds, anchor, clip, naturalHeight)
+      setPreviewPlacement(previous => previous && previous.left === next.left && previous.top === next.top && previous.width === next.width && previous.maxHeight === next.maxHeight ? previous : next)
+    }
+    const frame = window.requestAnimationFrame(place)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    observer?.observe(dialog)
+    if (origin.origin?.isConnected) observer?.observe(origin.origin)
+    guide?.addEventListener('scroll', place, { passive: true })
+    window.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('scroll', place)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      guide?.removeEventListener('scroll', place)
+      window.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('scroll', place)
+    }
+  }, [programmePreview, selectionActor, selected?.id])
+  const programmePreviewStyle = programmePreview ? (previewPlacement ? {
+    '--guide-preview-left': `${previewPlacement.left}px`, '--guide-preview-top': `${previewPlacement.top}px`,
+    '--guide-preview-width': `${previewPlacement.width}px`, '--guide-preview-max-height': `${previewPlacement.maxHeight}px`,
+  } as CSSProperties : { opacity: 0 }) : undefined
 
   // Use a conservative first window before the scroller is measured. Otherwise
   // the first commit builds a whole 100-row page, only to tear most of it down
@@ -1458,21 +1591,23 @@ export function LiveTV() {
     : undefined
   // A retry may restore the regular pane without closing the parent modal.
   useLayoutEffect(() => {
-    if (!confirmedProgramme) return
-    const dialog = document.querySelector<HTMLDialogElement>('dialog[open][data-input-scope="live-guide-programme"]')
+    if (!selected) return
+    const dialog = programmeDialogRef.current
     const focused = document.activeElement
-    if (dialog && (focused === dialog || !dialog.contains(focused))) {
+    if (dialog?.open && (focused === dialog || !dialog.contains(focused))) {
       dialog.querySelector<HTMLElement>('.panel-title')?.focus({ preventScroll: true })
     }
-  }, [confirmedProgramme?.id, confirmedProgramme?.artworkOrigin?.publication])
+  }, [selected?.id, confirmedProgramme?.id, confirmedProgramme?.artworkOrigin?.publication, programmePreview])
 
-  const panel = selection && (confirmedProgramme ? (
+  const panel = selected && selection && (confirmedProgramme ? (
     <ProgrammePanel
       programme={confirmedProgramme}
       channel={selectedChannel}
       now={now}
       hasActiveStreamSession={activeStream?.ref === channelRef(confirmedProgramme.channelId)}
       isSelection
+      compact={programmePreview}
+      onMore={expandProgramme}
       onTune={(c) => { tune(c); setSelection(null) }}
       onClear={dismissProgramme}
       onSelect={(programme) => select(programme, true, startOfDay(programme.start))}
@@ -1482,6 +1617,9 @@ export function LiveTV() {
       key={selection.day + ':' + selection.programme.id}
       programme={selection.programme}
       readiness={selectionReadiness}
+      compact={programmePreview}
+      onMore={expandProgramme}
+      onClear={dismissProgramme}
       now={now}
       timeFormat={prefs.timeFormat}
       onRetry={selectedChannel && selectionReadiness === 'failed'
@@ -2385,6 +2523,7 @@ export function LiveTV() {
                 ['--col-w' as string]: `${colW}px`,
                 ['--row-h' as string]: `${ROW_H[prefs.density]}px`,
                 ['--guide-track-w' as string]: `${Math.max(120, scrollState.clientWidth - colW - 18)}px`,
+                ['--guide-status-w' as string]: `${Math.max(0, scrollState.clientWidth - colW - 12)}px`,
               }}
             >
               {showNow && <span className="sr-only guide-current-time-note" role="note">Current time {gridClock(now)}.</span>}
@@ -2392,7 +2531,7 @@ export function LiveTV() {
                 <div className="guide-head" role="row">
                   <div className="guide-corner" role="columnheader">
                     <span className="guide-corner-label" title={store.prefs.demoMode && store.playlists.length === 0 ? 'Fictional demonstration listings' : countSummaryTitle}>
-                      <Icon name="tv" size={14} /><span>Channels</span><span className="guide-corner-count tnum">{visible.length}</span>
+                      <Icon name="tv" size={14} /><span className="guide-corner-caption">Channels</span><span className="guide-corner-count tnum">{visible.length}</span>
                       <span className="live-count-summary sr-only" role="status">{countSummaryTitle}{store.prefs.demoMode && store.playlists.length === 0 ? '. Fictional demonstration listings.' : ''}</span>
                     </span>
                   </div>
@@ -2417,7 +2556,7 @@ export function LiveTV() {
                         </span>
                       )
                     })}
-                    {showNow && <span className={`guide-now-indicator tnum${x(now) < 40 ? ' is-day-start' : x(dayEnd) - x(now) < 40 ? ' is-day-end' : ''}`} style={{ left: x(now) }} aria-hidden="true">{gridClock(now)}</span>}
+                    {showNow && <span className="guide-now-indicator tnum" style={{ left: x(now) }} aria-hidden="true"><span className="guide-now-label">{gridClock(now)}</span></span>}
                   </div>
                 </div>
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
@@ -2439,6 +2578,12 @@ export function LiveTV() {
                   const listingReadiness = c.sourceId !== null ? store.guideWindowReadiness(dayStart, c) : 'ready'
                   const guideMatch = programmes.length === 0 && c.sourceId !== null ? store.guideMatch(c) : undefined
                   const retainedListing = listingReadiness !== 'ready'
+                  const canMatchGuide = isEpgMappingEnabled && c.sourceId !== null && store.guides.some((g) => g.summary) && listingReadiness !== 'loading' && listingReadiness !== 'failed' && ['unmatched', 'no-id', 'match-lost'].includes(guideMatch?.state ?? '')
+                  const noInfo = c.sourceId === null ? 'No guide information' : noListingsText(
+                    listingReadiness === 'unavailable' && guideMatch?.state === 'matched' ? undefined : guideMatch,
+                    listingReadiness === 'loading', listingReadiness === 'failed',
+                  )
+                  const compactMatchInfo = guideMatch?.state === 'no-id' ? 'No guide ID' : guideMatch?.state === 'match-lost' ? 'Guide match lost' : 'No guide match'
                   return (
                     <div key={c.id} id={`guide-row-${c.id}`} className={`guide-row${isTuned ? ' is-tuned' : ''}${playbackLabel ? ` is-${playbackLabel.toLowerCase()}` : ''}`} role="row" aria-rowindex={(isVirtualised ? startRowIdx : 0) + idx + 2}>
                       <div
@@ -2540,17 +2685,16 @@ export function LiveTV() {
                               aria-hidden="true"
                             />
                             <span className="guide-noinfo faint">
-                              <span>{c.sourceId === null ? 'No guide information' : noListingsText(
-                                listingReadiness === 'unavailable' && guideMatch?.state === 'matched' ? undefined : guideMatch,
-                                listingReadiness === 'loading',
-                                listingReadiness === 'failed',
-                              )}</span>
+                              {compactCol && canMatchGuide ? <>
+                                <span className="sr-only">{noInfo}</span>
+                                <span className="guide-noinfo-label" aria-hidden="true">{compactMatchInfo}</span>
+                              </> : <span className="guide-noinfo-label">{noInfo}</span>}
                               {listingReadiness === 'failed' && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => store.requestGuideDay(dayStart, c.memberIds ?? [c.id], true)} aria-label={`Retry guide for ${c.name}`}>
                                   Retry
                                 </button>
                               )}
-                              {isEpgMappingEnabled && c.sourceId !== null && store.guides.some((g) => g.summary) && listingReadiness !== 'loading' && listingReadiness !== 'failed' && ['unmatched', 'no-id', 'match-lost'].includes(guideMatch?.state ?? '') && (
+                              {canMatchGuide && (
                                 <button type="button" className="text-link guide-match-btn" onClick={() => setMatchingChannel(c)} aria-label={`Match ${c.name} to an XMLTV guide`}>
                                   Match guide
                                 </button>
@@ -2635,9 +2779,11 @@ export function LiveTV() {
                                   data-p-width={Math.round(Math.max(0, w))}
                                   tabIndex={p.id === effectiveFocus ? 0 : -1}
                                   aria-selected={selected?.id === p.id}
+                                  aria-haspopup="dialog"
+                                  aria-expanded={selected?.id === p.id && selected.channelId === p.channelId}
                                   className={`prog${onNow ? ' is-now' : ''}${nowAtLiveEdge && isPlaying ? ' is-playing' : ''}${nowAtLiveEdge && isBuffering ? ' is-buffering' : ''}${nowAtLiveEdge && isPaused ? ' is-paused' : ''}${past || retainedListing ? ' is-past' : ''}${retainedListing ? ' is-retained' : ''}${selected?.id === p.id ? ' is-selected' : ''}${genreClass ? ` ${genreClass}` : ''}${genreMatches ? ' is-genre-matched' : ''}${isDimmed ? ' is-genre-dimmed' : ''}`}
                                   style={{ left, width: Math.max(0, w) }}
-                                  onClick={() => select(p)}
+                                  onClick={(event) => select(p, false, dayStart, event.currentTarget)}
                                   onFocus={() => {
                                     setFocusId(p.id)
                                     setFocusChannelId(c.id)
@@ -2722,7 +2868,7 @@ export function LiveTV() {
             </div>
             {showMore}
             <p className={`guide-hint faint${guideFocused ? ' is-visible' : ''}`} aria-live="polite">
-              Arrow keys move between programmes. Enter opens details. Page Up or Page Down changes channel.
+              Arrow keys move between programmes. Enter opens a programme preview. Page Up or Page Down changes channel.
               {channelMode === 'demo' ? ' Sample mode: channels and schedules are fictional.' : ''}
             </p>
           </section>
@@ -2733,7 +2879,10 @@ export function LiveTV() {
           onClose={dismissProgramme}
           title="Programme"
           inputScope="live-guide-programme"
-          variant="sheet"
+          variant={programmePreview ? 'dialog' : 'sheet'}
+          className={programmePreview ? 'guide-programme-preview' : undefined}
+          style={programmePreviewStyle}
+          dialogRef={programmeDialogRef}
         >
           {panel}
         </Dialog>
@@ -2926,12 +3075,15 @@ export function LiveTV() {
   )
 }
 
-function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry }: {
+function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry, compact = false, onMore, onClear }: {
   programme: Programme
   now: number
   timeFormat: '24h' | '12h'
   readiness: 'ready' | 'loading' | 'failed' | 'unavailable'
   onRetry?: () => Promise<void> | undefined
+  compact?: boolean
+  onMore?: () => void
+  onClear?: () => void
 }) {
   const [checking, setChecking] = useState(false)
   const pending = useRef(false)
@@ -2953,8 +3105,8 @@ function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry
   }
   return (
     <div className="panel-inner">
-      <div className="panel-head"><span className="label">Last available listing</span></div>
-      <h2 className="panel-title" ref={title} tabIndex={-1}>{programme.title}</h2>
+      <div className="panel-head"><span className="label">Last available listing</span>{onClear && <button type="button" className="text-link" onClick={onClear}>Back to guide</button>}</div>
+      <h2 className="panel-title" ref={title} tabIndex={-1} data-dialog-initial-focus>{programme.title}</h2>
       <div className="meta">
         <span className="panel-time-pill tnum">
           <Icon name="clock" size={13} />
@@ -2969,9 +3121,10 @@ function ReadOnlyProgrammePanel({ programme, now, timeFormat, readiness, onRetry
             : 'The guide could not confirm this listing. Programme actions are unavailable.'}
       </p>
       {programme.desc && <p className="panel-desc">{programme.desc}</p>}
-      {onRetry && (
+      {(onRetry || (compact && onMore)) && (
         <div className="panel-actions">
-          <button type="button" className="btn btn-secondary" aria-disabled={checking} onClick={retry}>Retry listings</button>
+          {onRetry && <button type="button" className="btn btn-secondary" aria-disabled={checking} onClick={retry}>Retry listings</button>}
+          {compact && onMore && <button type="button" className="btn btn-secondary" onClick={onMore}>More details<Icon name="right" size={16} /></button>}
         </div>
       )}
     </div>
@@ -2991,9 +3144,10 @@ function revealInProgrammeDetails(element: HTMLElement, fallback = element) {
   else if (target.top < top) owner.scrollTop += target.top - top
 }
 
-export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect }: {
+export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSession, isSelection, onTune, onClear, onSelect, compact = false, onMore }: {
   programme: Programme; channel?: Channel; now: number; hasActiveStreamSession: boolean; isSelection: boolean
   onTune: (c: Channel) => void; onClear: () => void; onSelect: (p: Programme) => void
+  compact?: boolean; onMore?: () => void
 }) {
   const store = useStore()
   const toast = useToast()
@@ -3132,12 +3286,12 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const selectedProgrammeDay = startOfDay(p.start)
   const channelScope = useMemo(() => channel ? (channel.memberIds ?? [channel.id]) : [], [channel])
   const { requestGuideDay, retainGuideDays } = store
-  const primaryLaterState = channel ? store.guideWindowReadiness(primaryLaterDay, channel) : 'unavailable'
-  const followingLaterState = channel ? store.guideWindowReadiness(followingLaterDay, channel) : 'unavailable'
+  const primaryLaterState = !compact && channel ? store.guideWindowReadiness(primaryLaterDay, channel) : 'unavailable'
+  const followingLaterState = !compact && channel ? store.guideWindowReadiness(followingLaterDay, channel) : 'unavailable'
   const primaryLaterItems = channel && primaryLaterState === 'ready'
     ? store.schedule(channel, primaryLaterDay).filter((item) => item.start >= p.stop && item.start < followingLaterDay)
     : []
-  const needsFollowingDay = primaryLaterState !== 'loading' && primaryLaterItems.length < 4
+  const needsFollowingDay = !compact && primaryLaterState !== 'loading' && primaryLaterItems.length < 4
   const followingStop = addDays(followingLaterDay, 1)
   const followingLaterItems = channel && needsFollowingDay && followingLaterState === 'ready'
     ? store.schedule(channel, followingLaterDay).filter((item) => item.start >= followingLaterDay && item.start < followingStop)
@@ -3147,16 +3301,17 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     .slice(0, 4)
   const upcomingLoading = primaryLaterState === 'loading' || (needsFollowingDay && followingLaterState === 'loading')
   useLayoutEffect(() => {
-    if (!channelScope.length) return
+    if (compact || !channelScope.length) return
     return retainGuideDays?.(needsFollowingDay ? [primaryLaterDay, followingLaterDay] : [primaryLaterDay])
-  }, [channelScope.length, retainGuideDays, needsFollowingDay, primaryLaterDay, followingLaterDay])
+  }, [compact, channelScope.length, retainGuideDays, needsFollowingDay, primaryLaterDay, followingLaterDay])
   useEffect(() => {
+    if (compact) return
     for (let i = 0; i < channelScope.length; i += 100) {
       const ids = channelScope.slice(i, i + 100)
       if (primaryLaterState === 'loading') requestGuideDay(primaryLaterDay, ids)
       else if (needsFollowingDay && followingLaterState === 'loading') requestGuideDay(followingLaterDay, ids)
     }
-  }, [channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideDay])
+  }, [compact, channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideDay])
   const titleRef = useRef<HTMLHeadingElement>(null)
   const [programmeRetryTarget,setProgrammeRetryTarget]=useState<HTMLDivElement|null>(null)
   const nextTitleRequest = useRef<string | null>(null)
@@ -3171,28 +3326,28 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   return (
     <div className="panel-inner">
       <div className="panel-head">
-        <span className="label">Selected programme</span>
+        <span className="label">{compact ? 'Programme preview' : 'Selected programme'}</span>
         {isSelection && <button type="button" className="text-link" onClick={onClear}>Back to guide</button>}
       </div>
 
-      {prefs.guideArt && (
+      {!compact && prefs.guideArt && (
         <div className="panel-art-frame">
           <ProgrammeArt programme={p} channel={channel} className="panel-art" retryControlTarget={programmeRetryTarget} />
         </div>
       )}
 
-      {prefs.guideArt && <div className="programme-art-retry-slot" ref={setProgrammeRetryTarget} />}
+      {!compact && prefs.guideArt && <div className="programme-art-retry-slot" ref={setProgrammeRetryTarget} />}
       {channel && (
         <p className="panel-channel">
-          <ChannelMark channel={channel} size={28} />
+          {!compact && <ChannelMark channel={channel} size={28} />}
           <span>{channel.number} {channel.name}</span>
         </p>
       )}
 
-      <h2 className="panel-title" ref={titleRef} tabIndex={-1}>{p.title}</h2>
-      {p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
+      <h2 className="panel-title" ref={titleRef} tabIndex={-1} data-dialog-initial-focus>{p.title}</h2>
+      {!compact && p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
-      <div className="panel-badges">
+      {!compact && <div className="panel-badges">
         {prefs.showMediaRatings && rating && <AgeRatingBadge rating={rating} system={ratingSystemFromSource(p.ratingSystem)} showSourceLabel />}
         {p.isNew && <span className="pill badge-new">NEW</span>}
         {p.isRepeat && <span className="pill">Repeat</span>}
@@ -3202,7 +3357,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         ))}
         {replayAvailability === 'available' && <span className="pill">{onNow ? 'Start Over available' : 'Catch-up available'}</span>}
         {replayAvailability === 'unknown' && <span className="pill">{onNow ? 'Start-over archive window not reported by source' : 'Catch-up window not reported by source'}</span>}
-      </div>
+      </div>}
 
       <div className="meta">
         <span className="panel-time-pill tnum">
@@ -3210,20 +3365,20 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
           {dayLabel(p.start, now)}, {guideDetailClock(p.start, prefs.timeFormat)} to {guideDetailClock(p.stop, prefs.timeFormat)}
         </span>
         <span>{mins} min</span>
-        {p.category && <span>{p.category}</span>}
-        {p.episode && <span>{p.episode}</span>}
+        {!compact && p.category && <span>{p.category}</span>}
+        {!compact && p.episode && <span>{p.episode}</span>}
       </div>
 
       {p.stopEstimated && <p className="faint">The guide gives no end time; this is when the next programme starts.</p>}
-      {onNow && <div className="panel-schedule-progress"><span>Scheduled progress</span><ProgressBar value={(now - p.start) / (p.stop - p.start)} label="Scheduled programme progress" /></div>}
+      {!compact && onNow && <div className="panel-schedule-progress"><span>Scheduled progress</span><ProgressBar value={(now - p.start) / (p.stop - p.start)} label="Scheduled programme progress" /></div>}
       {p.desc && <p className="panel-desc">{p.desc}</p>}
-      {p.credits && p.credits.length > 0 && (
+      {!compact && p.credits && p.credits.length > 0 && (
         <p className="faint" style={{ fontSize: '0.82rem', marginTop: 6 }}>
           <strong>Credits:</strong> {p.credits.join(', ')}
         </p>
       )}
 
-      {channel?.streamOptions && channel.streamOptions.length > 1 && (
+      {!compact && channel?.streamOptions && channel.streamOptions.length > 1 && (
         <div className="panel-servers-section">
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             <Icon name="sources" size={14} />
@@ -3273,7 +3428,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             <Icon name="play" size={16} />Watch Recording
           </Link>
         )}
-        {previousAttempt && (
+        {!compact && previousAttempt && (
           <div role="status">
             {previousAttempt.status === 'failed'
               ? `Recording failed${previousAttempt.errorMessage ? `: ${previousAttempt.errorMessage}` : '.'}`
@@ -3292,7 +3447,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
           </span>
         )}
         {dvrActionError && !showingScheduleReview && <span role="alert">{dvrActionError}</span>}
-        {ended && (
+        {ended && (!compact || canCatchup) && (
           catchupAvailability !== 'unavailable' && catchupWatchRef ? (
             <Link
               to={`/watch/${encodeURIComponent(catchupWatchRef)}`}
@@ -3304,7 +3459,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             <span className="faint">Catch-up unavailable for this broadcast</span>
           )
         )}
-        {onNow && channel && startOverAvailability !== 'unavailable' && catchupWatchRef && (
+        {!compact && onNow && channel && startOverAvailability !== 'unavailable' && catchupWatchRef && (
           <Link
             to={`/watch/${encodeURIComponent(catchupWatchRef)}`}
             className="btn btn-secondary"
@@ -3387,12 +3542,12 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             </button>
           )
         ))}
-        {!ended && channel && canRecord && !existingRule && globalRule && (
+        {!compact && !ended && channel && canRecord && !existingRule && globalRule && (
           <Link to="/recordings" className="btn btn-ghost">
             <Icon name="check" size={16} />Manage All-Channel Series Rule
           </Link>
         )}
-        {!ended && channel && canRecord && (existingRule || !globalRule) && (
+        {!compact && !ended && channel && canRecord && (existingRule || !globalRule) && (
           <button
             type="button"
             className="btn btn-ghost"
@@ -3422,7 +3577,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             {existingRule ? 'Series Rule Active' : 'Record Series'}
           </button>
         )}
-        {!onNow && !ended && (
+        {!compact && !onNow && !ended && (
           <button
             type="button"
             className="btn btn-ghost"
@@ -3438,7 +3593,7 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             {reminded ? 'Reminder set' : 'Remind me'}
           </button>
         )}
-        {channel && (
+        {!compact && channel && (
           <button
             type="button"
             className="btn btn-ghost"
@@ -3451,9 +3606,10 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
             {isFav ? 'Favourited' : 'Add Favourite'}
           </button>
         )}
+        {compact && onMore && <button type="button" className="btn btn-secondary" onClick={onMore}>More details<Icon name="right" size={16} /></button>}
       </div>
 
-      {channel && (upcoming.length > 0 || upcomingLoading) && (
+      {!compact && channel && (upcoming.length > 0 || upcomingLoading) && (
         <div className="later">
           <h3 className="label">Later on {channel.name}</h3>
           {upcomingLoading && <p className="panel-upcoming-status faint" role="status">Checking later listings…</p>}

@@ -753,6 +753,36 @@
 }
 .guide-corner-count { margin-left: auto; color: var(--text-3); font-size: .68rem; font-weight: 500; }
 
+/* The compact guide has a 92px channel column at 320px. Reserve a
+   separate line for the exact count; never let its digits paint into the
+   timeline or obscure the independently positioned current-time marker. */
+@media (max-width: 640px) {
+  .guide-scroll { --guide-header-height: max(52px, calc(2.75rem + 8px)); }
+  .guide-corner-label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    width: 100%;
+    /* Leave room for the font ascent/descent beyond each line box. */
+    gap: .25rem;
+    line-height: 1.6;
+  }
+  .guide-corner-label > svg { display: none; }
+  .guide-corner-caption {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .guide-corner-count {
+    margin: 0;
+    font-size: .72rem;
+    letter-spacing: 0;
+    white-space: nowrap;
+    line-height: 1.6;
+  }
+}
+
 .corner-select option {
   background: var(--surface-2);
   color: var(--text);
@@ -817,6 +847,12 @@
   position: absolute;
   top: 4px;
   z-index: 3;
+  width: 0;
+  pointer-events: none;
+}
+.guide-now-label {
+  position: relative;
+  display: inline-block;
   transform: translateX(-50%);
   padding: 2px 5px;
   border-radius: 3px;
@@ -826,22 +862,17 @@
   font-weight: 750;
   line-height: 1.2;
   white-space: nowrap;
-  pointer-events: none;
 }
-.guide-now-indicator.is-day-start { transform: none; }
-.guide-now-indicator.is-day-end { transform: translateX(-100%); }
-.guide-now-indicator::after {
+.guide-now-label::after {
   content: '';
   position: absolute;
-  left: 50%;
+  left: var(--now-stem-x, 50%);
   top: 100%;
   width: 2px;
   height: 7px;
   transform: translateX(-50%);
   background: var(--accent);
 }
-.guide-now-indicator.is-day-start::after { left: 0; transform: none; }
-.guide-now-indicator.is-day-end::after { left: 100%; transform: translateX(-100%); }
 
 .guide-row {
   display: flex;
@@ -1010,13 +1041,29 @@
 
 .guide-noinfo {
   position: sticky;
-  left: calc(var(--col-w) + 14px);
+  left: calc(var(--col-w) + 6px);
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  max-width: var(--guide-status-w);
   height: 100%;
   font-size: 0.8125rem;
   z-index: 2;
+}
+.guide-noinfo-label { min-width: 0; overflow-wrap: anywhere; }
+.guide-noinfo .guide-match-btn { flex: 0 0 auto; white-space: normal; }
+@media (max-width: 640px) {
+  .guide-noinfo { gap: 4px; font-size: .75rem; line-height: 1.2; }
+  .guide-noinfo .guide-match-btn {
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 76px;
+    padding-inline: 5px;
+    /* The global :focus-visible radius clips real corner hit targets.
+       This transparent text control keeps its entire 44px touch rectangle;
+       the normal visible keyboard outline and active text are unchanged. */
+    border-radius: 0;
+  }
 }
 
 /* Continuous Broadcast Scheduling Timeline */
@@ -2038,3 +2085,27 @@
     min-width: 0;
   }
 }
+
+/* Deliberate Guide-cell disclosure. The existing native dialog owns focus,
+   Escape and backdrop; only the compact stage uses this anchor geometry. */
+dialog.guide-programme-preview.dialog[open] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  left: clamp(max(12px, env(safe-area-inset-left, 0px)), var(--guide-preview-left, 12px), max(12px, calc(100vw - var(--guide-preview-width, 384px) - max(12px, env(safe-area-inset-right, 0px)))));
+  top: max(env(safe-area-inset-top, 0px), var(--guide-preview-top, 12px));
+  width: var(--guide-preview-width, min(384px, calc(100vw - 24px)));
+  max-width: calc(100vw - max(12px, env(safe-area-inset-left, 0px)) - max(12px, env(safe-area-inset-right, 0px)));
+  max-height: min(var(--guide-preview-max-height, 440px), calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - max(12px, env(safe-area-inset-bottom, 0px))));
+  animation: none;
+}
+dialog.guide-programme-preview.dialog::backdrop { background: rgb(var(--scrim) / .16); }
+dialog.guide-programme-preview .dialog-head { padding: 12px 12px 0 16px; }
+dialog.guide-programme-preview .dialog-head h2 { font-size: .9rem; }
+dialog.guide-programme-preview .dialog-body { padding: 10px 16px 16px; max-height: none; }
+dialog.guide-programme-preview .panel-inner { gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+dialog.guide-programme-preview .panel-title { font-size: 1.15rem; line-height: 1.25; }
+dialog.guide-programme-preview .panel-desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+dialog.guide-programme-preview .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog.guide-programme-preview .panel-actions > .btn { flex: 1 1 auto; min-width: 0; min-height: 44px; white-space: normal; }
+dialog.guide-programme-preview .panel-head .text-link, dialog.guide-programme-preview .dialog-head .icon-btn { min-height: 44px; }

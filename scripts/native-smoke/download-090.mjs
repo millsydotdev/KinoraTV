@@ -116,6 +116,48 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     return profile
   }
   const rowStatus=(key,status)=>until(`[...document.querySelectorAll('.download-row')].find(row=>row.querySelector('.download-title')?.textContent.trim()===${JSON.stringify(titles[key])})?.querySelector('.download-status-badge')?.textContent.trim()===${JSON.stringify(status)}`)
+  const downloadGeometry=(selector=null,progressLabel=null)=>js(`const selector=arguments[0],progressLabel=arguments[1];
+    const dialogs=[...document.querySelectorAll('dialog[open]')].filter(e=>e.querySelector('.downloads-modal'));
+    const dialog=dialogs.length===1?dialogs[0]:null,body=dialog?.querySelector('.dialog-body'),manager=dialog?.querySelector('.downloads-modal'),results=manager?.querySelector('.downloads-modal-body');
+    const storage=manager?.querySelector('.downloads-capacity'),targets=selector&&manager?[...manager.querySelectorAll(selector)]:[];
+    const target=targets.length===1?targets[0]:null;
+    const progress=progressLabel&&manager?[...manager.querySelectorAll('[role="progressbar"]')].filter(e=>e.getAttribute('aria-label')===progressLabel):[];
+    const meter=progress.length===1?progress[0]:null,fill=meter?.querySelector('.download-progress-fill');
+    const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+    const metrics=e=>{if(!e)return null;const c=getComputedStyle(e);return {rect:rect(e),client:[e.clientWidth,e.clientHeight],scroll:[e.scrollWidth,e.scrollHeight],scrollTop:e.scrollTop,display:c.display,visibility:c.visibility,opacity:c.opacity,overflowX:c.overflowX,overflowY:c.overflowY,flex:c.flex,height:c.height,minHeight:c.minHeight,maxHeight:c.maxHeight,pointerEvents:c.pointerEvents,transform:c.transform}};
+    const paint=e=>{if(!e)return null;let r=rect(e),left=Math.max(0,r.left),top=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom),opacity=1,visible=true;
+      for(let n=e;n instanceof HTMLElement;n=n.parentElement){const c=getComputedStyle(n);opacity*=Number(c.opacity);
+        if(c.display==='none'||c.visibility!=='visible'||n.hidden||!Number.isFinite(opacity))visible=false;
+        if(n!==e){const b=rect(n);if(/^(hidden|clip|scroll|auto)$/.test(c.overflowX)){left=Math.max(left,b.left+n.clientLeft);right=Math.min(right,b.left+n.clientLeft+n.clientWidth)}
+          if(/^(hidden|clip|scroll|auto)$/.test(c.overflowY)){top=Math.max(top,b.top+n.clientTop);bottom=Math.min(bottom,b.top+n.clientTop+n.clientHeight)}}}
+      return {visible:visible&&opacity>=.95&&right-left>0&&bottom-top>0,opacity,left,right,top,bottom,width:Math.max(0,right-left),height:Math.max(0,bottom-top)}};
+    const targetPaint=paint(target),progressPaint=paint(meter),fillPaint=paint(fill),storagePaint=paint(storage),resultsPaint=paint(results);
+    const t=rect(target),hit=t?document.elementFromPoint((t.left+t.right)/2,(t.top+t.bottom)/2):null;
+    const hitOwned=!!target&&!!hit&&target.contains(hit),actionable=!!target&&!target.matches(':disabled')&&target.getAttribute('aria-disabled')!=='true'&&!target.closest('[inert],[hidden],[aria-hidden="true"]');
+    const loaded=dialogs.length===1&&dialog.open&&dialog.matches(':modal')&&body?.clientHeight>0&&manager?.clientHeight>0&&results?.clientHeight>0&&storagePaint?.visible&&resultsPaint?.visible;
+    const actionReady=!selector||(targets.length===1&&actionable&&hitOwned&&targetPaint?.visible&&targetPaint.width>=t.width-.5&&targetPaint.height>=t.height-.5);
+    const value=meter?Number(meter.getAttribute('aria-valuenow')):null;
+    const progressReady=!progressLabel||(progress.length===1&&value>0&&value<100&&progressPaint?.visible&&fillPaint?.visible);
+    const animationRunning=!!dialog?.getAnimations?.().some(a=>a.playState==='running'||a.pending);
+    return {ready:loaded&&actionReady&&progressReady&&!animationRunning,loaded,actionReady,progressReady,animationRunning,dialogCount:dialogs.length,targetCount:targets.length,progressCount:progress.length,value,hitOwned,actionable,hit:hit?{tag:hit.tagName,classes:[...hit.classList].slice(0,8),role:hit.getAttribute('role')}:null,viewport:[innerWidth,innerHeight],dialog:metrics(dialog),body:metrics(body),manager:metrics(manager),results:metrics(results),storage:metrics(storage),target:metrics(target),targetPaint,progress:metrics(meter),progressPaint,fillPaint}`,selector,progressLabel)
+  const waitDownloadGeometry=async(label,selector=null,progressLabel=null)=>{
+    const deadline=Date.now()+10000
+    let actual=null,previous=null,stable=0
+    try{
+      while(Date.now()<deadline){
+        actual=await downloadGeometry(selector,progressLabel)
+        const signature=JSON.stringify([actual.dialog?.rect,actual.body?.rect,actual.manager?.rect,actual.results?.rect,actual.target?.rect,actual.progress?.rect])
+        stable=actual.ready?(signature===previous?stable+1:1):0;previous=signature
+        if(stable>=3){note('090 actual settled '+label,JSON.stringify(actual));return actual}
+        await wait(100)
+      }
+      throw new Error('Actual Downloads '+label+' never became visible and hit-owned')
+    }catch(error){
+      note('090 actual geometry failure '+label,JSON.stringify(actual))
+      await capture('090-native-'+label+'-geometry-failure.png').catch(()=>{})
+      throw error
+    }
+  }
   const openDownloads=async()=>{
     await go('/library')
     const selector='.header-page-actions > button'
@@ -123,6 +165,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     // Exact current Library page header action, not the toast's View Downloads.
     await pointerClickSel(selector)
     assert(await until("document.querySelector('dialog[open] .downloads-modal')"))
+    await waitDownloadGeometry('manager-open')
   }
   const openFeed=async()=>{
     await go('/podcasts')
@@ -240,8 +283,19 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     await queue('resume')
     await waitItem('resume',i=>i.status==='downloading'&&i.downloadedBytes>0)
     assert(await until(`(()=>{const n= document.querySelector('[aria-label="Download progress for Owned resume 090"]');return Number(n?.getAttribute('aria-valuenow'))>0&&Number(n?.getAttribute('aria-valuenow'))<100})()`))
+    const pauseSelector=aria('Pause '+titles.resume),progressLabel='Download progress for '+titles.resume
+    await waitDownloadGeometry('resume-progress',pauseSelector,progressLabel)
     await capture('090-native-real-progress.png')
-    await pointerClickSel(aria('Pause '+titles.resume))
+    const afterCapture=await downloadGeometry(pauseSelector,progressLabel)
+    if(!afterCapture.ready){
+      note('090 actual geometry changed after progress screenshot',JSON.stringify(afterCapture))
+      await capture('090-native-resume-progress-retired.png').catch(()=>{})
+    }
+    assert.ok(afterCapture.ready,'Visible exact progress and real hit-owned Pause must survive evidence capture')
+    try{await pointerClickSel(pauseSelector)}catch(error){
+      note('090 actual Pause WebDriver refusal',JSON.stringify(await downloadGeometry(pauseSelector,progressLabel)))
+      await capture('090-native-pause-click-failure.png').catch(()=>{});throw error
+    }
     assert(await rowStatus('resume','Paused'))
     const paused=await waitItem('resume',i=>i.status==='paused'&&i.downloadedBytes>0&&i.downloadedBytes<proof.fixtures.resume.size)
     const partialBytes=fs.readFileSync(ownedFile(paused))

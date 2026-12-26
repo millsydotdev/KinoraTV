@@ -1,37 +1,56 @@
 /* DownloadsModal.css - Styles for background downloads manager modal */
 
 /* The shared Dialog primitive supplies the native top-layer, focus and Escape behavior. */
-dialog.dialog.dialog-wide:has(> .dialog-head + .dialog-body > .downloads-modal)[open] {
+dialog.dialog.dialog-wide.downloads-dialog[open] {
   width: min(680px, calc(100vw - 32px));
+  /* A nested flex:1 / min-height:0 / overflow:hidden chain with auto
+     dialog height can compute a zero-height body in native WebKit.
+     Give this manager a viewport-bounded definite block size. */
+  box-sizing: border-box;
+  height: min(680px, calc(100vh - 48px));
+  height: min(680px, calc(100dvh - 48px));
 }
 
-dialog.dialog:has(.downloads-modal) .dialog-head {
+dialog.dialog.downloads-dialog .dialog-head {
   padding: 20px 18px 16px 24px;
   border-bottom: 1px solid var(--line);
 }
 
-dialog.dialog:has(.downloads-modal) .dialog-head h2 {
+dialog.dialog.downloads-dialog .dialog-head h2 {
   flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   margin: 0;
 }
 
-dialog.dialog:has(.downloads-modal) .dialog-body {
+dialog.dialog.downloads-dialog .dialog-head > .icon-btn {
+  flex: none;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+dialog.dialog.downloads-dialog .dialog-body {
+  /* One vertical scroll owner across all sizes and text scales. Keep the
+     native modal header fixed; the storage notice, filters and every row
+     participate in the same naturally sized body. */
   display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
   min-height: 0;
   max-height: none;
   padding: 0;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .downloads-modal {
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   min-height: 0;
   width: 100%;
   max-width: none;
-  max-height: 90vh;
-  overflow: hidden;
+  max-height: none;
+  overflow: visible;
   color: var(--text);
 }
 
@@ -42,8 +61,12 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-inline-size: 0;
   color: var(--text);
 }
+
+.downloads-modal-title > svg { flex: none; }
+.downloads-modal-title > span { min-inline-size: 0; overflow-wrap: anywhere; }
 
 .downloads-modal-subtitle {
   flex: none;
@@ -66,6 +89,9 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 
 .downloads-capacity-state {
   flex: 1 0 14ch;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -76,6 +102,12 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   font-weight: 600;
 }
 
+.downloads-capacity > .btn {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .downloads-capacity .btn[aria-disabled="true"] {
   opacity: 0.52;
   cursor: wait;
@@ -83,6 +115,8 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 
 .downloads-filter-tabs {
   display: flex;
+  flex-wrap: wrap;
+  min-inline-size: 0;
   padding: 8px 24px 0;
   gap: 8px;
   border-bottom: 1px solid var(--line);
@@ -98,6 +132,11 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   font-weight: 600;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
   cursor: pointer;
   transition: color 150ms var(--ease), border-color 150ms var(--ease);
 }
@@ -133,11 +172,11 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 }
 
 .downloads-modal-body {
-  flex: 1;
+  flex: none;
   min-height: 0;
   padding: 16px 24px;
-  overflow-y: auto;
-  max-height: 60vh;
+  overflow: visible;
+  max-height: none;
   display: flex;
   flex-direction: column;
 }
@@ -407,6 +446,11 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
 }
 
 @media (max-width: 520px) {
+  dialog.dialog.downloads-dialog .dialog-head {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+
   .downloads-modal-subtitle,
   .downloads-title-search,
   .downloads-capacity,
@@ -435,7 +479,7 @@ dialog.dialog:has(.downloads-modal) .dialog-body {
   }
 
   .downloads-tab {
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 44px;
     padding-inline: 4px;
   }

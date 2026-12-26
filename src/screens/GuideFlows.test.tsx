@@ -474,10 +474,17 @@ describe('Live TV with a guide', () => {
     expect(nextProgramme.tabIndex).toBe(0)
     expect(current.tabIndex).toBe(-1)
     expect(nextProgramme.hasAttribute('data-tv-focused')).toBe(false)
+    expect(document.querySelector('dialog[open][data-input-scope="live-guide-programme"]')).toBeNull()
+    expect(new URLSearchParams(locationKey.split('?')[1]).has('programme')).toBe(false)
+    expect(native.openStream).not.toHaveBeenCalled()
     // The DOM fixture does not simulate Enter's default button click; activate the actual focused button.
     await click(document.activeElement!)
     expect(new URLSearchParams(locationKey.split('?')[1]).get('programme')).toBe(nextProgramme.dataset.pid)
+    expect(document.querySelector('dialog.guide-programme-preview[open] .panel-title')?.textContent).toBe('Next Show')
+    expect(button('More details')).toBeTruthy()
     await click(button('Back to guide'))
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
+    expect(document.activeElement).toBe(nextProgramme)
     const filter = document.querySelector<HTMLInputElement>('[aria-label="Filter channels or programmes"]')!
     await act(async () => filter.focus())
     await arrow(filter)
@@ -500,6 +507,9 @@ describe('Live TV with a guide', () => {
     })
     await settle()
     expect(new URLSearchParams(locationKey.split('?')[1]).get('programme')).toBe(nextProgramme.dataset.pid)
+    expect(document.querySelector('dialog.guide-programme-preview[open]')).not.toBeNull()
+    expect(button('More details')).toBeTruthy()
+    expect(native.openStream).not.toHaveBeenCalled()
   })
 
   function seedDeepReminder() {
@@ -530,6 +540,7 @@ describe('Live TV with a guide', () => {
     const getProgramme = () => Array.from(document.querySelectorAll<HTMLElement>('button.prog[data-pid]')).find((p) => p.dataset.pid === id)
     expect(getProgramme()?.textContent).toContain(title)
     await click(getProgramme()!)
+    await click(button('More details'))
     await click(button('Remind me'))
     expect(activeStore.library.reminders).toContain(id)
     expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').reminders).toContain(id)
@@ -1172,6 +1183,8 @@ describe('Live TV with a guide', () => {
     expect(unknown?.querySelector('svg')?.classList.contains('tabler-icon-info-circle')).toBe(true)
     expect(earlier.querySelector('.prog-catchup-indicator.is-available')).toBeNull()
     await click(earlier)
+    expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Try Catch-up'))).toBe(false)
+    await click(button('More details'))
     expect(text()).toContain('Catch-up window not reported by source')
     expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Try Catch-up'))).toBe(true)
     expect([...document.querySelectorAll('a')].some((link) => link.textContent?.includes('Watch on Catch-up'))).toBe(false)
@@ -1207,6 +1220,7 @@ describe('Live TV with a guide', () => {
     await mount('/live')
     await click([...row('Channel One').querySelectorAll<HTMLElement>('.prog')]
       .find((programme) => programme.textContent?.includes('Current Show'))!)
+    await click(button('More details'))
 
     expect(text()).toContain('Start Over available')
     expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((link) => link.textContent?.includes('Start Over'))).toBe(true)
@@ -1229,6 +1243,7 @@ describe('Live TV with a guide', () => {
     native.dvrGetRecordings.mockResolvedValueOnce([failed])
     await act(async () => activeStore.refreshDvrState())
     await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Earlier Show'))!)
+    await click(button('More details'))
 
     expect(text()).toContain('Recording failed: Fixture recording failure')
     expect([...document.querySelectorAll('a')].some((link) =>
@@ -1420,6 +1435,7 @@ describe('Live TV with a guide', () => {
     native.dvrGetRules.mockResolvedValue([initialRule])
     await act(async () => activeStore.refreshDvrState())
     await click([...row('Channel One').querySelectorAll('.prog')].find((cell) => cell.textContent?.includes('Next Show'))!)
+    await click(button('More details'))
     expect(button('Record Series')).toBeTruthy()
     expect(button('Series Rule Active')).toBeUndefined()
 
@@ -1457,25 +1473,80 @@ describe('Live TV with a guide', () => {
     expect(cell.getAttribute('aria-label')).toContain('recording scheduled')
   })
 
-  it('a programme opens its details, and the channel opens in the player', async () => {
+  it('opens a compact programme preview first, expands the same dialog on demand, and preserves tune ownership', async () => {
     await mount('/live')
-    await click([...row('Channel One').querySelectorAll('.prog')].find((p) => p.textContent?.includes('Current Show'))!)
-    expect(text()).toContain('Midday edition')
-    expect(text()).toContain('The headlines, then the weather.')
-    expect(document.querySelector('.panel-badges')?.textContent).not.toContain('Live')
-    expect(text()).toContain('Back to guide')
-    expect(text()).not.toContain('Back to now watching')
-    expect(text()).toContain('S2 E5')
-    await click([...row('Channel One').querySelectorAll('.prog')].find((p) => p.textContent?.includes('Next Show'))!)
+    const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
+    const current = [...row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')].find(p => p.textContent?.includes('Current Show'))!
+    const originalScroll = [guide.scrollLeft, guide.scrollTop]
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Live TV tools"]')?.focus())
+    await click(current)
+    const selector = 'dialog[open][data-input-scope="live-guide-programme"]'
+    const dialog = document.querySelector(selector)!
+    expect(dialog.classList.contains('guide-programme-preview')).toBe(true)
+    expect(dialog.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    expect(dialog.querySelector('.panel-time-pill')).not.toBeNull()
+    expect(dialog.textContent).toContain('The headlines, then the weather.')
+    expect(dialog.textContent).not.toContain('S2 E5')
+    expect(dialog.querySelector('.later')).toBeNull()
+    expect(button('Watch Channel One')).toBeTruthy()
+    expect(button('Record Now')).toBeTruthy()
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+    expect([guide.scrollLeft, guide.scrollTop]).toEqual(originalScroll)
+    const selectedUrl = locationKey
+    await click(button('More details'))
+    expect(document.querySelector(selector)).toBe(dialog)
+    expect(dialog.classList.contains('sheet')).toBe(true)
+    expect(locationKey).toBe(selectedUrl)
+    expect(dialog.textContent).toContain('Midday edition')
+    expect(dialog.textContent).toContain('S2 E5')
+    expect(dialog.querySelector('.panel-badges')?.textContent).not.toContain('Live')
+    await click(button('Back to guide'))
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
+    expect(document.activeElement).toBe(current)
+    expect([guide.scrollLeft, guide.scrollTop]).toEqual(originalScroll)
+    const next = [...row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')].find(p => p.textContent?.includes('Next Show'))!
+    await click(next)
+    expect(document.querySelector(selector)?.classList.contains('guide-programme-preview')).toBe(true)
     expect(text()).toContain('The guide gives no end time; this is when the next programme starts.')
-    await click([...row('Channel One').querySelectorAll('.prog')].find((p) => p.textContent?.includes('Current Show'))!)
+    expect(button('Watch Channel One')).toBeUndefined()
+    await click(button('Back to guide'))
+    await click(current)
     await click(button('Watch Channel One'))
-    await click([...row('Channel One').querySelectorAll('.prog')].find((p) => p.textContent?.includes('Current Show'))!)
-    const open = [...document.querySelectorAll('a')].find((a) => a.textContent?.includes('Open player'))!
+    await click(current)
+    const open = [...document.querySelectorAll('a')].find(a => a.textContent?.includes('Open player'))!
     expect(open.getAttribute('href')).toBe(`/watch/${encodeURIComponent(`channel:${channelId('tvg:one')}`)}`)
     await navigate(open.getAttribute('href')!)
     expect(text()).toContain('Current Show · until')
     expect(native.openStream).toHaveBeenCalledWith(STREAM)
+  })
+
+  it('keeps retained Guide preview and expanded details read-only while a replacement query is pending', async () => {
+    const refresh = deferred<GuideSummary>()
+    native.fetchGuide.mockReturnValue(refresh.promise)
+    await mount('/live')
+    const nextQuery = deferred<GuideAnswer[]>()
+    native.guideProgrammes.mockImplementation(() => nextQuery.promise)
+    await act(async () => { refresh.resolve(summary({ fetchedAt: 8000 })) })
+    await settle()
+    const cell = [...row('Channel One').querySelectorAll<HTMLButtonElement>('.prog.is-retained')].find(p => p.textContent?.includes('Current Show'))!
+    expect(cell).toBeTruthy()
+    await click(cell)
+    const dialog = document.querySelector('dialog.guide-programme-preview[open]')!
+    expect(dialog.textContent).toContain('Last available listing')
+    expect(dialog.textContent).toContain('Programme actions are unavailable')
+    expect(button('Watch Channel One')).toBeUndefined()
+    expect(button('Record Now')).toBeUndefined()
+    await click(button('More details'))
+    expect(document.querySelector('dialog.sheet[open]')).toBe(dialog)
+    expect(button('Watch Channel One')).toBeUndefined()
+    expect(button('Record Now')).toBeUndefined()
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+    await click(button('Back to guide'))
+    const updated = answerWith(p => `Refreshed ${p.title}`)
+    await act(async () => nextQuery.resolve(await updated([{ guide: 'gd-g1', ids: ['One.uk'] }], now - 86_400_000, now + 86_400_000)))
+    await settle()
   })
 
   it('carries a searched Hub preview into the exact Guide programme, tunes, and restores that Guide context', async () => {

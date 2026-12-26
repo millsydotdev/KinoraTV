@@ -454,6 +454,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       open={open}
       onClose={onClose}
       wide
+      className="downloads-dialog"
       describedBy={descriptionId}
       title={(
         <span className="downloads-modal-title">

@@ -358,7 +358,13 @@ describe('DownloadsModal', () => {
       root.render(<DownloadsModal open={true} onClose={vi.fn()} />)
     })
 
-    const dialog = host.querySelector('dialog.dialog[open]')
+    const dialog = host.querySelector('dialog.dialog.downloads-dialog[open]')
+    // The local scroll layout must target only this real native Dialog and
+    // retain the header/close outside the naturally sized scrolling body.
+    const body = dialog?.querySelector(':scope > .dialog-body')
+    expect(dialog?.querySelector(':scope > .dialog-head button[aria-label="Close"]')).not.toBeNull()
+    expect(body?.querySelector(':scope > .downloads-modal > .downloads-capacity')).not.toBeNull()
+    expect(body?.querySelector(':scope > .downloads-modal > .downloads-modal-body[role="tabpanel"]')).not.toBeNull()
     const titleId = dialog?.getAttribute('aria-labelledby')
     const descriptionId = dialog?.getAttribute('aria-describedby')
 

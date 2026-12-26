@@ -87,7 +87,8 @@ describe('Live TV catalogue', () => {
     const t = text(html)
     for (const name of ['Toon Time', 'Laugh Line', 'Mystery Feed']) expect(t).toContain(name)
     expect(t).not.toContain('Northlight One')
-    expect(html.match(/class="guide-noinfo/g)).toHaveLength(3)
+    // Count the three status containers, rather than similarly named nested labels.
+    expect(html.match(/class="guide-noinfo(?:\s|")/g)).toHaveLength(3)
     for (const s of SECRETS) expect(html).not.toContain(s)
   })
 
