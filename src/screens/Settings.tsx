@@ -3309,6 +3309,9 @@ function DataSection() {
   const [platformMode, setPlatformModeState] = useState<PlatformMode>('standalone')
   const [platformRead, setPlatformRead] = useState<'pending'|'confirmed'|'unavailable'>(supportsRemoteModes ? 'pending' : 'confirmed')
   const [platformReadVersion, setPlatformReadVersion] = useState(0)
+  // A read belongs to this mounted settings owner and explicit retry version.
+  // StrictMode replays the effect's subscription, not a second native read.
+  const platformReadReceipt = useRef<{version:number;native:boolean;promise:ReturnType<typeof getPlatformMode>}|null>(null)
   const clientSync = useClientSync()
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
@@ -3320,7 +3323,11 @@ function DataSection() {
 
   useEffect(() => {
     let active = true
-    getPlatformMode(supportsRemoteModes).then((info) => {
+    const prior=platformReadReceipt.current
+    const request=prior&&prior.version===platformReadVersion&&prior.native===supportsRemoteModes
+      ? prior : {version:platformReadVersion,native:supportsRemoteModes,promise:getPlatformMode(supportsRemoteModes,'settings')}
+    platformReadReceipt.current=request
+    request.promise.then((info) => {
       if (!active) return
       if (info && ['standalone','server','client'].includes(info.mode)) {
         setPlatformModeState(info.mode)

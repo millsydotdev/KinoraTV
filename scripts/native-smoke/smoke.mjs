@@ -328,6 +328,19 @@ try {
       }
       assert.ok(admission, 'Native search retained exact visible focus and requested route: '+label)
     }
+    async function awaitHeldNativeSetting(probeName, message) {
+      const target='settings-server-fingerprint'
+      const direct='/settings/data?highlight='+target
+      const pending=await until(`location.pathname+location.search===${JSON.stringify(direct)}&&window.__kinora_dev_platform_mode_receipt_probe?.status(window[${JSON.stringify(probeName)}]?.id)?.state==='held'&&document.activeElement===document.querySelector('[data-settings-awaiting]')&&document.getElementById(${JSON.stringify(target)})===null`)
+      if(!pending){
+        try{
+          const actual=await js(`const api=window.__kinora_dev_platform_mode_receipt_probe,probe=window[arguments[0]],target=arguments[1],owner=document.querySelector('[data-settings-awaiting]'),active=document.activeElement,r=owner?.getBoundingClientRect();return {route:location.pathname+location.search,probe:api?.status(probe?.id)??null,pending:owner?.getAttribute('data-settings-awaiting')??null,pendingFocused:!!owner&&active===owner,active:{id:active?.id||null,tag:active?.tagName||null,role:active?.getAttribute('role')||null,search:active===document.querySelector('.settings-nav-col input[aria-label="Find a setting"]')},targetPresent:!!document.getElementById(target),requested:document.querySelector('[data-settings-requested]')?.getAttribute('data-settings-requested')??null,pendingRect:r?{left:r.left,top:r.top,width:r.width,height:r.height}:null}`,probeName,target)
+          note('native Settings held receipt failure '+probeName,JSON.stringify({expected:direct,actual}))
+          await capture('settings-202-'+probeName+'-held-failure.png')
+        }catch{}
+      }
+      assert.ok(pending,message)
+    }
     async function openNativeSetting(label, section, id, fallback) {
       await submitNativeSettingSearch(label)
       await awaitNativeSetting(label,section,id,fallback)
@@ -362,7 +375,7 @@ try {
     assert.equal(focusProbeInstalled?.ok,true,'Exact opt-in application read-receipt pause required: '+JSON.stringify(focusProbeInstalled))
     try {
       await submitNativeSettingSearch('Server TLS fingerprint')
-      assert.ok(await until(`location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&window.__kinora_dev_platform_mode_receipt_probe?.status(window.__kinora202RestoreFocus?.id)?.state==='held'&&document.activeElement===document.querySelector('[data-settings-awaiting]')`),'Real Standalone receipt held and pending owner focused')
+      await awaitHeldNativeSetting('__kinora202RestoreFocus','Real Standalone receipt held and pending owner focused')
       // Deliberately not a user click: reproduce route/browser focus
       // restoration, whose focusin may be trusted despite no input gesture.
       assert.equal(await js(`const e=document.querySelector(arguments[0]);e?.focus({preventScroll:true});return document.activeElement===e`,settingsSearch),true)
@@ -415,7 +428,7 @@ try {
       assert.equal(heldInstalled?.ok,true,'Exact native receipt delay boundary installed: '+JSON.stringify(heldInstalled))
       try {
         await submitNativeSettingSearch('Server TLS fingerprint')
-        assert.ok(await until(`location.pathname+location.search==='/settings/data?highlight=settings-server-fingerprint'&&window.__kinora_dev_platform_mode_receipt_probe?.status(window.__kinora202Hold?.id)?.state==='held'&&document.activeElement===document.querySelector('[data-settings-awaiting]')&&document.getElementById('settings-server-fingerprint')===null`),'Real native Client receipt held and exact pending status focused')
+        await awaitHeldNativeSetting('__kinora202Hold','Real native Client receipt held and exact pending status focused')
         const wheelPlan=await js(`const e=document.querySelector('[data-settings-awaiting]'),r=e?.getBoundingClientRect();if(!r)return null;const x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),hit=document.elementFromPoint(x,y);return hit&&e.contains(hit)?{x,y}:null`)
         assert.ok(wheelPlan,'Actual pending status wheel hit')
         await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'settings-202-wheel-pointer',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y}]}]})

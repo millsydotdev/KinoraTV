@@ -4049,7 +4049,7 @@ if (devPlatformReceiptProbe) Object.defineProperty(window, '__kinora_dev_platfor
   value: devPlatformReceiptProbe.control,
 })
 
-export async function getPlatformMode(strict = false): Promise<PlatformModeInfo | null> {
+export async function getPlatformMode(strict = false, readOwner?: 'settings'): Promise<PlatformModeInfo | null> {
   if (!isTauri()) {
     return {
       mode: 'standalone',
@@ -4061,7 +4061,7 @@ export async function getPlatformMode(strict = false): Promise<PlatformModeInfo 
   }
   try {
     const receipt = await invoke<PlatformModeInfo>('get_platform_mode')
-    return strict && devPlatformReceiptProbe ? await devPlatformReceiptProbe.hold(receipt) : receipt
+    return strict && readOwner==='settings' && devPlatformReceiptProbe ? await devPlatformReceiptProbe.hold(receipt) : receipt
   } catch {
     if (strict) throw new Error('Could not read platform mode.')
     return null

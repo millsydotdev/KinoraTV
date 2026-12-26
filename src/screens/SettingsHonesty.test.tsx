@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -179,9 +179,9 @@ async function readSelectedFixture(input: HTMLInputElement) {
 
 function SettingsVoiceOwnerProbe() { useVoiceAndAgentOwner(); return null }
 
-async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner = false) {
+async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner = false, strict = false) {
   await act(async () => {
-    root!.render(
+    const tree = (
       <MemoryRouter initialEntries={[initialPath]}>
         <ProfileProvider>
           {bindVoiceOwner && <SettingsVoiceOwnerProbe />}
@@ -200,6 +200,7 @@ async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner 
         </ProfileProvider>
       </MemoryRouter>
     )
+    root!.render(strict?<StrictMode>{tree}</StrictMode>:tree)
   })
   await settle()
 }
@@ -2274,6 +2275,57 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
     expect(native.setPlatformMode).not.toHaveBeenCalled()
     expect(native.startRemoteServer).not.toHaveBeenCalled()
+  })
+
+  it('keeps the exact cold Settings receipt through real StrictMode subscription replay, then reads again on a fresh mount', async()=>{
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    const receipt={mode:'standalone' as const,serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+    let release!:(value:typeof receipt)=>void
+    const held=new Promise<typeof receipt>(resolve=>{release=resolve})
+    let reads=0
+    vi.mocked(native.getPlatformMode).mockImplementation(async(strict,owner)=>{
+      if(strict&&owner==='settings'){
+        reads++
+        if(reads===1)return held
+      }
+      return receipt
+    })
+    await renderSettingsLocalMediaFlow('/settings/privacy',false,true)
+    const scope=document.querySelector('.settings-nav-col')!
+    const input=scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    const search=async()=>{
+      await act(async()=>{
+        input.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Server TLS fingerprint')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      })
+      const option=scope.querySelector<HTMLButtonElement>('.settings-search-result[aria-label="Server TLS fingerprint"]')!
+      expect(option).toBeDefined()
+      await act(async()=>option.click())
+      await settle()
+    }
+    const direct='/settings/data?highlight=settings-server-fingerprint'
+    const fallback='/settings/data?highlight=set-platform-operating-mode&requested=settings-server-fingerprint'
+    const location=()=>document.querySelector('[data-testid="settings-location"]')?.textContent
+    await search()
+    expect(reads).toBe(1)
+    expect(location()).toBe(direct)
+    expect(document.querySelector('[data-settings-awaiting]')).not.toBeNull()
+    expect(document.activeElement).toBe(document.querySelector('[data-settings-awaiting]'))
+    await act(async()=>release(receipt))
+    await settle();await settle()
+    expect(location()).toBe(fallback)
+    expect(document.activeElement).toBe(document.getElementById('set-platform-operating-mode'))
+    const privacy=[...scope.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')].find(node=>node.textContent?.trim()==='Privacy & Security')!
+    await act(async()=>privacy.click())
+    await settle()
+    expect(location()).toBe('/settings/privacy')
+    await search()
+    expect(reads).toBe(2)
+    expect(location()).toBe(fallback)
+    expect(document.querySelector('[data-settings-awaiting]')).toBeNull()
+    expect(document.activeElement).toBe(document.getElementById('set-platform-operating-mode'))
+    expect(native.setPlatformMode).not.toHaveBeenCalled()
   })
 
   it('strips legacy removed preferences during sanitizePrefs', () => {
