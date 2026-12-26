@@ -4,8 +4,9 @@ import { roundRect,scaleOptics } from '../vendor/liquid-glass-slider/draw'
 import { pressedLens,sliderOptics,stepSpring,type Spring } from '../vendor/liquid-glass-slider/physics'
 import { safeHex } from '../../lib/theme'
 
-const unit=.26, size=48, center=size/2, box=26, radius=box*.3
 const DESIGN_BOX=100, CAP=1.2, REST_BEND=.55, SWELL=1.18
+const size=48, center=size/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
+const markScale=box/26
 type Palette={well:string;fill:string;ink:string}
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
@@ -38,9 +39,9 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
       // A token-controlled fill stays identifiable; only the cap edge bends it.
       // Real contrast is independently sampled after the shader has rendered.
       if(palette&&on){
-        fg.strokeStyle=palette.ink;fg.lineWidth=2.8;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
-        if(mixed){fg.moveTo(center-6,center);fg.lineTo(center+6,center)}
-        else{fg.moveTo(center-7,center);fg.lineTo(center-2,center+5);fg.lineTo(center+7,center-5)}
+        fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
+        if(mixed){fg.moveTo(center-6*markScale,center);fg.lineTo(center+6*markScale,center)}
+        else{fg.moveTo(center-7*markScale,center);fg.lineTo(center-2*markScale,center+5*markScale);fg.lineTo(center+7*markScale,center-5*markScale)}
         fg.stroke()
       }
       const lens=pressedLens(press.current.x,{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},{w:DESIGN_BOX*CAP*SWELL,h:DESIGN_BOX*CAP*SWELL},Math.max(.05,Math.min(.18,tint*.16)),optics)

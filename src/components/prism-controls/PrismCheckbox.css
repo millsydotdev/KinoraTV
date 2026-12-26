@@ -1,10 +1,12 @@
-/* 26px face within 44px real associated native label. CSS fallback is honest,
+/* 26px base face, 22px optical face within 44px real associated native label. CSS fallback is honest,
    role-token driven and retains the same glyph/geometry through optical failure. */
 .kp-checkbox{max-inline-size:100%;min-inline-size:0;}
 .kp-checkbox .ds-checkbox-label{min-block-size:44px;min-inline-size:44px;max-inline-size:100%;align-items:center;gap:12px;padding-block:6px;box-sizing:border-box;}
 .kp-checkbox .ds-checkbox-input-container{flex:none;margin:0;}
 .kp-checkbox .ds-checkbox-box{position:relative;box-sizing:border-box;inline-size:26px;block-size:26px;border-radius:30%;flex:none;transition:background-color .15s ease,border-color .15s ease;}
 .kp-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate){border-color:var(--text-secondary)}
+.kp-checkbox[data-kp-optical="true"] .ds-checkbox-box{inline-size:22px;block-size:22px;}
+.kp-checkbox[data-kp-optical="true"] .ds-checkbox-dash{inline-size:12px;block-size:2.5px;}
 .kp-checkbox .ds-checkbox-content{min-inline-size:0;overflow-wrap:anywhere;}
 .kp-checkbox .kp-checkbox-native-mark{display:grid;place-items:center;}
 .kp-checkbox .ds-checkbox-dash{inline-size:14px;block-size:3px;background:currentColor;}

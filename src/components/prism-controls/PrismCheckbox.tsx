@@ -70,7 +70,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
     event.currentTarget.indeterminate=indeterminate
     onChange?.(event)
   }
-  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined}>
+  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined} data-kp-optical={optical?"true":undefined}>
     <label className="ds-checkbox-label" data-glass-host={enabled?'':undefined}
       data-disabled={disabled||readOnly?'':undefined}
       data-kp-press-source={pointerHeld?'pointer':keyboardHeld?'keyboard':undefined}
@@ -90,7 +90,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
           onBlur={event=>{setKeyboardHeld(false);onBlur?.(event)}}/>
         <span className={`ds-checkbox-box ${active?'is-checked':''} ${indeterminate?'is-indeterminate':''}`} aria-hidden="true">
           <span className="kp-checkbox-native-mark">
-            {active&&!indeterminate&&<Icon name="check" size={19} className="ds-checkbox-icon"/>}
+            {active&&!indeterminate&&<Icon name="check" size={optical?16:19} className="ds-checkbox-icon"/>}
             {indeterminate&&<span className="ds-checkbox-dash"/>}
           </span>
           {enabled&&glass&&<OpticalCheckboxCap checked={active} mixed={indeterminate} held={held} tint={glass.tint} blur={glass.blur}/>}

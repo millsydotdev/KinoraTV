@@ -2,6 +2,7 @@
 """Real pinned Checkbox evidence only; never labels visual superiority automatically."""
 import argparse
 import json
+import math
 import subprocess
 import traceback
 from pathlib import Path
@@ -38,12 +39,41 @@ def typography_receipt(page,wrapper):
 def crop_actual(page,wrapper,name):
     page.wait_for_timeout(250)
     wrapper.scroll_into_view_if_needed();rect=wrapper.bounding_box();assert rect and rect['width']>0 and rect['height']>0
+    # Preserve the actual rendered pixels, not a synthetic mask. The canvas
+    # backing is read only to measure its painted footprint, never to edit it.
+    bounds=wrapper.evaluate("""e=>{
+      const face=e.querySelector('.ds-checkbox-box')||e.querySelector('[role=checkbox]')||e;
+      const c=e.querySelector('canvas'),style=c&&getComputedStyle(c),cr=c?.getBoundingClientRect();
+      const r=face.getBoundingClientRect(),fs=getComputedStyle(face);
+      const ring=fs.outlineStyle!=='none'?Math.max(0,parseFloat(fs.outlineWidth)||0)+Math.max(0,parseFloat(fs.outlineOffset)||0):0;
+      let painted=null,alpha=null;
+      if(c&&style.visibility!=='hidden'&&style.display!=='none'&&c.width>0&&c.height>0&&cr.width>0&&cr.height>0){
+        const ctx=c.getContext('2d');
+        if(ctx)try{
+          const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+          let x0=c.width,y0=c.height,x1=0,y1=0,count=0;
+          for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(pixels[(y*c.width+x)*4+3]>0){
+            x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);count++;
+          }
+          if(count){
+            alpha={left:x0,top:y0,right:x1,bottom:y1,count,canvasWidth:c.width,canvasHeight:c.height};
+            painted={left:cr.left+x0*cr.width/c.width,top:cr.top+y0*cr.height/c.height,right:cr.left+x1*cr.width/c.width,bottom:cr.top+y1*cr.height/c.height};
+          }
+        }catch{}
+      }
+      return {painted,alpha,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring}};
+    }""")
+    areas=[{'left':rect['x'],'top':rect['y'],'right':rect['x']+rect['width'],'bottom':rect['y']+rect['height']},bounds['face']]
+    if bounds['painted']:areas.append(bounds['painted'])
+    # Union the actual control, visible outline and painted canvas. No
+    # surplus vertical margin that captures an unrelated neighboring row.
     full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
     with Image.open(full) as img:
-        x=max(0,int(rect['x'])-12);y=max(0,int(rect['y'])-12);xr=min(img.width,int(rect['x']+rect['width']+.99)+12);yb=min(img.height,int(rect['y']+rect['height']+.99)+12)
-        assert xr>x and yb>y
+        x=math.floor(min(a['left'] for a in areas));y=math.floor(min(a['top'] for a in areas))
+        xr=math.ceil(max(a['right'] for a in areas));yb=math.ceil(max(a['bottom'] for a in areas))
+        assert 0<=x<xr<=img.width and 0<=y<yb<=img.height, f'visible control or painted optics clipped: {(x,y,xr,yb)} on {img.size}'
         img.crop((x,y,xr,yb)).save(out/(name+'.png'))
-    return rect
+    return {'wrapper':rect,'crop':[x,y,xr,yb],**bounds}
 
 def optical_receipt(page,which,control,wrapper,forced):
     if which=='kinora':
@@ -154,6 +184,10 @@ def case(browser,scheme,forced,which):
             record['captures']['initial-checked']=crop_actual(page,wrapper,name+'-initial-checked')
             (wrapper if which=='kinora' else control).click();wait_checked(page,control,False,'initial real click')
         record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['unchecked']=crop_actual(page,wrapper,name+'-unchecked')
+        if which=='kinora':
+            hit=record['captures']['unchecked']['wrapper'];face=record['opticalUnchecked']['face']
+            assert hit['width']>=44 and hit['height']>=44, f'native hit target too small: {hit}'
+            assert face['width']==22 and face['height']==22, f'optical-requested face geometry drifted: {face}'
         # Reach the genuine keyboard target through the page's actual Tab order.
         if control.evaluate('e=>e===document.activeElement'):
             page.keyboard.press('Shift+Tab')
@@ -171,12 +205,20 @@ def case(browser,scheme,forced,which):
         click_target=wrapper if which=='kinora' else control
         click_target.scroll_into_view_if_needed();rect=click_target.bounding_box();assert rect
         x=rect['x']+rect['width']/2;y=rect['y']+rect['height']/2
-        page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled';record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed');page.mouse.up();wait_checked(page,control,True,'actual pointer release')
+        page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled'
+        if which=='kinora':assert wrapper.get_attribute('data-kp-press-source')=='pointer','actual primary pointer hold not owned'
+        record['opticalPressed']=optical_receipt(page,which,control,wrapper,forced)
+        record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed')
+        page.mouse.up();wait_checked(page,control,True,'actual pointer release')
         record['functional']=True
         def optical_ready(receipt):
             visible=receipt.get('canvasVisibility')!='hidden' and receipt.get('canvasDisplay')!='none' and (receipt.get('canvasWidth') or 0)>2 and (receipt.get('canvasHeight') or 0)>2
             return visible and ((receipt.get('resized') and receipt.get('painted')) if which=='official' else (receipt.get('faceReady') and receipt.get('capReady')=='true'))
-        record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if optical_ready(record['opticalUnchecked']) and optical_ready(record['opticalChecked']) else 'fallback or readiness incomplete')
+        record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if all(optical_ready(record[key]) for key in ('opticalUnchecked','opticalChecked','opticalPressed')) and all(record['captures'][key]['alpha'] for key in ('unchecked','checked','pressed')) else 'fallback or readiness incomplete')
+        if not forced and record['visualEvidenceType']=='optical-ready':
+            rest=record['captures']['unchecked']['alpha'];held=record['captures']['pressed']['alpha']
+            record['measuredPressFootprint']={'rest':[rest['right']-rest['left'],rest['bottom']-rest['top']], 'held':[held['right']-held['left'],held['bottom']-held['top']]}
+            if which=='kinora':assert record['measuredPressFootprint']['held'][0]>record['measuredPressFootprint']['rest'][0] and record['measuredPressFootprint']['held'][1]>record['measuredPressFootprint']['rest'][1], f'held cap did not expand: {record["measuredPressFootprint"]}'
         if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
     except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
     finally:
