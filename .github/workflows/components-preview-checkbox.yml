@@ -47,14 +47,14 @@ jobs:
       - name: Install bounded browser review dependencies
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/checkbox-evidence"
+          mkdir -p "$RUNNER_TEMP/checkbox-preflight"
           # The Ubuntu 22.04 runner defaults to Python 3.10. Pillow 13 requires >=3.11.
           # Use the documented runner tool cache, not an implicit system interpreter.
           python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
-          "$python" --version 2>&1 | tee "$RUNNER_TEMP/checkbox-evidence/python-version.txt"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/checkbox-preflight/python-version.txt"
           "$python" -m venv "$RUNNER_TEMP/checkbox-review"
-          "$RUNNER_TEMP/checkbox-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/checkbox-evidence/python-install.log"
-          "$RUNNER_TEMP/checkbox-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/checkbox-evidence/browser-install.log"
+          "$RUNNER_TEMP/checkbox-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/checkbox-preflight/python-install.log"
+          "$RUNNER_TEMP/checkbox-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/checkbox-preflight/browser-install.log"
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |
@@ -77,6 +77,7 @@ jobs:
         with:
           name: checkbox-comparison-${{ github.sha }}
           path: |
+            ${{ runner.temp }}/checkbox-preflight/
             ${{ runner.temp }}/checkbox-evidence/
             ${{ runner.temp }}/kinora-checkbox.log
             ${{ runner.temp }}/official-checkbox.log
