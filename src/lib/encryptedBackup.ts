@@ -5,6 +5,7 @@
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
 import { hasDuplicateJsonKeys, planBookProgressRestore, readingProgressStorageKey } from './bookParser'
+import { aiVoiceConfigStorageKey } from './aiVoiceStorageKey'
 import { planPortableMediaServerRestore } from './portableMediaServerBackup'
 import { getBouquetStorageKey } from './bouquetManager'
 import { getSmartCollectionStorageKey } from './smartCollections'
@@ -718,6 +719,21 @@ export async function executeTransactionalRestore<
   if (options.restorePrefs && !hasRestorableBackupPreferences(payload))
     throw new Error('The selected preferences contain no restorable settings. No changes were made.')
 
+  const restoreVoice = options.restorePrefs && payload.aiVoiceConfig !== undefined
+  if (restoreVoice && (!storage || aiVoiceStorageKey !== aiVoiceConfigStorageKey(profileId) ||
+      !adapters.isCurrentOwner || !adapters.isMutationLeaseCurrent || !backupRecord(payload.aiVoiceConfig)))
+    throw new Error('Current profile AI preference storage could not be verified. No changes were made.')
+  let voiceBaseline:string|null=null
+  try { if (restoreVoice) voiceBaseline=storage!.getItem(aiVoiceStorageKey) }
+  catch { throw new Error('Current profile AI preferences could not be read safely. No changes were made.') }
+  const incomingVoice=restoreVoice?payload.aiVoiceConfig:undefined
+  const restoredVoiceRaw=incomingVoice?JSON.stringify({
+    microphoneEnabled:false,spokenResponsesEnabled:false,providerKind:'none',
+    voiceLanguage:typeof incomingVoice.voiceLanguage==='string'&&incomingVoice.voiceLanguage.trim()&&incomingVoice.voiceLanguage.length<=64?incomingVoice.voiceLanguage:'en-GB',
+    providerEndpoint:typeof incomingVoice.providerEndpoint==='string'&&incomingVoice.providerEndpoint.length<=2048?incomingVoice.providerEndpoint:'',
+    providerModel:typeof incomingVoice.providerModel==='string'&&incomingVoice.providerModel.length<=256?incomingVoice.providerModel:'',
+  }):null
+
   const restoreProgress = options.restoreOpds !== false && payload.readingProgress !== undefined
   if (restoreProgress && (!storage || progressStorageKey !== readingProgressStorageKey(profileId)))
     throw new Error('Current profile reading progress storage could not be verified. No changes were made.')
@@ -804,6 +820,8 @@ export async function executeTransactionalRestore<
         throw new Error('Current profile subtitle appearance changed before restoration. No changes were made.')
       if (restoreProgress && k === progressStorageKey && raw !== progressBaseline)
         throw new Error('Current reading progress changed before restoration. No changes were made.')
+      if (restoreVoice && k === aiVoiceStorageKey && raw !== voiceBaseline)
+        throw new Error('Current profile AI preferences changed before restoration. No changes were made.')
       prevStorage.set(k, raw)
     }
   }
@@ -1092,8 +1110,12 @@ export async function executeTransactionalRestore<
       if (payload.platformConfig?.serverUrl) {
         trackedStorage!.setItem('kinora.platform.serverUrl.v1', payload.platformConfig.serverUrl)
       }
-      if (payload.aiVoiceConfig) {
-        trackedStorage!.setItem(aiVoiceStorageKey, JSON.stringify(payload.aiVoiceConfig))
+      if (restoredVoiceRaw !== null) {
+        assertMutationOwner()
+        if (storage.getItem(aiVoiceStorageKey) !== voiceBaseline)
+          throw new Error('Current profile AI preferences changed during restoration.')
+        if (restoredVoiceRaw !== voiceBaseline) trackedStorage!.setItem(aiVoiceStorageKey, restoredVoiceRaw)
+        assertMutationOwner()
       }
       if (Array.isArray(payload.whatsNewSeen)) {
         trackedStorage!.setItem('kinora.whats_new_seen.v1', JSON.stringify(payload.whatsNewSeen))
@@ -1126,6 +1148,12 @@ export async function executeTransactionalRestore<
       assertMutationOwner()
       if (storage?.getItem(progressStorageKey) !== progressPlan.raw)
         throw new Error('Restored reading progress changed before completion.')
+      assertMutationOwner()
+    }
+    if (restoredVoiceRaw !== null) {
+      assertMutationOwner()
+      if (storage?.getItem(aiVoiceStorageKey) !== restoredVoiceRaw)
+        throw new Error('Restored profile AI preferences changed before completion.')
       assertMutationOwner()
     }
     if (options.restorePersonalMedia && payload.personalMedia) {

@@ -46,7 +46,7 @@ import { parseLocalMusicPlaylists, readLocalMusicPlaylists } from '../lib/localM
 import { recordBackupHistory } from '../lib/encryptedBackup'
 import { notifyCalibrationRestored, readCalibration } from '../lib/playerCalibration'
 import { readSubtitleAppearance, subtitleAppearanceStorageEvent } from '../lib/subtitleAppearance'
-import { AI_VOICE_CONFIG_STORAGE_KEY, loadAiVoiceConfig } from '../lib/voiceAndAgent'
+import { aiVoiceConfigStorageKey, readAiVoiceConfigForBackup } from '../lib/voiceAndAgent'
 import { readBookProgress, readingProgressStorageKey } from '../lib/bookParser'
 import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../lib/podcast/storage'
 import './EncryptedBackupModal.css'
@@ -340,7 +340,8 @@ export function EncryptedBackupModal({
       const progressReceipt = readBookProgress(profileId)
       if (progressReceipt.status === 'blocked') throw new Error('Current profile reading progress could not be read safely. No vault file was created.')
       const readingProgressData = progressReceipt.entries
-      const aiVoiceData = loadAiVoiceConfig()
+      const aiVoiceData = readAiVoiceConfigForBackup(profileId)
+      if(!aiVoiceData)throw new Error('Current profile AI preferences could not be read safely. No vault file was created.')
 
       if(!operation.current())return
       const nativeConfiguration = await readBackupNativeConfiguration()
@@ -532,7 +533,7 @@ export function EncryptedBackupModal({
           recover:()=>store.userPreferences.recoverPreparedPreferenceRestore(preferenceReceipt),
         }}:{}),
         progressStorageKey: progressKey,
-        aiVoiceStorageKey: AI_VOICE_CONFIG_STORAGE_KEY,
+        aiVoiceStorageKey: aiVoiceConfigStorageKey(profileId),
         storage: typeof localStorage !== 'undefined' ? localStorage : null,
         getPrefs: () => store.prefs,
         ...(typeof store.readBackupPrefsReceipt==='function'?{readPrefsReceipt:()=>store.readBackupPrefsReceipt(lease)}:{}),

@@ -38,6 +38,12 @@ const RESTORE_BUSY='A backup restoration is in progress. Wait for it to finish.'
 // One renderer-wide lease, not tied to a route/modal lifetime. Its operation
 // releases only after preflight, mutation and all recovery work have settled.
 let activeRestoreLease:ProfileRestoreLease|null=null
+let restoreGeneration=0
+export const getProfileRestoreGeneration=()=>restoreGeneration
+function restoreBoundary(){
+  restoreGeneration++
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('kinora-profile-restore-boundary'))
+}
 function acquireSharedRestoreLease(check:()=>boolean):ProfileRestoreLease|null{
   if(activeRestoreLease||!check())return null
   const preferenceWriteLease=reserveProfilePreferenceMutation()
@@ -45,9 +51,10 @@ function acquireSharedRestoreLease(check:()=>boolean):ProfileRestoreLease|null{
   const lease:ProfileRestoreLease={
     preferenceWriteLease,
     isCurrent:()=>activeRestoreLease===lease&&preferenceWriteLease.isHeld()&&check(),
-    release:()=>{if(activeRestoreLease===lease){activeRestoreLease=null;preferenceWriteLease.release()}},
+    release:()=>{if(activeRestoreLease===lease){activeRestoreLease=null;preferenceWriteLease.release();restoreBoundary()}},
   }
   activeRestoreLease=lease
+  restoreBoundary()
   return lease
 }
 export function isProfileStoreMutationAllowed(lease?:ProfileRestoreLease):boolean{

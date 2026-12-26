@@ -201,6 +201,7 @@ export class VoiceRecognitionController {
   private state: VoiceState = 'idle'
   private listeners = new Set<(state: VoiceState, transcript: string) => void>()
   private lastTranscript = ''
+  private finalTranscript = ''
 
   constructor(lang = 'en-US') {
     if (typeof window === 'undefined') {
@@ -236,8 +237,8 @@ export class VoiceRecognitionController {
             interim += item[0].transcript
           }
         }
-        const text = final || interim
-        this.lastTranscript = text
+        if(final)this.finalTranscript+=final
+        this.lastTranscript=this.finalTranscript+interim
         this.notify()
       }
 
@@ -249,6 +250,7 @@ export class VoiceRecognitionController {
       this.recognition.onend = () => {
         if (this.state !== 'listening') return
         this.state = 'idle'
+        this.lastTranscript=this.finalTranscript
         this.notify()
       }
     } catch {
@@ -277,7 +279,7 @@ export class VoiceRecognitionController {
 
   public start(): boolean {
     if (!this.recognition || this.state === 'listening') return false
-    this.lastTranscript = ''
+    this.lastTranscript = '';this.finalTranscript=''
     try {
       this.recognition.start()
       return true
@@ -288,15 +290,19 @@ export class VoiceRecognitionController {
     }
   }
 
-  public stop(): void {
-    if (this.recognition && this.state === 'listening') {
-      try {
-        this.recognition.stop()
-      } catch {
-        // Safe ignore
-      }
+  /** Revocation must detach callbacks before stopping, including a pending start. */
+  public cancel():void {
+    const rec=this.recognition
+    this.recognition=null;this.state='idle';this.lastTranscript='';this.finalTranscript=''
+    if(rec){
+      rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
+      try{if(typeof rec.abort==='function')rec.abort();else rec.stop()}catch{/* Already stopped */}
     }
-    this.state = 'idle'
-    this.notify()
+  }
+  public stop():void {
+    if(!this.recognition||this.state!=='listening'){this.cancel();this.notify();return}
+    // Wait for the actual terminal event; an interim fragment is not a final
+    // user command. Consent revocation uses cancel(), not this finish path.
+    try{this.recognition.stop()}catch{this.cancel();this.notify()}
   }
 }

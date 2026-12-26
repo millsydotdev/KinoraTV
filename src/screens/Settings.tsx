@@ -19,7 +19,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
 import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP_VERSION, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync } from '../lib/clientSync'
-import { externalAgentEndpointIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
+import { externalAgentTransportIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { applyInlineAppearanceTokens } from '../lib/appearanceInlineTokens'
@@ -3222,7 +3222,8 @@ function DataSection() {
   const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
-  const agentEndpointIssue = externalAgentEndpointIssue(voiceControl.config.providerEndpoint)
+  useLayoutEffect(()=>setTestAgentCommand(''),[backupProfileId,backupOwnerEpoch])
+  const agentTransportIssue = externalAgentTransportIssue(voiceControl.config.providerKind)
 
   useEffect(() => {
     let active = true
@@ -3752,7 +3753,7 @@ function DataSection() {
                   if (e.key === 'Enter' && testAgentCommand.trim()) {
                     e.preventDefault()
                     voiceControl.processNaturalCommand(testAgentCommand.trim()).then((res) => {
-                      toast(res.message)
+                      if(voiceControl.isCurrentResult(res))toast(res.message)
                     })
                   }
                 }}
@@ -3765,7 +3766,7 @@ function DataSection() {
                 disabled={!testAgentCommand.trim()}
                 onClick={() => {
                   voiceControl.processNaturalCommand(testAgentCommand.trim()).then((res) => {
-                    toast(res.message)
+                    if(voiceControl.isCurrentResult(res))toast(res.message)
                   })
                 }}
               >
@@ -3804,7 +3805,7 @@ function DataSection() {
                   checked={voiceControl.isSpeechSupported && voiceControl.config.microphoneEnabled}
                   onChange={(e) => {
                     voiceControl.updateConfig({ microphoneEnabled: e.target.checked })
-                    toast(e.target.checked ? 'Push-to-talk microphone enabled (manual trigger only)' : 'Microphone access disabled')
+                    if(voiceControl.getSaveStatus()==='saved')toast(e.target.checked ? 'Push-to-talk microphone enabled (manual trigger only)' : 'Microphone access disabled')
                   }}
                 />
                 <span>Opt-in Push-to-Talk Mic</span>
@@ -3829,50 +3830,37 @@ function DataSection() {
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
-                id="settings-ai-provider" aria-label="External AI provider"
+                id="settings-ai-provider" aria-label="External AI provider" aria-describedby="external-ai-provider-help"
                 className="select"
                 value={voiceControl.config.providerKind}
-                onChange={(e) => voiceControl.updateConfig({ providerKind: e.target.value as 'none' | 'local-ollama' | 'openai-compatible' | 'custom-agent' })}
+                onChange={(e) => {
+                  if (e.target.value === 'none') voiceControl.updateConfig({ providerKind: 'none' })
+                }}
                 style={{ fontSize: '0.8125rem' }}
               >
                 <option value="none">Built-in Local Intent Engine Only</option>
-                <option value="local-ollama">Local Ollama Endpoint</option>
-                <option value="openai-compatible">OpenAI-Compatible API</option>
-                <option value="custom-agent">External Agent Bridge</option>
+                <option value="local-ollama" disabled>Local Ollama (Unavailable)</option>
+                <option value="openai-compatible" disabled>OpenAI-Compatible API (Unavailable)</option>
+                <option value="custom-agent" disabled>External Agent Bridge (Unavailable)</option>
               </select>
-              {voiceControl.config.providerKind !== 'none' && (
-                <input
-                  type="url"
-                  id="settings-ai-endpoint" aria-label="External AI endpoint"
-                  aria-describedby="external-ai-endpoint-help"
-                  aria-invalid={Boolean(voiceControl.config.providerEndpoint && agentEndpointIssue)}
-                  placeholder="https://agent.example/v1"
-                  value={voiceControl.config.providerEndpoint}
-                  onChange={(e) => voiceControl.updateConfig({ providerEndpoint: e.target.value })}
-                  className="input-text"
-                  style={{ flex: 1, minWidth: '180px', padding: '5px 8px', fontSize: '0.8125rem' }}
-                />
-              )}
             </div>
-            {voiceControl.config.providerKind !== 'none' && (
-              <p id="external-ai-endpoint-help" className="faint" role="status" style={{ margin: 0 }}>
-                {agentEndpointIssue ?? (voiceControl.config.providerKind === 'local-ollama'
-                  ? 'Use the HTTPS address of your Ollama-compatible /v1 endpoint. A valid address alone does not confirm a connection.'
-                  : 'Kinora tries this endpoint only when the built-in engine cannot match a command. A valid address alone does not confirm a connection.')}
-              </p>
-            )}
+            <p id="external-ai-provider-help" className="faint" role="status" style={{ margin: 0 }}>
+              {agentTransportIssue ?? 'External AI providers are unavailable in this build. Built-in commands work locally.'}
+              {' '}Kinora does not send command text to an external AI provider. Any previously saved endpoint and model are retained but not used.
+            </p>
             {voiceControl.lastResult && (
               <div style={{ fontSize: '0.75rem', color: voiceControl.lastResult.success ? 'var(--text-2)' : 'var(--red, #e55)' }}>
                 Last result: {voiceControl.lastResult.message}
               </div>
             )}
+            {voiceControl.saveStatus==='not-saved' && <p role="alert">AI preferences were not confirmed. Microphone, spoken replies and external provider are disabled for this session. Previous saved settings may return after restart.</p>}
             {voiceControl.lastError && (
               <div style={{ fontSize: '0.75rem', color: 'var(--red, #e55)' }}>
                 {voiceControl.lastError}
               </div>
             )}
             <div style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-              Provider: {voiceControl.providerName} ({voiceControl.isListening ? 'Microphone active' : 'Hardware idle'})
+              Speech input: {voiceControl.providerName} ({voiceControl.isListening ? 'Microphone active' : 'Hardware idle'})
             </div>
           </div>
         </Row>

@@ -7,9 +7,12 @@
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { aiVoiceConfigStorageKey } from './aiVoiceStorageKey'
+import { useProfiles, isProfileStoreMutationAllowed, getProfileRestoreGeneration } from '../state/profiles'
+import { withProfilePreferenceMutation } from '../state/profilePreferenceAuthority'
 import { kinoraCapabilities, type CapabilityCaller } from './capabilities'
-import { cancelLinuxSpeech, getAppInfo, inNativeShell, linuxSpeechAvailable, postMetadata, transcribeLinuxSpeech } from './native'
+import { cancelLinuxSpeech, getAppInfo, inNativeShell, linuxSpeechAvailable, transcribeLinuxSpeech } from './native'
 
 export type AgentIntentType =
   | 'search'
@@ -115,6 +118,18 @@ export interface IntentExecutionResult {
 
 export type AiProviderKind = 'none' | 'local-ollama' | 'openai-compatible' | 'custom-agent'
 
+/** Configuration is not transport admission. The native metadata POST guard
+ * is for named metadata providers, never AI; the browser fallback is not
+ * an authorized command/transcript transport either. Keep saved choices
+ * for future qualified transport, without sending to any endpoint. */
+export function externalAgentTransportIssue(providerKind: AiProviderKind): string | null {
+  if (providerKind === 'none') return null
+  return providerKind === 'local-ollama'
+    ? 'Local Ollama transport is not available in this build. Built-in commands still work.'
+    : 'External AI transport is not available in this build. Built-in commands still work.'
+}
+
+
 export function externalAgentEndpointIssue(endpoint: string): string | null {
   if (!endpoint) return 'Enter an HTTPS endpoint to use this provider.'
   if (!endpoint.startsWith('https://')) {
@@ -144,7 +159,8 @@ export interface AiVoiceConfig {
   providerModel: string
 }
 
-export const AI_VOICE_CONFIG_STORAGE_KEY = 'kinora.ai_voice_config.v1'
+export { aiVoiceConfigStorageKey } from './aiVoiceStorageKey'
+export const AI_VOICE_CONFIG_STORAGE_KEY = aiVoiceConfigStorageKey('default')
 
 export const DEFAULT_AI_VOICE_CONFIG: AiVoiceConfig = {
   microphoneEnabled: false,
@@ -155,38 +171,62 @@ export const DEFAULT_AI_VOICE_CONFIG: AiVoiceConfig = {
   providerModel: '',
 }
 
-export function loadAiVoiceConfig(): AiVoiceConfig {
-  if (typeof localStorage === 'undefined') return { ...DEFAULT_AI_VOICE_CONFIG }
-  try {
-    const raw = localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_AI_VOICE_CONFIG }
-    const parsed = JSON.parse(raw) as Partial<AiVoiceConfig>
-    const validProviders: AiProviderKind[] = ['none', 'local-ollama', 'openai-compatible', 'custom-agent']
-    return {
-      microphoneEnabled: typeof parsed.microphoneEnabled === 'boolean' ? parsed.microphoneEnabled : DEFAULT_AI_VOICE_CONFIG.microphoneEnabled,
-      spokenResponsesEnabled: typeof parsed.spokenResponsesEnabled === 'boolean' ? parsed.spokenResponsesEnabled : DEFAULT_AI_VOICE_CONFIG.spokenResponsesEnabled,
-      voiceLanguage: typeof parsed.voiceLanguage === 'string' && parsed.voiceLanguage.trim() ? parsed.voiceLanguage.trim() : DEFAULT_AI_VOICE_CONFIG.voiceLanguage,
-      providerKind: parsed.providerKind && validProviders.includes(parsed.providerKind) ? parsed.providerKind : 'none',
-      providerEndpoint: typeof parsed.providerEndpoint === 'string' ? parsed.providerEndpoint.trim() : '',
-      providerModel: typeof parsed.providerModel === 'string' ? parsed.providerModel.trim() : '',
-    }
-  } catch {
-    return { ...DEFAULT_AI_VOICE_CONFIG }
+type ConfigReceipt={raw:string|null;config:AiVoiceConfig}
+// A v2 record is a complete flat owner-specific policy. Decode keys before
+// duplicate checking, so escaped aliases cannot revive a consent grant.
+function decodeVoiceRecord(raw:string):AiVoiceConfig|null {
+  if(raw.length>16384)return null
+  const stringToken=/"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y
+  let at=0
+  const space=()=>{while(at<raw.length&&/[ \t\r\n]/.test(raw[at]!))at++}
+  const take=(c:string)=>{space();if(raw[at]!==c)return false;at++;return true}
+  const string=()=>{
+    space();stringToken.lastIndex=at;const match=stringToken.exec(raw)
+    if(!match)return null
+    at=stringToken.lastIndex;return JSON.parse(match[0]) as string
   }
-}
-
-export function saveAiVoiceConfig(next: Partial<AiVoiceConfig>): AiVoiceConfig {
-  const merged = { ...loadAiVoiceConfig(), ...next }
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY, JSON.stringify(merged))
-    } catch {
-      // Storage quota safety
+  try{
+    if(!take('{'))return null
+    const values:Record<string,unknown>=Object.create(null)
+    for(let i=0;i<6;i++){
+      if(i&&!take(','))return null
+      const key=string()
+      if(key===null||Object.hasOwn(values,key)||!take(':'))return null
+      space()
+      if(raw.startsWith('true',at)){values[key]=true;at+=4}
+      else if(raw.startsWith('false',at)){values[key]=false;at+=5}
+      else{const value=string();if(value===null)return null;values[key]=value}
     }
-  }
-  return merged
+    if(!take('}'))return null
+    space();if(at!==raw.length)return null
+    const {microphoneEnabled,spokenResponsesEnabled,voiceLanguage,providerKind,providerEndpoint,providerModel}=values
+    if(typeof microphoneEnabled!=='boolean'||typeof spokenResponsesEnabled!=='boolean'||
+      typeof voiceLanguage!=='string'||!voiceLanguage.trim()||voiceLanguage.length>64||
+      typeof providerKind!=='string'||!['none','local-ollama','openai-compatible','custom-agent'].includes(providerKind)||
+      typeof providerEndpoint!=='string'||providerEndpoint.length>2048||typeof providerModel!=='string'||providerModel.length>256)return null
+    return {microphoneEnabled,spokenResponsesEnabled,voiceLanguage,providerKind:providerKind as AiProviderKind,providerEndpoint,providerModel}
+  }catch{return null}
 }
-
+function readConfig(id:string):ConfigReceipt|null {
+  try{
+    const raw=localStorage.getItem(aiVoiceConfigStorageKey(id))
+    const config=raw===null?{...DEFAULT_AI_VOICE_CONFIG}:decodeVoiceRecord(raw)
+    return config?{raw,config}:null
+  }catch{return null}
+}
+export function readAiVoiceConfigForBackup(id:string):AiVoiceConfig|null {
+  const receipt=readConfig(id)
+  return receipt?{...receipt.config,microphoneEnabled:false,spokenResponsesEnabled:false,providerKind:'none'}:null
+}
+export function loadAiVoiceConfig(id='default'):AiVoiceConfig {
+  return readConfig(id)?.config??{...DEFAULT_AI_VOICE_CONFIG}
+}
+type VoiceOwner={id:string;kids:boolean;current:()=>boolean;generation:()=>number;
+  write:<T>(action:()=>T,unavailable:T)=>T}
+type VoiceTicket={owner:VoiceOwner;generation:number;revision:number;raw:string|null}
+const standalone:VoiceOwner={id:'default',kids:false,current:isProfileStoreMutationAllowed,
+  generation:getProfileRestoreGeneration,write:action=>action()}
+export type AiVoiceSaveStatus='saved'|'not-saved'
 /**
  * Natural language intent parser for voice transcripts and AI commands.
  * Converts unstructured user utterances into structured Kinora intents.
@@ -421,7 +461,7 @@ export interface VoiceProvider {
   name: string
   isAvailable(): boolean
   isListening(): boolean
-  startListening(onTranscript: (text: string) => void, onError: (err: Error) => void): Promise<void>
+  startListening(onTranscript: (text: string) => void, onError: (err: Error) => void, current:()=>boolean, onRetired:()=>void): Promise<void>
   stopListening(): void
 }
 
@@ -465,6 +505,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     onend: (() => void) | null
     start: () => void
     stop: () => void
+    abort?:()=>void
   } | null = null
   private listening = false
   private starting = false
@@ -485,7 +526,8 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     return this.listening
   }
 
-  public async startListening(onTranscript: (text: string) => void, onError: (err: Error) => void): Promise<void> {
+  public async startListening(onTranscript: (text: string) => void, onError: (err: Error) => void, current:()=>boolean, onRetired:()=>void): Promise<void> {
+    if(!current()){onRetired();return}
     if (!this.isAvailable()) {
       onError(new Error('Speech recognition is not supported by this desktop runtime.'))
       return
@@ -493,6 +535,11 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     if (this.listening || this.starting) return
     const generation = ++this.generation
     this.starting = true
+    const admitted=()=>{
+      if(generation!==this.generation)return false
+      if(current())return true
+      this.stopListening();onRetired();return false
+    }
 
     // Request explicit microphone permission if MediaDevices API is available
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
@@ -501,13 +548,13 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         // Release raw stream immediately; SpeechRecognition manages its own bounded capture
         stream.getTracks().forEach((t) => t.stop())
       } catch {
-        if (generation !== this.generation) return
+        if(!admitted())return
         this.starting = false
         onError(new Error('Microphone permission was denied. Enable microphone access to use push-to-talk.'))
         return
       }
     }
-    if (generation !== this.generation) return
+    if(!admitted())return
 
     const w = window as unknown as { SpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']>; webkitSpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']> }
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
@@ -525,12 +572,12 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
       rec.continuous = false // Single-utterance push-to-talk only, never always-on
       rec.interimResults = false
       rec.onstart = () => {
-        if (generation !== this.generation) return
+        if(!admitted())return
         this.starting = false
         this.listening = true
       }
       rec.onresult = (event) => {
-        if (generation !== this.generation) return
+        if(!admitted())return
         let finalTranscript = ''
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const item = event.results[i]
@@ -545,7 +592,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         }
       }
       rec.onerror = (ev) => {
-        if (generation !== this.generation) return
+        if(!admitted())return
         reportedError = true
         this.starting = false
         this.listening = false
@@ -553,15 +600,16 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         onError(new Error(`Voice input stopped (${code}).`))
       }
       rec.onend = () => {
-        if (generation !== this.generation) return
+        if(!admitted())return
         this.starting = false
         this.listening = false
         if (!receivedTranscript && !reportedError) onError(new Error('No voice input was captured. Try again.'))
       }
       this.recognition = rec
+      if(!admitted())return
       rec.start()
     } catch (e) {
-      if (generation !== this.generation) return
+      if(!admitted())return
       this.starting = false
       this.listening = false
       onError(e instanceof Error ? e : new Error('Could not start speech recognition.'))
@@ -573,7 +621,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     this.starting = false
     if (this.recognition) {
       try {
-        this.recognition.stop()
+        if(this.recognition.abort)this.recognition.abort();else this.recognition.stop()
       } catch {
         // Safe ignore
       }
@@ -586,7 +634,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
 let nextLinuxSpeechSessionId = 0
 let linuxSpeechQueue: Promise<void> = Promise.resolve()
 
-class LinuxSpeechVoiceProvider implements VoiceProvider {
+export class LinuxSpeechVoiceProvider implements VoiceProvider {
   public name = 'Offline English speech recognition'
   private active: { id: number; requested: boolean } | null = null
 
@@ -598,13 +646,15 @@ class LinuxSpeechVoiceProvider implements VoiceProvider {
     return this.active !== null
   }
 
-  public async startListening(onTranscript: (text: string) => void, onError: (err: Error) => void): Promise<void> {
+  public async startListening(onTranscript: (text: string) => void, onError: (err: Error) => void, current:()=>boolean, onRetired:()=>void): Promise<void> {
+    if(!current()){onRetired();return}
     if (this.active) return
     nextLinuxSpeechSessionId = (nextLinuxSpeechSessionId + 1) >>> 0
     const session = { id: nextLinuxSpeechSessionId, requested: false }
     this.active = session
     const operation = linuxSpeechQueue.then(async () => {
       if (this.active !== session) return
+      if(!current()){this.active=null;onRetired();return}
       session.requested = true
       let transcript: string | null
       try {
@@ -612,12 +662,14 @@ class LinuxSpeechVoiceProvider implements VoiceProvider {
       } catch (error) {
         if (this.active !== session) return
         this.active = null
+        if(!current()){onRetired();return}
         const message = typeof error === 'string' ? error : 'Offline speech could not complete. Try again.'
         onError(new Error(message))
         return
       }
       if (this.active !== session) return
       this.active = null
+      if(!current()){onRetired();return}
       if (transcript) onTranscript(transcript)
       else onError(new Error('No voice input was recognized. Try again.'))
     })
@@ -632,9 +684,9 @@ class LinuxSpeechVoiceProvider implements VoiceProvider {
   }
 }
 
-export function speakTextIfEnabled(text: string, config?: AiVoiceConfig): boolean {
-  const cfg = config ?? loadAiVoiceConfig()
-  if (!cfg.spokenResponsesEnabled) return false
+function speakTextIfEnabled(text: string, config: AiVoiceConfig, current:()=>boolean): boolean {
+  const cfg = config
+  if (!cfg.spokenResponsesEnabled || !current()) return false
   if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
     return false
   }
@@ -642,6 +694,7 @@ export function speakTextIfEnabled(text: string, config?: AiVoiceConfig): boolea
     window.speechSynthesis.cancel()
     const utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = cfg.voiceLanguage || 'en-GB'
+    if(!current())return false
     window.speechSynthesis.speak(utterance)
     return true
   } catch {
@@ -649,13 +702,77 @@ export function speakTextIfEnabled(text: string, config?: AiVoiceConfig): boolea
   }
 }
 
-class VoiceAndAgentManager {
+export class VoiceAndAgentManager {
   private activeProvider: VoiceProvider = new StubVoiceProvider()
   private isListening = false
   private lastTranscript = ''
   private lastResult: IntentExecutionResult | null = null
   private lastError: string | null = null
-  private config: AiVoiceConfig = loadAiVoiceConfig()
+  private owner:VoiceOwner|null=import.meta.env.MODE==='test'?standalone:null
+  private receipt=this.owner?readConfig(this.owner.id):null
+  private config:AiVoiceConfig=this.receipt?.config??{...DEFAULT_AI_VOICE_CONFIG}
+  private revision=0
+  private saveStatus:AiVoiceSaveStatus=this.receipt?'saved':'not-saved'
+  private blockedOwners=new Set<string>()
+  private captures=new Set<()=>void>()
+  private invalidate():void {
+    this.revision++;this.commandSequence++
+    this.activeProvider.stopListening();this.isListening=false
+    this.lastTranscript='';this.lastResult=null;this.lastError=null
+    for(const cancel of [...this.captures])cancel()
+    try{window.speechSynthesis?.cancel()}catch{/* No speech runtime */}
+  }
+  private owns():boolean {try{return Boolean(this.owner?.current())}catch{return false}}
+  private safeConfig():void {
+    this.config={...DEFAULT_AI_VOICE_CONFIG};this.activeProvider=new StubVoiceProvider()
+    this.saveStatus='not-saved'
+  }
+  private reload():void {
+    this.receipt=this.owner&&this.owns()?readConfig(this.owner.id):null
+    if(!this.receipt||this.owner?.kids||(this.owner&&this.blockedOwners.has(this.owner.id))){this.safeConfig();return}
+    this.config={...this.receipt.config};this.saveStatus='saved'
+    this.activeProvider=this.config.microphoneEnabled?this.defaultSpeechProvider():new StubVoiceProvider()
+  }
+  public bindOwner(owner:VoiceOwner):()=>void {
+    this.invalidate();this.owner=owner;this.reload()
+    const boundary=()=>{if(this.owner===owner){this.invalidate();this.reload();this.notify()}}
+    const storage=(e:StorageEvent)=>{
+      if(this.owner!==owner)return
+      if(e.key===aiVoiceConfigStorageKey(owner.id)){
+        this.invalidate();this.blockedOwners.add(owner.id);this.receipt=readConfig(owner.id);this.safeConfig();this.notify()
+      }else if(e.key===null||e.key==='kinora.active_profile.v1'||e.key==='kinora.profiles.v1')boundary()
+    }
+    window.addEventListener('kinora-profile-restore-boundary',boundary)
+    window.addEventListener('storage',storage)
+    this.notify()
+    return ()=>{
+      window.removeEventListener('kinora-profile-restore-boundary',boundary)
+      window.removeEventListener('storage',storage)
+      if(this.owner===owner){this.invalidate();this.owner=null;this.reload();this.notify()}
+    }
+  }
+  public getSaveStatus():AiVoiceSaveStatus{return this.saveStatus}
+  public getPolicyGeneration():number{return this.revision}
+  private ticket():VoiceTicket|null {
+    if(!this.owner||!this.owns())return null
+    const now=readConfig(this.owner.id)
+    if(now?.raw!==this.receipt?.raw){
+      this.invalidate();this.blockedOwners.add(this.owner.id);this.receipt=now;this.safeConfig()
+    }
+    return {owner:this.owner,generation:this.owner.generation(),revision:this.revision,raw:now?.raw??null}
+  }
+  private current(ticket:VoiceTicket|null):boolean {
+    if(!ticket||this.owner!==ticket.owner||!this.owns()||this.revision!==ticket.revision||this.owner.generation()!==ticket.generation)return false
+    const fresh=readConfig(ticket.owner.id)
+    return fresh?fresh.raw===ticket.raw:this.receipt===null
+  }
+  public beginMicCapture(cancel:()=>void):{current:()=>boolean;release:()=>void}|null {
+    this.invalidate()
+    const ticket=this.ticket()
+    if(!this.current(ticket)||!this.config.microphoneEnabled){this.notify();return null}
+    this.captures.add(cancel);this.notify()
+    return {current:()=>this.current(ticket)&&this.config.microphoneEnabled,release:()=>{this.captures.delete(cancel)}}
+  }
   private listeners = new Set<() => void>()
   private commandSequence = 0
   private speechRuntime: 'checking' | 'linux' | 'web' = inNativeShell() ? 'checking' : 'web'
@@ -663,28 +780,42 @@ class VoiceAndAgentManager {
   private speechProbe: Promise<void> | null = null
 
   public setProvider(provider: VoiceProvider): void {
-    if (this.isListening) {
-      this.activeProvider.stopListening()
-      this.isListening = false
-    }
+    this.invalidate()
     this.activeProvider = provider
     this.notify()
   }
 
   public getConfig(): AiVoiceConfig {
-    return { ...this.config }
+    return this.owns()?{...this.config}:{...DEFAULT_AI_VOICE_CONFIG}
   }
 
-  public updateConfig(patch: Partial<AiVoiceConfig>): AiVoiceConfig {
-    const previous = this.config
-    this.config = saveAiVoiceConfig(patch)
-    if (previous.microphoneEnabled !== this.config.microphoneEnabled || previous.voiceLanguage !== this.config.voiceLanguage) {
-      this.activeProvider.stopListening()
-      this.isListening = false
-      this.activeProvider = this.config.microphoneEnabled ? this.defaultSpeechProvider() : new StubVoiceProvider()
+  public updateConfig(patch:Partial<AiVoiceConfig>):AiVoiceConfig {
+    const previous=this.config,owner=this.owner
+    this.invalidate()
+    const before=owner&&this.owns()&&!owner.kids?readConfig(owner.id):null
+    // Do not merge memory from an older durable receipt into a new owner
+    // record; an unrelated edit could otherwise resurrect revoked consent.
+    const exact=before&&this.receipt&&before.raw===this.receipt.raw
+    const candidate={...previous,...patch}
+    const wrote=owner&&before&&exact&&decodeVoiceRecord(JSON.stringify(candidate))&&owner.write(()=>{
+      try{
+        if(this.owner!==owner||!this.owns()||readConfig(owner.id)?.raw!==before.raw)return false
+        const raw=JSON.stringify(candidate)
+        localStorage.setItem(aiVoiceConfigStorageKey(owner.id),raw)
+        const after=readConfig(owner.id)
+        if(!after||after.raw!==raw||this.owner!==owner||!this.owns())return false
+        this.receipt=after;return true
+      }catch{return false}
+    },false)
+    if(wrote&&this.receipt&&owner){this.blockedOwners.delete(owner.id);this.config=this.receipt.config;this.saveStatus='saved'
+      this.activeProvider=this.config.microphoneEnabled?this.defaultSpeechProvider():new StubVoiceProvider()}
+    else{
+      if(owner)this.blockedOwners.add(owner.id)
+      this.receipt=owner&&this.owns()?readConfig(owner.id):null
+      this.safeConfig()
+      this.lastError='AI preferences were not confirmed. Microphone, spoken replies and external provider are disabled for this session. Previous saved settings may return after restart.'
     }
-    this.notify()
-    return { ...this.config }
+    this.notify();return this.getConfig()
   }
 
   public refreshSpeechSupport(): void {
@@ -733,11 +864,11 @@ class VoiceAndAgentManager {
   }
 
   public getLastTranscript(): string {
-    return this.lastTranscript
+    return this.owns()?this.lastTranscript:''
   }
 
   public getLastResult(): IntentExecutionResult | null {
-    return this.lastResult
+    return this.owns()?this.lastResult:null
   }
 
   public getLastError(): string | null {
@@ -757,8 +888,9 @@ class VoiceAndAgentManager {
 
   public async startPushToTalk(): Promise<void> {
     if (this.isListening) return
-    this.lastError = null
-    if (!this.config.microphoneEnabled) {
+    this.invalidate()
+    const ticket=this.ticket()
+    if (!this.current(ticket)||!this.config.microphoneEnabled) {
       this.lastError = 'Microphone push-to-talk is disabled. Enable it first to capture a voice command.'
       this.notify()
       return
@@ -777,46 +909,58 @@ class VoiceAndAgentManager {
     this.isListening = true
     this.notify()
 
+    const current=()=>this.current(ticket)&&this.config.microphoneEnabled
+    const retired=()=>{
+      // Never clear a new capture after its predecessor loses admission.
+      if(!ticket||this.owner!==ticket.owner||this.revision!==ticket.revision)return
+      this.invalidate();this.blockedOwners.add(ticket.owner.id)
+      this.receipt=readConfig(ticket.owner.id);this.safeConfig();this.notify()
+    }
+    if(!current()){retired();return}
     await this.activeProvider.startListening(
       (transcript) => {
+        if(!this.current(ticket)||!this.config.microphoneEnabled)return
         this.isListening = false
         this.notify()
-        void this.processNaturalCommand(transcript)
+        if(this.current(ticket)&&this.config.microphoneEnabled)void this.processNaturalCommand(transcript)
       },
       (err) => {
+        if(!this.current(ticket))return
         this.isListening = false
         this.lastError = err.message
         this.notify()
       },
+      current,retired,
     )
   }
 
   public stopPushToTalk(): void {
-    this.activeProvider.stopListening()
-    this.isListening = false
+    this.invalidate()
     this.notify()
   }
 
   public async processNaturalCommand(text: string, caller?: AgentCallerContext): Promise<IntentExecutionResult> {
-    const sequence = ++this.commandSequence
-    this.lastTranscript = text
-    this.lastError = null
-    let intent = parseNaturalLanguageIntent(text)
-    const endpointIssue = this.config.providerKind !== 'none' ? externalAgentEndpointIssue(this.config.providerEndpoint) : null
-    if (!intent && this.config.providerKind !== 'none' && !endpointIssue) {
-      intent = await resolveIntentViaProvider(text, this.config)
-      if (sequence !== this.commandSequence) {
-        return { success: false, message: 'Superseded by a newer command.', intentType: 'search' }
-      }
+    this.invalidate()
+    const ticket=this.ticket(),sequence=++this.commandSequence
+    const cancelled=():IntentExecutionResult=>({success:false,message:'Command cancelled because its owner or preferences changed.',intentType:'search'})
+    const current=()=>{
+      if(sequence!==this.commandSequence)return false
+      if(this.current(ticket))return true
+      this.invalidate();this.notify();return false
     }
+    if(!current())return cancelled()
+    this.lastTranscript=text;this.lastResult=null;this.lastError=null;this.notify()
+    const intent = parseNaturalLanguageIntent(text)
+    const transportIssue = externalAgentTransportIssue(this.config.providerKind)
     if (!intent) {
       const fail: IntentExecutionResult = {
         success: false,
-        message: endpointIssue
-          ? `External provider not used. ${endpointIssue}`
+        message: transportIssue
+          ? `External provider not used. ${transportIssue} No command was sent.`
           : `Could not understand command: "${text}". Try "what is on TV", "open guide", "search for...", or "pause".`,
         intentType: 'search',
       }
+      if(!current())return cancelled()
       this.lastResult = fail
       this.notify()
       return fail
@@ -824,14 +968,15 @@ class VoiceAndAgentManager {
 
     let result: IntentExecutionResult
     try {
+      if(!current())return cancelled()
       result = await executeAgentIntent(intent, caller)
     } catch {
       result = { success: false, message: 'Kinora could not complete that command.', intentType: intent.type }
     }
-    if (sequence !== this.commandSequence) return result
+    if(!current())return cancelled()
     this.lastResult = result
     if (result.success) {
-      speakTextIfEnabled(result.message, this.config)
+      speakTextIfEnabled(result.message,this.config,current)
     }
     this.notify()
     return result
@@ -885,50 +1030,21 @@ export function validateProviderIntent(raw: unknown): AgentIntent | null {
   }
 }
 
-async function resolveIntentViaProvider(
-  text: string,
-  config: AiVoiceConfig,
-): Promise<AgentIntent | null> {
-  if (config.providerKind === 'none') return null
-  const endpoint = config.providerEndpoint.trim().replace(/\/+$/, '')
-  if (externalAgentEndpointIssue(config.providerEndpoint)) return null
-
-  const targetUrl = endpoint.endsWith('/chat/completions')
-    ? endpoint
-    : `${endpoint}/chat/completions`
-
-  const payload = JSON.stringify({
-    model: config.providerModel.trim() || 'gpt-4o-mini',
-    temperature: 0,
-    messages: [
-      {
-        role: 'system',
-        content:
-          'Convert the user media command into a single JSON object matching one of: ' +
-          '{"type":"search","query":"..."}, {"type":"navigate","destination":"home|livetv|movies|series|library|podcasts|books|recordings|sources|settings"}, ' +
-          '{"type":"tune","channelName":"..."}, {"type":"playback","action":"play|pause|mute|unmute|volume","value":10}, ' +
-          '{"type":"query_epg"}, {"type":"now_playing"}. Return JSON only.',
-      },
-      { role: 'user', content: text },
-    ],
-  })
-
-  try {
-    const raw = await postMetadata(targetUrl, payload)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as {
-      choices?: Array<{ message?: { content?: string } }>
-    }
-    const content = parsed?.choices?.[0]?.message?.content?.trim() ?? raw.trim()
-    const jsonMatch = content.match(/\{[\s\S]*\}/)
-    if (!jsonMatch) return null
-    return validateProviderIntent(JSON.parse(jsonMatch[0]))
-  } catch {
-    return null
-  }
-}
-
 export const voiceAndAgentManager = new VoiceAndAgentManager()
+
+export function useVoiceAndAgentOwner():void {
+  const p=useProfiles(),latest=useRef(p);latest.current=p
+  const snapshot=p.getProfileOwnershipSnapshot(),id=p.activeProfile.id,epoch=snapshot?.epoch,kids=p.isKidsMode
+  useLayoutEffect(()=>{
+    const current=()=>{
+      const v=latest.current,now=v.getProfileOwnershipSnapshot()
+      return v.activeProfile.id===id&&v.isKidsMode===kids&&v.isProfileOwnershipCurrent()&&
+        now?.profileId===snapshot?.profileId&&now?.epoch===epoch&&isProfileStoreMutationAllowed()
+    }
+    return voiceAndAgentManager.bindOwner({id,kids,current,generation:getProfileRestoreGeneration,
+      write:<T,>(action:()=>T,unavailable:T)=>withProfilePreferenceMutation(()=>current()?action():unavailable,unavailable)})
+  },[id,epoch,kids])
+}
 
 export function useVoiceAndAgentControl() {
   const [providerName, setProviderName] = useState(() => voiceAndAgentManager.getProviderName())
@@ -937,22 +1053,27 @@ export function useVoiceAndAgentControl() {
   const [lastTranscript, setLastTranscript] = useState(() => voiceAndAgentManager.getLastTranscript())
   const [lastResult, setLastResult] = useState(() => voiceAndAgentManager.getLastResult())
   const [lastError, setLastError] = useState(() => voiceAndAgentManager.getLastError())
+  const [saveStatus,setSaveStatus]=useState(()=>voiceAndAgentManager.getSaveStatus())
   const [config, setConfig] = useState<AiVoiceConfig>(() => voiceAndAgentManager.getConfig())
 
   useEffect(() => {
-    const unsubscribe = voiceAndAgentManager.subscribe(() => {
+    const refreshSnapshot = () => {
       setProviderName(voiceAndAgentManager.getProviderName())
       setIsAvailable(voiceAndAgentManager.isAvailable())
       setIsListening(voiceAndAgentManager.getIsListening())
       setLastTranscript(voiceAndAgentManager.getLastTranscript())
       setLastResult(voiceAndAgentManager.getLastResult())
       setLastError(voiceAndAgentManager.getLastError())
-      setConfig(voiceAndAgentManager.getConfig())
-    })
+      setConfig(voiceAndAgentManager.getConfig());setSaveStatus(voiceAndAgentManager.getSaveStatus())
+    }
+    const unsubscribe = voiceAndAgentManager.subscribe(refreshSnapshot)
+    // Owner binding runs in a layout effect. Read immediately after subscribing
+    // so its exact durable configuration is not lost between render and effect.
+    refreshSnapshot()
     voiceAndAgentManager.refreshSpeechSupport()
     return () => {
       unsubscribe()
-      if (voiceAndAgentManager.getIsListening()) voiceAndAgentManager.stopPushToTalk()
+      voiceAndAgentManager.stopPushToTalk()
     }
   }, [])
 
@@ -965,7 +1086,9 @@ export function useVoiceAndAgentControl() {
     lastTranscript,
     lastResult,
     lastError,
-    config,
+    config,saveStatus,
+    getSaveStatus:()=>voiceAndAgentManager.getSaveStatus(),
+    isCurrentResult:(result:IntentExecutionResult)=>voiceAndAgentManager.getLastResult()===result,
     updateConfig: (patch: Partial<AiVoiceConfig>) => voiceAndAgentManager.updateConfig(patch),
     startPushToTalk: () => voiceAndAgentManager.startPushToTalk(),
     stopPushToTalk: () => voiceAndAgentManager.stopPushToTalk(),

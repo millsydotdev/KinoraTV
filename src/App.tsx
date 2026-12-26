@@ -86,6 +86,7 @@ import { resolveTypography } from './lib/typography'
 import { resolveMotion } from './lib/motion'
 import { APP_VERSION, getAppInfo, inNativeShell } from './lib/native'
 import { normalizeReleaseVersion } from './lib/strictVersion'
+import { useVoiceAndAgentOwner } from './lib/voiceAndAgent'
 import { ProfileProvider } from './state/profiles'
 import { UIStateProvider, useOptionalUIState } from './state/uiState'
 import { StoreProvider, useStore } from './state/store'
@@ -114,6 +115,7 @@ function routeScrollTo(pathname: string, top: number) {
 }
 
 function Shell() {
+  useVoiceAndAgentOwner()
   const store = useStore()
   const currentTraktStore = useRef(store)
   currentTraktStore.current = store

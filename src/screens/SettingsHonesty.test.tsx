@@ -15,7 +15,7 @@ import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
 import { UPDATE_PENDING_VERSION_KEY } from '../lib/updaterState'
-import { DEFAULT_AI_VOICE_CONFIG, voiceAndAgentManager } from '../lib/voiceAndAgent'
+import { AI_VOICE_CONFIG_STORAGE_KEY, DEFAULT_AI_VOICE_CONFIG, useVoiceAndAgentOwner, voiceAndAgentManager } from '../lib/voiceAndAgent'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
 
@@ -54,7 +54,6 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 let rootAttributes: [string, string][] = []
 const heldChannelReads = new Set<(response: Response) => void>()
-let restoreAiFixture = false
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -128,10 +127,6 @@ afterEach(() => {
       for (const resolve of heldChannelReads) resolve({ ok: false, json: async () => [] } as Response)
       heldChannelReads.clear()
       ownedRoot?.unmount()
-      if (restoreAiFixture) {
-        restoreAiFixture = false
-        voiceAndAgentManager.updateConfig(DEFAULT_AI_VOICE_CONFIG)
-      }
     })
   } finally {
     ownedHost?.remove()
@@ -180,11 +175,14 @@ async function readSelectedFixture(input: HTMLInputElement) {
   }
 }
 
-async function renderSettingsLocalMediaFlow(initialPath: string) {
+function SettingsVoiceOwnerProbe() { useVoiceAndAgentOwner(); return null }
+
+async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner = false) {
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[initialPath]}>
         <ProfileProvider>
+          {bindVoiceOwner && <SettingsVoiceOwnerProbe />}
           <ToastProvider>
             <StoreProvider>
               <LocalMediaProvider>
@@ -1963,7 +1961,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(result!.getAttribute('aria-description')).toBeTruthy()
     const before = localStorage.getItem('kinora.prefs.v2')
     const curfewBefore = localStorage.getItem('kinora.kids_curfew.v1')
-    const voiceBefore = localStorage.getItem('kinora.ai_voice_config.v1')
+    const voiceBefore = localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)
     if (query === 'surface blur') {
       expect(scope.querySelector('.settings-search-result')).toBe(result)
       await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
@@ -1979,7 +1977,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     if (rowId === 'material-surface-blur') expect(target?.closest('details')?.open).toBe(true)
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
     expect(localStorage.getItem('kinora.kids_curfew.v1')).toBe(curfewBefore)
-    expect(localStorage.getItem('kinora.ai_voice_config.v1')).toBe(voiceBefore)
+    expect(localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)).toBe(voiceBefore)
     expect(native.setPlatformMode).not.toHaveBeenCalled()
     expect(native.startRemoteServer).not.toHaveBeenCalled()
   })
@@ -2027,6 +2025,38 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     },
   )
 
+  it('finds the unavailable external AI endpoint at its real provider owner even with saved configuration', async () => {
+    const stored = {...DEFAULT_AI_VOICE_CONFIG,providerKind:'openai-compatible',providerEndpoint:'https://example.invalid/v1',providerModel:'fixture-model'}
+    const raw=JSON.stringify(stored)
+    localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY,raw)
+    await renderSettingsLocalMediaFlow('/settings/data',true)
+    const provider=document.querySelector<HTMLSelectElement>('#settings-ai-provider')!
+    expect(voiceAndAgentManager.getConfig()).toMatchObject(stored)
+    expect(provider.value).toBe('openai-compatible')
+    const external=Array.from(provider.options).filter(option=>option.value!=='none')
+    expect(external).toHaveLength(3)
+    expect(external.every(option=>option.disabled&&option.text.includes('Unavailable'))).toBe(true)
+    expect(document.getElementById('settings-ai-endpoint')).toBeNull()
+    expect(document.body.textContent).not.toContain(stored.providerEndpoint)
+    expect(document.getElementById('external-ai-provider-help')?.textContent).toContain('does not send command text')
+    const scope = document.querySelector('.settings-nav-col')!
+    const input=scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'external AI endpoint')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    const result=[...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(button=>button.getAttribute('aria-label')==='External AI endpoint')
+    expect(result?.getAttribute('aria-description')).toContain('unavailable')
+    await act(async()=>result!.click())
+    await settle();await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/data?highlight=settings-ai-provider&requested=settings-ai-endpoint')
+    expect(document.activeElement).toBe(document.getElementById('settings-ai-provider'))
+    expect(localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)).toBe(raw)
+    const current=document.querySelector<HTMLSelectElement>('#settings-ai-provider')!
+    await act(async()=>{current.value='none';current.dispatchEvent(new Event('change',{bubbles:true}))})
+    expect(voiceAndAgentManager.getConfig()).toMatchObject({providerKind:'none',providerEndpoint:stored.providerEndpoint,providerModel:stored.providerModel})
+  })
+
   // Positive condition matrix: these are real mounted renderer controls
   // with test-owned configuration/native receipts, NOT a physical device or
   // a native capability certification. Each search must select the present
@@ -2035,24 +2065,17 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     ['custom-agent', 'playback', 'Custom User-Agent', 'set-custom-user-agent', 'input', 'FixturePlayer/1'],
     ['curfew', 'profiles', 'Daily screen-time allowance', 'set-daily-screen-time-allowance', 'select', '90'],
     ['sample', 'data', 'Restore sample library', 'set-restore-sample-library', 'button', null],
-    ['external-ai', 'data', 'External AI endpoint', 'settings-ai-endpoint', 'input', 'https://example.invalid/v1'],
     ['native-client', 'data', 'Server TLS fingerprint', 'settings-server-fingerprint', 'input', ''],
     ['native-storage', 'storage', 'Scan Library', 'set-scan-library', 'button', null],
   ] as const)('uses the direct real setting when %s is available', async (scenario, section, label, rowId, kind, expectedValue) => {
     if (scenario === 'custom-agent') localStorage.setItem('kinora.prefs.v2',JSON.stringify({...defaultPrefs,customUserAgent:'FixturePlayer/1'}))
     if (scenario === 'curfew') localStorage.setItem('kinora.kids_curfew.v1',JSON.stringify({enabled:true,bedtimeHour:21,dailyLimitMinutes:90}))
     if (scenario === 'sample') localStorage.setItem('kinora.prefs.v2',JSON.stringify({...defaultPrefs,demoMode:true}))
-    if (scenario === 'external-ai') {
-      // The real singleton hydrates at module load: configure through its
-      // production persistence API, not a stale direct storage write.
-      restoreAiFixture = true
-      voiceAndAgentManager.updateConfig({...DEFAULT_AI_VOICE_CONFIG,providerKind:'openai-compatible',providerEndpoint:'https://example.invalid/v1'})
-    }
     if (scenario === 'native-client' || scenario === 'native-storage') vi.mocked(native.inNativeShell).mockReturnValue(true)
     if (scenario === 'native-client') vi.mocked(native.getPlatformMode).mockResolvedValue({mode:'client',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0})
 
     await renderSettingsLocalMediaFlow('/settings/'+section)
-    const keys = ['kinora.prefs.v2','kinora.kids_curfew.v1','kinora.ai_voice_config.v1','kinora.platform.mode.v1','kinora.library.v2']
+    const keys = ['kinora.prefs.v2','kinora.kids_curfew.v1',AI_VOICE_CONFIG_STORAGE_KEY,'kinora.platform.mode.v1','kinora.library.v2']
     const before = keys.map(key=>localStorage.getItem(key))
     const scope = document.querySelector('.settings-nav-col')!
     const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!

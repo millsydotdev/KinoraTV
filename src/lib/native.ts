@@ -3141,7 +3141,9 @@ export async function postMetadata(
   url: string,
   bodyJson: string,
   authHeader?: string | null,
+  signal?:AbortSignal,
 ): Promise<string | null> {
+  if(signal?.aborted)return null
   if (!isTauri()) {
     try {
       const headers: Record<string, string> = {
@@ -3149,7 +3151,7 @@ export async function postMetadata(
         'Content-Type': 'application/json',
       }
       if (authHeader) headers['Authorization'] = authHeader
-      const res = await fetch(url, { method: 'POST', headers, body: bodyJson })
+      const res = await fetch(url, { method: 'POST', headers, body: bodyJson,...(signal?{signal}:{}) })
       if (!res.ok) return null
       return await res.text()
     } catch {
@@ -3157,7 +3159,8 @@ export async function postMetadata(
     }
   }
   try {
-    return await invoke('post_metadata', { url, bodyJson, authHeader: authHeader ?? null })
+    const result=await invoke<string>('post_metadata',{url,bodyJson,authHeader:authHeader??null})
+    return signal?.aborted?null:result
   } catch {
     return null
   }

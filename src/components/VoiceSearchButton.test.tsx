@@ -206,4 +206,48 @@ describe('VoiceSearchButton component', () => {
     expect(onSearchQuery).not.toHaveBeenCalled()
     delete (window as any).SpeechRecognition
   })
+  it('cancels a held recognition and suppresses late transcripts after consent revocation',async()=>{
+    const captures:Array<{onstart:(()=>void)|null;onresult:((e:unknown)=>void)|null;onend:(()=>void)|null}>=[]
+    const abort=vi.fn(),onSearchQuery=vi.fn()
+    class Fake{
+      onstart:(()=>void)|null=null;onresult:((e:unknown)=>void)|null=null;onend:(()=>void)|null=null
+      start=()=>this.onstart?.();stop=()=>{};abort=abort
+      constructor(){captures.push(this)}
+    }
+    Object.defineProperty(window,'SpeechRecognition',{value:Fake,configurable:true})
+    voiceAndAgentManager.updateConfig({microphoneEnabled:true})
+    try{
+      await act(async()=>root.render(<MemoryRouter><VoiceSearchButton onSearchQuery={onSearchQuery}/></MemoryRouter>))
+      await act(async()=>host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click())
+      const rec=captures.at(-1)!,late=rec.onresult,end=rec.onend
+      await act(async()=>voiceAndAgentManager.updateConfig({microphoneEnabled:false}))
+      expect(abort).toHaveBeenCalledOnce()
+      await act(async()=>{late?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'search for private'}}]});end?.()})
+      expect(onSearchQuery).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('search for private')
+    }finally{delete (window as any).SpeechRecognition}
+  })
+
+  it('aborts a pending recognition on second click before onstart',async()=>{
+    const captures:Array<{onstart:(()=>void)|null;onresult:((e:unknown)=>void)|null;onend:(()=>void)|null}>=[]
+    const abort=vi.fn(),onSearchQuery=vi.fn()
+    class Fake{
+      onstart:(()=>void)|null=null;onresult:((e:unknown)=>void)|null=null;onend:(()=>void)|null=null
+      start=()=>{};stop=()=>{};abort=abort
+      constructor(){captures.push(this)}
+    }
+    Object.defineProperty(window,'SpeechRecognition',{value:Fake,configurable:true})
+    voiceAndAgentManager.updateConfig({microphoneEnabled:true})
+    try{
+      await act(async()=>root.render(<MemoryRouter><VoiceSearchButton onSearchQuery={onSearchQuery}/></MemoryRouter>))
+      await act(async()=>host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click())
+      const rec=captures.at(-1)!,start=rec.onstart,late=rec.onresult,end=rec.onend
+      await act(async()=>host.querySelector<HTMLButtonElement>('.voice-search-btn')?.click())
+      expect(abort).toHaveBeenCalledOnce()
+      await act(async()=>{start?.();late?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'search for private'}}]});end?.()})
+      expect(onSearchQuery).not.toHaveBeenCalled()
+      expect(host.textContent).not.toContain('search for private')
+    }finally{delete (window as any).SpeechRecognition}
+  })
+
 })
