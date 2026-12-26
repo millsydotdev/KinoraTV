@@ -62,6 +62,37 @@
   padding-inline-end: 14px;
 }
 
+.settings-nav-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+/* Keep desktop navigation available after a deep setting is revealed. Only
+ * categories may scroll; the search results must never be clipped by them.
+ * Leave room below for the shell's existing page padding and audio bar. */
+@media (min-width: 861px) and (min-height: 360px) {
+  .settings-nav-col {
+    --settings-nav-top: max(12px, var(--safe-top, 0px));
+    position: sticky;
+    inset-block-start: var(--settings-nav-top);
+    max-block-size: calc(100vh - var(--settings-nav-top) - 80px - var(--safe-bottom, 0px) - var(--audio-bar-height, 0px));
+    max-block-size: calc(100dvh - var(--settings-nav-top) - 80px - var(--safe-bottom, 0px) - var(--audio-bar-height, 0px));
+    z-index: 6;
+  }
+  .settings-nav-col > .settings-search { flex: none; }
+  .settings-nav-categories {
+    min-block-size: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    padding: max(4px, calc(var(--focus-width, 2px) + var(--focus-offset, 2px)));
+    scroll-padding: 6px;
+  }
+  .settings-nav-categories > .settings-nav-group { flex: none; }
+}
+
 .settings-mobile-nav { display: none; }
 .settings-mobile-section-select { width: 100%; min-height: 44px; }
 

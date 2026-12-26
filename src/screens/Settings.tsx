@@ -628,6 +628,7 @@ export function Settings() {
           {/* COLUMN 1: Category Sub-Navigation */}
           <nav className="settings-nav-col" aria-label="Settings sub navigation">
             <SettingsSearch value={settingsSearch} onChange={setSettingsSearch} />
+            <div className="settings-nav-categories">
             {sectionGroups.map((group) => {
               const groupSections = group.ids.map((id) => sections.find((section) => section.id === id)!).filter((section) => filteredSections.some((item) => item.id === section.id))
               if (!groupSections.length) return null
@@ -653,6 +654,7 @@ export function Settings() {
                 </div>
               )
             })}
+            </div>
           </nav>
 
           {/* COLUMN 2: Center Stage Configuration */}
