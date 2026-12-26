@@ -2,6 +2,7 @@
 export const TASK_RECEIPT_LABELS = {
   'local-scan': 'Local folder scan',
   'playlist-refresh': 'Refresh playlist',
+  'provider-refresh': 'Refresh provider catalogue',
   'guide-refresh': 'Update programme guide',
   'guide-reimport': 'Reimport programme guide',
   'download-start': 'Start download',
@@ -107,6 +108,7 @@ export function removeTaskReceipt(storage: ReceiptStorage, receipt: TaskReceipt,
 export function receiptRecovery(kind: TaskReceiptKind): string {
   if (kind === 'local-scan') return 'Check the folder in Sources › Local folders. Use Scan Now if another scan is needed.'
   if (kind === 'playlist-refresh') return 'Check the playlist in Sources. Use its refresh action if another refresh is needed.'
+  if (kind === 'provider-refresh') return 'Check the provider and its last successful catalogue read in Sources. Refresh again only if another read is needed.'
   if (kind === 'guide-refresh' || kind === 'guide-reimport') return 'Check the guide in Sources. Use its update or file import action if needed.'
   if (kind.startsWith('download-')) return 'Check the transfer in Downloads before retrying an action. A past request receipt is not the file status.'
   return 'Check the current recording or schedule in Recordings before trying the action again.'

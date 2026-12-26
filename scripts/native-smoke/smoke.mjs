@@ -2065,8 +2065,33 @@ try {
       assert.ok(candidate?.id, 'Exact authored programme absent: '+p.title)
       assert.equal(candidate.past,p.end*1000<=Date.now())
       assert.equal(candidate.now,p.start*1000<=Date.now()&&p.end*1000>Date.now())
-      assert.ok(await js(`const e=[...document.querySelectorAll('button.prog[data-pid]')].find(b=>b.dataset.pid===arguments[0]);if(!e)return false;e.click();return true`,candidate.id))
-      assert.equal(await until(`document.querySelector('.panel-title')?.textContent===${JSON.stringify(p.title)}`,10000),true)
+      // The exact grid cell now opens an anchored preview, not full details.
+      // Keep the original programme identity, then enter its real details
+      // before asserting full-pane eligibility or changing a recording.
+      const programmeSelector=await js(`return 'button.prog[data-pid="'+CSS.escape(arguments[0])+'"]'`,candidate.id)
+      const owner='dialog[open][data-input-scope="live-guide-programme"]'
+      const observe=()=>js(`const dialogs=[...document.querySelectorAll(arguments[0])],d=dialogs.length===1?dialogs[0]:null,p=d?.querySelector('.panel-inner');
+        return {count:dialogs.length,preview:!!d?.classList.contains('guide-programme-preview'),sheet:!!d?.classList.contains('sheet'),stage:p?.querySelector('.panel-head .label')?.textContent??null,title:p?.querySelector('.panel-title')?.textContent??null,channel:p?.querySelector('.panel-channel')?.textContent??null,programme:new URLSearchParams(location.search).get('programme'),actions:[...p?.querySelectorAll('button,a')??[]].map(b=>({label:b.textContent.trim(),disabled:b.disabled===true}))}`,owner)
+      try {
+        await clickStableNative(programmeSelector,'dvr075-select-'+p.title.replace(/[^A-Za-z0-9]+/g,'-'),{scroll:true})
+        assert.ok(await until(`(() => {const d=document.querySelector(${JSON.stringify(owner)});return d?.classList.contains('guide-programme-preview')&&d.querySelector('.panel-title')?.textContent===${JSON.stringify(p.title)}})()`,10000),'Exact programme preview did not open')
+        const preview=await observe()
+        note('dvr075 exact programme preview',JSON.stringify(preview))
+        assert.equal(preview.count,1);assert.equal(preview.preview,true);assert.equal(preview.stage,'Programme preview')
+        assert.equal(preview.title,p.title);assert.equal(preview.programme,candidate.id);assert.ok(preview.channel?.includes('Fixture Live DVR'))
+        assert.equal(preview.actions.filter(b=>b.label==='More details'&&!b.disabled).length,1)
+        if(candidate.past)assert.equal(preview.actions.some(b=>/Watch on Catch-up|Try Catch-up|Record Now|Schedule Recording/.test(b.label)),false)
+        const more=owner+'.guide-programme-preview .panel-actions > button:last-child'
+        assert.equal(await js(`const rows=[...document.querySelectorAll(arguments[0])];return rows.length===1?rows[0].textContent.trim():null`,more),'More details')
+        await clickStableNative(more,'dvr075-details-'+p.title.replace(/[^A-Za-z0-9]+/g,'-'),{scroll:true})
+        assert.ok(await until(`(() => {const d=document.querySelector(${JSON.stringify(owner)});return d?.classList.contains('sheet')&&!d.classList.contains('guide-programme-preview')&&d.querySelector('.panel-head .label')?.textContent==='Selected programme'&&d.querySelector('.panel-title')?.textContent===${JSON.stringify(p.title)}})()`,10000),'Exact full programme details did not open')
+        const details=await observe()
+        note('dvr075 exact programme details',JSON.stringify(details))
+        assert.equal(details.count,1);assert.equal(details.sheet,true);assert.equal(details.preview,false)
+        assert.equal(details.title,p.title);assert.equal(details.programme,candidate.id);assert.ok(details.channel?.includes('Fixture Live DVR'))
+        assert.equal(details.actions.some(b=>b.label==='More details'),false)
+        await capture('dvr075-'+p.title.replace(/[^A-Za-z0-9]+/g,'-')+'-details.png')
+      }catch(error){try{note('dvr075 programme transition failure',JSON.stringify(await observe()));await capture('dvr075-programme-transition-failure.png')}catch{};throw error}
       return candidate.id
     }
     const clickPanel=async label=>{
@@ -2099,8 +2124,11 @@ try {
     assert.match(await addUrl(`${S1}/dvr-075.xml`,'Authored DVR Guide',{guide:true})??'',/Guide read: 1 channels?, 4 programmes/)
     assert.ok(await until(`location.pathname==='/sources'`,15000))
     await selectProgramme(past)
-    assert.ok(await until(`document.querySelector('.panel-inner')?.textContent.includes('Catch-up unavailable for this broadcast')`,10000))
-    assert.equal(await js(`return [...document.querySelectorAll('.panel-inner a,.panel-inner button')].some(b=>/Watch on Catch-up|Try Catch-up|Record Now|Schedule Recording/.test(b.textContent))`),false)
+    try {
+      assert.ok(await until(`document.querySelector('dialog[open][data-input-scope="live-guide-programme"].sheet .panel-inner')?.textContent.includes('Catch-up unavailable for this broadcast')`,10000))
+      assert.equal(await js(`return [...document.querySelectorAll('dialog[open][data-input-scope="live-guide-programme"].sheet .panel-inner a,dialog[open][data-input-scope="live-guide-programme"].sheet .panel-inner button')].some(b=>/Watch on Catch-up|Try Catch-up|Record Now|Schedule Recording/.test(b.textContent))`),false)
+      await capture('dvr075-past-unavailable.png')
+    }catch(error){try{note('dvr075 actual past eligibility failure',JSON.stringify(await js(`const d=document.querySelector('dialog[open][data-input-scope="live-guide-programme"]');return {class:d?.className,text:d?.innerText,programme:new URLSearchParams(location.search).get('programme')}`)));await capture('dvr075-past-unavailable-failure.png')}catch{};throw error}
     ok('dvr075 past schedule does not imply catch-up or recording eligibility',true)
     const firstId=await selectProgramme(first)
     const initial=diskRaw()

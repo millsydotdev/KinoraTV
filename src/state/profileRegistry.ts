@@ -112,29 +112,61 @@ export function initializeProfileRegistry(storage:RegistryStorage,profile:UserPr
   }catch{/* Retry must inspect actual durable state, never presume rollback. */}
   return unavailable()
 }
-export function writeProfileRegistry(storage:RegistryStorage,before:Extract<ProfileRegistryRead,{status:'ready'}>,profiles:UserProfile[],activeId:string):{saved:boolean;receipt:ProfileRegistryRead}{
+export function writeProfileRegistry(storage:RegistryStorage,before:Extract<ProfileRegistryRead,{status:'ready'}>,profiles:UserProfile[],activeId:string,admissionCurrent:()=>boolean=()=>true):{saved:boolean;receipt:ProfileRegistryRead}{
+  let admissionLost=false
+  const admitted=()=>{
+    try{if(!admissionLost&&admissionCurrent())return true}catch{/* Unreadable external authority is not admission. */}
+    admissionLost=true
+    return false
+  }
+  const assertAdmitted=()=>{if(!admitted())throw Error('Profile transition admission changed')}
   const current=readStoredProfileRegistry(storage)
-  if(!sameProfileRegistryReceipt(before,current))return {saved:false,receipt:unavailable()}
+  if(!sameProfileRegistryReceipt(before,current)||!admitted())return {saved:false,receipt:unavailable()}
   const nextRaw=profiles===before.profiles?before.registryRaw:JSON.stringify(profiles)
   const validated=parseRegistry(nextRaw)
   if(!validated||!validated.some(profile=>profile.id===activeId))return {saved:false,receipt:before}
+  const assertPair=(registry:string,active:string)=>{
+    if(storage.getItem(PROFILES_KEY)!==registry||storage.getItem(ACTIVE_PROFILE_KEY)!==active)throw Error('Profile transition write unconfirmed')
+  }
   try{
-    // Verify each exact write before any later write or publication.
+    // Exact household admission is separate from the registry bytes and
+    // must survive both writes, including a no-upgrade active-only switch.
+    assertAdmitted()
+    assertPair(before.registryRaw,before.activeRaw)
     if(nextRaw!==before.registryRaw){
       storage.setItem(PROFILES_KEY,nextRaw)
-      if(storage.getItem(PROFILES_KEY)!==nextRaw||storage.getItem(ACTIVE_PROFILE_KEY)!==before.activeRaw)throw Error('Registry write unconfirmed')
+      assertPair(nextRaw,before.activeRaw)
+      assertAdmitted()
     }
-    if(activeId!==before.activeRaw)storage.setItem(ACTIVE_PROFILE_KEY,activeId)
+    if(activeId!==before.activeRaw){
+      assertAdmitted()
+      assertPair(nextRaw,before.activeRaw)
+      storage.setItem(ACTIVE_PROFILE_KEY,activeId)
+      assertPair(nextRaw,activeId)
+      assertAdmitted()
+    }
     const confirmed=readStoredProfileRegistry(storage)
+    assertAdmitted()
     if(confirmed.status==='ready'&&confirmed.registryRaw===nextRaw&&confirmed.activeRaw===activeId)return {saved:true,receipt:confirmed}
-  }catch{/* Recover only exact own touched bytes. */}
+  }catch{/* Recovery never writes household admission slots. */}
+  // Admission loss must not prevent recovery of its own exact registry/active
+  // writes, nor make any recovered registry a fresh admitted owner.
+  if(!admissionLost)admitted()
   try{
     const registry=storage.getItem(PROFILES_KEY),active=storage.getItem(ACTIVE_PROFILE_KEY)
     if((registry===nextRaw||registry===before.registryRaw)&&(active===activeId||active===before.activeRaw)){
-      if(active!==before.activeRaw)storage.setItem(ACTIVE_PROFILE_KEY,before.activeRaw)
-      if(registry!==before.registryRaw)storage.setItem(PROFILES_KEY,before.registryRaw)
+      assertPair(registry!,active!)
+      if(active!==before.activeRaw){
+        storage.setItem(ACTIVE_PROFILE_KEY,before.activeRaw)
+        assertPair(registry!,before.activeRaw)
+      }
+      if(registry!==before.registryRaw){
+        assertPair(registry!,before.activeRaw)
+        storage.setItem(PROFILES_KEY,before.registryRaw)
+        assertPair(before.registryRaw,before.activeRaw)
+      }
     }
   }catch{/* Unknown readback stays unavailable. */}
   const confirmed=readStoredProfileRegistry(storage)
-  return {saved:false,receipt:sameProfileRegistryReceipt(before,confirmed)?before:unavailable()}
+  return {saved:false,receipt:admitted()&&sameProfileRegistryReceipt(before,confirmed)?before:unavailable()}
 }

@@ -31,6 +31,12 @@ function parsePin(raw:unknown):ParsedPin|null {
     return {algorithm:'pbkdf2-sha256',salt:p.salt,hash:p.hash,iterations:p.iterations,version:2}
   return null
 }
+/** Household admission and verification must decode the same record grammar.
+ * Plaintext compatibility is permitted only from its separate legacy slot. */
+export function decodeStoredPinHash(raw:unknown):LegacyPin|StoredPinV2|null {
+  const parsed=parsePin(raw)
+  return parsed&&typeof parsed!=='string'?parsed:null
+}
 function strongRecord(raw:unknown):StoredPinV2|null {
   const p=parsePin(raw)
   return p&&typeof p!=='string'&&p.version===2&&p.iterations>=ITERATIONS&&p.salt.length===32&&!/[^0-9a-f]/i.test(p.salt)?p:null

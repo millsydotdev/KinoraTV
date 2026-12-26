@@ -593,6 +593,108 @@ describe('ProfileProvider and useProfiles', () => {
       expect(localStorage.getItem('kinora.library.v2.sibling')).toBe('fixture sibling data')
     }finally{observe.mockRestore()}
   })
+  it.each([
+    {version:1,salt:'ab'.repeat(16),hash:'cd'.repeat(32),algorithm:'pbkdf2-sha256'},
+    {salt:'ab'.repeat(16),hash:'cd'.repeat(32),iterations:100_000},
+    {version:2,salt:'a'.repeat(33),hash:'cd'.repeat(32),algorithm:'pbkdf2-sha256',iterations:100_000},
+    {version:1,salt:'ab'.repeat(16),hash:'cd'.repeat(32)+'\n'},
+  ])('malformed household authority cannot be bypassed using a valid target-owned PIN %#',async malformed=>{
+    const {adult,kids,sibling,legacy,pin,upgrade}=pinOwnerFixtures()
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...adult,pin:JSON.stringify(legacy)},kids,sibling]))
+    localStorage.setItem('kinora.active_profile.v1','kids')
+    const raw=JSON.stringify(malformed)
+    localStorage.setItem('kinora.parental_pin_secure.v1',raw)
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(true)
+    vi.mocked(nativeModule.verifyParentalPin).mockResolvedValue({valid:true,upgradedPin:upgrade})
+    await act(async()=>root.render(<ProfileProvider><Harness/></ProfileProvider>))
+    expect(currentContext!.requiresPinToSwitch('adult')).toBe(true)
+    expect(await currentContext!.unlockProfile('adult',pin)).toMatchObject({success:false,requiresPin:true,error:expect.stringMatching(/unreadable/i)})
+    expect(nativeModule.verifyParentalPin).not.toHaveBeenCalled()
+    expect(localStorage.getItem('kinora.parental_pin_secure.v1')).toBe(raw)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('kids')
+  })
+  it('target-owned PIN upgrade and active transition roll back together when active persistence fails',async()=>{
+    const {pin,upgrade}=await mountPinOwner(true)
+    const registry=localStorage.getItem('kinora.profiles.v1')
+    vi.mocked(nativeModule.verifyParentalPin).mockResolvedValue({valid:true,upgradedPin:upgrade})
+    const write=localStorage.setItem.bind(localStorage)
+    const blocked=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      if(k==='kinora.active_profile.v1'&&v==='adult')throw Error('active write blocked')
+      write(k,v)
+    })
+    try{expect((await currentContext!.unlockProfile('adult',pin)).success).toBe(false)}
+    finally{blocked.mockRestore()}
+    expect(localStorage.getItem('kinora.profiles.v1')).toBe(registry)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('kids')
+    expect(currentContext!.activeProfile.id).toBe('kids')
+  })
+  it.each(['registry','active','no-pin'] as const)('household authority change during %s publication retires the owner and rolls back only registry/active bytes',async phase=>{
+    const {adult,kids,sibling,legacy,pin,upgrade}=pinOwnerFixtures()
+    const original=JSON.stringify([phase==='no-pin'?adult:{...adult,pin:JSON.stringify(phase==='registry'?legacy:upgrade)},kids,sibling])
+    localStorage.setItem('kinora.profiles.v1',original)
+    localStorage.setItem('kinora.active_profile.v1','kids')
+    if(phase!=='no-pin')localStorage.setItem('kinora.parental_pin_secure.v1',JSON.stringify(legacy))
+    localStorage.setItem('kinora.library.v2.sibling','fixture sibling data')
+    const foreign=JSON.stringify({...legacy,algorithm:'pbkdf2-sha256'})
+    vi.mocked(nativeModule.inNativeShell).mockReturnValue(true)
+    vi.mocked(nativeModule.verifyParentalPin).mockResolvedValue({valid:true,upgradedPin:phase==='registry'?upgrade:null})
+    await act(async()=>root.render(<ProfileProvider><Harness/></ProfileProvider>))
+    const retained=currentContext!
+    const write=localStorage.setItem.bind(localStorage)
+    let replaced=false
+    const changed=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      write(k,v)
+      if(!replaced&&((phase==='registry'&&k==='kinora.profiles.v1'&&v!==original)||
+          (phase!=='registry'&&k==='kinora.active_profile.v1'&&v==='adult'))){
+        replaced=true
+        write('kinora.parental_pin_secure.v1',foreign)
+      }
+    })
+    try{
+      await act(async()=>{
+        const result=phase==='no-pin'?retained.switchProfileWithPin('adult'):await retained.unlockProfile('adult',pin)
+        expect(result.success).toBe(false)
+      })
+    }finally{changed.mockRestore()}
+    expect(replaced).toBe(true)
+    expect(localStorage.getItem('kinora.parental_pin_secure.v1')).toBe(foreign)
+    expect(localStorage.getItem('kinora.profiles.v1')).toBe(original)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('kids')
+    expect(localStorage.getItem('kinora.library.v2.sibling')).toBe('fixture sibling data')
+    expect(retained.isProfileOwnershipCurrent()).toBe(false)
+    expect(retained.switchProfileWithPin('adult').success).toBe(false)
+    expect(nativeModule.verifyParentalPin).toHaveBeenCalledTimes(phase==='no-pin'?0:1)
+  })
+  it('unconfirmed household replacement cannot authorize a switch or publish a saved PIN',async()=>{
+    const {pin,legacy,upgrade}=await mountPinOwner(false)
+    vi.mocked(nativeModule.verifyParentalPin).mockResolvedValue({valid:true,upgradedPin:upgrade})
+    const write=localStorage.setItem.bind(localStorage)
+    const ignored=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      if(k!=='kinora.parental_pin_secure.v1')write(k,v)
+    })
+    try{expect((await currentContext!.unlockProfile('adult',pin)).success).toBe(false)}
+    finally{ignored.mockRestore()}
+    expect(localStorage.getItem('kinora.parental_pin_secure.v1')).toBe(JSON.stringify(legacy))
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('kids')
+    expect(currentContext!.activeProfile.id).toBe('kids')
+  })
+  it('foreign household replacement during save is not rolled back or adopted by stale owner',async()=>{
+    const {pin,legacy,upgrade}=await mountPinOwner(false)
+    vi.mocked(nativeModule.verifyParentalPin).mockResolvedValue({valid:true,upgradedPin:upgrade})
+    const foreign=JSON.stringify({...legacy,salt:'ee'.repeat(16)})
+    const write=localStorage.setItem.bind(localStorage)
+    const changed=vi.spyOn(localStorage,'setItem').mockImplementation((k,v)=>{
+      if(k==='kinora.parental_pin_secure.v1'){write(k,foreign);return}
+      write(k,v)
+    })
+    const retained=currentContext!
+    try{await act(async()=>expect((await retained.unlockProfile('adult',pin)).success).toBe(false))}
+    finally{changed.mockRestore()}
+    expect(localStorage.getItem('kinora.parental_pin_secure.v1')).toBe(foreign)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('kids')
+    expect(retained.isProfileOwnershipCurrent()).toBe(false)
+    expect(retained.switchProfileWithPin('adult').success).toBe(false)
+  })
   it('native incorrect, null, and exception results never unlock correct legacy input',async()=>{
     const {pin,legacy}=await mountPinOwner(false)
     const native=vi.mocked(nativeModule.verifyParentalPin)

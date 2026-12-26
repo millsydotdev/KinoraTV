@@ -930,7 +930,13 @@ describe('Phase 3: Movies and Series Experience', () => {
     mockNative.loadXtreamSeries.mockReset()
       .mockImplementationOnce(() => new Promise<XtreamSeriesDetails>(resolve => { oldResolve=resolve }))
       .mockImplementationOnce(() => new Promise<XtreamSeriesDetails>(resolve => { newResolve=resolve }))
-    mockNative.refreshXtream.mockReset().mockResolvedValueOnce(sampleCatalogue).mockRejectedValueOnce(new Error('Refresh refused'))
+    const publication = 'a'.repeat(32)
+    mockNative.refreshXtream.mockReset().mockResolvedValueOnce({
+      ...sampleCatalogue, playbackPublication: publication,
+      movies: sampleCatalogue.movies.map((item: object) => ({...item, playbackPublication: publication})),
+      series: sampleCatalogue.series.map((item: object) => ({...item, playbackPublication: publication})),
+      liveStreams: (sampleCatalogue.liveStreams ?? []).map((item: object) => ({...item, playbackPublication: publication})),
+    }).mockRejectedValueOnce(new Error('Refresh refused'))
     let currentStore!: ReturnType<typeof useStore>
     function Probe() { currentStore=useStore(); return null }
     await act(async () => root.render(

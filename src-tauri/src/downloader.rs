@@ -1408,6 +1408,20 @@ impl DownloadEngine {
             .map_err(|_| download_state_error("Could not remove the download resume record."))?;
         remove_if_present(&expected)
             .map_err(|_| download_state_error("Could not remove the partial download file."))?;
+        if !allow_completed {
+            // Cancel and discard owns the media, validator and its empty item
+            // folder. Do not publish a terminal clean receipt while that folder
+            // remains. Never recursively delete unexpected contents; the
+            // durable pending cancellation fence above survives refusal/crash.
+            download_directory_entry(parent)?;
+            if let Err(error) = fs::remove_dir(parent) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(download_state_error(
+                        "Could not remove the download folder; it may contain other files.",
+                    ));
+                }
+            }
+        }
         // If this receipt cannot be saved after the authorized deletion,
         // retain the cancelled record for retry and report error, not success.
         self.commit_items(|items| {
@@ -3066,8 +3080,57 @@ mod tests {
         assert!(cancelled.error_message.is_none());
         assert!(!file.exists());
         assert!(!validator.exists());
+        assert!(!file.parent().unwrap().exists());
         drop(restored);
         assert_eq!(loopback_engine(&temp).list_checked().unwrap()[0], cancelled);
+    }
+
+    #[tokio::test]
+    async fn cancel_folder_cleanup_refuses_unknown_contents_and_retries_after_restart() {
+        let temp = TempDir::new("cancel-folder-cleanup");
+        let engine = loopback_engine(&temp);
+        let (listener, url) = fixture_listener().await;
+        let item = partial_fixture(&engine, &listener, &url, "\"stable\"").await;
+        let file = PathBuf::from(item.file_path.as_ref().unwrap());
+        let parent = file.parent().unwrap();
+        let validator = parent.join(RESUME_VALIDATOR_FILE);
+        let unknown = parent.join("authored-do-not-delete.txt");
+        fs::write(&unknown, b"unrelated user file").unwrap();
+        assert!(file.is_file());
+        assert!(validator.is_file());
+        assert!(engine.cancel_download(&item.id).await.is_err());
+        let pending = engine.get(&item.id).unwrap();
+        assert_eq!(pending.status, DownloadStatus::Cancelled);
+        assert_eq!(
+            pending.error_message.as_deref(),
+            Some(DOWNLOAD_CANCEL_CLEANUP_PENDING)
+        );
+        assert_eq!(fs::read(&unknown).unwrap(), b"unrelated user file");
+        assert!(!file.exists());
+        assert!(!validator.exists());
+        assert!(parent.is_dir());
+        drop(engine);
+
+        let restored = loopback_engine(&temp);
+        assert_eq!(restored.list_checked().unwrap()[0], pending);
+        assert!(restored.resume_download(&item.id).await.is_err());
+        assert!(restored.cancel_download(&item.id).await.is_err());
+        assert_eq!(fs::read(&unknown).unwrap(), b"unrelated user file");
+        // Only the authored fixture owner removes the unrelated file.
+        fs::remove_file(&unknown).unwrap();
+        restored.cancel_download(&item.id).await.unwrap();
+        let cancelled = restored.get(&item.id).unwrap();
+        assert_eq!(cancelled.status, DownloadStatus::Cancelled);
+        assert_eq!(cancelled.downloaded_bytes, 0);
+        assert_eq!(cancelled.total_bytes, 0);
+        assert!(cancelled.file_path.is_none());
+        assert!(cancelled.error_message.is_none());
+        assert!(!parent.exists());
+        drop(restored);
+        let restarted = loopback_engine(&temp);
+        assert_eq!(restarted.list_checked().unwrap()[0], cancelled);
+        assert!(restarted.resume_download(&item.id).await.is_err());
+        assert!(!parent.exists());
     }
 
     #[tokio::test]

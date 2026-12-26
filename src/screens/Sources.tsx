@@ -33,6 +33,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { LOCAL_FOLDER_SOURCES, LocalMediaTab } from './LocalMediaTab'
 import { MetadataSources } from './MetadataSources'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
+import { useTrackedProviderRefresh } from '../components/useTrackedProviderRefresh'
 import { VirtualKeyboard } from '../components/VirtualKeyboard'
 import {
   getOwnedStalkerStatus,
@@ -503,7 +504,7 @@ export function Sources() {
         <Dialog open={!!detail || !!playlistDetail || !!guideDetail || !!xtreamDetail} onClose={() => setDetailId(null)} title={playlistDetail?.name ?? guideDetail?.name ?? xtreamDetail?.name ?? detail?.name ?? ''} variant="sheet">
           {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { setDetailId(null); setRemoveId(playlistDetail.id) }} />}
           {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { setDetailId(null); setRemoveId(guideDetail.id) }} />}
-          {xtreamDetail && <XtreamDetail source={xtreamDetail} onRemove={() => { setDetailId(null); setRemoveId(xtreamDetail.id) }} />}
+          {xtreamDetail && <XtreamDetail key={xtreamDetail.id} source={xtreamDetail} onRemove={() => { setDetailId(null); setRemoveId(xtreamDetail.id) }} />}
           {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => { setDetailId(null); setRemoveId(detail.id) }} />}
         </Dialog>
 
@@ -802,7 +803,7 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
 function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: () => void }) {
   const store = useStore()
   const toast = useToast()
-  const [busy, setBusy] = useState(false)
+  const { busy, run: refreshProvider } = useTrackedProviderRefresh(source.id)
   const [serverModalOpen, setServerModalOpen] = useState(false)
   const liveRows=store.xtreamCatalogue.liveStreams.filter(row=>row.sourceId===source.id)
   const liveCount=liveRows.length===source.liveChannels?xtreamLiveRoleCount(liveRows):`${source.liveChannels??0} entries last reported`
@@ -847,13 +848,8 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
             type="button"
             className="btn btn-ghost btn-small"
             disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              void store.refreshXtreamSource(source.id)
-                .then(() => toast(`Refreshed ${source.name} catalogue and channels`))
-                .catch((error: unknown) => toast(error instanceof Error ? error.message : 'Could not refresh this provider.'))
-                .finally(() => setBusy(false))
-            }}
+            onClick={() => { void refreshProvider() }}
+            aria-busy={busy}
           >
             <Icon name="refresh" size={16} />
             {busy ? 'Refreshing…' : 'Refresh all services'}

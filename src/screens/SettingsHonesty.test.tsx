@@ -2356,6 +2356,67 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('[aria-label="Reset Navigation selection to inherited"]')).toBeNull()
   }, 20_000)
 
+  it('returns focus from removed colour inheritance actions and saves only the applied draft', async () => {
+    const appearance = { ...defaultPrefs.appearance, accentDistribution: 'custom' as const, accentIntensity: .75,
+      secondaryAccentMode: 'custom' as const, secondaryAccent: '#2659a1', environmentTint: '#345678',
+      roleOverrides: { navigationSelection: .75, contentSelection: 1 } }
+    const primary = JSON.stringify({ ...defaultPrefs, appearance })
+    const peer = JSON.stringify({ ...defaultPrefs, appearance: { ...defaultPrefs.appearance, roleOverrides: { navigationSelection: .45 } } })
+    localStorage.setItem('kinora.prefs.v2', primary)
+    localStorage.setItem('kinora.prefs.v2.colour-peer', peer)
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const section = document.querySelector<HTMLElement>('#set-colour-environment')!
+    const action = (name: string) => [...section.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === name)
+    const source = section.querySelector<HTMLSelectElement>('#appearance-secondary-source')!
+    const tint = section.querySelector<HTMLInputElement>('#appearance-environment-tint')!
+    const first = section.querySelector<HTMLInputElement>('.settings-appearance-roles input[type="range"]')!
+    const nav = section.querySelector<HTMLInputElement>('#accent-role-navigationSelection')!
+    const content = section.querySelector<HTMLInputElement>('#accent-role-contentSelection')!
+    const read = () => JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    const reset = async (label: string, receiver: HTMLElement) => {
+      const button = action(label)!
+      expect(button).toBeInstanceOf(HTMLButtonElement)
+      await act(async () => { button.focus(); button.click() })
+      expect(document.activeElement).toBe(receiver)
+      expect(action(label)).toBeUndefined()
+    }
+    const selectionToken = () => document.documentElement.style.getPropertyValue('--selection-bg')
+    const initialSelection = selectionToken()
+    // Content selection uses the global accent intensity; 100% role at
+    // 75% intensity mixes 21% accent, not the unscaled 28% maximum.
+    expect(initialSelection).toContain('21%')
+    const change = async () => {
+      await reset('Reset all roles', first)
+      expect(nav.value).toBe('35')
+      expect(content.value).toBe('30')
+      // Balanced inherited role is 30%, retaining the unchanged 75% global
+      // intensity: round(28 * .30 * .75) = 6%.
+      expect(selectionToken()).toContain('6%')
+      expect(source.value).toBe('custom')
+      expect(tint.value).toBe('#345678')
+      await reset('Reset to Automatic', source)
+      expect(source.value).toBe('automatic')
+      expect(tint.value).toBe('#345678')
+      await reset('Clear tint', tint)
+      expect(read().appearance).toEqual(appearance)
+      expect(localStorage.getItem('kinora.prefs.v2.colour-peer')).toBe(peer)
+    }
+    await change()
+    await act(async () => appearanceDraftButton('Discard preview')!.click())
+    expect(nav.value).toBe('75')
+    expect(content.value).toBe('100')
+    expect(selectionToken()).toBe(initialSelection)
+    expect(source.value).toBe('custom')
+    expect(tint.value).toBe('#345678')
+    await change()
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(read().appearance).toEqual({ ...appearance, roleOverrides: {}, secondaryAccentMode: 'automatic', secondaryAccent: null, environmentTint: null })
+    expect(read().geometry).toEqual(defaultPrefs.geometry)
+    expect(read().material).toEqual(defaultPrefs.material)
+    expect(localStorage.getItem('kinora.prefs.v2.colour-peer')).toBe(peer)
+  }, 20_000)
+
   it('preserves the chosen geometry parent when editing one role and resets only that role', async () => {
     const primary = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'rounded', intensity: 100, overrides: {} } })
     const peer = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'soft', intensity: 75, overrides: { structural: 31 } } })

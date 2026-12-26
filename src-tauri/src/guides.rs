@@ -454,7 +454,7 @@ impl GuideStore {
         bytes: Vec<u8>,
         now: i64,
     ) -> Result<Summary, IngestError> {
-        self.finish_with_admission(id, generation, bytes, now, || true, false)
+        self.finish_with_admission(id, generation, bytes, now, || true)
     }
 
     /// Setup uses a commit fence shared with its cancellation registry.
@@ -469,7 +469,7 @@ impl GuideStore {
         now: i64,
         admit: impl FnOnce() -> bool,
     ) -> Result<Summary, IngestError> {
-        self.finish_with_admission(id, generation, bytes, now, admit, true)
+        self.finish_with_admission(id, generation, bytes, now, admit)
     }
 
     fn finish_with_admission(
@@ -479,7 +479,6 @@ impl GuideStore {
         bytes: Vec<u8>,
         now: i64,
         admit: impl FnOnce() -> bool,
-        reject_stale: bool,
     ) -> Result<Summary, IngestError> {
         let text = xmltv::decode(bytes)?;
         let guide = xmltv::parse(&text, now, xmltv::Limits::default())?;
@@ -490,15 +489,12 @@ impl GuideStore {
         {
             let mut inner = self.lock();
             if inner.generation.get(id) != Some(&generation) {
-                // Preserve the pre-existing non-Setup return contract.
-                return if reject_stale {
-                    Err(IngestError::new(
-                        ErrorCode::Cancelled,
-                        "That guide request is no longer current.",
-                    ))
-                } else {
-                    Ok(summary)
-                };
+                // A parsed summary is not a publication receipt. In particular,
+                // a picked file cannot report success after replacement/removal.
+                return Err(IngestError::new(
+                    ErrorCode::Cancelled,
+                    "That guide request is no longer current.",
+                ));
             }
             if !admit() {
                 return Err(IngestError::new(
@@ -2002,7 +1998,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_ordinary_stale_guide_keeps_summary_contract_without_replacing_last_good_cache() {
+    fn file_import_stale_generation_cannot_issue_receipt_or_replace_last_good_cache() {
         let tmp = TempDir::new("ordinary-stale-guide-cache");
         let store = GuideStore::new(Some(tmp.0.clone()));
         store.import("gd-peer", xml("Peer"), NOW).unwrap();
@@ -2017,10 +2013,12 @@ mod tests {
                 store.import("gd-a", xml("Newer"), NOW + 2).unwrap();
                 Some(fs::read(tmp.0.join(cache_name("gd-a"))).unwrap())
             };
-            // Ordinary non-Setup stale calls historically return a summary;
-            // retain that API without admitting stale data to memory or disk.
-            let summary = store.finish("gd-a", stale, xml("Stale"), NOW + 1).unwrap();
-            assert_eq!(summary.fetched_at, NOW + 1);
+            // The local-file IPC calls this exact finish method. It must not
+            // expose a successful summary for a cache publication it never made.
+            let error = store
+                .finish("gd-a", stale, xml("Stale"), NOW + 1)
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Cancelled);
             assert_eq!(fs::read(tmp.0.join(cache_name("gd-a"))).ok(), expected);
             assert_eq!(fs::read(tmp.0.join(cache_name("gd-peer"))).unwrap(), peer);
             let restart = GuideStore::new(Some(tmp.0.clone()));
@@ -2053,8 +2051,14 @@ mod tests {
         let older = store.begin("gd-a").unwrap();
         // A newer refresh starts later but finishes first.
         store.import("gd-a", xml("Newer"), NOW).unwrap();
-        // The older one completes afterwards: its result is returned but not kept.
-        store.finish("gd-a", older, xml("Older"), NOW).unwrap();
+        // The older one completes afterwards: it is not a successful receipt.
+        assert_eq!(
+            store
+                .finish("gd-a", older, xml("Older"), NOW)
+                .unwrap_err()
+                .code,
+            ErrorCode::Cancelled
+        );
         assert_eq!(
             ask(&store, &["one.uk"], NOW, NOW + HOUR).programmes[0]
                 .programme

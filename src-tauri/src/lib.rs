@@ -1943,8 +1943,9 @@ mod desktop {
             .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
     }
 
-    /// Parses guide bytes off the async runtime (a large guide takes a while) and keeps the result if
-    /// no newer import or removal of the guide started since `generation`.
+    /// Parses picked guide bytes off the async runtime (a large guide takes a while).
+    /// A summary acknowledges publication only if the exact generation still owns the guide;
+    /// a superseded or removed generation returns Cancelled, not a successful preview.
     async fn finish_guide(
         app: tauri::AppHandle,
         id: String,

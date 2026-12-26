@@ -36,6 +36,7 @@ const width=Number(process.env.KINORA_083_WIDTH ?? 390)
 assert([390,1440].includes(width))
 const old=process.env.KINORA_083_EXPECT_OLD==='1'
 const admission=process.env.KINORA_089_PODCAST_ADMISSION==='1'
+const clipboard=process.env.KINORA_083_PODCAST_CLIPBOARD==='1'
 const artwork=process.env.KINORA_266_ARTWORK
 assert.ok(!artwork||['baseline','candidate'].includes(artwork))
 const cover='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAB6klEQVR4nO3SQQkAIADAQFtY13ymsoN7iHBwAfbYmGvDtfG8gK8ZiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEYiASA5EYiMRAJAYiMRCJgUgMRGIgEgORGIjEQCQGIjEQiYFIDERiIBIDkRiIxEAkBiIxEImBSAxEcgD52JubIrAtGAAAAABJRU5ErkJggg=='
@@ -43,13 +44,17 @@ const broken='data:image/png;base64,YnJva2Vu'
 let feedHash=0xcbf29ce484222325n
 for(const byte of new TextEncoder().encode(feedUrl)) feedHash=BigInt.asUintN(64,(feedHash ^ BigInt(byte))*0x100000001b3n)
 const artworkId='podcast:pod-'+feedHash.toString(36)
-if(admission||artwork||opmlMode){
+if(clipboard){
+ assert.ok(!admission&&!artwork&&!opmlMode&&!old&&process.env.KINORA_E2E_EXPECTED_SHA&&process.env.KINORA_CHROMIUM&&evidence,'Exact qualified browser and evidence are required for clipboard acceptance')
+ assert.equal(git('status','--porcelain','--untracked-files=no').toString().trim(),'')
+}
+if(admission||artwork||opmlMode||clipboard){
  assert.ok(!old&&process.env.KINORA_E2E_EXPECTED_SHA)
  const served=await fetch(origin.origin+'/podcasts')
  assert.equal(sha(Buffer.from(await served.arrayBuffer())),build.indexSha256)
 }
 const rss='<?xml version="1.0"?><rss version="2.0"><channel><title>Owned progress fixture</title><link>'+origin.origin+'</link><description>Authored feed</description>'+(artwork?'<image><url>'+cover+'</url></image>':'')+'<item><title>'+title+'</title><guid isPermaLink="false">owned-played-mark</guid><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate><enclosure url="'+enclosure+'" length="80000" type="audio/wav"/></item></channel></rss>'
-const b=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await lambda.executablePath(),args:lambda?.args,headless:true})
+const b=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM??await lambda.executablePath(),args:lambda?.args,headless:true,...(clipboard?{chromiumSandbox:true}:{})})
 try{
  const p=await b.newPage({viewport:{width,height:width===390?844:900},hasTouch:width===390,reducedMotion:'reduce'})
  const errors=[], mediaRequests=[]
@@ -160,7 +165,110 @@ try{
  await subscribePodcastThroughSources(p,hit,feedUrl)
  await p.waitForFunction(()=>window.__083vault.subscribed&&window.__083vault.matchedReadbacks>0)
  await markInbox.waitFor()
- if(artwork){
+ if(clipboard){
+  // Exact authored RSS is selected through Sources and opened via the real
+  // Podcasts route. Only refusal/held clipboard replies are controlled.
+  await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:origin.origin})
+  const readActual=()=>p.evaluate(()=>navigator.clipboard.readText())
+  const seedActual=value=>p.evaluate(value=>navigator.clipboard.writeText(value),value)
+  const copy=sheet.locator('button[title="Copy podcast feed URL"]')
+  const good=t('Copied RSS Feed URL'),bad=t('Could not access clipboard')
+  const phases=[],screens=[]
+  const record=async(label)=>{
+   const file=width+'-083-podcast-copy-'+label+'.png'
+   await mkdir(evidence,{recursive:true})
+   const bytes=await p.screenshot({path:path.join(evidence,file),animations:'disabled'})
+   screens.push({file,sha256:sha(bytes)})
+   phases.push({label,actual:await readActual(),dialogVisible:await sheet.isVisible(),copiedFeedback:await good.count(),refusedFeedback:await bad.count()})
+  }
+  const installBoundary=mode=>p.evaluate(mode=>{
+   if(window.__083CopyBoundary)throw Error('One authored boundary only')
+   const clipboard=navigator.clipboard
+   const prior=Object.getOwnPropertyDescriptor(clipboard,'writeText')
+   const boundary={prior,calls:[],settlement:null}
+   window.__083CopyBoundary=boundary
+   Object.defineProperty(clipboard,'writeText',{configurable:true,value:value=>{
+    boundary.calls.push(value)
+    if(mode==='deny')return Promise.reject(new DOMException('Authored clipboard refusal','NotAllowedError'))
+    return new Promise((resolve,reject)=>{boundary.settlement={resolve,reject}})
+   }})
+  },mode)
+  const restoreBoundary=()=>p.evaluate(()=>{
+   const {prior}=window.__083CopyBoundary
+   if(prior)Object.defineProperty(navigator.clipboard,'writeText',prior)
+   else delete navigator.clipboard.writeText
+   delete window.__083CopyBoundary
+  })
+  const exactCall=()=>p.evaluate(()=>window.__083CopyBoundary.calls.slice())
+  const settleBoundary=outcome=>p.evaluate(outcome=>{
+   const pending=window.__083CopyBoundary.settlement
+   if(!pending)throw Error('Expected exactly one held clipboard request')
+   window.__083CopyBoundary.settlement=null
+   if(outcome==='success')pending.resolve()
+   else pending.reject(new DOMException('Authored held refusal','NotAllowedError'))
+  },outcome)
+  const settled=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  const open=async()=>{await hit(show);await sheet.waitFor();await copy.waitFor()}
+  const close=async()=>{await hit(sheet.getByRole('button',{name:'Close',exact:true}));await sheet.waitFor({state:'hidden'})}
+  const initial=await saved()
+  const sentinel='083 authored podcast clipboard sentinel'
+  await seedActual(sentinel)
+  await open()
+  assert.equal(await copy.innerText(),'Copy Feed Address')
+  await installBoundary('deny')
+  await hit(copy)
+  await bad.waitFor()
+  assert.deepEqual(await exactCall(),[feedUrl])
+  assert.equal(await readActual(),sentinel)
+  assert.equal(await good.count(),0)
+  assert.equal(await copy.isEnabled(),true)
+  await record('01-refused-no-success')
+  await restoreBoundary()
+  await bad.waitFor({state:'hidden'})
+  await hit(copy)
+  await sheet.getByRole('button',{name:'Copied',exact:true}).waitFor()
+  await good.waitFor()
+  assert.equal(await readActual(),feedUrl)
+  await record('02-real-retry-readback')
+  await good.waitFor({state:'hidden'})
+  await p.waitForFunction(()=>document.querySelector('button[title="Copy podcast feed URL"]')?.textContent?.trim()==='Copy Feed Address')
+
+  for(const outcome of ['success','failure']){
+   await seedActual(sentinel)
+   await installBoundary('hold')
+   await hit(copy)
+   await sheet.getByRole('button',{name:'Copying…',exact:true}).waitFor()
+   assert.equal(await copy.getAttribute('aria-busy'),'true')
+   assert.equal(await copy.isDisabled(),true)
+   assert.deepEqual(await exactCall(),[feedUrl])
+   await record('03-held-'+outcome+'-pending')
+   await close()
+   await open()
+   await sheet.getByRole('button',{name:'Copy Feed Address',exact:true}).waitFor()
+   await settleBoundary(outcome)
+   await settled()
+   assert.equal(await readActual(),sentinel)
+   assert.equal(await good.count(),0,'Retired clipboard reply must not toast success')
+   assert.equal(await bad.count(),0,'Retired clipboard reply must not toast failure')
+   assert.equal(await copy.getAttribute('aria-busy'),'false')
+   assert.equal(await copy.isEnabled(),true)
+   await record('04-retired-'+outcome+'-no-feedback')
+   await restoreBoundary()
+  }
+  await hit(copy)
+  await sheet.getByRole('button',{name:'Copied',exact:true}).waitFor()
+  await good.waitFor()
+  assert.equal(await readActual(),feedUrl)
+  await record('05-fresh-real-copy')
+  await close()
+  assert.deepEqual(await saved(),initial,'Clipboard actions cannot change podcast progress')
+  assert.equal(mediaRequests.length,0)
+  assert.deepEqual(await p.evaluate(()=>window.__083vault.unexpected),[])
+  assert.deepEqual(errors,[])
+  const result={...build,width,source:git('rev-parse',revision+':scripts/e2e/podcast-played-status.browser.mjs').toString().trim(),scope:'Actual Chromium clipboard; authored RSS and native-shaped podcast vault; controlled refusal/hold do not write clipboard; no installed native clipboard claim',phases,screens,mediaRequests,errors}
+  await writeFile(path.join(evidence,width+'-083-podcast-clipboard.json'),JSON.stringify(result,null,2)+'\n')
+  console.log(JSON.stringify(result))
+ }else if(artwork){
   await hit(show)
   const frame=sheet.locator('.podcast-feed-cover.art')
   await frame.waitFor()

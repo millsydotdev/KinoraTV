@@ -7,7 +7,7 @@ import { ProfileRegistryOpening, ProfileRegistryUnavailable } from '../component
 import { ProfileRegistryPodcastBootstrap } from '../components/ProfileRegistryPodcastBootstrap'
 import { PROFILES_KEY, ACTIVE_PROFILE_KEY, readStoredProfileRegistry, sameProfileRegistryReceipt, initializeProfileRegistry, writeProfileRegistry, type ProfileRegistryRead } from './profileRegistry'
 import { clearTraktTokens } from '../lib/trakt'
-import {createProfilePin,verifyProfilePin} from '../lib/profilePin'
+import {createProfilePin,decodeStoredPinHash,verifyProfilePin} from '../lib/profilePin'
 import { clearPodcastProfile } from './podcastSubscriptions'
 import {
   isValidPinFormat,
@@ -100,32 +100,29 @@ const PRIMARY_PROFILE_STORAGE_KEYS = new Set([
 const PARENTAL_PIN_KEY = 'kinora.parental_pin.v1'
 const PARENTAL_PIN_SECURE_KEY = 'kinora.parental_pin_secure.v1'
 
-type ParentalPinState={ hash: StoredPinHash | string | null; invalid: boolean }
+type ParentalPinSnapshot={secureRaw:string|null;legacyRaw:string|null}
+type ParentalPinState=ParentalPinSnapshot&{ hash: StoredPinHash | string | null; invalid: boolean }
+function readParentalSlots():ParentalPinSnapshot {
+  return {secureRaw:localStorage.getItem(PARENTAL_PIN_SECURE_KEY),legacyRaw:localStorage.getItem(PARENTAL_PIN_KEY)}
+}
+function sameParentalSlots(a:ParentalPinSnapshot,b:ParentalPinSnapshot):boolean {
+  return a.secureRaw===b.secureRaw&&a.legacyRaw===b.legacyRaw
+}
 function readParentalPin(): ParentalPinState {
   try {
-    const secure = localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
-    if (secure !== null) {
-      const value: unknown = JSON.parse(secure)
-      if (value && typeof value === 'object') {
-        const pin = value as Record<string, unknown>
-        const validSalt = typeof pin.salt === 'string' && /^[\da-f]{32,128}$/i.test(pin.salt)
-        const validHash = typeof pin.hash === 'string' && /^[\da-f]{64}$/i.test(pin.hash)
-        const validV1 = (pin.version === 1 || pin.version === undefined) && validSalt && validHash
-        const validV2 = pin.version === 2 && pin.algorithm === 'pbkdf2-sha256' && validSalt && validHash &&
-          typeof pin.iterations === 'number' && Number.isInteger(pin.iterations) && pin.iterations >= 1 && pin.iterations <= 1_000_000
-        if (validV1 || validV2) return { hash: pin as unknown as StoredPinHash, invalid: false }
-      }
-      return { hash: null, invalid: true }
+    const slots=readParentalSlots()
+    if(slots.secureRaw!==null){
+      let hash:ReturnType<typeof decodeStoredPinHash>=null;try{hash=decodeStoredPinHash(JSON.parse(slots.secureRaw))}catch{/* Preserve the exact unreadable bytes. */}
+      return {...slots,hash,invalid:hash===null}
     }
-
-    const legacy = localStorage.getItem(PARENTAL_PIN_KEY)
-    if (legacy === null) return { hash: null, invalid: false }
-    if (!isValidPinFormat(legacy)) return { hash: null, invalid: true }
-    // Loading state is not a successful verification. Keep legacy data intact
-    // until the owner enters the correct PIN and a strong upgrade is persisted.
-    return { hash: legacy, invalid: false }
+    const legacy=slots.legacyRaw
+    if(legacy===null)return {...slots,hash:null,invalid:false}
+    if(legacy.length!==4||/[^0-9]/.test(legacy))return {...slots,hash:null,invalid:true}
+    // Loading state is not verification. Keep legacy bytes until the
+    // correct PIN and exact stronger replacement have been acknowledged.
+    return {...slots,hash:legacy,invalid:false}
   } catch {
-    return { hash: null, invalid: true }
+    return {secureRaw:null,legacyRaw:null,hash:null,invalid:true}
   }
 }
 
@@ -324,29 +321,65 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     }
   }
   const persistParental=(hash:StoredPinHash|null)=>{
-    const previousSecure=localStorage.getItem(PARENTAL_PIN_SECURE_KEY)
-    const previousLegacy=localStorage.getItem(PARENTAL_PIN_KEY)
+    const before=readParentalSlots()
+    const registry=registryReceipt.current
+    const next:ParentalPinSnapshot={secureRaw:hash?JSON.stringify(hash):null,legacyRaw:null}
+    const registryCurrent=()=>mounted.current&&!registryInvalid.current&&sameProfileRegistryReceipt(registry,readRegistry())
+    const assertSlots=(expected:ParentalPinSnapshot)=>{
+      if(!registryCurrent()||!sameParentalSlots(readParentalSlots(),expected))throw Error('PIN owner changed.')
+    }
+    const writeSlot=(key:string,value:string|null)=>{
+      if(value===null)localStorage.removeItem(key)
+      else localStorage.setItem(key,value)
+    }
+    const transition=(from:ParentalPinSnapshot,to:ParentalPinSnapshot)=>{
+      assertSlots(from)
+      let expected=from
+      const mutate=(field:keyof ParentalPinSnapshot,key:string)=>{
+        if(expected[field]===to[field])return
+        assertSlots(expected)
+        writeSlot(key,to[field])
+        expected={...expected,[field]:to[field]}
+        assertSlots(expected)
+      }
+      // Never retire the last protective slot before its replacement is
+      // confirmed. Removal verifies and clears legacy before secure.
+      if(to.secureRaw===null){
+        mutate('legacyRaw',PARENTAL_PIN_KEY)
+        mutate('secureRaw',PARENTAL_PIN_SECURE_KEY)
+      }else{
+        mutate('secureRaw',PARENTAL_PIN_SECURE_KEY)
+        mutate('legacyRaw',PARENTAL_PIN_KEY)
+      }
+      assertSlots(to)
+    }
+    if(!sameParentalSlots(latestParental.current,before)){lockRegistry();throw Error('PIN owner changed.')}
     try {
-      if(hash)localStorage.setItem(PARENTAL_PIN_SECURE_KEY,JSON.stringify(hash))
-      else localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
-      localStorage.removeItem(PARENTAL_PIN_KEY)
+      transition(before,next)
+      const admitted=readParentalPin()
+      if(admitted.invalid||!sameParentalSlots(admitted,next))throw Error('PIN write unconfirmed.')
+      ownerEpoch.current++
+      latestParental.current=admitted
+      setParentalPinState(admitted)
     }catch(error){
+      // A refused write may have committed; recover only exact observed
+      // old/new bytes of this operation, never a foreign slot or owner.
       try{
-        if(previousSecure===null)localStorage.removeItem(PARENTAL_PIN_SECURE_KEY)
-        else localStorage.setItem(PARENTAL_PIN_SECURE_KEY,previousSecure)
-        if(previousLegacy===null)localStorage.removeItem(PARENTAL_PIN_KEY)
-        else localStorage.setItem(PARENTAL_PIN_KEY,previousLegacy)
-      }catch{/* A failed write never grants authority. Keep in-memory state unchanged. */}
+        const actual=readParentalSlots()
+        if(!registryCurrent()||
+           (actual.secureRaw!==before.secureRaw&&actual.secureRaw!==next.secureRaw)||
+           (actual.legacyRaw!==before.legacyRaw&&actual.legacyRaw!==next.legacyRaw))throw Error('PIN rollback authority lost.')
+        transition(actual,before)
+        if(!sameParentalSlots(readParentalSlots(),before))throw Error('PIN rollback unconfirmed.')
+      }catch{lockRegistry()}
       throw error
     }
-    const next={hash,invalid:false}
-    ownerEpoch.current++
-    latestParental.current=next
-    setParentalPinState(next)
   }
   const persistRegistryTransition=(next:UserProfile[],nextActive:string)=>{
     if(!isProfileOwnershipCurrent())throw Error('Profile registry unavailable.')
-    const result=writeProfileRegistry(localStorage,registryReceipt.current,next,nextActive)
+    const expectedParental=latestParental.current
+    const result=writeProfileRegistry(localStorage,registryReceipt.current,next,nextActive,
+      ()=>sameParentalSlots(readParentalSlots(),expectedParental))
     if(!result.saved||result.receipt.status!=='ready'){
       if(result.receipt.status!=='ready')lockRegistry()
       throw Error('Could not confirm profile registry write.')
@@ -358,10 +391,10 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     latestActive.current=result.receipt.activeId
     setOwnerState({profiles:result.receipt.profiles,activeId:result.receipt.activeId})
   }
-  const activate=(id:string):PinActionResult=>{
+  const activate=(id:string,nextProfiles=registryReceipt.current.profiles):PinActionResult=>{
     if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
     try {
-      persistRegistryTransition(registryReceipt.current.profiles,id)
+      persistRegistryTransition(nextProfiles,id)
       return {success:true}
     }catch{return {success:false,error:'Could not save the active profile. Try again.'}}
   }
@@ -412,11 +445,13 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       if(!owner.current())return stale()
       if(result.status==='incorrect')return wrong()
       if(result.status!=='valid')return unavailable()
-      if(result.upgradedPin){
-        if(target.pin)persistProfileEdit(latestProfiles.current.map(p=>p.id===id?{...p,pin:JSON.stringify(result.upgradedPin)}:p))
-        else persistParental(result.upgradedPin)
-      }
-      const activated=activate(id)
+      if(result.upgradedPin&&!target.pin)persistParental(result.upgradedPin)
+      // Upgrade a target-owned legacy PIN and publish its active marker
+      // through one checked registry transaction, not two partial receipts.
+      const nextProfiles=result.upgradedPin&&target.pin
+        ?latestProfiles.current.map(p=>p.id===id?{...p,pin:JSON.stringify(result.upgradedPin)}:p)
+        :registryReceipt.current.profiles
+      const activated=activate(id,nextProfiles)
       if(!activated.success)return {...activated,requiresPin:true}
       recordPinSuccess()
       return activated

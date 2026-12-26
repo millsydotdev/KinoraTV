@@ -109,6 +109,25 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assert.ok(fs.lstatSync(expected).isFile())
     return expected
   }
+  const noEntry=location=>{
+    try{const item=fs.lstatSync(location);return {absent:false,type:item.isSymbolicLink()?'symlink':item.isDirectory()?'directory':item.isFile()?'file':'other'}}
+    catch(error){if(error?.code==='ENOENT')return {absent:true,type:null};throw error}
+  }
+  const exactDiscard=async(item)=>{
+    assert.match(item.id,/^dl-[0-9a-f]{12}$/)
+    const folder=path.join(data,item.id),media=path.join(folder,'video.wav')
+    assert.equal(item.status,'cancelled','Native Cancel and discard terminal status')
+    assert.equal(item.downloadedBytes,0,'Native cancelled bytes must be zero')
+    assert.equal(item.totalBytes,0,'Native cancelled total must be zero')
+    assert.equal(item.filePath,null,'Native cancelled path must be retired')
+    assert.equal(item.errorMessage??null,null,'Native cancellation cleanup must be confirmed')
+    const actual={id:item.id,media:noEntry(media),validator:noEntry(path.join(folder,'.resume-etag')),folder:noEntry(folder)}
+    note('090 exact cancellation filesystem',JSON.stringify(actual))
+    assert.ok(actual.media.absent,'Actual cancelled media path must be absent (including dangling symlinks)')
+    assert.ok(actual.validator.absent,'Actual cancelled resume validator must be absent')
+    assert.ok(actual.folder.absent,'Actual cancelled owned folder must be absent')
+    return actual
+  }
   const currentProfile=async()=>{
     const profile=await js("return localStorage.getItem('kinora.active_profile.v1')")
     assert.ok(typeof profile==='string'&&profile.length>0)
@@ -325,19 +344,25 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assertCompleted(completed,proof.fixtures.resume)
     assert(await rowStatus('resume','Completed'))
     assert.ok(log().includes(`090-WAV /download-090-resume.wav range='bytes=${prior.paused.bytes}-' if_range='"${prior.paused.validator.slice(1,-1)}"' status=206 start=${prior.paused.bytes}`),'Actual Range/If-Range endpoint proof missing')
+    note('090 actual resumed range completed',JSON.stringify({id:completed.id,bytes:completed.downloadedBytes,priorBytes:prior.paused.bytes,sha256:proof.fixtures.resume.sha256}))
     await capture('090-native-restarted-completed.png')
     await pointerClickSel('dialog[open] button[aria-label="Close"]')
     await queue('cancel')
     const active=await waitItem('cancel',i=>i.status==='downloading'&&i.downloadedBytes>0)
     const partial=ownedFile(active)
+    assert.equal(path.dirname(partial),path.join(data,active.id))
+    note('090 actual active cancellation target',JSON.stringify({id:active.id,bytes:active.downloadedBytes,media:noEntry(partial)}))
     await pointerClickSel(aria('Cancel '+titles.cancel))
     assert(await until("document.querySelector('[role=group][aria-label=\"Confirm cancelling download\"]')"))
     assert.equal(await js("return document.activeElement?.textContent.trim()"),'Keep download')
     await pointerClickText('button','Cancel and discard')
     const cancelled=await waitItem('cancel',i=>i.status==='cancelled'&&i.downloadedBytes===0&&i.filePath===null&&!i.errorMessage)
+    assert.equal(cancelled.id,active.id,'Cancel must settle the exact active transfer')
     assert(await rowStatus('cancel','Cancelled'))
-    assert.equal(fs.existsSync(partial),false)
-    assert.equal(fs.existsSync(path.dirname(partial)),false)
+    try{await exactDiscard(cancelled)}catch(error){
+      await capture('090-native-cancel-cleanup-failure.png').catch(()=>{})
+      throw error
+    }
     assertCompleted(await waitItem('retained',i=>i.status==='completed'),proof.fixtures.retained)
     await capture('090-native-active-cancel-clean.png')
     await pointerClickSel('dialog[open] button[aria-label="Close"]')
@@ -372,6 +397,9 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     await openDownloads()
     const completed=await waitItem('resume',i=>i.status==='completed')
     assert.equal(completed.id,prior.completed)
+    const cancelled=await waitItem('cancel',i=>i.status==='cancelled')
+    assert.equal(cancelled.id,prior.cancelled,'Third fresh process must retain the exact cancelled receipt')
+    await exactDiscard(cancelled)
     const file=ownedFile(completed)
     assertCompleted(completed,proof.fixtures.resume)
     const playSelector=await js(`const row=[...document.querySelectorAll('.download-row')].find(r=>r.querySelector('.download-title')?.textContent.trim()===arguments[0]);const btn=row?.querySelector('button[title="Play offline stream"]');return btn?'button[aria-describedby='+JSON.stringify(btn.getAttribute('aria-describedby'))+'][title="Play offline stream"]':null`,titles.resume)

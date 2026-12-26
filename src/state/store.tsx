@@ -10,7 +10,7 @@ import { parseProfileLibrary, readProfileLibrary, restoreLibraryRawReceipt, same
 import { demoSources } from '../data/sources'
 import type { Channel, Collection, Library, Programme, Progress, Ref, Source, StreamVariant, XtreamTitle } from '../data/types'
 import {
-  disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
+  IngestError, disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
   removeGuide as forgetGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
@@ -20,7 +20,7 @@ import {
   type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
 } from '../lib/native'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
-import { ownedXtreamStreamUrl } from '../lib/xtreamPlaybackRef'
+import { ownedXtreamStreamUrl, validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { mapPairedXtreamCatalogue,projectPairedXtreamMedia } from '../lib/pairedXtreamArtwork'
 import { scheduledSourceBindings } from './scheduledSources'
 import { canProtectRecording, confirmedRecordingProtection, recordingFinishPending, recordingOwners } from '../lib/recordingPlayback'
@@ -95,6 +95,8 @@ export interface XtreamSource extends SavedXtreamSource {
   userInfo?: XtreamUserInfo | null
   serverInfo?: XtreamServerInfo | null
 }
+
+export type XtreamRefreshReceipt = { sourceId: string; publication: string; revision: number }
 
 export interface XtreamCatalogueState {
   movies: XtreamTitle[]
@@ -975,6 +977,22 @@ function useStoreValue(
   ))
   const [xtreamSourceRevisions, setXtreamSourceRevisions] = useState<Record<string, number>>({})
   const xtreamMutationPending = useRef(new Set<string>())
+  const [xtreamPendingIds, setXtreamPendingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const beginXtreamMutation = useCallback((sourceId: string) => {
+    if (xtreamMutationPending.current.has(sourceId)) return false
+    xtreamMutationPending.current.add(sourceId)
+    setXtreamPendingIds(new Set(xtreamMutationPending.current))
+    return true
+  }, [])
+  const endXtreamMutation = useCallback((sourceId: string) => {
+    xtreamMutationPending.current.delete(sourceId)
+    setXtreamPendingIds(new Set(xtreamMutationPending.current))
+  }, [])
+  // This is the committed renderer state, never a speculative render.
+  const renderedXtream = useRef({ sources: xtreamSources, catalogue: xtreamCatalogue, revisions: xtreamSourceRevisions })
+  useLayoutEffect(() => {
+    renderedXtream.current = { sources: xtreamSources, catalogue: xtreamCatalogue, revisions: xtreamSourceRevisions }
+  }, [xtreamSources, xtreamCatalogue, xtreamSourceRevisions])
   const xtreamDetailReads = useRef(new Map<string, { owner: XtreamDetailOwner; promise: Promise<XtreamSeriesDetails> }>())
   const advanceXtreamDetailOwner = useCallback((sourceId: string, enabled: boolean | null, replaceConnection = false) => {
     const revision = ++xtreamDetailClock.current
@@ -2682,7 +2700,7 @@ function useStoreValue(
         const lease=acquireSavedSourceWriteLease()
         if(!lease)throw new Error('The saved-source writer is busy. Review the provider again.')
         sourceRestoreGate.current=true
-        xtreamMutationPending.current.add(sourceId)
+        beginXtreamMutation(sourceId)
         let invoked=false,retainGate=false
         try{
           await Promise.all([lease.ready,...sourceWrites.current])
@@ -2712,7 +2730,7 @@ function useStoreValue(
           }
           throw error
         }finally{
-          xtreamMutationPending.current.delete(sourceId)
+          endXtreamMutation(sourceId)
           if(!retainGate){
             lease.release()
             sourceRestoreGate.current=false
@@ -2720,18 +2738,39 @@ function useStoreValue(
           }
         }
       },
-      refreshXtreamSource: async (sourceId: string) => {
-        forbidStaleSourceEdit()
+      refreshXtreamSource: async (sourceId: string, onAdmitted?: () => void): Promise<XtreamRefreshReceipt> => {
+        if (sourceRestoreGate.current || !canWriteProfileOwner()) throw new IngestError('busy', 'Saved sources are busy or unavailable.')
         const owner = xtreamDetailOwners.current.get(sourceId)
-        if (!owner) throw new Error('That provider is no longer available.')
-        if (xtreamMutationPending.current.has(sourceId)) throw new Error('That provider is already being updated.')
-        xtreamMutationPending.current.add(sourceId)
+        if (!owner) throw new IngestError('blocked', 'That provider is no longer available.')
+        if (!beginXtreamMutation(sourceId)) throw new IngestError('busy', 'That provider is already being updated.')
         try {
+          // A receipt is created only after the shared per-source writer has
+          // admitted this operation. A second window/view cannot join it.
+          onAdmitted?.()
           const catalogue = await refreshXtream(sourceId)
-          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new Error('The provider changed before its refresh completed.')
-          if (!catalogue) throw new Error('Connect to a provider in the Kinora desktop app first.')
-          replaceCatalogue(sourceId, catalogue)
-        } finally { xtreamMutationPending.current.delete(sourceId) }
+          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new IngestError('internal', 'The provider changed before its refresh completed.')
+          if (!catalogue || !validXtreamPublication(catalogue.playbackPublication)) throw new IngestError('internal', 'Current provider publication unavailable.')
+          const publication = catalogue.playbackPublication
+          const entries = [...catalogue.movies, ...catalogue.series, ...(catalogue.liveStreams ?? [])]
+          if (entries.some(item => item.playbackPublication !== publication)) throw new IngestError('internal', 'Current provider publication unavailable.')
+          // Publish the exact current provider revision and catalogue together
+          // before any initiating task is allowed to report completion.
+          flushSync(() => replaceCatalogue(sourceId, catalogue))
+          const current = xtreamDetailOwners.current.get(sourceId)
+          const rendered = renderedXtream.current
+          const row = rendered.sources.find(source => source.id === sourceId)
+          const ids = (items: { id: string }[]) => [...new Set(items.map(item => item.id))]
+          const sameEntries = (actual: { sourceId: string; id: string; playbackPublication?: string }[], expected: { id: string }[], deduplicate = true) => {
+            const own = actual.filter(item => item.sourceId === sourceId)
+            return own.every(item => item.playbackPublication === publication) && JSON.stringify(own.map(item => item.id)) === JSON.stringify(deduplicate ? ids(expected) : expected.map(item => item.id))
+          }
+          if (!current || current.lineage !== owner.lineage || rendered.revisions[sourceId] !== current.revision || !row ||
+              row.movies !== catalogue.movies.length || row.series !== catalogue.series.length || row.liveChannels !== (catalogue.liveStreams?.length ?? 0) ||
+              !sameEntries(rendered.catalogue.movies, catalogue.movies) || !sameEntries(rendered.catalogue.series, catalogue.series) ||
+              !sameEntries(rendered.catalogue.liveStreams, catalogue.liveStreams ?? [], false))
+            throw new IngestError('internal', 'The refreshed provider publication could not be confirmed.')
+          return { sourceId, publication, revision: current.revision }
+        } finally { endXtreamMutation(sourceId) }
       },
       toggleXtreamSource: (sourceId: string, enabled?: boolean) => {
         forbidStaleSourceEdit()
@@ -2785,12 +2824,12 @@ function useStoreValue(
         const owner = xtreamDetailOwners.current.get(sourceId)
         if (!owner) return
         if (xtreamMutationPending.current.has(sourceId)) throw new Error('That provider is already being updated.')
-        xtreamMutationPending.current.add(sourceId)
+        beginXtreamMutation(sourceId)
         try {
           await disconnectXtream(sourceId)
           if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new Error('The provider changed before removal completed.')
           advanceXtreamDetailOwner(sourceId, null)
-        } finally { xtreamMutationPending.current.delete(sourceId) }
+        } finally { endXtreamMutation(sourceId) }
         setXtreamSources((current) => current.filter((source) => source.id !== sourceId))
         setXtreamCatalogue((current) => ({
           movies: current.movies.filter((item) => item.sourceId !== sourceId),
@@ -2802,7 +2841,7 @@ function useStoreValue(
         }))
       },
     }
-  }, [advanceXtreamDetailOwner,isKidsMode,canWriteProfileOwner])
+  }, [advanceXtreamDetailOwner,isKidsMode,canWriteProfileOwner,beginXtreamMutation,endXtreamMutation])
 
   const guideActions = useMemo(() => {
     return {
@@ -3805,7 +3844,7 @@ function useStoreValue(
           series: filterKidSafeXtreamTitles(effectiveXtreamCatalogue.series, true),
         }
       : effectiveXtreamCatalogue,
-    xtreamSeriesDetails, xtreamSourceRevisions, ...xtreamActions,
+    xtreamSeriesDetails, xtreamSourceRevisions, xtreamPendingIds, ...xtreamActions,
     recordings,
     seriesRules,
     dvrConfig,

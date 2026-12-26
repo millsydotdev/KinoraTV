@@ -1495,7 +1495,11 @@ function AppearanceSection({
           <span className="settings-appearance-value" aria-live="polite">
             {prefs.appearance.secondaryAccentMode === 'custom' ? 'Custom override' : prefs.appearance.secondaryAccentMode === 'inherited' && inheritedPreset ? `Inherited from ${inheritedPreset.name}` : 'Automatic companion'}: {resolvedAppearance.secondary.toUpperCase()}
           </span>
-          {prefs.appearance.secondaryAccentMode !== 'automatic' && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'automatic', secondaryAccent: null })}>Reset to Automatic</button>}
+          {prefs.appearance.secondaryAccentMode !== 'automatic' && <button type="button" className="btn btn-secondary" onClick={(event) => {
+            const source = event.currentTarget.parentElement?.querySelector<HTMLSelectElement>('#appearance-secondary-source')
+            source?.focus({ preventScroll: true })
+            setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'automatic', secondaryAccent: null })
+          }}>Reset to Automatic</button>}
         </div>
         <div className="settings-toggle-row">
           <span className="settings-toggle-info">
@@ -1507,12 +1511,22 @@ function AppearanceSection({
             value={prefs.appearance.environmentTint ?? '#6b7280'}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, environmentTint: safeHex(event.target.value) })}
           />
-          {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, environmentTint: null })}>Clear tint</button>}
+          {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={(event) => {
+            const colour = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('#appearance-environment-tint')
+            colour?.focus({ preventScroll: true })
+            setPref('appearance', { ...prefs.appearance, environmentTint: null })
+          }}>Clear tint</button>}
         </div>
         {prefs.appearance.accentDistribution === 'custom' && <div className="settings-appearance-roles" aria-label="Custom accent role influence">
           <div className="settings-appearance-roles-heading">
             <div><strong>Role influence</strong><span>Unchanged roles inherit Balanced defaults. Focus colours stay contrast-checked.</span></div>
-            {Object.keys(prefs.appearance.roleOverrides).length > 0 && <button type="button" className="btn btn-secondary" onClick={() => setPref('appearance', { ...prefs.appearance, roleOverrides: {} })}>Reset all roles</button>}
+            {Object.keys(prefs.appearance.roleOverrides).length > 0 && <button type="button" className="btn btn-secondary" onClick={(event) => {
+              // This button retires with the last override. Keep the receiver
+              // in the same role group rather than dropping focus to the body.
+              const firstRole = event.currentTarget.closest('.settings-appearance-roles')?.querySelector<HTMLInputElement>('input[type="range"]')
+              firstRole?.focus({ preventScroll: true })
+              setPref('appearance', { ...prefs.appearance, roleOverrides: {} })
+            }}>Reset all roles</button>}
           </div>
           {ACCENT_ROLES.map((role: AccentRole) => {
             const override = prefs.appearance.roleOverrides[role]
