@@ -213,7 +213,7 @@ try{
    await input.fill(nameEntered)
    assert.equal(await input.getAttribute('aria-invalid'),null)
    await hit(submit);await dialog.waitFor({state:'hidden'})
-   const notice=p.locator('.ds-toast-stack[role=status][aria-live=polite]').getByText('Created “'+nameEntered+'”',{exact:true})
+   const notice=p.locator('.ds-toast-stack').getByText('Created “'+nameEntered+'”',{exact:true})
    await notice.waitFor()
    await p.getByRole('heading',{name:nameEntered,exact:true}).waitFor()
    await p.getByRole('status').filter({hasText:'This collection is empty'}).waitFor()

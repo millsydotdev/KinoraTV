@@ -1,5 +1,20 @@
 /* Notifications and Notification Center Styles */
 
+/* Live text is accessible but never takes space or receives pointer/focus. */
+.ds-notification-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .ds-toast-stack {
   position: fixed;
   bottom: calc(24px + var(--bottom-chrome-offset, var(--audio-bar-height, 0px)) + var(--safe-bottom, 0px));

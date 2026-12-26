@@ -296,40 +296,93 @@
   transform: translateY(-1px);
 }
 
-/* Hero Carousel Controls (Bottom Right) */
+/* Carousel controls occupy a separate flow row and can wrap without
+   obscuring the featured title's actionable foreground. */
+.streaming-hero.has-carousel {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+  height: auto;
+  max-height: none;
+}
+
+.streaming-hero.has-carousel .streaming-hero-content {
+  padding-bottom: 12px;
+}
+
 .streaming-hero-carousel {
-  position: absolute;
-  bottom: 34px;
-  right: 48px;
+  position: relative;
   z-index: 3;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 14px;
+  gap: 6px 14px;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: 0 clamp(24px, 3.5vw, 48px) clamp(18px, 3vh, 34px);
 }
 
 .streaming-carousel-dots {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .streaming-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.3);
+  inline-size: 44px;
+  block-size: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  background: transparent;
   border: none;
+  border-radius: 10px;
   padding: 0;
   cursor: pointer;
-  transition: all 160ms ease;
 }
 
-.streaming-dot.is-active {
+.streaming-dot::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+  transition: width 160ms ease, background-color 160ms ease;
+}
+
+.streaming-dot.is-active::before {
   width: 22px;
-  height: 5px;
+  height: 8px;
   border-radius: 999px;
   background: var(--accent);
   box-shadow: 0 0 8px var(--accent-glow, color-mix(in oklab, var(--accent) 70%, transparent));
+}
+
+.streaming-dot:focus-visible,
+.streaming-nav-arrow:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+
+@media (forced-colors: active) {
+  .streaming-dot::before {
+    background: ButtonText;
+  }
+
+  .streaming-dot.is-active::before {
+    background: Highlight;
+    outline: 1px solid Highlight;
+    box-shadow: none;
+  }
+
+  .streaming-dot:focus-visible,
+  .streaming-nav-arrow:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 .streaming-carousel-nav {
@@ -339,8 +392,8 @@
 }
 
 .streaming-nav-arrow {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.65);
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -829,8 +882,8 @@
     padding: 0 24px 32px;
   }
   .streaming-hero-carousel {
-    bottom: 20px;
-    right: 24px;
+    padding-inline: 24px;
+    padding-bottom: 20px;
   }
   .streaming-body {
     padding: 20px 20px 0;
@@ -851,6 +904,10 @@
   .streaming-hero-content {
     box-sizing: border-box;
     max-width: 100%;
+    padding-inline: 16px;
+  }
+
+  .streaming-hero-carousel {
     padding-inline: 16px;
   }
 
@@ -1269,6 +1326,7 @@
   .streaming-btn-watch,
   .streaming-btn-pill,
   .streaming-dot,
+  .streaming-dot::before,
   .streaming-rail-btn {
     animation: none !important;
     transition: none !important;
@@ -1288,6 +1346,7 @@
 [data-motion="reduce"] .streaming-btn-watch,
 [data-motion="reduce"] .streaming-btn-pill,
 [data-motion="reduce"] .streaming-dot,
+[data-motion="reduce"] .streaming-dot::before,
 [data-motion="reduce"] .streaming-rail-btn {
   animation: none !important;
   transition: none !important;

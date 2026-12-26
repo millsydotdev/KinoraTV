@@ -304,7 +304,24 @@ def case(browser,scheme,forced,which):
         if not forced and record['visualEvidenceType']=='optical-ready':
             rest=record['captures']['unchecked']['alpha'];held=record['captures']['pressed']['alpha']
             record['measuredPressFootprint']={'rest':[rest['right']-rest['left'],rest['bottom']-rest['top']], 'held':[held['right']-held['left'],held['bottom']-held['top']]}
-            if which=='kinora':assert record['measuredPressFootprint']['held'][0]>record['measuredPressFootprint']['rest'][0] and record['measuredPressFootprint']['held'][1]>record['measuredPressFootprint']['rest'][1], f'held cap did not expand: {record["measuredPressFootprint"]}'
+            if which=='kinora':
+                assert record['measuredPressFootprint']['held'][0]>record['measuredPressFootprint']['rest'][0] and record['measuredPressFootprint']['held'][1]>record['measuredPressFootprint']['rest'][1], f'held cap did not expand: {record["measuredPressFootprint"]}'
+                # Measure the actual fully painted lens separately from its
+                # ambient shadow. The old broad press looked horizontally
+                # smeared. The new cap should lift vertically, not fake it
+                # through a larger transparent canvas or shadow.
+                def opaque_dimensions(state):
+                    source=record['captures'][state]['opaqueSource']
+                    assert source and source['width']>0 and source['height']>0
+                    points=[(x,y) for y,row in enumerate(source['rows']) for x,pixel in enumerate(row) if pixel=='1']
+                    assert points, f'no fully painted {state} cap'
+                    xs,ys=zip(*points)
+                    return [(max(xs)-min(xs)+1)*source['rect']['width']/source['width'],
+                            (max(ys)-min(ys)+1)*source['rect']['height']/source['height']]
+                opaque_rest,opaque_held=opaque_dimensions('unchecked'),opaque_dimensions('pressed')
+                record['opaquePressFootprint']={'rest':opaque_rest,'held':opaque_held}
+                dx,dy=(opaque_held[i]-opaque_rest[i] for i in (0,1))
+                assert dx>0 and dy>dx, f'actual opaque cap must lift more vertically than horizontally: {record["opaquePressFootprint"]}'
         if not forced and record['visualEvidenceType']!='optical-ready':report['failures'].append({'case':name,'opticalReadinessIncomplete':True})
         if which=='kinora' and not forced and record['visualEvidenceType']=='optical-ready':
             ink=wrapper.evaluate("e=>getComputedStyle(e).getPropertyValue('--role-primary-action-ink').trim()")

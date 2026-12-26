@@ -15,7 +15,6 @@ const TRACK = { w: 137, h: 60 }
 const KNOB = { w: 81, h: 51 }
 const PAD = (TRACK.h - KNOB.h) / 2
 const MARGIN = { x: 60, top: 50, bottom: 130 }
-const LENS_SCALE = 1.2
 
 type Palette = { track: string | null; accent: string | null; text: string | null; surface: string | null }
 
@@ -31,14 +30,14 @@ function readPalette(element: HTMLElement | null): Palette {
 }
 
 /** Upstream Switch optical frame around Kinora's existing, sole native switch target. */
-export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHeight, tint, blur }: SettingSwitchLensState & { tint: number; blur: number }) {
+export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHeight, lensWidth, lensHeight, tint, blur }: SettingSwitchLensState & { tint: number; blur: number }) {
   const [direction, setDirection] = useState<'ltr' | 'rtl'>('ltr')
   const [palette, setPalette] = useState<Palette>({ track: null, accent: null, text: null, surface: null })
   const [deviceScale, setDeviceScale] = useState(1)
   const unit = trackHeight / TRACK.h
   const width = (TRACK.w + MARGIN.x * 2) * unit
   const height = (TRACK.h + MARGIN.top + MARGIN.bottom) * unit
-  const specKey = JSON.stringify([direction, palette, pressed, dragging, position, tint, blur, unit, deviceScale])
+  const specKey = JSON.stringify([direction, palette, pressed, dragging, position, lensWidth, lensHeight, tint, blur, unit, deviceScale])
   const sim = useRef({ pos: { x: position, v: 0 } as Spring, press: { x: pressed ? 1 : 0, v: 0 } as Spring })
   const travel = TRACK.w - KNOB.w - PAD * 2
   const optics = resolveSettingSwitchOptics(blur, unit)
@@ -79,7 +78,10 @@ export function OpticalSettingSwitchLens({ pressed, dragging, position, trackHei
         text: palette.text || tokens.text, surface: palette.surface || tokens.surface,
         position: sim.current.pos.x, tint,
       })
-      const lens = resolveSettingSwitchLens(sim.current.press.x, KNOB, { w: KNOB.w * LENS_SCALE, h: KNOB.h * LENS_SCALE }, face, optics)
+      // The sole native host already supplies its actual 1.55x held lens
+      // dimensions in CSS pixels. Restore these physical proportions instead
+      // of silently using a second, smaller 1.2x optical target.
+      const lens = resolveSettingSwitchLens(sim.current.press.x, KNOB, { w: lensWidth / unit, h: lensHeight / unit }, face, optics)
       return {
         ...lens,
         x: MARGIN.x + PAD + KNOB.w / 2 + physicalPosition * travel,

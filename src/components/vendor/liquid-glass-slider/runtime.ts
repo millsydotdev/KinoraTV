@@ -109,6 +109,7 @@ function createUniforms() {
     blurE: 2.2,
     frost: 0,
     frostShoulder: 0,
+    opaqueFrostShoulder: 0,
     enclosedBackdrop: 0,
     rim: 0.55,
     caustic: 0.08,
@@ -199,6 +200,7 @@ layout( std140 ) uniform Lens {
   float uShOff;
   float uShOp;
   float uFrostShoulder;
+  float uOpaqueFrostShoulder;
   float uEnclosedBackdrop;
 };
 uniform sampler2D uBack;
@@ -364,7 +366,11 @@ void main() {
   if (uFrostShoulder > 0.0) {
     float shoulder = 1.0 - smoothstep(uFrostShoulder, uFrostShoulder + (1.2 / uUnit), max(-dist, 0.0));
     float shoulderFrost = mix(uFrost, min(1.0, uFrost * 1.75), uEnclosedBackdrop);
-    glass = mix(glass, uFrostEdge, shoulder * shoulderFrost);
+    // An admitted off-state checkbox uses a full-pigment inner core. Its
+    // opacity is independent of the press frost, so the silhouette is not
+    // washed away by the bright pointer light or fading frost. A smooth inner
+    // taper still exposes the curved lens and retains AA at the real SDF edge.
+    glass = mix(glass, uFrostEdge, shoulder * mix(shoulderFrost, 1.0, uOpaqueFrostShoulder));
   }
 
   // The edge of the lens, one pixel soft
@@ -389,7 +395,7 @@ void main() {
 `
 
 /** The members of the shader's Lens block, as createUniforms() names them. */
-const UNIFORMS = ['uSize', 'uUnit', 'uCenter', 'uStretch', 'uHalf', 'uRadius', 'uBevel', 'uRefract', 'uShift', 'uMag', 'uDisp', 'uBlurC', 'uBlurE', 'uBlurShift', 'uSurface', 'uTopRefl', 'uFrostCenter', 'uFrostEdge', 'uFrost', 'uInner', 'uLightDir', 'uLightMix', 'uDevicePx', 'uRim', 'uCaustic', 'uLight', 'uLensOn', 'uFgHide', 'uShSoft', 'uShOff', 'uShOp', 'uFrostShoulder', 'uEnclosedBackdrop'] as const
+const UNIFORMS = ['uSize', 'uUnit', 'uCenter', 'uStretch', 'uHalf', 'uRadius', 'uBevel', 'uRefract', 'uShift', 'uMag', 'uDisp', 'uBlurC', 'uBlurE', 'uBlurShift', 'uSurface', 'uTopRefl', 'uFrostCenter', 'uFrostEdge', 'uFrost', 'uInner', 'uLightDir', 'uLightMix', 'uDevicePx', 'uRim', 'uCaustic', 'uLight', 'uLensOn', 'uFgHide', 'uShSoft', 'uShOff', 'uShOp', 'uFrostShoulder', 'uOpaqueFrostShoulder', 'uEnclosedBackdrop'] as const
 
 function makeLayer() {
   const canvas = document.createElement('canvas')
@@ -777,6 +783,7 @@ async function createRuntime() {
     block[at.uBlurE] = u.blurE
     block[at.uFrost] = u.frost
     block[at.uFrostShoulder] = u.frostShoulder
+    block[at.uOpaqueFrostShoulder] = u.opaqueFrostShoulder
     block[at.uEnclosedBackdrop] = u.enclosedBackdrop
     block[at.uRim] = u.rim
     block[at.uCaustic] = u.caustic
@@ -850,6 +857,7 @@ async function createRuntime() {
     u.blurE = lens.blurEdge
     u.frost = lens.frost
     u.frostShoulder = Math.max(0, lens.frostShoulder ?? 0)
+    u.opaqueFrostShoulder = lens.opaqueFrostShoulder === true ? 1 : 0
     u.enclosedBackdrop = lens.enclosedBackdrop === true ? 1 : 0
     u.rim = lens.rim
     u.caustic = lens.caustic

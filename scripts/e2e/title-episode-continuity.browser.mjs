@@ -942,14 +942,68 @@ async function run(w,h,demo){
     await region.waitFor()
     if(!demo)await region.getByRole('heading',{name:/Authored Relay|Other Provider Feature|Other Source Drama|Different Category|Same Source Drama/}).first().waitFor()
     const selected=region.getByRole('heading',{name:title,exact:true})
+    // The authored demo contains five featured titles on each route.
+    // The explicit paired provider fixture contains two films and four series.
+    const expectedSlides=demo?5:route==='/movies'?2:4
+    const group=region.getByRole('group',{name:'Featured carousel slides',exact:true})
+    await group.waitFor({state:'visible'})
+    const dots=group.getByRole('button',{name:/^Go to slide /})
+    await page.waitForFunction(expected=>{
+     const region=document.querySelector('.streaming-hero')
+     return region?.querySelectorAll('.streaming-carousel-dots button').length===expected
+    },expectedSlides)
+    assert.equal(await dots.count(),expectedSlides)
+    const labels=await dots.evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label')))
+    labels.forEach((label,index)=>assert.ok(label?.startsWith('Go to slide '+(index+1)+' of '+expectedSlides+': ')&&label.length>('Go to slide '+(index+1)+' of '+expectedSlides+': ').length))
     if(!await selected.count()){
-     const slides=region.getByRole('tab',{name:/^Go to slide /})
-     for(const button of await slides.all()){
+     for(const button of await dots.all()){
       if(await selected.count())break
       await act(button)
      }
     }
     await selected.waitFor()
+    const current=group.locator('button[aria-current="true"]')
+    assert.equal(await current.count(),1)
+    const currentLabel=await current.getAttribute('aria-label')
+    assert.ok(currentLabel)
+    const original=group.getByRole('button',{name:currentLabel,exact:true})
+    const other=(await dots.first().getAttribute('aria-label'))===currentLabel?dots.nth(1):dots.first()
+    const otherLabel=await other.getAttribute('aria-label')
+    assert.ok(otherLabel)
+    const visibleFocus=button=>button.evaluate(el=>{
+     const style=getComputedStyle(el)
+     return el===document.activeElement&&el.matches(':focus-visible')&&style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>=2
+    })
+    await other.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await other.getAttribute('aria-current'),'true')
+    assert.equal(await current.count(),1)
+    assert.equal(await visibleFocus(other),true)
+    const otherTitle=otherLabel.replace(/^Go to slide \d+ of \d+: /,'')
+    await region.getByRole('heading',{name:otherTitle,exact:true}).waitFor()
+    await original.focus()
+    await page.keyboard.press('Space')
+    assert.equal(await original.getAttribute('aria-current'),'true')
+    assert.equal(await current.count(),1)
+    await selected.waitFor()
+    assert.equal(await visibleFocus(original),true)
+    const previous=region.getByRole('button',{name:'Previous slide',exact:true})
+    const next=region.getByRole('button',{name:'Next slide',exact:true})
+    await previous.waitFor({state:'visible'})
+    await next.waitFor({state:'visible'})
+    assert.equal(await previous.count(),1)
+    assert.equal(await next.count(),1)
+    assert.equal(await region.evaluate((el,expected)=>{
+     const rail=el.querySelector('.streaming-hero-carousel'), content=el.querySelector('.streaming-hero-content')
+     if(!rail||!content)return false
+     const outer=el.getBoundingClientRect(),r=rail.getBoundingClientRect(),c=content.getBoundingClientRect()
+     const indicators=rail.querySelectorAll('.streaming-dot'),arrows=rail.querySelectorAll('.streaming-nav-arrow')
+     return indicators.length===expected&&arrows.length===2&&r.top>=c.bottom-1 && r.left>=outer.left-1 && r.right<=outer.right+1 && r.bottom<=outer.bottom+1 &&
+      [...indicators,...arrows].every(button=>{
+       const b=button.getBoundingClientRect()
+       return b.width>=44 && b.height>=44 && b.left>=r.left-1 && b.right<=r.right+1 && b.top>=r.top-1 && b.bottom<=r.bottom+1
+      })
+    },expectedSlides),true,'Featured carousel targets must stay in their own contained flow row')
    }
    if(demo){
     for(const [route,title] of [['/movies','Low Orbit'],['/series','The Ninth Ward']]){

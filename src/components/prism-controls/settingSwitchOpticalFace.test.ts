@@ -128,8 +128,8 @@ it('uses the actual resolved light neutral track to avoid a second dark optical 
   expect(Math.max(contrast(on.edge,palette.accent),contrast(on.center,palette.accent))).toBeGreaterThan(3)
 })
 
-it('retains a bounded current-theme optical pigment on hold without changing the actual lens geometry or refraction',()=>{
-  const rest={w:81,h:51},held={w:97.2,h:61.2},optics=resolveSettingSwitchOptics(8,.467)
+it('uses the native host held geometry with bounded current-theme pigment and continuous convex resting depth',()=>{
+  const rest={w:81,h:51},held={w:81*1.55,h:51*1.55},optics=resolveSettingSwitchOptics(8,.467)
   for(const tint of [0,.5,1]){
     const dark=resolveSettingSwitchFace({track:'#20242a',accent:'#06b6d4',text:'#f1f5f9',surface:'#20242a',position:0,tint})
     const pale=resolveSettingSwitchFace({track:'#20242a',accent:'#e8a33a',text:'#17202c',surface:'#f9f8f6',position:1,tint})
@@ -139,15 +139,37 @@ it('retains a bounded current-theme optical pigment on hold without changing the
       const pressed=resolveSettingSwitchLens(1,rest,held,face,optics)
       const sharedReleased=pressedLens(0,rest,held,face.frostAtRest,optics)
       const sharedPressed=pressedLens(1,rest,held,face.frostAtRest,optics)
-      expect(released).toEqual(sharedReleased)
+      expect(released).toEqual({...sharedReleased,inner:sharedReleased.inner+.022,
+        topRefl:sharedReleased.topRefl+.08,shadowOpacity:sharedReleased.shadowOpacity+.018})
+      expect(released.hx*2).toBe(rest.w)
+      expect(released.hy*2).toBe(rest.h)
+      expect(pressed.hx*2).toBeCloseTo(held.w)
+      expect(pressed.hy*2).toBeCloseTo(held.h)
       expect(pressed).toEqual({...sharedPressed,frost:face.frostAtHold})
-      expect(pressed.frost).toBeGreaterThanOrEqual(.22)
-      expect(pressed.frost).toBeLessThanOrEqual(.38)
+      expect(pressed.frost).toBeGreaterThanOrEqual(.40)
+      expect(pressed.frost).toBeLessThanOrEqual(.53)
       expect(pressed.frost).toBeLessThan(released.frost)
       expect(pressed.hx).toBeGreaterThan(released.hx)
       expect(pressed.refract).toBeGreaterThan(released.refract)
       expect(resolveSettingSwitchLens(1.15,rest,held,face,optics).frost).toBe(pressed.frost)
       expect(resolveSettingSwitchLens(.5,rest,held,face,optics).frost).toBeCloseTo((face.frostAtRest+face.frostAtHold)/2)
     }
+  }
+})
+
+it('softens the larger light setting rail without changing the compact role, retaining paired ink',()=>{
+  for(const theme of ['light','midnight'] as const){
+    const {tokens}=resolveAppearance({theme,accent:'custom',customAccent:'#e8a33a',
+      appearance:{accentDistribution:'custom',accentIntensity:1,roleOverrides:{primaryActions:1}}})
+    const global=tokens['--switch-track-off']!,local=tokens['--setting-switch-track-off']!
+    expect([tokens['--surface-input'],tokens['--text-primary'],tokens['--surface-1']]).toContain(global)
+    if(theme==='light') expect(luminance(local)).toBeGreaterThan(luminance(global))
+    else expect(local).toBe(global)
+    expect(contrast(local,'#f7f9fc')).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(local,tokens['--setting-switch-track-off-ink']!)).toBeGreaterThanOrEqual(4.5)
+    const face=resolveSettingSwitchFace({track:local,accent:tokens['--role-primary-action']!,
+      text:tokens['--text-primary']!,surface:tokens['--surface-1']!,position:0,tint:.8})
+    expect(contrast(face.center,local)).toBeGreaterThanOrEqual(4.5)
+    expect(face.shoulderPx).toBe(0)
   }
 })

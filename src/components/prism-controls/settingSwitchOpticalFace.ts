@@ -36,7 +36,7 @@ export function resolveSettingSwitchFace({track,accent,text,surface,position,tin
   // A bright accent can have insufficient contrast with even a white knob.
   // Keep the readable pale face and use a contrasting bevel shoulder in the
   // actual optical shader. On dark tracks keep the pearl shoulder light.
-  const softEdge=mix(center,darkRim,.14)
+  const softEdge=mix(center,darkRim,.20)
   // Blend the shoulder as the actual fill moves; no hard polarity jump
   // during a keyboard selection or drag. The face itself still contrasts
   // strongly through the intermediate range.
@@ -53,23 +53,28 @@ export function resolveSettingSwitchFace({track,accent,text,surface,position,tin
     // Preserve a bounded tint response at rest; the existing press morph still
     // transitions this frost continuously toward a genuinely refracting lens.
     frostAtRest:.97+.025*clamp(tint),
-    // A full hold must retain a subtle pigment witness instead of vanishing
-    // into a near-identical refracted track. A bright rail requires a little
-    // more contrast-bearing edge pigment than a dark one. The pigment uses
-    // the same current theme-derived center/edge, never a CSS cover.
-    frostAtHold:.22+.12*shoulder+.04*clamp(tint),
+    // A full hold must retain enough current-role pigment to remain legible
+    // against the refracted rail. Its center and edge still sample the actual
+    // shared optics, not a second painted cap.
+    frostAtHold:.40+.09*shoulder+.04*clamp(tint),
   }
 }
 
-// Preserve the shared analytic shape/refraction and genuine cursor light.
-// Only the Switch holds a low, role-derived frost floor at full press; the
-// underlying glass remains 62–78% clear, with continuously varying pigment.
+// Preserve the shared analytic refraction and genuine cursor light. Add a
+// narrow continuous SDF shading gradient at rest (the legacy near-opaque
+// frost otherwise flattens the convex top), taper it into the existing
+// refracting geometry on press and retain the current-role pigment.
 export function resolveSettingSwitchLens(press:number,rest:{w:number;h:number},held:{w:number;h:number},
   face:ReturnType<typeof resolveSettingSwitchFace>,optics:GlassOptics) {
   const lens=pressedLens(press,rest,held,face.frostAtRest,optics)
   const p=clamp(press)
   const transition=p*p*(3-2*p)
-  return {...lens,frost:lens.frost+face.frostAtHold*transition}
+  const atRest=1-transition
+  return {...lens,frost:lens.frost+face.frostAtHold*transition,
+    inner:lens.inner+.022*atRest,
+    topRefl:lens.topRefl+.08*atRest,
+    shadowOpacity:lens.shadowOpacity+.018*atRest,
+  }
 }
 
 // The hero slider's large, low shadow and coloured rim are oversized for a
@@ -79,7 +84,7 @@ export function resolveSettingSwitchOptics(blur:number,unit:number):GlassOptics 
   return {
     ...sliderOptics, frostBlur:blur/Math.max(unit,.001),
     refraction:30, bevelWidth:48, dispersion:.045, magnification:.045,
-    rimIntensity:.35, topReflection:.38, innerShading:.13,
+    rimIntensity:.38, topReflection:.44, innerShading:.13,
     shadowOpacity:.068, shadowSoftness:24, shadowOffset:10,
   }
 }

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
-import { checkboxCapFinish } from './OpticalCheckboxCap'
+import { checkboxBoundaryInk,checkboxCapDimensions,checkboxCapFinish } from './OpticalCheckboxCap'
 import { contrast } from '../../lib/theme'
 import { pressedLens,stepSpring,refractedSampleSurface } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -74,27 +74,31 @@ test('native input blur retires keyboard but never cancels an owned primary poin
   }finally{act(()=>root.unmount());host.remove()}
 })
 
-test('optical neutral satin follows owner tones, fades its SDF shoulder with actual spring, and preserves checked pigment',()=>{
+test('optical neutral satin has an independent visible SDF shoulder through press; checked pigment stays exact',()=>{
   const dark={well:'#252c40',fill:'#0b7d74',ink:'#ffffff',edge:'#a0a8bc',surface:'#20242a'}
   const light={well:'#dedbd6',fill:'#6d54b0',ink:'#ffffff',edge:'#4d5260',surface:'#e7e9ee'}
   const bright={well:'#e7edf3',fill:'#e8a33a',ink:'#111318',edge:'#565d70',surface:'#eff1f5'}
   for(const palette of [dark,light,bright]){
     const off=checkboxCapFinish(palette,false,.75)
-    expect(off.frostEdge).toBe(palette.edge)
+    expect(off.frostEdge).toBe(checkboxBoundaryInk(palette.edge,palette.surface))
+    expect(contrast(off.frostEdge,palette.surface)).toBeGreaterThanOrEqual(5.5)
+    expect(off.opaqueShoulder).toBe(true)
     expect(off).not.toHaveProperty('sampleSurface')
     expect(off.frostCenter).not.toBe(palette.fill)
     expect(off.top).not.toBe(off.bottom)
     expect(off.frostShoulder).toBeGreaterThan(0)
-    // Optical shoulder remains a narrow taper in CSS pixels, not a rigid
-    // separate ring that doubles the visible contour.
-    expect(off.frostShoulder*.22).toBeLessThan(1)
+    // The measured failed subpixel core is replaced by an actual opaque
+    // 2+ CSS-pixel SDF shoulder, not a separate CSS rectangle or shadow.
+    expect(off.frostShoulder*.22).toBeGreaterThanOrEqual(2)
+    expect(off.frostShoulder*.22).toBeLessThan(2.5)
     expect(Math.min(1,off.frostAtRest*1.75)).toBeGreaterThan(off.frostAtRest)
-    const rest={w:120,h:120},held={w:141.6,h:141.6}
+    const {rest,held}=checkboxCapDimensions
     const spring={x:0,v:0}
     const initial=pressedLens(spring.x,rest,held,off.frostAtRest)
     for(let i=0;i<180;i++)stepSpring(spring,1,18,.9,1/60)
     const expanded=pressedLens(spring.x,rest,held,off.frostAtRest)
     expect(expanded.hx).toBeGreaterThan(initial.hx)
+    expect(expanded.hy-initial.hy).toBeGreaterThan(expanded.hx-initial.hx)
     expect(initial.frost).toBeGreaterThan(0)
     expect(expanded.frost).toBe(0)
     for(let i=0;i<180;i++)stepSpring(spring,0,18,.9,1/60)
@@ -103,6 +107,7 @@ test('optical neutral satin follows owner tones, fades its SDF shoulder with act
     expect([on.frostCenter,on.frostEdge,on.sampleSurface]).toEqual(Array(3).fill(palette.fill))
     for(const pigment of [on.top,on.bottom])expect(contrast(pigment,palette.ink)).toBeGreaterThanOrEqual(Math.min(4.5,contrast(palette.fill,palette.ink)))
     expect(on.frostShoulder).toBe(0)
+    expect(on.opaqueShoulder).toBe(false)
   }
   expect(checkboxCapFinish(dark,false,.75).top).not.toBe(checkboxCapFinish(light,false,.75).top)
   expect(checkboxCapFinish(light,false,.75).frostAtRest).toBeGreaterThan(checkboxCapFinish(dark,false,.75).frostAtRest)
@@ -115,4 +120,16 @@ test('enclosed pigment affects only an admitted lens sample and does not carry i
   expect(refractedSampleSurface(undefined,'#20242a','#17181c')).toBe('#20242a')
   expect(refractedSampleSurface('malformed','#e7e9ee','#dedfe2')).toBe('#e7e9ee')
   expect(refractedSampleSurface(undefined,'var(--surface)','#dedfe2')).toBe('#dedfe2')
+})
+
+// Adversarial custom themes may assign near-identical role and surface tones.
+// Already strong role colours survive exactly; otherwise a neutral endpoint
+// is used only as far as required by the available contrast.
+test('checkbox boundary derives from the actual role and arbitrary current surface',()=>{
+  expect(checkboxBoundaryInk('#435166','#f3f4f6')).toBe('#435166')
+  for(const [role,surface] of [['#e1e3e8','#e7e9ee'],['#31363a','#20242a'],['#777777','#777777']] as const){
+    const ink=checkboxBoundaryInk(role,surface)
+    const maxNeutral=Math.max(contrast('#000000',surface),contrast('#ffffff',surface))
+    expect(contrast(ink,surface)).toBeGreaterThanOrEqual(Math.min(5.5,maxNeutral))
+  }
 })

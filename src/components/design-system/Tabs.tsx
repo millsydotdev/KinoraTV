@@ -28,6 +28,14 @@ export interface TabsProps {
   route?: { idPrefix: string; panelId: string; mappedHorizontal?: boolean }
 }
 
+// Left and Right describe physical movement through this horizontal list.
+// Resolve the list's current computed direction, including inherited direction
+// and local CSS overrides, on each input rather than caching locale or order.
+function horizontalCommand(list: HTMLDivElement | null, direction: 'left' | 'right'): 'previous' | 'next' {
+  const rtl = list !== null && list.ownerDocument.defaultView?.getComputedStyle(list).direction === 'rtl'
+  return (direction === 'right') !== rtl ? 'next' : 'previous'
+}
+
 export function Tabs({
   items,
   activeId,
@@ -74,7 +82,8 @@ export function Tabs({
           !tabListRef.current?.contains(focused) || getTopOverlay()) return
       const detail = (event as CustomEvent<{ action: InputAction; source: InputSourceKind }>).detail
       if (!detail || (detail.source !== 'remote' && detail.source !== 'gamepad')) return
-      const command = detail.action === 'left' ? 'previous' : detail.action === 'right' ? 'next' : null
+      const command = detail.action === 'left' || detail.action === 'right'
+        ? horizontalCommand(tabListRef.current, detail.action) : null
       if (command && move(focused.dataset.tabId, command, detail.source)) event.preventDefault()
     }
     window.addEventListener('kinora:input-action', onInputAction)
@@ -84,8 +93,10 @@ export function Tabs({
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentId: string) => {
     if (isRouted && (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)) return
     const key = event.key
-    const command = key === 'ArrowRight' || (!isRouted && key === 'ArrowDown') ? 'next'
-      : key === 'ArrowLeft' || (!isRouted && key === 'ArrowUp') ? 'previous'
+    const command = key === 'ArrowRight' || key === 'ArrowLeft'
+      ? horizontalCommand(tabListRef.current, key === 'ArrowRight' ? 'right' : 'left')
+      : !isRouted && key === 'ArrowDown' ? 'next'
+      : !isRouted && key === 'ArrowUp' ? 'previous'
       : key === 'Home' ? 'first' : key === 'End' ? 'last' : null
     if (command && move(currentId, command)) event.preventDefault()
   }

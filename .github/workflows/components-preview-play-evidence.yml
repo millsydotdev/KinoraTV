@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [light, dark, forced]
+        case: [light, dark, dark-default, forced]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 2
     steps:
-      - name: Require all three independent comparison groups
+      - name: Require all four independent comparison groups
         env:
           MATRIX_RESULT: ${{ needs.compare-play-scheme.result }}
         run: test "$MATRIX_RESULT" = success

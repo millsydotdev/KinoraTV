@@ -71,6 +71,7 @@ import {
 
 import { createAdapting, readLevels } from './glass-adapt'
 import { FROSTED, faceOf, frameOf, labelsOn, useGlassSurface, type GlassLook, type GlassSurface } from './glass-surface'
+import { boundedFixedPressLift,fixedOpticalPressScale } from './fixed-press-lift'
 
 export type GlassMaterial = 'clear' | 'tinted'
 export type GlassDroplet = 'none' | 'apart' | 'merged'
@@ -202,6 +203,8 @@ export type GlassLayerProps = {
   disabled?: boolean
   /** Swell on hover and grow when pressed (default). `false` keeps the glass still under the pointer. */
   swell?: boolean
+  /** Kinora opt-in: expand only the rendered glass shape under a primary press, never the native host or its glow share. Bounded to 0–.06; ignored when swell is enabled. */
+  fixedPressLift?: number
   /** With `swell={false}`: a press lights the glass as it lights a button (the engine's GLOW), this much of it (0–1), though it holds still (GlassTabBar's bar). Default 0. */
   flash?: number
   /**
@@ -565,6 +568,7 @@ export function GlassLayer({
   trigger,
   disabled = false,
   swell = true,
+  fixedPressLift: requestedFixedPressLift=0,
   flash = 0,
   pulse,
   pulseHold,
@@ -577,6 +581,7 @@ export function GlassLayer({
   floating = false,
   onFramePresented,
 }: GlassLayerProps) {
+  const fixedLift=boundedFixedPressLift(requestedFixedPressLift,swell)
   const given = useGlassSurface(ownSurface === 'clear' ? undefined : ownSurface)
   const around = ownSurface === 'clear' ? ownSurface : given
   const surfaced = material === 'clear' && around !== 'liquid' ? around : null
@@ -902,7 +907,8 @@ export function GlassLayer({
         const by = bend * PULSE_BEND.amount * 2 * HOVER_GROW
         setBend(bend ? `${(1 + (by * (growX.x - bendFrom) * h) / Math.max(w, 1)).toFixed(4)} ${(1 + by * (growY.x - bendFrom)).toFixed(4)}` : '')
         // The engine writes the host's scale: this, times the stretch of a pull.
-        view.grow = scale.x
+        // The fixed variant grows real lens geometry, not the button hit target.
+        view.grow = fixedLift>0 ? 1 : scale.x
         const fading = 1 - colorT > 0.004
         colorT = fading ? colorT + (1 - colorT) * Math.min(1, dt * 14) : 1
         return a || b || c || d || e || greeting || nodding || nodDue || bend > 0 || fading || veiling || answering || (clear && live && view.visible)
@@ -1029,8 +1035,8 @@ export function GlassLayer({
         }
         // The host itself is scaled; the glass inside the canvas is divided by that scale.
         const p = clamp(press.x, -0.12, 1.15)
-        const s = Math.max(0.5, scale.x)
-        const k = lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
+        const s = fixedLift>0 ? 1 : Math.max(0.5, scale.x)
+        const k = fixedLift>0 ? fixedOpticalPressScale(fixedLift,p,maxScale()) : lerp(1, Math.min(PRESS_SCALE, maxScale()), p) / s
         const grow = (h * HOVER_GROW) / s
         const row = buds.length > 0
         const t = hasDroplet ? clamp(drop.x, 0, row ? 1.2 : 1.06) : 0
@@ -1453,14 +1459,27 @@ export function GlassLayer({
       lightOf.delete(host)
       stretchOf.delete(host)
     }
-    const onDown = () => {
-      if (!swell || isDisabled()) return
+    let fixedPointer:number|null=null
+    const onDown = (event:PointerEvent) => {
+      if (isDisabled()) return
+      if(!swell){
+        if(!fixedLift||!event.isPrimary||event.button!==0||fixedPointer!==null)return
+        fixedPointer=event.pointerId
+      }
       pressed = true
       engine.wake()
     }
-    const onUp = () => {
+    const onUp = (event:PointerEvent) => {
+      if(!swell&&fixedLift){
+        if(fixedPointer!==event.pointerId)return
+        fixedPointer=null
+      }
       pressed = false
       engine.wake()
+    }
+    const cancelFixedPress=()=>{
+      if(fixedPointer===null)return
+      fixedPointer=null;pressed=false;engine.wake()
     }
     const onEnter = (e: PointerEvent) => {
       if (!swell || e.pointerType !== 'mouse' || isDisabled()) return
@@ -1468,6 +1487,8 @@ export function GlassLayer({
       dirty()
     }
     const onLeave = () => {
+      if(!swell&&fixedPointer!==null&&target.hasPointerCapture?.(fixedPointer))return
+      fixedPointer=null
       pressed = false
       hovered = false
       dirty()
@@ -1479,6 +1500,7 @@ export function GlassLayer({
     target.addEventListener('pointercancel', onUp)
     target.addEventListener('pointerenter', onEnter)
     target.addEventListener('pointerleave', onLeave)
+    if(fixedLift){target.addEventListener('lostpointercapture',onUp);window.addEventListener('blur',cancelFixedPress)}
     const io = new IntersectionObserver((entries) => {
       const entry = entries[0]
       if (!entry) return
@@ -1564,6 +1586,7 @@ export function GlassLayer({
       target.removeEventListener('pointercancel', onUp)
       target.removeEventListener('pointerenter', onEnter)
       target.removeEventListener('pointerleave', onLeave)
+      if(fixedLift){target.removeEventListener('lostpointercapture',onUp);window.removeEventListener('blur',cancelFixedPress)}
       delete host.dataset.glassReady
       delete host.dataset.glassTone
       host.style.removeProperty('--glass-bend')
@@ -1574,7 +1597,7 @@ export function GlassLayer({
       nodRef.current = null
       unlit()
     }
-  }, [material, backdrop, backdropElement, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, flash, pull])
+  }, [material, backdrop, backdropElement, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, fixedLift, flash, pull])
 
   return (
     <>

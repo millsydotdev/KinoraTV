@@ -58,6 +58,81 @@ const STORAGE_KEY = 'kinora.notifications.v1'
 
 export const NotificationContext = createContext<NotificationContextType | null>(null)
 
+// A persistent live region must exist before its text changes. Separate the
+// clear/write tasks so identical consecutive notices are distinct mutations.
+const ANNOUNCEMENT_CLEAR_MS = 100
+const ANNOUNCEMENT_HOLD_MS = 1200
+type Announcement = { text: string; assertive: boolean }
+
+function useNotificationAnnouncements() {
+  const politeRef = useRef<HTMLDivElement>(null)
+  const assertiveRef = useRef<HTMLDivElement>(null)
+  const owner = useRef({ queue: [] as Announcement[], active: false, disposed: false,
+    generation: 0, timer: null as number | null, holdUntil: 0 })
+  const pump = useCallback(function drain() {
+    const state = owner.current
+    if (!state.active || state.timer !== null) return
+    const generation = state.generation
+    const schedule = (delay: number, work: () => void) => {
+      const timer = window.setTimeout(() => {
+        if (!state.active || state.generation !== generation || state.timer !== timer) return
+        state.timer = null
+        work()
+      }, delay)
+      state.timer = timer
+    }
+    const remaining = state.holdUntil - performance.now()
+    if (remaining > 0) { schedule(Math.ceil(remaining), drain); return }
+    state.holdUntil = 0
+    const polite = politeRef.current, assertive = assertiveRef.current
+    if (!polite || !assertive) return
+    // Removals are not live-region announcements. At most one lane has text.
+    polite.textContent = ''; assertive.textContent = ''
+    const next = state.queue[0]
+    if (!next) return
+    schedule(ANNOUNCEMENT_CLEAR_MS, () => {
+      // A retired provider or replaced live node cannot consume this entry.
+      if (politeRef.current !== polite || assertiveRef.current !== assertive || state.queue[0] !== next) {
+        drain(); return
+      }
+      state.queue.shift()
+      ;(next.assertive ? assertive : polite).textContent = next.text
+      state.holdUntil = performance.now() + ANNOUNCEMENT_HOLD_MS
+      drain()
+    })
+  }, [])
+  useLayoutEffect(() => {
+    const state = owner.current
+    state.active = true; state.disposed = false; state.generation += 1
+    pump()
+    return () => {
+      state.active = false
+      const generation = ++state.generation
+      if (state.timer !== null) window.clearTimeout(state.timer)
+      state.timer = null
+      // React's strict-effect cleanup/setup can retain this provider and its
+      // queue. Preserve an unwritten entry and a written entry's hold; do not
+      // replay either. A real unmount never reactivates this generation.
+      queueMicrotask(() => {
+        if (!state.active && state.generation === generation) {
+          state.disposed = true; state.queue.length = 0; state.holdUntil = 0
+        }
+      })
+    }
+  }, [pump])
+  const enqueue = useCallback((title: string, message: string, level: NotificationLevel) => {
+    const state = owner.current
+    if (state.disposed) return
+    const text = [title.trim(), message.trim()].filter(Boolean).join('. ')
+    if (!text) return
+    // Enqueue from the push event, never a React state updater or history.
+    // A visually deduplicated notice remains a distinct explicit push.
+    state.queue.push({ text, assertive: level === 'error' })
+    pump()
+  }, [pump])
+  return { politeRef, assertiveRef, enqueue }
+}
+
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
@@ -88,6 +163,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   })
 
   const [toasts, setToasts] = useState<AppNotification[]>([])
+  const { politeRef, assertiveRef, enqueue } = useNotificationAnnouncements()
   const [isCenterOpen, setIsCenterOpen] = useState(false)
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number; hover: boolean; focus: boolean; origin: HTMLElement | null }>())
   const stackRef = useRef<HTMLDivElement>(null)
@@ -198,6 +274,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       })
 
       if (!options?.silent) {
+        enqueue(notif.title, notif.message, notif.level)
         const duration = options?.duration ?? 4500
         setToasts((prev) => {
           // Deduplicate by explicit dedupeKey OR identical active title+message so duplicate pills never stack.
@@ -243,7 +320,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [scheduleDismiss],
+    [enqueue, scheduleDismiss],
   )
 
   const runAction = useCallback((id: string) => {
@@ -323,7 +400,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     >
       {children}
 
-      <div ref={stackRef} className="ds-toast-stack" role="status" aria-live="polite" aria-atomic="false">
+      {/* Persistent, non-interactive announcement lanes. Do not put the
+          visible action controls or history inside a live region. */}
+      <div ref={politeRef} className="ds-notification-announcer" data-notification-announcer="polite" aria-live="polite" aria-atomic="true" aria-relevant="additions text" />
+      <div ref={assertiveRef} className="ds-notification-announcer" data-notification-announcer="assertive" aria-live="assertive" aria-atomic="true" aria-relevant="additions text" />
+
+      <div ref={stackRef} className="ds-toast-stack">
         <div className="toasts">
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
             <div
@@ -352,8 +434,6 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               data-glass-host=""
               data-material-surface="notification"
               data-transient-undo={t.action?.label === 'Undo' ? '' : undefined}
-              role={t.level === 'error' ? 'alert' : undefined}
-              aria-live={t.level === 'error' ? 'assertive' : undefined}
               onMouseEnter={() => setToastReadingHold(t.id, 'hover', true)}
               onMouseLeave={() => setToastReadingHold(t.id, 'hover', false)}
               onFocus={() => setToastReadingHold(t.id, 'focus', true)}

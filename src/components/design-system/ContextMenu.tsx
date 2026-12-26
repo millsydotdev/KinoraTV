@@ -2,6 +2,7 @@ import { getTopOverlay } from '../../lib/overlayFocus'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon, type IconName } from '../Icon'
+import { createContextMenuTypeahead } from './contextMenuTypeahead'
 import './ContextMenu.css'
 
 /** Exact measured anchor/panel positioning for the flat action dropdown.
@@ -69,6 +70,8 @@ export function ContextMenu({
   const anchorPlacementRef=useRef(anchorPlacement)
   useLayoutEffect(()=>{anchorPlacementRef.current=anchorPlacement},[anchorPlacement])
   const openSubmenuIdRef = useRef<string | null>(null)
+  const typeaheadRef = useRef<ReturnType<typeof createContextMenuTypeahead> | null>(null)
+  if (!typeaheadRef.current) typeaheadRef.current = createContextMenuTypeahead()
   const focusSubmenuOnOpenRef = useRef(false)
   const pendingParentFocusRef = useRef<string | null>(null)
   const mediaCard = Boolean(mediaCardLabel)
@@ -84,7 +87,15 @@ export function ContextMenu({
   const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   itemsRef.current = items
   onCloseRef.current = onClose
-  openSubmenuIdRef.current = openSubmenuId
+  // Hover can change the submenu while the root retains the exact focused
+  // element. Retire the query at the committed transition, not by restarting
+  // the open-menu listener or moving focus.
+  useLayoutEffect(() => {
+    if (openSubmenuIdRef.current !== openSubmenuId) {
+      openSubmenuIdRef.current = openSubmenuId
+      typeaheadRef.current?.reset()
+    }
+  }, [openSubmenuId])
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -147,6 +158,7 @@ export function ContextMenu({
     }
     const trigger = anchorPlacementRef.current?.element ?? document.activeElement as HTMLElement | null
     const menu = menuRef.current
+    const typeahead = typeaheadRef.current!
     menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
@@ -156,7 +168,8 @@ export function ContextMenu({
       const top = getTopOverlay()
       const activeSubmenu = submenuRef.current
       const activeRoot = menuRef.current
-      if (!activeRoot || (top !== activeRoot && top !== activeSubmenu)) return
+      if (!activeRoot || (top !== activeRoot && top !== activeSubmenu)) { typeahead.reset(); return }
+      if (['Escape', 'Tab', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' ', 'Enter'].includes(e.key)) typeahead.reset()
 
       const inSubmenu = Boolean(activeSubmenu && document.activeElement && activeSubmenu.contains(document.activeElement))
       if (e.key === 'Escape') {
@@ -200,6 +213,7 @@ export function ContextMenu({
       }
 
       const scope = inSubmenu && activeSubmenu ? activeSubmenu : activeRoot
+      if (typeahead.handle(e, scope, inSubmenu ? openSubmenuIdRef.current : null)) return
       const menuItems = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
       if (menuItems.length === 0) return
       const current = menuItems.indexOf(document.activeElement as HTMLElement)
@@ -230,10 +244,13 @@ export function ContextMenu({
     }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey)
+    document.addEventListener('focusin', typeahead.focusChanged)
     window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey)
+      document.removeEventListener('focusin', typeahead.focusChanged)
+      typeahead.reset()
       window.removeEventListener('scroll', onScroll, true)
       if (menu?.contains(document.activeElement) || submenuRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
         trigger?.focus({ preventScroll: true })

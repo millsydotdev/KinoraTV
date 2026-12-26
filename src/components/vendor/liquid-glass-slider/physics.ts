@@ -73,6 +73,10 @@ export type LensState = {
   enclosedBackdrop?: boolean
   /** Optional resting-frost contrasting shoulder in this lens's design units. */
   frostShoulder?: number
+  /** Optional full-pigment SDF shoulder independent of resting frost. Only the
+   * checkbox off-state uses this; existing slider/switch views retain their
+   * original frost-linked shoulder behavior. */
+  opaqueFrostShoulder?: boolean
   visible?: boolean
 }
 

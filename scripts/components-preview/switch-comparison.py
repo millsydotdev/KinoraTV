@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Real pinned Switch evidence only; never labels visual superiority automatically."""
 import argparse
+from hashlib import sha256
+from io import BytesIO
 import json
 import subprocess
 import traceback
@@ -9,6 +11,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, TimeoutError
+from switch_system_palette import computed_rgba, opaque_rgb, composite_over_opaque, solid_gradient_color
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 parser = argparse.ArgumentParser()
@@ -41,6 +44,13 @@ required_artifacts = [
                   else ["initial", *required_states])
     for suffix in ("", "-viewport")
 ] + [f"{case_prefix}-{state}-side-by-side.png" for state in required_states]
+if forced:
+    required_artifacts += [
+        f"{case}-{state}-system-palette.png"
+        for case in required_cases[1:]
+        for state in (["initial", "checked", "focus", "keyboard", "pressed"] if case.endswith("-compact")
+                      else ["initial", *required_states])
+    ]
 report = {
     "classification": "actual hosted Switch evidence; no superiority or release acceptance",
     "officialSha": args.official_sha,
@@ -259,24 +269,14 @@ def switch_role_geometry(control):
       return {kind:setting?'setting':'compact',forced,on,track:[a.left,a.top,a.width,a.height],
         thumb:[b.left,b.top,b.width,b.height],gap:Math.max(gapL,gapR),
         rail:[railX,a.top+a.height/2],knob:[b.left+b.width/2,b.top+b.height/2],
-        trackCss:ts.backgroundColor,thumbCss:hs.backgroundColor,trackForced:ts.forcedColorAdjust,thumbForced:hs.forcedColorAdjust,
+        trackCss:ts.backgroundColor,thumbCss:hs.backgroundColor,trackImage:ts.backgroundImage,thumbImage:hs.backgroundImage,
+        trackOpacity:ts.opacity,thumbOpacity:hs.opacity,trackBlend:ts.mixBlendMode,thumbBlend:hs.mixBlendMode,
+        trackScheme:ts.colorScheme,thumbScheme:hs.colorScheme,
+        trackForced:ts.forcedColorAdjust,thumbForced:hs.forcedColorAdjust,
         thumbVisible:hs.visibility==='visible'&&hs.display!=='none',
         role:s.getPropertyValue(on?'--role-primary-action':'--switch-track-off').trim(),
         roleInk:s.getPropertyValue(on?'--role-primary-action-ink':'--switch-track-off-ink').trim()};
     }""")
-
-
-def opaque_rgb(css):
-    css=css.strip()
-    if css.startswith('#'):
-        raw=css[1:]
-        if len(raw)==3:raw=''.join(c+c for c in raw)
-        assert len(raw)==6
-        return [int(raw[i:i+2],16) for i in (0,2,4)]
-    assert css.startswith('rgb(') and css.endswith(')'), f'expected opaque resolved color: {css}'
-    values=[int(v.strip()) for v in css[4:-1].split(',')]
-    assert len(values)==3 and all(0<=v<=255 for v in values)
-    return values
 
 
 def median_patch(image,point):
@@ -295,29 +295,63 @@ def pixel_contrast(a,b):
     return (max(x,y)+.05)/(min(x,y)+.05)
 
 
-def independent_forced_palette(page):
-    # Resolve the browser's actual system palette on a separate, invisible,
-    # off-screen element. Never use the measured control as its own oracle,
-    # and never paint or retain this probe in the evidence screenshot.
-    css=page.evaluate("""()=>{
-      if(!matchMedia('(forced-colors: active)').matches)throw Error('forced palette requested outside forced mode');
-      const probe=document.createElement('span');
-      probe.setAttribute('aria-hidden','true');
-      probe.style.cssText='position:fixed!important;left:-10000px!important;top:-10000px!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;contain:strict!important;forced-color-adjust:none!important';
-      document.body.appendChild(probe);
-      try {
-        if(getComputedStyle(probe).forcedColorAdjust!=='none')throw Error('system palette probe not independently admitted');
-        return Object.fromEntries(['Canvas','ButtonText','Highlight','HighlightText'].map(name=>{
-          probe.style.setProperty('background-color',name,'important');
-          return [name,getComputedStyle(probe).backgroundColor];
-        }));
-      } finally { probe.remove(); }
+def independent_forced_palette(page,name):
+    # The browser can expose actual system Highlight with alpha (the hosted
+    # Chromium returned rgba(5,0,73,.8)). Witness a separate real painted
+    # Canvas and role layers, never infer a backdrop from the tested control.
+    # This temporary, pointer-transparent swatch is removed before any actual
+    # Switch capture. Retain its own raw crop and digest as oracle evidence.
+    read = """()=>{
+      const root=document.getElementById('kinora-forced-palette-witness');
+      if(!root||!matchMedia('(forced-colors: active)').matches)throw Error('forced palette witness retired');
+      const roles=Object.fromEntries([...root.querySelectorAll('[data-system-role]')].map(e=>[e.dataset.systemRole,getComputedStyle(e).backgroundColor]));
+      roles.Canvas=getComputedStyle(root).backgroundColor;
+      const box=e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+      const cells=[root,...root.querySelectorAll('[data-system-role]')];
+      if(cells.some(e=>{const s=getComputedStyle(e);return s.forcedColorAdjust!=='none'||s.opacity!=='1'||s.mixBlendMode!=='normal'||s.backgroundImage!=='none'||s.filter!=='none'||s.visibility!=='visible'}))throw Error('palette paint not directly admitted');
+      return {css:roles,scheme:getComputedStyle(root).colorScheme,root:box(root),cells:Object.fromEntries([...root.querySelectorAll('[data-system-role]')].map(e=>[e.dataset.systemRole,box(e)]))};
+    }"""
+    page.evaluate("""()=>{
+      if(!matchMedia('(forced-colors: active)').matches||document.getElementById('kinora-forced-palette-witness'))throw Error('invalid forced palette request');
+      const root=document.createElement('div');root.id='kinora-forced-palette-witness';root.setAttribute('aria-hidden','true');
+      const common='display:block!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;margin:0!important;padding:0!important;box-shadow:none!important;opacity:1!important;mix-blend-mode:normal!important;filter:none!important;visibility:visible!important;forced-color-adjust:none!important;pointer-events:none!important;transform:none!important;background-image:none!important';
+      root.style.cssText=common+';position:fixed!important;left:0!important;top:0!important;width:48px!important;height:12px!important;z-index:2147483647!important;isolation:isolate!important;contain:strict!important;background-color:Canvas!important';
+      const cell=(parent,x,role)=>{
+        const node=document.createElement('span');node.dataset.systemRole=role;
+        node.style.cssText=common+';position:absolute!important;left:'+x+'px!important;top:0!important;width:12px!important;height:12px!important;background-color:'+role+'!important';
+        parent.appendChild(node);return node;
+      };
+      cell(root,12,'ButtonText');cell(root,24,'Highlight');
+      const layer=cell(root,36,'Highlight');delete layer.dataset.systemRole;
+      cell(layer,0,'HighlightText');
+      document.documentElement.appendChild(root);
     }""")
-    palette={name:opaque_rgb(value) for name,value in css.items()}
-    assert set(palette)=={'Canvas','ButtonText','Highlight','HighlightText'}
-    assert pixel_contrast(palette['Canvas'],palette['ButtonText'])>=3
-    assert pixel_contrast(palette['Highlight'],palette['HighlightText'])>=3
-    return palette
+    try:
+        observed=page.evaluate(read)
+        assert observed['root']==[0,0,48,12] and observed['cells']=={'ButtonText':[12,0,12,12],'Highlight':[24,0,12,12],'HighlightText':[36,0,12,12]},observed
+        data=page.screenshot(animations='allow')
+        assert page.evaluate(read)==observed,'independent system role geometry changed during raster capture'
+    finally:
+        page.evaluate("()=>document.getElementById('kinora-forced-palette-witness')?.remove()")
+    assert set(observed['css'])=={'Canvas','ButtonText','Highlight','HighlightText'}
+    raw={key:computed_rgba(value) for key,value in observed['css'].items()}
+    assert raw['Canvas'][3]==1,'the independent system Canvas is not an opaque backdrop'
+    with Image.open(BytesIO(data)) as frame:
+        assert frame.size==(1440,900)
+        crop=frame.convert('RGB').crop((0,0,48,12))
+        painted={role:median_patch(crop,(x,6)) for role,x in [('Canvas',6),('ButtonText',18),('Highlight',30),('HighlightText',42)]}
+        artifact=out/(name+'-system-palette.png');crop.save(artifact)
+    # Verify compositing rather than taking arbitrary swatch pixels as roles.
+    # HighlightText overlays the independently witnessed highlighted track.
+    expected_canvas=opaque_rgb(observed['css']['Canvas'])
+    def close(actual,expected):return max(abs(x-y) for x,y in zip(actual,expected,strict=True))<=2
+    assert close(painted['Canvas'],expected_canvas),'independent actual Canvas differs from browser role'
+    for role,backdrop in [('ButtonText','Canvas'),('Highlight','Canvas'),('HighlightText','Highlight')]:
+        expected=composite_over_opaque(raw[role],painted[backdrop])
+        assert close(painted[role],expected),f'independent actual {role} differs from source-over {expected}: {painted}'
+    assert pixel_contrast(painted['Canvas'],painted['ButtonText'])>=3
+    assert pixel_contrast(painted['Highlight'],painted['HighlightText'])>=3
+    return {'computed':observed['css'],'painted':painted,'geometry':observed,'artifact':artifact.name,'sha256':sha256(artifact.read_bytes()).hexdigest()}
 
 
 def actual_role_pixels(path,geometry,optical,system_palette):
@@ -334,8 +368,15 @@ def actual_role_pixels(path,geometry,optical,system_palette):
         assert system_palette is not None, 'independent forced system palette missing'
         rail_role='Highlight' if geometry['on'] else 'Canvas'
         knob_role='HighlightText' if geometry['on'] else 'ButtonText'
-        expected_rail=system_palette[rail_role];expected_knob=system_palette[knob_role]
-        assert opaque_rgb(geometry['trackCss'])==expected_rail and opaque_rgb(geometry['thumbCss'])==expected_knob, (
+        expected_rail=system_palette['painted'][rail_role];expected_knob=system_palette['painted'][knob_role]
+        raw=system_palette['computed']
+        assert geometry['trackOpacity']==geometry['thumbOpacity']=='1' and geometry['trackBlend']==geometry['thumbBlend']=='normal',geometry
+        assert computed_rgba(geometry['trackCss'])==computed_rgba(raw['Canvas']), 'forced rail must have actual opaque system Canvas base'
+        if geometry['on']:
+            assert solid_gradient_color(geometry['trackImage'])==computed_rgba(raw['Highlight']), 'checked rail must paint actual Highlight over Canvas'
+        else:
+            assert geometry['trackImage']=='none', 'unchecked rail must retain exact system Canvas'
+        assert geometry['thumbImage']=='none' and computed_rgba(geometry['thumbCss'])==computed_rgba(raw[knob_role]), (
             f'current native CSS did not resolve exact independent system roles: {rail_role}/{knob_role}')
 
         rail_delta=max(abs(x-y) for x,y in zip(rail,expected_rail,strict=True))
@@ -364,7 +405,7 @@ def actual_role_pixels(path,geometry,optical,system_palette):
 def capture(page, wrapper, control, name, *, optical):
     wrapper.scroll_into_view_if_needed()
     before=switch_role_geometry(control)
-    system_palette=independent_forced_palette(page) if before is not None and before['forced'] else None
+    system_palette=independent_forced_palette(page,name) if before is not None and before['forced'] else None
     # The temporary independent palette element has already been removed.
     settled=stable_visual(page,control,wrapper,optical=optical)
     # A held true lens can cover the exposed rail; its own genuine moving

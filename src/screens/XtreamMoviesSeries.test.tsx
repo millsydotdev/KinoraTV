@@ -1003,9 +1003,29 @@ describe('Phase 3: Movies and Series Experience', () => {
     const featured = host.querySelector(`[aria-label="${heading}"]`)
     expect(featured?.textContent).toContain(title)
     expect(featured?.textContent).toContain('High quality record')
-    expect(featured?.querySelectorAll('[role="tab"]')).toHaveLength(sampleCatalogue[sourceKey].length)
-    const play = featured?.querySelector<HTMLAnchorElement>('a.streaming-btn-watch')
-    expect(decodeURIComponent(play?.pathname ?? '')).toBe(watch)
+    const group = featured?.querySelector('[role="group"][aria-label="Featured carousel slides"]')
+    expect(group).not.toBeNull()
+    expect(group?.querySelector('[role="tablist"],[role="tab"]')).toBeNull()
+    const expected = sampleCatalogue[sourceKey] as Array<{ id: string; name: string }>
+    const indicators = Array.from(group!.querySelectorAll<HTMLButtonElement>('button'))
+    expect(indicators).toHaveLength(expected.length)
+    expect(indicators.map(button => button.getAttribute('aria-label'))).toEqual(
+      expected.map((item, index) => `Go to slide ${index + 1} of ${expected.length}: ${item.name}`),
+    )
+    expect(indicators.every(button => button.type === 'button' && button.tabIndex === 0)).toBe(true)
+    const current = () => Array.from(group!.querySelectorAll('button[aria-current="true"]'))
+    const playPath = () => decodeURIComponent(featured?.querySelector<HTMLAnchorElement>('a.streaming-btn-watch')?.pathname ?? '')
+    expect(current()).toEqual([indicators[0]])
+    expect(playPath()).toBe(watch)
+    await act(async () => indicators[1]!.click())
+    expect(current()).toEqual([indicators[1]])
+    expect(featured?.querySelector('h2')?.textContent).toBe(expected[1]!.name)
+    expect(playPath()).toBe(route === '/movies' ? `/watch/movie:xt:src-1:${expected[1]!.id}` : `/series/xt:src-1:${expected[1]!.id}`)
+    await act(async () => indicators[0]!.click())
+    expect(current()).toEqual([indicators[0]])
+    expect(featured?.querySelector('h2')?.textContent).toBe(title)
+    expect(featured?.textContent).toContain('High quality record')
+    expect(playPath()).toBe(watch)
   })
 
   it('aggregates multi-source VOD titles in Movies catalogue and shows multi-source badge', async () => {

@@ -4,15 +4,17 @@
   max-inline-size: 100%;
 }
 .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .ds-btn-label {
-  font-size: calc(18px * var(--type-scale-body, 1));
-  font-weight: var(--type-weight-heading, 650);
+  font-size: calc(20px * var(--type-scale-body, 1));
+  font-weight: clamp(650, calc(var(--type-weight-heading, 650) + 100), 800);
   line-height: 1.2;
 }
 .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .kp-lab-playback-stack {
-  gap: .5em;
+  gap: .52em;
   align-items: center;
 }
 .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .kp-lab-playback-play {
-  inline-size: 1.35em;
-  block-size: 1.35em;
+  inline-size: 1.32em;
+  block-size: 1.32em;
+  stroke-width: 1.9;
+  translate: -.025em 0;
 }

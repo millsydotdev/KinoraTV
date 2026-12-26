@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/components-preview-switch.yml'
       - 'scripts/components-preview/switch-comparison.py'
+      - 'scripts/components-preview/switch_system_palette.py'
+      - 'scripts/components-preview/test_switch_system_palette.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
       - 'src/components/design-system/**'
@@ -59,6 +61,9 @@ jobs:
           "$python" -m venv "$RUNNER_TEMP/switch-review"
           "$RUNNER_TEMP/switch-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/switch-preflight/python-install.log"
           "$RUNNER_TEMP/switch-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/switch-preflight/browser-install.log"
+      - name: Verify strict forced-color compositing arithmetic
+        run: |
+          "$RUNNER_TEMP/switch-review/bin/python" -B -m unittest discover -s scripts/components-preview -p test_switch_system_palette.py
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |

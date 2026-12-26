@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Actual pinned RangeSlider comparison evidence; never declares superiority."""
 import argparse
+import secrets
+from importlib.metadata import version
 import json
 import math
 import subprocess
@@ -10,7 +12,10 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from playwright.sync_api import TimeoutError, sync_playwright
-from slider_value_evidence import ValueAdmissionFailure, admit_value, retain_failure_diagnostic
+from slider_value_evidence import (ValueAdmissionFailure, ProtocolSampleTimeout, ProtocolSampleFailure,
+    bounded_protocol, protocol_sample, admit_value, retain_failure_diagnostic)
+
+assert version("playwright")=="1.62.0", "pinned sync-CDP bounded adapter requires exact Playwright 1.62.0"
 
 OFFICIAL_SHA = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 
@@ -90,31 +95,68 @@ def raf2(page):
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
 
-def value_of(control, timeout=None):
-    # Fresh locator resolution for every read; no stale ElementHandle or RAF.
-    kwargs={} if timeout is None else {"timeout":timeout}
-    return control.evaluate("""e => ({
-      tag:e.tagName, type:e.getAttribute('type'),
-      native:e instanceof HTMLInputElement&&e.type==='range',
-      connected:e.isConnected, focused:document.activeElement===e,
-      focusVisible:e.matches(':focus-visible'), readOnly:e.readOnly,
-      value:Number(e.value??e.getAttribute('aria-valuenow')),
-      valueAsNumber:e.valueAsNumber, valueRaw:e.value,
-      min:Number(e.min??e.getAttribute('aria-valuemin')), max:Number(e.max??e.getAttribute('aria-valuemax')), step:e.step||null,
-      minRaw:e.min, maxRaw:e.max, stepRaw:e.step,
-      ariaNow:e.getAttribute('aria-valuenow'),
-      ariaMin:e.getAttribute('aria-valuemin'),
-      ariaMax:e.getAttribute('aria-valuemax'),
-      ariaText:e.getAttribute('aria-valuetext'),
-      disabled:e.disabled, id:e.id, ariaLabel:e.getAttribute('aria-label')
-    })""", **kwargs)
+class PinnedNativeRange:
+    """One exact main-world DOM node and three captured owner ancestors.
+
+    Playwright 1.62.0's public synchronous CDP send has no wall timeout.
+    Use its pinned sync dispatcher for the same underlying asynchronous CDP
+    send, wrapped in our hard wall-budget coroutine. ReturnByValue keeps
+    each actual native snapshot in a single protocol response.
+    """
+    def __init__(self,page,context,handle,section,wrapper,track,which):
+        self.key='__kinoraSliderEvidence_'+secrets.token_hex(16)
+        self.handle=handle
+        self.page=page
+        # The same bounded async bridge also covers the initial CDP session.
+        self.session=context._sync(bounded_protocol(context._impl_obj.new_cdp_session(page=page._impl_obj),2500))
+        # Transfer exact ElementHandles into the main-world once. The source
+        # also drains sticky actual MutationObserver retirement before reads.
+        pin_source=Path(__file__).with_name('slider_native_pin.js').read_text(encoding='utf-8')
+        admitted=page._sync(bounded_protocol(page._impl_obj.evaluate(pin_source,
+            arg={'key':self.key,'node':handle._impl_obj,'section':section._impl_obj,
+                 'wrapper':wrapper._impl_obj,'track':track._impl_obj,'which':which}),2500))
+        assert admitted is True,'actual unique native input pin was refused'
+
+    def read(self,timeout,details=False):
+        expression="""(()=>{
+          const key=KEY, pinned=globalThis[key];
+          if(!pinned)return {pinCurrent:false,pinToken:key,connected:false,native:false};
+          const {node:e,section,wrapper,track}=pinned;
+          const connected=e.isConnected&&e.ownerDocument===document;
+          const current=pinned.current();
+          const sample={pinCurrent:current,pinRetiredReason:pinned.reason(),pinToken:key,tag:e.tagName,type:e.getAttribute('type'),
+            native:e instanceof HTMLInputElement&&e.type==='range',connected,focused:document.activeElement===e,
+            focusVisible:e.matches(':focus-visible'),readOnly:e.readOnly,value:Number(e.value??e.getAttribute('aria-valuenow')),
+            valueAsNumber:e.valueAsNumber,valueRaw:e.value,min:Number(e.min??e.getAttribute('aria-valuemin')),
+            max:Number(e.max??e.getAttribute('aria-valuemax')),step:e.step||null,minRaw:e.min,maxRaw:e.max,stepRaw:e.step,
+            ariaNow:e.getAttribute('aria-valuenow'),ariaMin:e.getAttribute('aria-valuemin'),ariaMax:e.getAttribute('aria-valuemax'),
+            ariaText:e.getAttribute('aria-valuetext'),disabled:e.disabled,id:e.id,ariaLabel:e.getAttribute('aria-label')};
+          if(DETAILS){const s=getComputedStyle(e),r=e.getBoundingClientRect(),pad=s.outlineStyle==='none'?0:Math.max(0,parseFloat(s.outlineWidth)||0)+Math.max(0,parseFloat(s.outlineOffset)||0);
+            sample.details={role:e.getAttribute('role'),display:s.display,visibility:s.visibility,opacity:s.opacity,clip:s.clipPath,
+              rect:{x:r.x,y:r.y,width:r.width,height:r.height},outline:{style:s.outlineStyle,width:s.outlineWidth,color:s.outlineColor},
+              extent:{left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad}};}
+          return sample;
+        })()""".replace('KEY',json.dumps(self.key)).replace('DETAILS','true' if details else 'false')
+        try:
+            result=self.page._sync(bounded_protocol(self.session.send('Runtime.evaluate',{
+                'expression':expression,'returnByValue':True,'awaitPromise':False,
+                'timeout':timeout,'silent':True,
+            }),timeout))
+            return protocol_sample(result)
+        except (ProtocolSampleTimeout,ProtocolSampleFailure):raise
+        except Exception as exc:raise ProtocolSampleFailure(f'pinned native CDP read failed: {exc}') from exc
+
+
+def value_of(control, timeout=2500, details=False):
+    sample=control.read(timeout=timeout,details=details)
+    assert sample.get('pinCurrent') is True,'actual pinned native range disconnected or replaced'
+    return sample
 
 
 def wait_value(control, expected, operation, *, which, record, require_focus=False):
     return admit_value(
-        lambda timeout: value_of(control, timeout=timeout),
-        expected, operation, which=which, record=record, checkpoint=checkpoint,
-        timeout_error=TimeoutError, require_focus=require_focus,
+        control.read,expected,operation,which=which,record=record,checkpoint=checkpoint,
+        timeout_error=ProtocolSampleTimeout,require_focus=require_focus,
     )
 
 
@@ -158,7 +200,8 @@ def optical_receipt(page, which, control, wrapper, forced):
             }""")
         # Upstream keyboard input is intentionally visually hidden; record
         # actual semantic control separately from the actual painted track.
-        semantic=control.evaluate("""e=>{const s=getComputedStyle(e);return {tag:e.tagName,role:e.getAttribute('role'),value:Number(e.value??e.getAttribute('aria-valuenow')),display:s.display,visibility:s.visibility,opacity:s.opacity,clip:s.clipPath}}""")
+        sample=value_of(control,details=True)
+        semantic={'tag':sample['tag'],'value':sample['value'],**{k:sample['details'][k] for k in ('role','display','visibility','opacity','clip')}}
         visual=wrapper.evaluate("""e=>{const c=e.querySelector('canvas'),s=c&&getComputedStyle(c);return {canvasDisplay:s?.display??null,canvasVisibility:s?.visibility??null,canvasWidth:c?.width??null,canvasHeight:c?.height??null,fallback:[...e.querySelectorAll('span[aria-hidden=true]')].some(n=>{const st=getComputedStyle(n),r=n.getBoundingClientRect();return st.display!=='none'&&st.visibility!=='hidden'&&r.width>0&&r.height>0})}}""")
         return {"forced":True,"semanticControl":semantic,"visualTrack":visual}
 
@@ -174,7 +217,7 @@ def optical_receipt(page, which, control, wrapper, forced):
                 !!c && c.width>2 && c.height>2 && !(c.width===300&&c.height===150) && r?.width>0 && r?.height>0 && c.width===Math.round(r.width*Math.min(devicePixelRatio||1,2)) && c.height===Math.round(r.height*Math.min(devicePixelRatio||1,2)) && getComputedStyle(p).opacity==='1' &&
                 getComputedStyle(p).display!=='none' &&
                 getComputedStyle(p).visibility!=='hidden'
-            }""", arg=wrapper.element_handle(), timeout=15000)
+            }""", arg=wrapper, timeout=15000)
         except TimeoutError as exc:
             raise AssertionError(
                 f"Kinora optical canvas never became ready: "
@@ -220,7 +263,7 @@ def optical_receipt(page, which, control, wrapper, forced):
     }"""
     try:
         page.wait_for_function(
-            f"e => ({read})(e).ready", arg=wrapper.element_handle(), timeout=15000
+            f"e => ({read})(e).ready", arg=wrapper, timeout=15000
         )
     except TimeoutError as exc:
         raise AssertionError(
@@ -272,9 +315,9 @@ def capture(page, control, wrapper, track, name, *, optical):
     extent=[{'left':bounds['x'],'top':bounds['y'],'right':bounds['x']+bounds['width'],'bottom':bounds['y']+bounds['height']}]
     a=settled.get('alphaBounds')
     if a:extent.append(a)
-    for element in (control,track):
-        outline=element.evaluate("""e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e),pad=s.outlineStyle==='none'?0:Math.max(0,parseFloat(s.outlineWidth)||0)+Math.max(0,parseFloat(s.outlineOffset)||0);return {left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad}}""")
-        extent.append(outline)
+    extent.append(value_of(control,details=True)['details']['extent'])
+    outline=track.evaluate("""e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e),pad=s.outlineStyle==='none'?0:Math.max(0,parseFloat(s.outlineWidth)||0)+Math.max(0,parseFloat(s.outlineOffset)||0);return {left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad}}""")
+    extent.append(outline)
     x=math.floor(min(v['left'] for v in extent));y=math.floor(min(v['top'] for v in extent));xr=math.ceil(max(v['right'] for v in extent));yb=math.ceil(max(v['bottom'] for v in extent))
     assert 0<=x<xr<=1440 and 0<=y<yb<=900,f'actual slider clipping: {(x,y,xr,yb)}'
     viewport=out/f"{name}-viewport.png"
@@ -285,9 +328,10 @@ def capture(page, control, wrapper, track, name, *, optical):
 
 
 def focus_receipt(which, control, track):
-    assert control.evaluate("e=>e.matches(':focus-visible')")
+    native=value_of(control,details=True)
+    assert native['focused'] and native['focusVisible']
     out=track.evaluate("""e=>{const s=getComputedStyle(e);return {style:s.outlineStyle,width:s.outlineWidth,color:s.outlineColor}}""")
-    own=control.evaluate("""e=>{const s=getComputedStyle(e);return {style:s.outlineStyle,width:s.outlineWidth,color:s.outlineColor}}""")
+    own=native['details']['outline']
     # The upstream range input is deliberately hidden, so its UA outline
     # cannot count. Kinora's real visible range owns the actual focus ring.
     visible=out if which=='official' else own
@@ -362,16 +406,22 @@ def case(browser, scheme, forced, which):
             section.wait_for(state="attached",timeout=45000);assert section.count()==1
             control.wait_for(state="attached",timeout=45000);assert control.count()==1
             record['actualAX']=control.aria_snapshot()
-            assert control.evaluate("e=>e.matches('input[type=range],[role=slider]')"),'actual range control semantics missing'
-            if which=='kinora':assert control.evaluate("e=>e instanceof HTMLInputElement&&e.type==='range'"),'Kinora native range missing'
+            wrapper_locator,track_locator=slider_wrapper(which,control)
+            handle=control.element_handle(timeout=45000)
+            scope=section.element_handle(timeout=45000)
+            wrapper=wrapper_locator.element_handle(timeout=45000)
+            track=track_locator.element_handle(timeout=45000)
+            control=PinnedNativeRange(page,context,handle,scope,wrapper,track,which)
+            section=scope
+            record['nativePin']={'token':control.key,'method':'exact ElementHandle transferred once; bounded direct CDP value responses'}
+            assert value_of(control)['native'],'actual native range missing'
         except Exception:
             record['locatorDiagnostics']=page.evaluate("""()=>({path:location.pathname,sections:[...document.querySelectorAll('section')].map(s=>({heading:s.querySelector('h2')?.textContent,controls:[...s.querySelectorAll('[role=slider],input[type=range]')].map(e=>({tag:e.tagName,id:e.id,role:e.getAttribute('role'),ariaLabel:e.getAttribute('aria-label')}))}))})""")
             page.screenshot(path=str(out/(name+'-locator-failure.png')),animations="allow");raise
-        wrapper,track=slider_wrapper(which,control)
         wrapper.scroll_into_view_if_needed()
         optical=not forced
         if which=='kinora':
-            hit=control.bounding_box();assert hit and hit['width']>=44 and hit['height']>=44,f'actual native hit area too small: {hit}'
+            hit=value_of(control,details=True)['details']['rect'];assert hit and hit['width']>=44 and hit['height']>=44,f'actual native hit area too small: {hit}'
         record["theme"] = theme_receipt(page)
         assert record["theme"]["forced"] == forced, "requested forced-colors mode did not apply"
         initial = value_of(control)
@@ -389,13 +439,13 @@ def case(browser, scheme, forced, which):
             backdrop="#e7e9ee" if scheme=="light" else "#20242a"
             section.evaluate("(e,c)=>{e.style.setProperty('background',c,'important');e.style.setProperty('--glass-surface',c);window.dispatchEvent(new Event('resize'))}",backdrop)
             rgb="rgb(231, 233, 238)" if scheme=="light" else "rgb(32, 36, 42)"
-            page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[section.element_handle(),rgb],timeout=5000)
+            page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[section,rgb],timeout=5000)
             record['normalizedBackdrop']=section.evaluate("e=>getComputedStyle(e).backgroundColor")
             record["normalizedOptical"]=optical_receipt(page,which,control,wrapper,forced)
         for _ in range(180):
-            if control.evaluate("e=>e===document.activeElement"):break
+            if value_of(control)["focused"]:break
             page.keyboard.press("Tab")
-        assert control.evaluate("e=>e===document.activeElement"),'slider not reached by real Tab'
+        assert value_of(control)["focused"],'slider not reached by real Tab'
         if which == "kinora" and initial["value"] != 40:
             page.keyboard.press("Home")
             for _ in range(8):
@@ -426,12 +476,12 @@ def case(browser, scheme, forced, which):
         # Focus evidence uses the genuine Tab sequence and the component's
         # actual focus-visible styling, not a scripted class or synthetic ring.
         page.keyboard.press("Tab")
-        if not control.evaluate("e=>e===document.activeElement"):
+        if not value_of(control)["focused"]:
             for _ in range(120):
                 page.keyboard.press("Tab")
-                if control.evaluate("e=>e===document.activeElement"):
+                if value_of(control)["focused"]:
                     break
-        assert control.evaluate("e=>e===document.activeElement"), "native Tab did not reach slider"
+        assert value_of(control)["focused"], "native Tab did not reach slider"
         record["focus"] = focus_receipt(which,control,track)
         record["captures"]["focus"] = capture(page,control,wrapper,track,name+"-focus",optical=optical)
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, StrictMode, useLayoutEffect, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationProvider, useNotifications } from './Notifications'
@@ -53,7 +53,7 @@ describe('unified toast and notification provider', () => {
     await renderProviders()
     await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())
 
-    expect(host.querySelectorAll('[role="status"][aria-live="polite"]')).toHaveLength(1)
+    expect(host.querySelectorAll('[data-notification-announcer="polite"][aria-live="polite"]')).toHaveLength(1)
     expect(host.querySelector('.toast')?.textContent).toContain('Saved settings')
     expect(host.querySelector('.ds-toast')).toBeNull()
     expect(JSON.parse(localStorage.getItem('kinora.notifications.v1') || '[]').some((n: { message: string }) => n.message === 'Saved settings')).toBe(true)
@@ -147,7 +147,7 @@ describe('unified toast and notification provider', () => {
     expect(document.activeElement).toBe(opener)
   })
 
-  it('stacks legacy and standard toasts inside a single live container, deduplicates by dedupeKey, and filters library notifications', async () => {
+  it('stacks legacy and standard toasts outside announcement lanes, deduplicates by dedupeKey, and filters library notifications', async () => {
     function DedupeHarness() {
       const toast = useToast()
       const notifications = useNotifications()
@@ -172,8 +172,9 @@ describe('unified toast and notification provider', () => {
 
     await act(async () => host.querySelector<HTMLButtonElement>('#both')!.click())
 
-    const stack = host.querySelector('.ds-toast-stack[role="status"][aria-live="polite"]')
+    const stack = host.querySelector('.ds-toast-stack')
     expect(stack).not.toBeNull()
+    expect(stack?.matches('[aria-live], [role="status"], [role="alert"]')).toBe(false)
     expect(stack?.querySelector('.toast.toast-success')?.textContent).toContain('Saved profile')
     expect(stack?.querySelectorAll('.ds-toast')).toHaveLength(1)
     expect(stack?.querySelector('.ds-toast')?.textContent).toContain('refreshed')
@@ -244,26 +245,92 @@ describe('unified toast and notification provider', () => {
     expect(document.activeElement).toBe(opener)
   })
 
-  it('announces error toasts with assertive role=alert while keeping a single polite live stack', async () => {
-    function ErrorHarness() {
+  it('routes each non-silent push through one persistent live lane in FIFO order, including identical rapid pushes', async () => {
+    localStorage.setItem('kinora.notifications.v1', JSON.stringify([
+      { id: 'restored', title: 'Restored failure', message: 'Old error must not be announced', level: 'error', category: 'system', timestamp: 400, read: false },
+    ]))
+    function AnnouncementHarness() {
       const notifications = useNotifications()
-      return (
-        <button id="send-err" onClick={() => notifications.push('Update failed', 'Signature mismatch', { level: 'error', inAppOnly: true })}>
-          Send error
-        </button>
-      )
+      return <>
+        <button id="send-batch" onClick={() => {
+          const action = { label: 'Undo action', run: vi.fn() }
+          notifications.push('Saved', 'Same message', { action, duration: 6000, inAppOnly: true })
+          notifications.push('Saved', 'Same message', { action, duration: 6000, inAppOnly: true })
+          notifications.push('Update failed', 'Signature mismatch', { level: 'error', action, duration: 6000, inAppOnly: true })
+          notifications.push('Check settings', 'Source warning', { level: 'warning', duration: 6000, inAppOnly: true })
+          notifications.push('Silent title', 'Silent message', { level: 'error', silent: true, inAppOnly: true })
+        }}>Send batch</button>
+        <button id="open-history" onClick={notifications.openCenter}>Open history</button>
+        <button id="clear-history" onClick={notifications.clearAll}>Clear history</button>
+      </>
     }
+    const render = () => root.render(<NotificationProvider><AnnouncementHarness /></NotificationProvider>)
+    const tick = async (ms: number) => { await act(async () => vi.advanceTimersByTime(ms)) }
+    await act(async () => render())
+    const polite = host.querySelector<HTMLDivElement>('[data-notification-announcer="polite"]')!
+    const assertive = host.querySelector<HTMLDivElement>('[data-notification-announcer="assertive"]')!
+    const text = () => [polite.textContent, assertive.textContent]
+    expect(polite.getAttribute('aria-live')).toBe('polite')
+    expect(assertive.getAttribute('aria-live')).toBe('assertive')
+    for (const lane of [polite, assertive]) {
+      expect(lane.getAttribute('aria-atomic')).toBe('true')
+      expect(lane.getAttribute('aria-relevant')).toBe('additions text')
+      expect(lane.closest('.ds-toast-stack')).toBeNull()
+      expect(lane.querySelector('button, [tabindex], [role="alert"], [aria-live]')).toBeNull()
+    }
+    expect(text()).toEqual(['', '']) // Restored history is not a push.
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-batch')!.click())
+    const stack = host.querySelector('.ds-toast-stack')!
+    expect(stack.querySelector('.ds-toast-error')).not.toBeNull()
+    expect(stack.querySelectorAll('[aria-live], [role="alert"], [role="status"]')).toHaveLength(0)
+    expect(stack.querySelector('button')?.textContent).toBe('Undo action')
+    expect(host.querySelectorAll('[data-notification-announcer]')).toHaveLength(2)
+    expect(text()).toEqual(['', ''])
+    await tick(100); expect(text()).toEqual(['Saved. Same message', ''])
+    // Render/history/dismiss do not change or restart an already written announcement.
+    await act(async () => { render(); host.querySelector<HTMLButtonElement>('#open-history')!.click() })
+    expect(host.querySelector('[data-notification-announcer="polite"]')).toBe(polite)
+    expect(host.querySelector('[data-notification-announcer="assertive"]')).toBe(assertive)
+    expect(text()).toEqual(['Saved. Same message', ''])
+    await act(async () => host.querySelector<HTMLButtonElement>('#clear-history')!.click())
+    expect(stack.querySelector('.ds-toast')).toBeNull()
+    expect(text()).toEqual(['Saved. Same message', ''])
+    await tick(1200); expect(text()).toEqual(['', ''])
+    await tick(100); expect(text()).toEqual(['Saved. Same message', '']) // Identical second explicit push.
+    await tick(1200); expect(text()).toEqual(['', ''])
+    await tick(100); expect(text()).toEqual(['', 'Update failed. Signature mismatch'])
+    await tick(1200); expect(text()).toEqual(['', ''])
+    await tick(100); expect(text()).toEqual(['Check settings. Source warning', ''])
+    await tick(1200); expect(text()).toEqual(['', ''])
+    await tick(10000); expect(text()).toEqual(['', '']) // No silent/restored/removal/re-render replay.
+  })
 
-    await act(async () => root.render(
-      <NotificationProvider>
-        <ErrorHarness />
-      </NotificationProvider>,
-    ))
-
-    await act(async () => host.querySelector<HTMLButtonElement>('#send-err')!.click())
-    const errToast = host.querySelector('.ds-toast-error')
-    expect(errToast?.getAttribute('role')).toBe('alert')
-    expect(errToast?.getAttribute('aria-live')).toBe('assertive')
-    expect(host.querySelectorAll('[role="status"][aria-live="polite"]')).toHaveLength(1)
+  it('keeps an early queued push exactly once through StrictMode effect replay and cancels a pending write on unmount', async () => {
+    function EarlyHarness() {
+      const notifications = useNotifications()
+      const issued = useRef(false)
+      useLayoutEffect(() => {
+        if (issued.current) return
+        issued.current = true
+        notifications.push('Early', 'One explicit push', { inAppOnly: true })
+      }, [notifications])
+      return <button id="late" onClick={() => notifications.push('Late', 'Must not write to detached node', { inAppOnly: true })}>Late</button>
+    }
+    await act(async () => root.render(<StrictMode><NotificationProvider><EarlyHarness /></NotificationProvider></StrictMode>))
+    const lane = host.querySelector<HTMLDivElement>('[data-notification-announcer="polite"]')!
+    expect(lane.textContent).toBe('')
+    await act(async () => vi.advanceTimersByTime(100))
+    expect(lane.textContent).toBe('Early. One explicit push')
+    await act(async () => vi.advanceTimersByTime(1200))
+    expect(lane.textContent).toBe('')
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(lane.textContent).toBe('')
+    await act(async () => host.querySelector<HTMLButtonElement>('#late')!.click())
+    expect(lane.textContent).toBe('')
+    // Unmount the provider without unmounting the test Root twice in cleanup.
+    await act(async () => root.render(null))
+    expect(lane.isConnected).toBe(false)
+    await act(async () => vi.advanceTimersByTime(10000))
+    expect(lane.textContent).toBe('')
   })
 })

@@ -16,7 +16,7 @@ import { MediaAccordionStudy } from './PrismMediaAccordion'
 import { GroupedActionsStudy } from './PrismGroupedActions'
 import { PrismDateAndTimeField } from './PrismDateAndTimeField'
 import { PrismPopover } from './PrismPopover'
-import { labAppearanceChoices, labCustomDefaults, resolveLabAppearance, type LabCustomAppearance } from './labAppearance'
+import { LAB_DEFAULT_APPEARANCE,labAppearanceChoices, labCustomDefaults, resolveLabAppearance, type LabCustomAppearance } from './labAppearance'
 import { ACCENT_ROLES, ACCENT_ROLE_LABELS, defaultAccentRoleValue, type AccentRole } from '../../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_SURFACES, MATERIAL_PRESETS, type MaterialPreset, type MaterialSurface, type MaterialTier } from '../../lib/material'
 import { useLabPlayPull } from './labPlayPull'
@@ -34,7 +34,7 @@ import './lab.css'
 
 function Lab() {
   const [tier, setTier] = useState<MaterialTier>('balanced')
-  const [theme, setTheme] = useState('dim-charcoal')
+  const [theme, setTheme] = useState<string>(LAB_DEFAULT_APPEARANCE)
   const [compactDate,setCompactDate]=useState('2026-12-25T09:05')
   const [popoverResult,setPopoverResult]=useState('No action')
   const [popoverPlacement,setPopoverPlacement]=useState<'center'|'edge'>('center')

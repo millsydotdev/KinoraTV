@@ -156,4 +156,191 @@ describe('ContextMenu', () => {
     }
   })
 
+  it('typeahead cycles enabled visible labels, extends a prefix, expires at 700ms and resets on foreign focus', async () => {
+    let now = 100
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const onRun = vi.fn()
+    try {
+      await act(async () => root.render(<ContextMenu open x={20} y={20} onClose={vi.fn()} items={[
+        { id: 'alpha', label: 'Alpha', run: onRun },
+        { id: 'apple', label: 'Apple', disabled: true },
+        { id: 'archive', label: 'Archive', shortcut: 'Z' },
+        { id: 'beta', label: 'Beta' },
+        { id: 'bravo', label: 'Bravo' },
+        { id: 'broad', label: 'Broad' },
+      ]} />))
+      const item = (id: string) => document.querySelector<HTMLButtonElement>(`[data-menu-item-id="${id}"]`)!
+      const key = (value: string, init: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true, ...init })
+        document.activeElement!.dispatchEvent(event)
+        return event
+      }
+      expect(document.activeElement).toBe(item('alpha'))
+      expect(key('a').defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(item('archive'))
+      now += 100
+      expect(key('A', { shiftKey: true }).defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(item('alpha'))
+      now += 700
+      key('b')
+      expect(document.activeElement).toBe(item('beta'))
+      now += 100
+      key('r')
+      expect(document.activeElement).toBe(item('bravo'))
+      now += 100
+      key('o')
+      expect(document.activeElement).toBe(item('broad'))
+      now += 700
+      key('a')
+      expect(document.activeElement).toBe(item('alpha'))
+      // Even an ABA focus change within the deadline is a different owner.
+      item('archive').focus()
+      item('alpha').focus()
+      now += 1
+      key('b')
+      expect(document.activeElement).toBe(item('beta'))
+      key('Home')
+      expect(document.activeElement).toBe(item('alpha'))
+      expect(key('z').defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(item('alpha')) // shortcut hint is not a label
+      expect(onRun).not.toHaveBeenCalled()
+      for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
+        const e = key('a', init)
+        expect(e.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(item('alpha'))
+      }
+      expect(key(' ').defaultPrevented).toBe(false)
+      expect(key('Enter').defaultPrevented).toBe(false)
+      expect(onRun).not.toHaveBeenCalled()
+      await act(async () => item('alpha').click())
+      expect(onRun).toHaveBeenCalledOnce()
+    } finally { clock.mockRestore() }
+  })
+
+  it('typeahead separates root and submenu ownership, skips disabled children and resets after ArrowLeft', async () => {
+    let now = 100
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const items = [
+        { id: 'collections', label: 'Collections', children: [
+          { id: 'saved-child', label: 'Saved child' },
+          { id: 'disabled-child', label: 'Selected child', disabled: true },
+          { id: 'send-child', label: 'Send child' },
+        ] },
+        { id: 'saved-root', label: 'Saved root' },
+        { id: 'send-root', label: 'Send root' },
+      ]
+      await act(async () => root.render(<ContextMenu open x={20} y={20} items={items} onClose={vi.fn()} />))
+      const parent = document.querySelector<HTMLButtonElement>('[data-menu-item-id="collections"]')!
+      const key = (value: string) => {
+        const e = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
+        document.activeElement!.dispatchEvent(e)
+        return e
+      }
+      expect(document.activeElement).toBe(parent)
+      expect(key('c').defaultPrevented).toBe(true)
+      await act(async () => { key('ArrowRight') })
+      const submenu = document.querySelector<HTMLElement>('[aria-label="Collections submenu"]')!
+      const buttons = [...submenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      expect(document.activeElement).toBe(buttons[0])
+      now += 100
+      expect(key('s').defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(buttons[2])
+      now += 100
+      key('a')
+      expect(document.activeElement).toBe(buttons[0])
+      await act(async () => { key('ArrowLeft') })
+      expect(document.activeElement).toBe(parent)
+      expect(document.querySelector('[aria-label="Collections submenu"]')).toBeNull()
+      now += 100
+      key('s')
+      expect(document.activeElement).toBe(document.querySelector('[data-menu-item-id="saved-root"]'))
+      now += 100
+      key('s')
+      expect(document.activeElement).toBe(document.querySelector('[data-menu-item-id="send-root"]'))
+      // A hover-open child is topmost, but actual root focus still owns
+      // its own typeahead and must not be silently moved into that child.
+      await act(async () => {
+        parent.focus()
+        parent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }))
+      })
+      expect(document.querySelector('[aria-label="Collections submenu"]')).toBeTruthy()
+      expect(document.activeElement).toBe(parent)
+      expect(key('s').defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(document.querySelector('[data-menu-item-id="saved-root"]'))
+    } finally { clock.mockRestore() }
+  })
+
+  it('retires a root prefix on pointer-open, switch and close while the same root node keeps focus', async () => {
+    let now = 100
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      await act(async () => root.render(<ContextMenu open x={20} y={20} onClose={vi.fn()} items={[
+        { id: 'alpha', label: 'Alpha' },
+        { id: 'beta', label: 'Beta' },
+        { id: 'collections', label: 'Collections', children: [{ id: 'child-1', label: 'Child one' }] },
+        { id: 'details', label: 'Details', children: [{ id: 'child-2', label: 'Child two' }] },
+      ]} />))
+      const item = (id: string) => document.querySelector<HTMLButtonElement>(`[data-menu-item-id="${id}"]`)!
+      const alpha = item('alpha'), beta = item('beta')
+      const key = (value: string) => {
+        const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
+        document.activeElement!.dispatchEvent(event)
+        return event
+      }
+      const hoverAndSearch = async (id: string, expectedSubmenu: string | null) => {
+        key('Home')
+        expect(document.activeElement).toBe(alpha)
+        now += 100
+        expect(key('a').defaultPrevented).toBe(true)
+        expect(document.activeElement).toBe(alpha)
+        await act(async () => {
+          item(id).dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }))
+        })
+        expect(document.querySelector('.ds-context-submenu')?.getAttribute('aria-label') ?? null).toBe(expectedSubmenu)
+        // No focusin, replacement root, or elapsed buffer expiry can explain the reset.
+        expect(document.activeElement).toBe(alpha)
+        expect(item('alpha')).toBe(alpha)
+        now += 100
+        expect(key('b').defaultPrevented).toBe(true)
+        expect(document.activeElement).toBe(beta)
+      }
+      await hoverAndSearch('collections', 'Collections submenu')
+      await hoverAndSearch('details', 'Details submenu')
+      await hoverAndSearch('beta', null)
+    } finally { clock.mockRestore() }
+  })
+
+  it('does not capture printable keys from another menu or a foreign focused element', async () => {
+    const items = [{ id: 'one', label: 'One' }, { id: 'two', label: 'Two' }]
+    await act(async () => root.render(<>
+      <ContextMenu open x={20} y={20} items={items} menuLabel="Lower menu" onClose={vi.fn()} />
+      <ContextMenu open x={50} y={50} items={items} menuLabel="Upper menu" onClose={vi.fn()} />
+      <button type="button">Outside</button>
+    </>))
+    const lower = document.querySelector<HTMLElement>('[aria-label="Lower menu"]')!
+    const upper = document.querySelector<HTMLElement>('[aria-label="Upper menu"]')!
+    const lowerFirst = lower.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    const upperFirst = upper.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    const upperSecond = upper.querySelector<HTMLButtonElement>('[data-menu-item-id="two"]')!
+    expect(getTopOverlay()).toBe(upper)
+    const press = (target: HTMLElement) => {
+      const e = new KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true })
+      target.dispatchEvent(e)
+      return e
+    }
+    lowerFirst.focus()
+    expect(press(lowerFirst).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(lowerFirst)
+    upperFirst.focus()
+    expect(press(lowerFirst).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(upperFirst)
+    expect(press(upperFirst).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(upperSecond)
+    const outside = host.querySelector('button')!
+    outside.focus()
+    expect(press(outside).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(outside)
+  })
+
 })

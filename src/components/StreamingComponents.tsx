@@ -116,7 +116,10 @@ export function StreamingHero({
   const store = useStore()
   const toast = useToast()
 
-  const current = slides.length > 0 ? slides[activeIndex % slides.length] : undefined
+  const selectedIndex = slides.length && Number.isSafeInteger(activeIndex)
+    ? ((activeIndex % slides.length) + slides.length) % slides.length
+    : 0
+  const current = slides[selectedIndex]
   const heroArtType: ArtworkType = isTv ? 'series-backdrop' : 'movie-backdrop'
   const resolvedHero = useArtwork({
     contentId: current?.itemRef,
@@ -136,7 +139,7 @@ export function StreamingHero({
     ? exactWatchRoute : undefined
 
   return (
-    <section className="streaming-hero" aria-label={`Featured ${isTv ? 'TV Show' : 'Movie'}`}>
+    <section className={`streaming-hero${slides.length > 1 ? ' has-carousel' : ''}`} aria-label={`Featured ${isTv ? 'TV Show' : 'Movie'}`}>
       <div className="streaming-hero-art">
         {current.artworkKey ? (
           <XtreamArt
@@ -253,16 +256,15 @@ export function StreamingHero({
 
       {slides.length > 1 && (
         <div className="streaming-hero-carousel">
-          <div className="streaming-carousel-dots" role="tablist" aria-label="Featured carousel slides">
-            {slides.slice(0, 5).map((s, idx) => (
+          <div className="streaming-carousel-dots" role="group" aria-label="Featured carousel slides">
+            {slides.map((s, idx) => (
               <button
                 key={s.id}
                 type="button"
-                role="tab"
-                aria-selected={idx === (activeIndex % slides.length)}
-                className={`streaming-dot ${idx === (activeIndex % slides.length) ? 'is-active' : ''}`}
+                aria-current={idx === selectedIndex ? 'true' : undefined}
+                className={`streaming-dot ${idx === selectedIndex ? 'is-active' : ''}`}
                 onClick={() => onSelectIndex(idx)}
-                aria-label={`Go to slide ${idx + 1}`}
+                aria-label={`Go to slide ${idx + 1} of ${slides.length}: ${s.title}`}
               />
             ))}
           </div>

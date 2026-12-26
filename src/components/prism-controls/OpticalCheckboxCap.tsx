@@ -5,7 +5,10 @@ import { pressedLens,sliderOptics,stepSpring,saturate,type Spring } from '../ven
 import { contrast,safeHex } from '../../lib/theme'
 
 const DESIGN_BOX=100, CAP=1.2, REST_BEND=.55, SWELL=1.18
-const size=48, center=size/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
+const width=48, height=56, centerX=width/2, centerY=height/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
+/** The face stays 22 CSS pixels; the optical press lifts vertically like a
+ * curved cap rather than spreading sideways into its associated label. */
+export const checkboxCapDimensions={rest:{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},held:{w:DESIGN_BOX*CAP*1.075,h:DESIGN_BOX*CAP*SWELL}}
 const markScale=box/26
 type Palette={well:string;fill:string;ink:string;edge:string;surface:string}
 function mixTone(from:string,to:string,amount:number){
@@ -26,17 +29,32 @@ function surfaceLuminance(hex:string){
 }
 /** All finish colours are derived from the actual owner's role tokens. The
  * smooth shoulder is part of the lens SDF, never a separate fixed-size ring. */
+/** Keep the user's exact role when it has sufficient raster headroom. When
+ * the role lies near the surface, move only its luminance toward the neutral
+ * endpoint with the greater contrast. The surface can be an arbitrary theme. */
+export function checkboxBoundaryInk(role:string,surface:string){
+  const endpoint=contrast('#000000',surface)>=contrast('#ffffff',surface)?'#000000':'#ffffff'
+  const target=Math.min(5.5,contrast(endpoint,surface))
+  if(contrast(role,surface)>=target)return role
+  for(let step=1;step<40;step++){
+    const candidate=mixTone(role,endpoint,step/40)
+    if(contrast(candidate,surface)>=target)return candidate
+  }
+  return endpoint
+}
 export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
   if(on)return {frostAtRest:Math.max(.04,Math.min(.13,tint*.11)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
-    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.16),bottom:pigmentTone(palette,palette.well,.26)}
-  // A neutral cap is tinted by the actual surrounding surface, never a
-  // separate opaque well at the edge. The narrow resting SDF shoulder is
-  // stronger on light surfaces, then tapers smoothly into the convex face.
+    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.16),bottom:pigmentTone(palette,palette.well,.26),opaqueShoulder:false}
+  // The neutral face remains translucent and curved. An independent opaque
+  // SDF shoulder carries the off-state silhouette on every axis, including
+  // when frost fades during a held press. The old subpixel frost-only band
+  // failed all twelve actual opaque radial contrast strips in both themes.
   const bright=saturate((surfaceLuminance(palette.surface)-.35)/.45)
-  const neutral=mixTone(palette.surface,palette.well,.36)
-  return {frostAtRest:.43+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.055),
-    frostEdge:palette.edge,frostShoulder:(.55+.1*bright)/unit,
-    top:mixTone(neutral,palette.edge,.20-.10*bright),bottom:mixTone(neutral,palette.edge,.025)}
+  const neutral=mixTone(palette.surface,palette.well,.30)
+  const boundary=checkboxBoundaryInk(palette.edge,palette.surface)
+  return {frostAtRest:.39+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.035),
+    frostEdge:boundary,frostShoulder:(2.15+.15*bright)/unit,opaqueShoulder:true,
+    top:mixTone(neutral,palette.edge,.23-.08*bright),bottom:mixTone(neutral,palette.edge,.015)}
 }
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
@@ -44,7 +62,7 @@ function paletteFor(owner:HTMLElement):Palette|null{
   const well=read('--surface-input'),fill=read('--role-primary-action'),ink=read('--role-primary-action-ink')
   const surface=read('--glass-surface')??read('--surface')
   const secondary=read('--text-secondary'),primary=read('--text-primary')
-  const edge=surface&&secondary&&primary&&contrast(secondary,surface)<3&&contrast(primary,surface)>contrast(secondary,surface)?primary:secondary??primary
+  const edge=surface&&secondary&&primary&&contrast(secondary,surface)<5.5&&contrast(primary,surface)>contrast(secondary,surface)?primary:secondary??primary
   return well&&fill&&ink&&edge&&surface?{well,fill,ink,edge,surface}:null
 }
 
@@ -59,39 +77,39 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
   const scaled=scaleOptics(sliderOptics,scale)
   const radiusInDesignUnits=(radius/box)*DESIGN_BOX
   const on=checked||mixed
-  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? .81 : .72),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*.62,
+  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? .81 : .93),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*(on ? .62 : .74),
     restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*CAP*SWELL,frostBlur:Math.min(blur/unit,8),
-    innerShading:scaled.innerShading*(on ? 1.06 : .68),topReflection:scaled.topReflection*(on ? 1.12 : .83),
+    innerShading:scaled.innerShading*(on ? 1.06 : 1.08),topReflection:scaled.topReflection*(on ? 1.12 : 1.03),
     shadowOpacity:scaled.shadowOpacity*(on ? .76 : .72)}
-  const glass=useGlassCanvas({width:size,height:size,unit,cursorLight:true,
+  const glass=useGlassCanvas({width,height,unit,cursorLight:true,
     step(dt,reduced){
       if(reduced){press.current={x:held?1:0,v:0};return false}
       return stepSpring(press.current,held?1:0,18,.9,dt)
     },
     draw(bg,fg,tokens){
       const finish=palette?checkboxCapFinish(palette,on,tint):null
-      const lens=pressedLens(press.current.x,{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},{w:DESIGN_BOX*CAP*SWELL,h:DESIGN_BOX*CAP*SWELL},finish?.frostAtRest??.08,optics)
+      const lens=pressedLens(press.current.x,checkboxCapDimensions.rest,checkboxCapDimensions.held,finish?.frostAtRest??.08,optics)
       // A continuous pigment field feeds real refracted samples. Unlike a
       // second rounded rectangle inside the SDF, it cannot draw a double
       // contour. The shared renderer masks only this cap's backdrop to its
       // spring-driven lens, keeping the actual convex rim and outer shadow.
       const half=lens.hy*unit
       if(finish){
-        const satin=bg.createLinearGradient(0,center-half,0,center+half)
+        const satin=bg.createLinearGradient(0,centerY-half,0,centerY+half)
         satin.addColorStop(0,finish.top)
         satin.addColorStop(.52,finish.frostCenter)
         satin.addColorStop(1,finish.bottom)
         bg.fillStyle=satin
       }else bg.fillStyle=tokens.track
-      bg.fillRect(0,0,size,size)
+      bg.fillRect(0,0,width,height)
       if(palette&&on){
         fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
-        if(mixed){fg.moveTo(center-6*markScale,center);fg.lineTo(center+6*markScale,center)}
-        else{fg.moveTo(center-7*markScale,center);fg.lineTo(center-2*markScale,center+5*markScale);fg.lineTo(center+7*markScale,center-5*markScale)}
+        if(mixed){fg.moveTo(centerX-6*markScale,centerY);fg.lineTo(centerX+6*markScale,centerY)}
+        else{fg.moveTo(centerX-7*markScale,centerY);fg.lineTo(centerX-2*markScale,centerY+5*markScale);fg.lineTo(centerX+7*markScale,centerY-5*markScale)}
         fg.stroke()
       }
-      return {...lens,enclosedBackdrop:true,x:center/unit,y:center/unit,radius:radiusInDesignUnits*(lens.hy/(DESIGN_BOX/2)),stretchX:1,stretchY:1,shiftX:0,
-        ...(finish?{frostCenter:finish.frostCenter,frostEdge:finish.frostEdge,frostShoulder:finish.frostShoulder}:{}),
+      return {...lens,enclosedBackdrop:true,x:centerX/unit,y:centerY/unit,radius:radiusInDesignUnits*(lens.hy/(DESIGN_BOX/2)),stretchX:1,stretchY:1,shiftX:0,
+        ...(finish?{frostCenter:finish.frostCenter,frostEdge:finish.frostEdge,frostShoulder:finish.frostShoulder*(1-.12*saturate(press.current.x)),opaqueFrostShoulder:finish.opaqueShoulder}:{}),
         // The checked pigment is an enclosed glass cap, not a hole exposing
         // page colour. Use that exact base only for transparent refracted
         // samples inside the lens, never the surrounding output/shadow.

@@ -323,7 +323,8 @@
   .kp-checkbox .ds-checkbox-box.is-checked,
   .kp-checkbox .ds-checkbox-box.is-indeterminate { background: Highlight; border-color: Highlight; color: HighlightText; }
   .kp-switch-track { forced-color-adjust:none; background:Canvas !important; border-color:ButtonText; }
-  .kp-switch[aria-checked='true'] .kp-switch-track { background: Highlight !important; border-color: Highlight; }
+  /* Highlight may be alpha-bearing in the browser's forced palette. */
+  .kp-switch[aria-checked='true'] .kp-switch-track { background: linear-gradient(Highlight, Highlight), Canvas !important; border-color: Highlight; }
   .kp-switch-track > span { forced-color-adjust:none; background:ButtonText !important; }
   .kp-switch[aria-checked='true'] .kp-switch-track > span { background: HighlightText !important; }
   .kp-switch:disabled .kp-switch-track > span { background:GrayText !important; }

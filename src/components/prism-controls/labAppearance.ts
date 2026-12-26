@@ -27,6 +27,9 @@ if (!ownLook || loadAppearanceLooks(labStorage, 'other-profile').looks.length !=
   throw new Error('Isolated My Look lab validation failed')
 }
 const fallback = appearanceLookSettings(defaultPrefs)
+// Default preview is the existing Spatial Glass appearance. Warm amber
+// remains available via the explicitly selected Dim Graphite preset.
+export const LAB_DEFAULT_APPEARANCE='spatial-glass' as const
 export const labCustomDefaults = {accent: '#9561d7', roleOverrides: {navigationSelection: .12, navigationIcons: .8, primaryActions: .45, contentSelection: .65, progress: .55, sliders: .25, focus: .4} as AppearanceConfig['roleOverrides'], contentTier: 'solid' as MaterialTier | 'inherit', contentBlur:null as number|null, materialPreset:'spatial' as MaterialPreset, surfaceTiers:{} as Partial<Record<MaterialSurface,MaterialTier>>}
 export type LabCustomAppearance = {accent: string; roleOverrides: AppearanceConfig['roleOverrides']; contentTier: MaterialTier | 'inherit'; contentBlur:number|null; materialPreset:MaterialPreset; surfaceTiers:Partial<Record<MaterialSurface,MaterialTier>>}
 

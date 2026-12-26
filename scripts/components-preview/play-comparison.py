@@ -17,7 +17,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", required=True)
 parser.add_argument("--official-sha", required=True)
 parser.add_argument("--kinora-sha", required=True)
-parser.add_argument("--case", required=True, choices=("light", "dark", "forced"))
+parser.add_argument("--case", required=True, choices=("light", "dark", "dark-default", "forced"))
 args = parser.parse_args()
 assert args.official_sha == UPSTREAM
 assert len(args.kinora_sha) == 40 and all(c in "0123456789abcdef" for c in args.kinora_sha)
@@ -27,7 +27,7 @@ assert subprocess.check_output(["git", "-C", ".comparison-reference", "rev-parse
 out = Path(args.output)
 out.mkdir(parents=True, exist_ok=False)
 origins = {"official": "http://127.0.0.1:4202", "kinora": "http://127.0.0.1:4201"}
-scheme = "dark" if args.case == "dark" else "light"
+scheme = "dark" if args.case in ("dark","dark-default") else "light"
 forced = args.case == "forced"
 required_cases=["official","kinora"]
 required_states=["rest","held","focus","keyboard"] if forced else ["rest","held","focus","keyboard","pull","released"]
@@ -38,7 +38,8 @@ required_artifacts=[f"{side}-{state}{suffix}.png" for side in required_cases
 required_artifacts += [f"{state}-side-by-side.png" for state in required_states]
 required_artifacts += ["kinora-pause.png","kinora-pause-viewport.png"]
 if not forced:
-    diagnostic_names=[f"{side}-{state}" for side in required_cases for state in (*required_states,"original-rest")]+["kinora-pause"]
+    required_artifacts += ["kinora-reduced-motion.png","kinora-reduced-motion-viewport.png"]
+    diagnostic_names=[f"{side}-{state}" for side in required_cases for state in (*required_states,"original-rest")]+["kinora-pause","kinora-reduced-motion"]
     required_artifacts += [f"{name}-contrast-{mode}.png" for name in diagnostic_names for mode in ("backing","black","white","restored")]
 report = {
     "classification": "Actual hosted Play optical/interaction evidence, no superiority or release claim",
@@ -77,7 +78,7 @@ SAMPLE = r"""e=>{
   pulling:e.getAttribute('data-lab-pulling'),pullX:e.style.getPropertyValue('--kp-lab-pull-x'),
   pullY:e.style.getPropertyValue('--kp-lab-pull-y'),translate:s.translate,scale:s.scale,
   transform:s.transform,rect:rect(r),background:s.backgroundColor,border:s.borderColor,
-  color:s.color,outline:s.outlineStyle,outlineWidth:s.outlineWidth,outlineOffset:s.outlineOffset,
+  color:s.color,outline:s.outlineStyle,outlineWidth:s.outlineWidth,outlineOffset:s.outlineOffset,outlineColor:s.outlineColor,
   focus:e===document.activeElement&&e.matches(':focus-visible'),active:e.matches(':active'),
   canvasPresent:!!c,canvasVisible:!!c&&visible(c),paint:null};
  if(!c||!visible(c)||c.width*c.height>2000000||!c.width||!c.height)return result;
@@ -104,9 +105,9 @@ def signature(v):
     # Real optical bytes plus actual transformed host bounds; no invented pixels.
     rr=v["rect"]
     return (v["ready"], v["paint"] and (v["paint"]["hash"],v["paint"]["count"],
-            v["paint"]["width"],v["paint"]["height"]),
+            v["paint"]["width"],v["paint"]["height"],tuple(round(v["paint"]["alpha"][k],2) for k in ("left","top","right","bottom"))),
             tuple(round(rr[k],2) for k in ("left","top","right","bottom")),
-            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"],v["focus"],v["active"],v["color"],v["canvasVisible"])
+            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"],v["outlineColor"],v["focus"],v["active"],v["color"],v["canvasVisible"])
 
 def settle(page, control, *, optical, native_required=False):
     previous=None; equal=0; seen=None
@@ -307,8 +308,10 @@ def run_case(browser,side):
             assert stage.count()==1
             control=stage.get_by_role("button",name="Play",exact=True)
         else:
-            theme="light" if scheme=="light" else "dim-charcoal"
-            page.get_by_label("Lab theme").select_option(theme)
+            theme="light" if scheme=="light" else "spatial-glass" if args.case=="dark-default" else "dim-charcoal"
+            if args.case=="dark-default":
+                assert page.get_by_label("Lab theme").input_value()==theme,"default Lab must not silently choose the warm amber preset"
+            else: page.get_by_label("Lab theme").select_option(theme)
             page.get_by_label("Material tier").select_option("full")
             page.get_by_label("Play optics").select_option("source-template")
             page.get_by_label("Optical stage").select_option("preset")
@@ -387,7 +390,14 @@ def run_case(browser,side):
         record["captures"]["held"]=crop(page,control,side+"-held",optical=optical,native_required=native_required,stage=stage)
         assert count()==0,"held frame activated before release"
         if optical:
-            assert hover["paint"]["hash"]!=record["captures"]["held"]["frame"]["paint"]["hash"],"true held optical raster unchanged"
+            held=record["captures"]["held"]["frame"]
+            assert hover["paint"]["hash"]!=held["paint"]["hash"],"true held optical raster unchanged"
+            if side=="kinora":
+                rest=record["captures"]["rest"]["frame"]
+                def span(frame,first,last):return frame["paint"]["alpha"][last]-frame["paint"]["alpha"][first]
+                assert all(abs(held["rect"][axis]-rest["rect"][axis])<=.5 for axis in ("width","height")),"native base hit geometry changed"
+                assert span(held,"left","right")>span(hover,"left","right")+2 and span(held,"top","bottom")>span(hover,"top","bottom")+1,"rendered fixed lens did not actually lift under press"
+                record["fixedLensLift"]={"classification":"real painted alpha extent; native host remains fixed","widthDelta":span(held,"left","right")-span(hover,"left","right"),"heightDelta":span(held,"top","bottom")-span(hover,"top","bottom")}
         page.mouse.up()
         assert len(events_since(control,start,"click"))==1,"actual native pointer click missing or duplicated"
         assert count()==1
@@ -396,6 +406,11 @@ def run_case(browser,side):
         settle(page,control,optical=optical,native_required=native_required)
         focus_tab(page,control)
         record["captures"]["focus"]=crop(page,control,side+"-focus",optical=optical,native_required=native_required,stage=stage)
+        if side=="kinora" and not forced:
+            actual=record["captures"]["focus"]["frame"]["outlineColor"]
+            role=control.evaluate("""e=>{const probe=document.createElement('span');probe.style.display='none';probe.style.color=getComputedStyle(e).getPropertyValue('--focus-color').trim();document.body.append(probe);const value=getComputedStyle(probe).color;probe.remove();return value}""")
+            assert browser_color_receipt(page,actual)["rgb"]==browser_color_receipt(page,role)["rgb"],"visible keyboard focus is not actual Appearance role"
+            record["focusRoleWitness"]={"actualOutline":actual,"resolvedRole":role,"explicitWarmPreset":args.case=="dark"}
         start=len(observed(control));page.keyboard.press("Enter")
         assert any(e["key"]=="Enter" for e in events_since(control,start,"keydown"))
         clicks=events_since(control,start,"click")
@@ -421,6 +436,8 @@ def run_case(browser,side):
             page.mouse.up()
             # Native upstream demo has no app callback; record its actual click semantics.
             if side=="kinora":
+                resting=record["captures"]["rest"]["frame"]["rect"]
+                assert all(abs(pulled["rect"][axis]-resting[axis])<=.5 for axis in ("width","height")),"pull resized the native hit target"
                 assert count()==prior and status()=="Playing","completed drag activated the Kinora action"
                 assert control.get_attribute("data-lab-pulling") is None
             record["drag"]={"originalBounds":b,"dx":dx,"trustedMoves":moves,"before":prior,
@@ -445,6 +462,14 @@ def run_case(browser,side):
             prior=count();pause.click();assert status()=="Paused" and count()==prior
             record["pause"]={"classification":"Kinora-only actual separate Pause fixture, no upstream pair",
                              "capture":crop(page,pause,"kinora-pause",optical=False),"status":status()}
+            if not forced:
+                page.emulate_media(reduced_motion="reduce")
+                control.scroll_into_view_if_needed()
+                page.mouse.move(1,1)
+                reduced=crop(page,control,"kinora-reduced-motion",optical=False,native_required=True,stage=stage)
+                assert not reduced["frame"]["ready"] and not reduced["frame"]["canvasVisible"],"reduced-motion optical lift remained active"
+                prior=count();control.click();assert count()==prior+1 and status()=="Playing"
+                record["reducedMotion"]={"classification":"Kinora-only actual motion fallback, no upstream pair","capture":reduced,"before":prior,"after":count()}
         record["functional"]=True
     except Exception as exc:
         record["failure"]=repr(exc);record["traceback"]=traceback.format_exc(limit=6)
@@ -490,14 +515,15 @@ report["complete"]=bool(
     all(record.get("functional") is True and set(record["captures"])==set(required_states)
         and record.get("originalScene",{}).get("capture") for record in report["cases"].values()) and
     "pause" not in report["cases"]["official"] and report["cases"]["kinora"].get("pause",{}).get("capture") and
-    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 96) and
+    (forced or report["cases"]["kinora"].get("reducedMotion",{}).get("capture")) and
+    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 102) and
     {p.name for p in out.glob("*.png")}==set(required_artifacts) and
     all((out/file).is_file() and (out/file).stat().st_size>0 for file in required_artifacts)
 )
 if report["complete"] and not forced:
     for side,record in report["cases"].items():
         groups=[record["originalScene"]["capture"],*record["captures"].values()]
-        if side=="kinora":groups.append(record["pause"]["capture"])
+        if side=="kinora":groups.extend([record["pause"]["capture"],record["reducedMotion"]["capture"]])
         assert record["browserColorSelftest"]["positive"]["oklch(0.205 0 none)"]["rgb"]==[23,23,23]
         assert len(record["browserColorSelftest"]["rejected"])==4
         for cap in groups:
@@ -506,6 +532,9 @@ if report["complete"] and not forced:
             assert evidence["sourceColorConversion"]["colorSpace"]=="srgb"
             for row in [evidence["viewportFile"],*evidence["diagnosticFiles"].values()]:
                 assert hashlib.sha256((out/row["path"]).read_bytes()).hexdigest()==row["sha256"],row
+if report["complete"]:
+    report["artifactSha256"]={name:hashlib.sha256((out/name).read_bytes()).hexdigest() for name in required_artifacts}
+    assert len(report["artifactSha256"])==len(required_artifacts)
 if not report["complete"]:
     report["failures"].append({"incompleteComparisonGroup":args.case})
 report["passed"]=report["complete"] and not report["failures"]

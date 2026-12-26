@@ -270,6 +270,13 @@ export function resolveAppearance(input: AppearanceInput) {
   // Choose the darkest actual supplied surface/text role, not a fixed black
   // or an unrelated accent. Both the semantic fallback and lens sample it.
   const switchTrackOff = [surface2, env.text, surface].sort((a, b) => luminance(a) - luminance(b))[0]!
+  // The full setting switch is a materially larger control than the compact
+  // indicator. Soften its neutral rail towards the look's actual brightest
+  // supplied role, while preserving an independently readable pale thumb.
+  // Do not change the verified compact role or introduce an accent colour.
+  const settingRailLight = [surface2, env.text, surface].sort((a, b) => luminance(b) - luminance(a))[0]!
+  const settingRailCandidate = theme === 'light' ? mixOklch(switchTrackOff, settingRailLight, 0.34) : switchTrackOff
+  const settingSwitchTrackOff = contrast(settingRailCandidate, '#f7f9fc') >= 4.5 ? settingRailCandidate : switchTrackOff
   const focusBase = mixOklch(accent, env.text, 1 - roleInfluence.focus)
   const focus = readableAccent(focusBase, surface2)
   const secondaryFill = mixOklch(surface3, secondary, role('secondaryActions'))
@@ -347,6 +354,7 @@ export function resolveAppearance(input: AppearanceInput) {
     '--role-notification-accent': mixOklch(accent, secondary, role('notifications') * 0.25),
     '--role-supporting-surface': mixOklch(surface2, secondary, role('supportingSurfaces') * 0.16),
     '--switch-track-off': switchTrackOff, '--switch-track-off-ink': readableForeground([switchTrackOff]),
+    '--setting-switch-track-off': settingSwitchTrackOff, '--setting-switch-track-off-ink': readableForeground([settingSwitchTrackOff]),
     '--slider-thumb': sliderThumb, '--slider-thumb-ink': readableForeground([sliderThumb]),
     '--slider-thumb-border': readableForeground([sliderThumb], 3),
     '--cinema-accent': cinemaAccent, '--cinema-accent-ink': cinemaInk,

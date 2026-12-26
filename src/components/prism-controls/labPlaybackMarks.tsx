@@ -7,7 +7,7 @@ export function LabPlaybackMark({ mark }: { mark: PlaybackMark }) {
       fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"
       aria-hidden="true" focusable="false">
       {mark === 'play' ? (
-        <path d="M7.7 6.4c0-.8.9-1.3 1.6-.8l8.8 5.5c.7.4.7 1.4 0 1.8l-8.8 5.5c-.7.5-1.6 0-1.6-.8z" />
+        <path d="M7.2 6.9Q7.2 5.2 8.8 6.1L17.8 11Q19.5 12 17.8 13L8.8 17.9Q7.2 18.8 7.2 17.1Z" />
       ) : mark === 'pause' ? (
         <path d="M9 6.6v10.8m6-10.8v10.8" />
       ) : (

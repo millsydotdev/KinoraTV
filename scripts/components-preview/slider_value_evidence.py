@@ -1,11 +1,48 @@
 """Strict native Slider value admission and separate failure-only evidence.
 
-No browser import: the live operator supplies its fresh locator sampler and
-the exact Playwright timeout class. Tests use a deterministic monotonic clock.
+No browser import: the live operator supplies its exact pinned CDP sampler.
+Tests use a deterministic monotonic clock and bounded async transport.
 """
+import asyncio
 import math
 import time
 from pathlib import Path
+
+
+class ProtocolSampleTimeout(TimeoutError):
+    pass
+
+
+class ProtocolSampleFailure(AssertionError):
+    pass
+
+
+async def bounded_protocol(coro, timeout_ms):
+    """Bound the read, not just locator resolution or JS execution."""
+    if not math.isfinite(timeout_ms) or timeout_ms <= 0:
+        coro.close()
+        raise ProtocolSampleTimeout('no current protocol budget')
+    task = asyncio.create_task(coro)
+    done, _ = await asyncio.wait({task}, timeout=timeout_ms / 1000)
+    if task not in done:
+        # A timed-out read has no evidence. Cancellation cleanup may itself
+        # await transport; never extend admission to wait for that cleanup.
+        task.cancel()
+        def consume(retired):
+            if not retired.cancelled(): retired.exception()
+        task.add_done_callback(consume)
+        raise ProtocolSampleTimeout('pinned native protocol read exceeded current budget')
+    return task.result()
+
+
+def protocol_sample(response):
+    """Only a direct CDP returnByValue object is a sample, never a JSHandle."""
+    if not isinstance(response, dict) or response.get('exceptionDetails') is not None:
+        raise ProtocolSampleFailure('CDP did not return a current native sample')
+    result = response.get('result')
+    if not isinstance(result, dict) or result.get('type') != 'object' or not isinstance(result.get('value'), dict):
+        raise ProtocolSampleFailure('CDP returned no direct native sample bytes')
+    return result['value']
 
 
 class ValueAdmissionFailure(AssertionError):
@@ -41,7 +78,8 @@ def coherent_value(sample, expected, which, require_focus):
         aria_text in (None, value) if which == "official" else aria_text == value + "%"
     )
     return bool(
-        sample.get("native") is True and sample.get("connected") is True
+        sample.get("pinCurrent") is True and isinstance(sample.get("pinToken"),str) and bool(sample["pinToken"])
+        and sample.get("native") is True and sample.get("connected") is True
         and sample.get("tag") == "INPUT" and sample.get("type") == "range"
         and sample.get("disabled") is False and sample.get("readOnly") is False
         and sample.get("value") == expected and sample.get("valueAsNumber") == expected
@@ -77,7 +115,11 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
             sample = read_sample(timeout=remaining * 1000)
         except timeout_error as exc:
             transition["timeout"] = str(exc)
-            transition["outcome"] = "locator-timeout"
+            transition["outcome"] = "protocol-timeout"
+            break
+        except ProtocolSampleFailure as exc:
+            transition["protocolFailure"] = str(exc)
+            transition["outcome"] = "protocol-sample-failed"
             break
         measured = clock()
         within = measured <= deadline
@@ -92,6 +134,9 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
             "consecutive": consecutive, "native": sample,
         })
         previous = sample if valid else None
+        if within and sample.get("pinCurrent") is not True:
+            transition["outcome"] = "pinned-native-disconnected-or-replaced"
+            break
         if consecutive >= 3:
             transition["admitted"] = True
             transition["outcome"] = "admitted"

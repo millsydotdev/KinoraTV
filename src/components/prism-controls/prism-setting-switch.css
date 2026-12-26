@@ -1,5 +1,9 @@
 /* Semantic host and truthful CSS fallback: no simulated scene refraction. */
 .kp-setting-switch {
+  /* Single local role authority for fallback, canvas, and current evidence.
+     The compact switch continues using the original root roles. */
+  --switch-track-off: var(--setting-switch-track-off,var(--surface-input));
+  --switch-track-off-ink: var(--setting-switch-track-off-ink,var(--text-primary));
   display: inline-flex; align-items: center; gap: .75rem;
   max-inline-size: 100%; color: var(--text-primary);
 }
@@ -73,9 +77,11 @@
   .kp-setting-switch-optical-plane { display: none; }
   .kp-setting-switch-track[data-glass-ready] .kp-setting-switch-thumb { visibility:visible; }
   /* Preserve actual system pairs on the local indicator; auto-adjusted
-     backgrounds otherwise collapse checked Highlight and HighlightText. */
+     backgrounds otherwise collapse checked Highlight and HighlightText.
+     A browser may expose Highlight with alpha: paint that role over
+     system Canvas rather than leaking the arbitrary underlying scene. */
   .kp-setting-switch-track { forced-color-adjust:none; background:Canvas !important; outline:1px solid ButtonText; box-shadow:none; }
-  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track { background:Highlight !important; outline-color:Highlight; }
+  .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-track { background:linear-gradient(Highlight, Highlight), Canvas !important; outline-color:Highlight; }
   .kp-setting-switch-thumb { forced-color-adjust:none; background:ButtonText !important; box-shadow:none !important; }
   .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-thumb { background:HighlightText !important; }
   .kp-setting-switch-button:disabled .kp-setting-switch-thumb { background:GrayText !important; }

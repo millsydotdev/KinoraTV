@@ -552,44 +552,95 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
   })
 
   it('provides actionable Retry on failed check/install toasts and auto-checks on network reconnect', async () => {
-    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-    nativeMocks.checkForUpdates
-      .mockResolvedValueOnce(SIGNED_AVAILABLE)
-      .mockResolvedValueOnce(SIGNED_AVAILABLE)
-    nativeMocks.installUpdate
-      .mockResolvedValueOnce({ success: false, error: 'Transient download timeout.' })
-      .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
+    vi.useFakeTimers()
+    const tick = async (ms: number) => { await act(async () => vi.advanceTimersByTime(ms)) }
+    try {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+      nativeMocks.checkForUpdates
+        .mockResolvedValueOnce(SIGNED_AVAILABLE)
+        .mockResolvedValueOnce(SIGNED_AVAILABLE)
+      nativeMocks.installUpdate
+        .mockResolvedValueOnce({ success: false, error: 'Transient download timeout.' })
+        .mockResolvedValueOnce({ success: true, restartRequired: true, installedVersion: '0.6.5' })
 
-    await mount(
-      <NotificationProvider>
-        <UpdaterProvider>
-          <UpdaterHarness />
-        </UpdaterProvider>
-      </NotificationProvider>,
-    )
+      await mount(
+        <NotificationProvider>
+          <UpdaterProvider>
+            <UpdaterHarness />
+          </UpdaterProvider>
+        </NotificationProvider>,
+      )
 
-    // 1. Offline manual check fails with assertive error toast + Retry Check button
-    await clickButton('Manual Check')
-    const errToast = document.querySelector('.ds-toast-error')
-    expect(errToast?.getAttribute('role')).toBe('alert')
-    expect(errToast?.textContent).toContain('Retry Check')
+      const assertive = host!.querySelector<HTMLDivElement>('[data-notification-announcer="assertive"]')!
+      const polite = host!.querySelector<HTMLDivElement>('[data-notification-announcer="polite"]')!
+      const stack = host!.querySelector('.ds-toast-stack')!
+      const errorToast = () => stack.querySelector('.ds-toast-error')
+      expect(assertive.getAttribute('aria-live')).toBe('assertive')
+      expect(assertive.getAttribute('aria-atomic')).toBe('true')
+      expect(assertive.closest('.ds-toast-stack')).toBeNull()
+      expect(assertive.querySelector('button')).toBeNull()
+      expect(host!.querySelectorAll('[data-notification-announcer="assertive"]')).toHaveLength(1)
+      expect(assertive.textContent).toBe('')
 
-    // 2. Network reconnect automatically triggers a silent background check, clears the stale offline error toast, and surfaces update
-    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
-    await act(async () => {
-      window.dispatchEvent(new Event('online'))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(nativeMocks.checkForUpdates).toHaveBeenCalledTimes(1)
-    expect(textOf('stage')).toBe('available')
-    expect(document.querySelector('.ds-toast-error')).toBeNull()
+      // 1. Offline check has one persistent assertive announcement owner
+      // and a distinct real Retry button in the visible toast, not two live
+      // copies of the error or interactive controls in a live region.
+      await clickButton('Manual Check')
+      expect(stack.querySelectorAll('.ds-toast-error')).toHaveLength(1)
+      expect(errorToast()?.textContent).toContain('Device is currently offline.')
+      expect(errorToast()?.querySelector('button.ds-toast-action-btn')?.textContent).toBe('Retry Check')
+      expect(stack.querySelectorAll('[aria-live], [role="alert"], [role="status"]')).toHaveLength(0)
+      await tick(100)
+      expect(assertive.textContent).toBe('Update check failed. Device is currently offline.')
+      expect(polite.textContent).toBe('')
+      await tick(1200)
+      expect(assertive.textContent).toBe('')
 
-    // 3. Install failure toast offers Retry Install which re-runs installUpdate and succeeds
-    await clickButton('Download & Install')
-    expect(textOf('stage')).toBe('failed')
-    await clickButton('Retry Install')
-    expect(nativeMocks.installUpdate).toHaveBeenCalledTimes(2)
-    expect(textOf('stage')).toBe('restartRequired')
+      // 2. Network reconnect automatically checks, clears the stale visible
+      // error, and leaves no repeated assertive announcement.
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+      await act(async () => {
+        window.dispatchEvent(new Event('online'))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(nativeMocks.checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(textOf('stage')).toBe('available')
+      expect(errorToast()).toBeNull()
+      expect(host!.querySelector('[data-notification-announcer="assertive"]')).toBe(assertive)
+      await tick(100)
+      expect(polite.textContent).toContain('Update available.')
+      expect(assertive.textContent).toBe('')
+      await tick(1200)
+      expect(polite.textContent).toBe('')
+
+      // 3. Actual failed install publishes the exact error in the same lane
+      // and a single real Retry Install action, which succeeds on retry.
+      await clickButton('Download & Install')
+      expect(textOf('stage')).toBe('failed')
+      expect(stack.querySelectorAll('.ds-toast-error')).toHaveLength(1)
+      expect(errorToast()?.querySelector('button.ds-toast-action-btn')?.textContent).toBe('Retry Install')
+      await tick(100)
+      expect(assertive.textContent).toBe(`Update failed. Transient download timeout. (v${APP_VERSION} remains intact).`)
+      expect(polite.textContent).toBe('')
+      await clickButton('Retry Install')
+      expect(nativeMocks.installUpdate).toHaveBeenCalledTimes(2)
+      expect(textOf('stage')).toBe('restartRequired')
+      expect(errorToast()).toBeNull()
+      await tick(1200)
+      expect(assertive.textContent).toBe('')
+      await tick(100)
+      expect(polite.textContent).toContain('Update ready to apply.')
+      expect(assertive.textContent).toBe('')
+      await tick(1200)
+      expect(polite.textContent).toBe('')
+      expect(assertive.textContent).toBe('')
+    } finally {
+      if (root) {
+        await act(async () => root!.unmount())
+        root = null
+      }
+      vi.useRealTimers()
+    }
   })
 })

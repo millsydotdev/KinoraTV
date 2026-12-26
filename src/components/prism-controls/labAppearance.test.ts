@@ -1,7 +1,14 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { labAppearanceChoices, labCustomDefaults, labMaterialForChoice, type LabCustomAppearance } from './labAppearance'
+import { LAB_DEFAULT_APPEARANCE,labAppearanceChoices, labCustomDefaults, labMaterialForChoice, type LabCustomAppearance } from './labAppearance'
 import { defaultMaterialEnvironment, resolveMaterial } from '../../lib/material'
+
+it('defaults to Spatial Glass rather than the optional amber Dim Graphite role',()=>{
+  const chosen=labAppearanceChoices.find(choice=>choice.id===LAB_DEFAULT_APPEARANCE)
+  const warm=labAppearanceChoices.find(choice=>choice.id==='dim-charcoal')
+  expect(chosen?.settings.accent).toBe('teal')
+  expect(warm?.settings.accent).toBe('amber')
+})
 
 it('explicit Lab content blur affects only the real requested surface; inherited Dense content does not sample',()=>{
   const chosen=labAppearanceChoices.find(choice=>choice.id==='custom-roles')?.settings

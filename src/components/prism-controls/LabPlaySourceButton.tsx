@@ -3,7 +3,7 @@ import type { ButtonProps } from '../design-system/Button'
 import type { GlassLayerProps } from '../../vendor/liquid-glass-source/glass-layer'
 import { useOpticalLayerSettings } from '../OpticalSearchLayer'
 import { PrismButton } from './PrismControls'
-import { playSourceOpticalFace } from './playSourceOpticalFace'
+import { playSourceOpticalFace,PLAY_SOURCE_OPTICS,PLAY_FIXED_PRESS_LIFT,PLAY_PRESS_FLASH } from './playSourceOpticalFace'
 import './labPlaySourceButton.css'
 
 // Optical composition adapted from bilalgursen/liquid-glass, GlassButton (MIT),
@@ -34,11 +34,12 @@ export function LabPlaySourceButton({ sourceOptics, ...props }: ButtonProps & { 
             backdrop=".kp-lab-optical-stage"
             tint={face.tint}
             blur={face.blur}
-            // Bounded nonzero real fixed-surface press glow; no painted targets outside
-            // the native button and no second pointer-pull owner.
+            // Fixed native hit target; the actual lens expands and lights under
+            // a press. Existing Lab pull owns movement, not the optical layer.
             swell={false}
-            flash={.24}
-            optics={{ pointerLight: false, rim: .78, inner: .48, reflection: .68, caustic: .55 }}
+            fixedPressLift={PLAY_FIXED_PRESS_LIFT}
+            flash={PLAY_PRESS_FLASH}
+            optics={PLAY_SOURCE_OPTICS}
             pull={false}
             live={false}
           />

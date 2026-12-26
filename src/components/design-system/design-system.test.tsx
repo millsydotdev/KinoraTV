@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, createRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   Button,
@@ -119,8 +120,140 @@ describe('Design System Primitives', () => {
       })
       const clearBtn = host.querySelector('[aria-label="Clear input"]') as HTMLButtonElement
       expect(clearBtn).not.toBeNull()
-      clearBtn.click()
+      await act(async () => clearBtn.click())
       expect(handleClear).toHaveBeenCalledTimes(1)
+      expect(host.querySelector('input')!.value).toBe('something')
+      expect(document.activeElement).toBe(host.querySelector('input'))
+    })
+
+    it('only offers controlled Clear when its owner supplies the callback and can commit', async () => {
+      const render = (props: {disabled?: boolean; readOnly?: boolean} = {}) => root.render(<Input value="saved" clearable onChange={() => {}} {...props} />)
+      const clear = () => host.querySelector<HTMLButtonElement>('[aria-label="Clear input"]')
+      await act(async () => render())
+      expect(clear()).toBeNull()
+      const callback = vi.fn()
+      for (const props of [{disabled: true}, {readOnly: true}]) {
+        await act(async () => root.render(<Input value="saved" clearable onChange={() => {}} onClear={callback} {...props} />))
+        expect(clear()).toBeNull()
+      }
+      const Controlled = () => {
+        const [value, setValue] = useState('saved')
+        return <Input value={value} clearable onChange={event => setValue(event.currentTarget.value)} onClear={() => setValue('')} />
+      }
+      await act(async () => root.render(<Controlled />))
+      const input = host.querySelector('input')!
+      expect(clear()).not.toBeNull()
+      await act(async () => { clear()!.focus(); clear()!.click() })
+      expect(input.value).toBe('')
+      expect(clear()).toBeNull()
+      expect(document.activeElement).toBe(input)
+      expect(callback).not.toHaveBeenCalled()
+    })
+
+    it('preserves native uncontrolled submission, external form reset and current value without synthetic change', async () => {
+      const inputRef = createRef<HTMLInputElement>()
+      const inputEvent = vi.fn()
+      const change = vi.fn()
+      const cleared = vi.fn(() => expect(inputRef.current?.value).toBe(''))
+      const render = (initial: string) => root.render(<>
+        <form id="actual-input-owner" />
+        <form id="unrelated-input-form" />
+        <Input ref={inputRef} name="search" form="actual-input-owner" defaultValue={initial} clearable
+          onInput={inputEvent} onChange={change} onClear={cleared} />
+      </>)
+      const clear = () => host.querySelector<HTMLButtonElement>('[aria-label="Clear input"]')
+      await act(async () => render('native default'))
+      const input = inputRef.current!
+      const form = host.querySelector<HTMLFormElement>('#actual-input-owner')!
+      const other = host.querySelector<HTMLFormElement>('#unrelated-input-form')!
+      expect(input.form).toBe(form)
+      expect(input.value).toBe('native default')
+      expect(clear()).not.toBeNull()
+      const nativeInput = async (value: string) => {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+      await nativeInput('edited')
+      expect(inputEvent).toHaveBeenCalled()
+      expect(new FormData(form).get('search')).toBe('edited')
+      await act(async () => render('new default'))
+      expect(inputRef.current).toBe(input)
+      expect(input.value).toBe('edited')
+      const beforeInput = inputEvent.mock.calls.length
+      const beforeChange = change.mock.calls.length
+      await act(async () => { clear()!.focus(); clear()!.click() })
+      expect(cleared).toHaveBeenCalledTimes(1)
+      expect(input.value).toBe('')
+      expect(new FormData(form).get('search')).toBe('')
+      expect(document.activeElement).toBe(input)
+      expect(clear()).toBeNull()
+      expect(inputEvent).toHaveBeenCalledTimes(beforeInput)
+      expect(change).toHaveBeenCalledTimes(beforeChange)
+      await act(async () => { other.reset(); await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(clear()).toBeNull()
+      expect(input.value).toBe('')
+      // The browser's actual cancelable pre-reset behavior belongs to
+      // the native form; the installed Happy DOM resets before emitting
+      // reset, so this fixture tests the real non-canceled reset path only.
+      await act(async () => { form.reset(); await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(input.value).toBe('new default')
+      expect(clear()).not.toBeNull()
+      await nativeInput('')
+      expect(clear()).toBeNull()
+      await nativeInput('again')
+      expect(clear()).not.toBeNull()
+    })
+
+    it.each(['native value', 'form owner'] as const)('refuses a stale Clear after focus reassigns the same physical input %s', async (replacement) => {
+      const previousClear = vi.fn()
+      const nextClear = vi.fn()
+      const Fixture = () => {
+        const [next, setNext] = useState(false)
+        return <>
+          <form id="clear-old-owner" />
+          <form id="clear-new-owner" />
+          <Input name={next ? 'next' : 'old'} form={next ? 'clear-new-owner' : 'clear-old-owner'}
+            defaultValue="old" clearable onClear={next ? nextClear : previousClear}
+            onFocus={event => {
+              if (event.currentTarget.value !== 'old') return
+              if (replacement === 'native value') event.currentTarget.value = 'new'
+              else if (!next) flushSync(() => setNext(true))
+            }} />
+        </>
+      }
+      await act(async () => root.render(<Fixture />))
+      const input = host.querySelector<HTMLInputElement>('input')!
+      const clear = () => host.querySelector<HTMLButtonElement>('[aria-label="Clear input"]')!
+      const initialForm = input.form
+      await act(async () => { clear().focus(); clear().click() })
+      expect(host.querySelector('input')).toBe(input)
+      expect(input.value).toBe(replacement === 'native value' ? 'new' : 'old')
+      expect(input.form).toBe(replacement === 'form owner' ? host.querySelector('#clear-new-owner') : initialForm)
+      expect(previousClear).not.toHaveBeenCalled()
+      expect(nextClear).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(input)
+      expect(clear()).not.toBeNull()
+      await act(async () => { clear().focus(); clear().click() })
+      expect(input.value).toBe('')
+      expect(replacement === 'form owner' ? nextClear : previousClear).toHaveBeenCalledTimes(1)
+      expect(replacement === 'form owner' ? previousClear : nextClear).not.toHaveBeenCalled()
+    })
+
+    it('clears a native default without a callback and forwards React 19 ref cleanup', async () => {
+      const cleanup = vi.fn()
+      const callback = vi.fn((_node: HTMLInputElement | null) => cleanup)
+      await act(async () => root.render(<Input ref={callback} defaultValue="native" clearable />))
+      const input = host.querySelector('input')!
+      expect(callback).toHaveBeenCalledWith(input)
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Clear input"]')!.click())
+      expect(input.value).toBe('')
+      expect(input.defaultValue).toBe('native')
+      expect(cleanup).not.toHaveBeenCalled()
+      await act(async () => root.render(null))
+      expect(cleanup).toHaveBeenCalledTimes(1)
+      expect(callback).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -232,6 +365,90 @@ describe('Design System Primitives', () => {
 
       tabs[0]?.click()
       expect(handleTabChange).toHaveBeenCalledWith('tab-1')
+    })
+
+    it.each([false, true])('uses the effective live horizontal direction, enabled boundaries and focus (routed=%s)', async (routed) => {
+      const changes = vi.fn()
+      function ControlledTabs() {
+        const [activeId, setActiveId] = useState('first')
+        return <div id="tabs-direction-owner" style={{ direction: 'rtl' }}>
+          <Tabs items={[
+            { id: 'head-disabled', label: 'Disabled head', disabled: true },
+            { id: 'first', label: 'First' },
+            { id: 'middle-disabled', label: 'Disabled middle', disabled: true },
+            { id: 'middle', label: 'Middle' },
+            { id: 'last', label: 'Last' },
+            { id: 'tail-disabled', label: 'Disabled tail', disabled: true },
+          ]} activeId={activeId} onChange={id => { changes(id); setActiveId(id) }}
+            route={routed ? { idPrefix: 'direction-tab', panelId: 'direction-panel', mappedHorizontal: true } : undefined} />
+        </div>
+      }
+      await act(async () => root.render(<ControlledTabs />))
+      const list = host.querySelector<HTMLDivElement>('[role="tablist"]')!
+      const owner = host.querySelector<HTMLDivElement>('#tabs-direction-owner')!
+      const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      const tab = (id: string) => tabs.find(button => button.dataset.tabId === id)!
+      const selected = (id: string) => {
+        expect(document.activeElement).toBe(tab(id))
+        expect(tabs.filter(button => button.tabIndex === 0)).toEqual([tab(id)])
+        expect(tabs.filter(button => button.getAttribute('aria-selected') === 'true')).toEqual([tab(id)])
+        expect(tabs.filter(button => button.disabled).map(button => button.dataset.tabId))
+          .toEqual(['head-disabled', 'middle-disabled', 'tail-disabled'])
+      }
+      const key = async (value: string, expected: string, options: KeyboardEventInit = {}) => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: value, ...options })
+        await act(async () => { document.activeElement!.dispatchEvent(event) })
+        expect(event.defaultPrevented).toBe(true)
+        selected(expected)
+      }
+      const remote = async (action: 'left' | 'right', source: 'remote' | 'gamepad', expected: string) => {
+        const event = new CustomEvent('kinora:input-action', { cancelable: true, detail: { action, source } })
+        await act(async () => { window.dispatchEvent(event) })
+        expect(event.defaultPrevented).toBe(true)
+        selected(expected)
+      }
+      // happy-dom resolves inherited CSS direction, but does not faithfully
+      // resolve the HTML dir attribute. No computed-style mock is used.
+      expect(getComputedStyle(list).direction).toBe('rtl')
+      tab('first').focus()
+      selected('first')
+      await key('ArrowRight', 'last')
+      await key('ArrowLeft', 'first')
+      await key('ArrowLeft', 'middle') // skip the disabled middle slot
+      await key('Home', 'first')
+      await key('End', 'last')
+      if (routed) {
+        await remote('left', 'remote', 'first')
+        await remote('right', 'gamepad', 'last')
+        const before = changes.mock.calls.length
+        const vertical = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+        const modifier = new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true, cancelable: true })
+        await act(async () => { tab('last').dispatchEvent(vertical); tab('last').dispatchEvent(modifier) })
+        expect(vertical.defaultPrevented).toBe(false)
+        expect(modifier.defaultPrevented).toBe(false)
+        expect(changes).toHaveBeenCalledTimes(before)
+        selected('last')
+      } else {
+        await key('ArrowDown', 'first')
+        await key('ArrowUp', 'last')
+      }
+      // A live local direction override takes precedence without remounting
+      // or changing document locale, while active focus and ARIA stay intact.
+      list.style.direction = 'ltr'
+      expect(getComputedStyle(owner).direction).toBe('rtl')
+      expect(getComputedStyle(list).direction).toBe('ltr')
+      await key('ArrowRight', 'first')
+      await key('ArrowRight', 'middle')
+      await key('ArrowLeft', 'first')
+      await key('Home', 'first')
+      await key('End', 'last')
+      if (routed) {
+        await remote('right', 'remote', 'first')
+        await remote('left', 'gamepad', 'last')
+      }
+      list.style.removeProperty('direction')
+      expect(getComputedStyle(list).direction).toBe('rtl')
+      await key('ArrowLeft', 'first')
     })
   })
 
