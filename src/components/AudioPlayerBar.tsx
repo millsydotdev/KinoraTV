@@ -201,10 +201,14 @@ export function AudioPlayerBar({
   const endOccurrenceRef = useRef(0)
   const playOccurrenceRef = useRef(0)
   const [seekNotice, setSeekNotice] = useState<string | null>(null)
+  // A controlled native range must retain the admitted thumb intent while the
+  // decoder confirms it. Keep this distinct from the observed clock/checkpoint.
+  const [seekPreview, setSeekPreview] = useState<PendingAudioSeek | null>(null)
   const retireAudioSeek = useCallback(() => {
     const pending = pendingAudioSeekRef.current
     if (pending?.timer != null) window.clearTimeout(pending.timer)
     pendingAudioSeekRef.current = null
+    setSeekPreview(null)
   }, [])
   const [compactSeekOwner, setCompactSeekOwner] = useState<AttachedAudio | null>(null)
   const startedAudioRef = useRef<{ ready: AttachedAudio; occurrence: QueuedMusicReplay | null } | null>(null)
@@ -434,6 +438,7 @@ export function AudioPlayerBar({
       pending.observation = null
       if (pending.timer != null) window.clearTimeout(pending.timer)
       pending.timer = null
+      setSeekPreview(null)
       setSeekNotice('Audio decoder changed before seek confirmation. Previous saved progress was retained. Reload audio to continue.')
     }
     return true
@@ -449,6 +454,9 @@ export function AudioPlayerBar({
     if (!current() || quarantineChangedDecoder(element) || !current()) return false
     const previous = pendingFor(element)
     if (!current() || (pendingAudioSeekRef.current && !previous)) return false
+    // Native sliders can emit input and change for one physical gesture.
+    // Do not restart an already-admitted identical manual intent/deadline.
+    if (kind === 'manual' && previous?.kind === 'manual' && !previous.expired && previous.target === position) return true
     const key = podcastResumeKey ?? audiobookResumeKey
     // A decoder already at the requested current position needs no invented seek.
     if (kind !== 'repeat' && !previous && !element.seeking && Math.abs(element.currentTime - position) < 0.001) {
@@ -468,9 +476,11 @@ export function AudioPlayerBar({
       timer: null, expired: false, decoderChanged: false, observation: null,
     }
     pendingAudioSeekRef.current = request
+    if (kind === 'manual') setSeekPreview(request)
     onAdmitted?.(seekAdmissionRef.current)
     const expire = () => {
       if (pendingAudioSeekRef.current !== request) return
+      setSeekPreview(null)
       if (quarantineChangedDecoder(element)) return
       if (pendingFor(element) !== request) {
         request.expired = true
@@ -1495,6 +1505,21 @@ export function AudioPlayerBar({
     !!compactSeekOwner && compactSeekOwner === sourceReadyRef.current &&
     compactSeekOwner.profileId === profileId && compactSeekOwner.id === track.id &&
     compactSeekOwner.streamUrl === track.streamUrl
+  // The same physical element may change its decoder address before its
+  // native events arrive. Project only a currently matching pending intent;
+  // never query the native seekable range or duration during render.
+  const pendingSeekTime = (() => {
+    if (!seekPreview || !isSeekable || activeVideoRef.current ||
+        seekPreview !== pendingAudioSeekRef.current || seekPreview.owner !== sourceReadyRef.current ||
+        seekPreview.owner !== compactSeekOwner || seekPreview.owner.element !== audioRef.current ||
+        seekPreview.expired || seekPreview.decoderChanged) return undefined
+    try {
+      if (decoderAddress(seekPreview.owner.element) !== seekPreview.decoderSrc) return undefined
+    } catch { return undefined }
+    return seekPreview === pendingAudioSeekRef.current && seekPreview.owner === sourceReadyRef.current &&
+      seekPreview.owner.element === audioRef.current && !activeVideoRef.current &&
+      !seekPreview.expired && !seekPreview.decoderChanged ? seekPreview.target : undefined
+  })()
   const spokenSeekable = !spokenTrack || isSeekable
   const mediaKind = track.mediaType === 'radio' ? 'Live radio'
     : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? (track.podcastPreview?'Podcast preview':'Podcast')
@@ -1670,6 +1695,7 @@ export function AudioPlayerBar({
       analyserNode={analyserNode}
       mixerSampleRate={mixerSampleRate}
       currentTime={currentTime}
+      seekPreviewTime={pendingSeekTime}
       duration={duration}
       onSeek={spokenSeekable ? handleSeek : undefined}
       onSkip={spokenSeekable ? handleSkip : undefined}
@@ -2115,7 +2141,8 @@ export function AudioPlayerBar({
                   min={0}
                   max={duration}
                   step={1}
-                  value={Math.min(currentTime, duration)}
+                  value={Math.min(pendingSeekTime ?? currentTime, duration)}
+                  aria-valuetext={pendingSeekTime === undefined ? undefined : `Requested ${formatAudioClock(pendingSeekTime)}, awaiting confirmation`}
                   onChange={(e) => handleCompactSeek(parseFloat(e.target.value))}
                   data-native-range-keys="true"
                   aria-label="Seek audio position"

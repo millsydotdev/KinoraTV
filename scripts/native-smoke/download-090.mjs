@@ -6,6 +6,7 @@ import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {ownedControlReadySource} from './control-readiness.mjs'
+import {typedCapacity,validateCapacityUi,verifyCapacityAgreement} from './download-capacity-receipt.mjs'
 
 const titles={resume:'Owned resume 090',cancel:'Owned cancel 090',retained:'Owned retained 090',retry:'Owned retry 090'}
 const S='http://127.0.0.1:18765'
@@ -205,6 +206,89 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     await activate(label,downloadsDialog+' .dialog-head button[aria-label="Close"]')
     assert(await until(`!document.querySelector(${JSON.stringify(downloadsDialog)})`),'Actual Downloads dialog did not close')
   }
+  const confirmCapacity=async()=>{
+    let initial=null,initialNative=null,final=null,finalNative=null,recovered=false,originalError=null
+    const nativeCapacity=async()=>{
+      const r=await jsAsync(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('get_download_storage_capacity',{})
+        .then(value=>done({value})).catch(()=>done({failed:true}))`)
+      return typedCapacity(r?.value)
+    }
+    const read=()=>js(`const w=window.__090CapacityWitness;if(!w)return null;w.observe(w.observer.takeRecords());
+      const {dialog,manager,storage,state}=w;
+      const statuses=manager.querySelectorAll('.downloads-capacity-state'),buttons=[...storage.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Refresh download space');
+      const r=state.getBoundingClientRect();let visible=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
+      for(let e=state;e instanceof HTMLElement;e=e.parentElement){const c=getComputedStyle(e);if(e.hidden||e.inert||c.display==='none'||c.visibility!=='visible'||Number(c.opacity)<.95)visible=false;
+        if(e!==state&&e!==document.scrollingElement){const b=e.getBoundingClientRect(),left=b.left+e.clientLeft,top=b.top+e.clientTop,right=left+e.clientWidth,bottom=top+e.clientHeight;
+          if(/^(hidden|clip|auto|scroll|overlay)$/.test(c.overflowX)&&(r.left<left-.5||r.right>right+.5))visible=false;
+          if(/^(hidden|clip|auto|scroll|overlay)$/.test(c.overflowY)&&(r.top<top-.5||r.bottom>bottom+.5))visible=false}}
+      return {current:!w.retired&&dialog.isConnected&&dialog.open&&dialog.matches(':modal')&&
+        document.querySelectorAll('dialog.downloads-dialog[open]').length===1&&document.querySelector('dialog.downloads-dialog[open]')===dialog&&
+        manager.isConnected&&dialog.querySelector('.downloads-modal')===manager&&storage.isConnected&&manager.querySelector('.downloads-capacity')===storage&&
+        statuses.length===1&&statuses[0]===state&&state.isConnected&&localStorage.getItem('kinora.active_profile.v1')===w.profile,
+        visible,statusCount:statuses.length,role:state.getAttribute('role'),status:state.getAttribute('data-capacity-status'),
+        availableBytes:state.getAttribute('data-available-bytes'),totalBytes:state.getAttribute('data-total-bytes'),
+        text:state.textContent.trim(),availableText:[...state.querySelectorAll('span')].filter(e=>e.textContent.trim().endsWith(' available for downloads')).map(e=>e.textContent.trim()),
+        warningCount:state.querySelectorAll('.downloads-capacity-warning').length,refreshCount:buttons.length,
+        refreshEnabled:buttons.length===1&&!buttons[0].matches(':disabled')&&buttons[0].getAttribute('aria-disabled')!=='true'}`)
+    const terminal=async()=>{
+      const end=Date.now()+15000
+      let last=null
+      while(Date.now()<end){
+        last=await read()
+        validateCapacityUi(last)
+        if(last.status!=='checking')return last
+        await wait(150)
+      }
+      throw new Error('Actual Downloads storage status did not reach a terminal receipt: '+JSON.stringify(last))
+    }
+    try{
+      assert.ok(await js(`const profile=arguments[0],dialogs=[...document.querySelectorAll('dialog.downloads-dialog[open]')],dialog=dialogs.length===1?dialogs[0]:null;
+        const manager=dialog?.querySelector('.downloads-modal'),storage=manager?.querySelector('.downloads-capacity'),state=storage?.querySelector('.downloads-capacity-state');
+        if(!dialog||!dialog.matches(':modal')||!manager||!storage||!state||window.__090CapacityWitness||localStorage.getItem('kinora.active_profile.v1')!==profile)return false;
+        const fixed=new Set();for(const owner of [dialog,manager,storage,state])for(let e=owner;e;e=e.parentNode)fixed.add(e);
+        const w={dialog,manager,storage,state,profile,retired:false};
+        w.observe=records=>{for(const row of records)for(const n of row.removedNodes)if(fixed.has(n)||[...fixed].some(e=>n.contains?.(e)))w.retired=true};
+        w.observer=new MutationObserver(w.observe);w.observer.observe(document,{subtree:true,childList:true});window.__090CapacityWitness=w;return true`,currentProfileValue),'Exact actual current manager capacity owner missing')
+      initial=await terminal()
+      note('090 initial actual visible capacity UI',JSON.stringify(initial))
+      // Read the same process only after its current UI probe has terminated.
+      // The operator itself must not create the original admission collision.
+      initialNative=await nativeCapacity()
+      note('090 same-process capacity after initial UI',JSON.stringify(initialNative))
+      assert.ok(initialNative,'Same-process native capacity receipt shape unavailable')
+      if(initial.status==='unavailable'){
+        await capture('090-native-capacity-initial-unavailable.png')
+        await activate('capacity-refresh',downloadsDialog+' .downloads-capacity button','Refresh download space')
+        recovered=true
+        final=await terminal()
+        finalNative=await nativeCapacity()
+      }else{
+        final=initial
+        finalNative=initialNative
+      }
+      const agreement=verifyCapacityAgreement(final,finalNative)
+      if(initialNative.status==='available')assert.equal(initialNative.totalBytes,agreement.native.totalBytes,'Exact owned filesystem total changed during refresh')
+      await waitDownloadGeometry('capacity-confirmed')
+      await capture('090-native-capacity-confirmed.png')
+      assert.deepEqual(await read(),final,'Actual current manager capacity receipt changed across raster')
+      const receipt={initial,initialNative,recovered,final,finalNative,agreement}
+      note('090 exact current manager capacity and same-process native receipt',JSON.stringify(receipt))
+      return receipt
+    }catch(error){
+      originalError=error
+      // Error diagnostic never supplies an accepted result. Retain exact UI
+      // status, same-process outcome and raster even if one probe fails.
+      let current=null,diagnosticNative=null
+      try{current=await read()}catch{}
+      try{diagnosticNative=await nativeCapacity()}catch{}
+      note('090 actual capacity failure',JSON.stringify({initial,initialNative,recovered,final,finalNative,current,diagnosticNative}))
+      await capture('090-native-capacity-failure.png').catch(()=>{})
+      throw error
+    }finally{
+      try{assert.ok(await js('const w=window.__090CapacityWitness;if(w){w.observer.disconnect();delete window.__090CapacityWitness}return !window.__090CapacityWitness'),'Capacity observation must retire')}
+      catch(cleanup){if(originalError)note('090 capacity cleanup failure separately',String(cleanup?.message??cleanup));else throw cleanup}
+    }
+  }
   const openFeed=async(label='feed')=>{
     await go('/podcasts')
     assert(await until("location.pathname==='/podcasts'"))
@@ -319,10 +403,8 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     const retained=await waitItem('retained',i=>i.status==='completed')
     assertCompleted(retained,proof.fixtures.retained)
     assert(await rowStatus('retained','Completed'))
-    const cap=await jsAsync(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('get_download_storage_capacity',{}).then(done).catch(()=>done(null))`)
-    assert.equal(cap?.status,'available','Actual owned download storage probe is unavailable')
-    assert.ok(Number.isSafeInteger(cap.availableBytes)&&cap.availableBytes>=0&&cap.totalBytes>=cap.availableBytes)
-    assert(await until("document.querySelector('.downloads-capacity-state')?.textContent.includes('available for downloads')"))
+    const capacityUI=await confirmCapacity()
+    const cap=capacityUI.agreement.native
     await closeDownloads('after-retained-close-downloads')
     await queue('resume')
     await waitItem('resume',i=>i.status==='downloading'&&i.downloadedBytes>0)
@@ -347,7 +429,7 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     assert.equal(sha(partialBytes),sha(fs.readFileSync(path.join(FX,filename('resume'))).subarray(0,partialBytes.length)))
     const validator=fs.readFileSync(path.join(path.dirname(ownedFile(paused)),'.resume-etag'),'utf8')
     assert.equal(validator,'"fixture-090-download-090-resume"')
-    proof.stages.push({phase,identity,paused:{id:paused.id,bytes:paused.downloadedBytes,sha256:sha(partialBytes),validator},retained:retained.id,capacity:cap})
+    proof.stages.push({phase,identity,paused:{id:paused.id,bytes:paused.downloadedBytes,sha256:sha(partialBytes),validator},retained:retained.id,capacity:cap,capacityUI})
     fs.writeFileSync(stageFile,JSON.stringify(proof,null,2))
     await capture('090-native-paused.png')
     ok('genuine source admission, unsupported controls, actual downloaded bytes and durable pause',true)

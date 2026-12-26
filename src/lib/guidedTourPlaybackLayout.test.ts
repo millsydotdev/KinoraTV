@@ -40,6 +40,45 @@ describe('tour geometry with an actual playback exclusion', () => {
     expect(result.top + css.maxHeight!).toBeLessThanOrEqual(audio.top - 12)
   })
 
+  it('protects both actual 390px large-text stacked presets before any playback and after visual viewport restoration', () => {
+    // Exact 10a9dd8 compact actual receipt: unprotected below callout
+    // x12..378 y519.390625..832 covers 50226.5625 px² of the group and the
+    // real Classic card is blocked. An actual clear lane exists above it.
+    const frame = { viewLeft: 12, viewTop: 12, viewRight: 378, viewBottom: 832,
+      safeWidth: 366, safeHeight: 820, width: 366, sideWidth: 320, height: 430.9375,
+      tv: false, minimumDockHeight: 84 }
+    const target = box(45, 337.96875, 345, 505.390625)
+    const group = box(45, 337.96875, 345, 686.8125)
+    const old = placeTourCallout({ ...frame, targetRect: target })
+    expect(old.placement).toBe('below')
+    expect(old.top).toBe(519.390625)
+    expect(placePackedTourDock(frame, group)).toBeUndefined()
+    const actual = placeTourCallout({ ...frame, targetRect: target, protectedRect: group })
+    expect(actual.placement).toBe('above')
+    expect(actual.top).toBe(12)
+    expect(actual.top + tourPositionConstraints(actual).maxHeight!).toBeLessThanOrEqual(group.top - 14)
+    expect(actual.maxHeight).toBeGreaterThanOrEqual(frame.minimumDockHeight)
+    // Same physical browser receipt while pinched to 195×422 CSS pixels:
+    // a compact measured clear lane remains available above the whole group.
+    const pinched = { ...frame, viewLeft: 57, viewTop: 223, viewRight: 228, viewBottom: 621,
+      safeWidth: 171, safeHeight: 398, width: 171, sideWidth: 171 }
+    const dock = placePackedTourDock(pinched, group)!
+    expect(dock.placement).toBe('dock')
+    expect(dock.top + dock.maxHeight!).toBeLessThanOrEqual(group.top - 8)
+    expect(dock.maxHeight).toBeGreaterThanOrEqual(frame.minimumDockHeight)
+  })
+
+  it('caps ordinary anchored side callouts to the actual lower viewport boundary after narrower text reflow', () => {
+    const frame = { viewLeft: 12, viewTop: 12, viewRight: 948, viewBottom: 428,
+      safeWidth: 936, safeHeight: 416, width: 380, sideWidth: 320, height: 140, tv: false }
+    for (const target of [box(40, 290, 200, 370), box(740, 290, 900, 370)]) {
+      const position = placeTourCallout({ ...frame, targetRect: target })
+      expect(['left', 'right']).toContain(position.placement)
+      expect(position.top).toBeGreaterThan(frame.viewTop)
+      expect(position.top + tourPositionConstraints(position).maxHeight!).toBe(frame.viewBottom)
+    }
+  })
+
   it('selects alternate genuinely clear protected placements and bounds their full rendered height', () => {
     const frame = { viewLeft: 20, viewTop: 30, viewRight: 1020, viewBottom: 780,
       safeWidth: 1000, safeHeight: 750, width: 380, sideWidth: 320, height: 360, tv: false, minimumDockHeight: 100 }

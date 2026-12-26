@@ -2109,10 +2109,10 @@ export async function loadProgrammeArtwork(url: string | null): Promise<string |
   }
   try {
     const resolved = await pending
-    if (!resolved) programmeArtCache.delete(url)
+    if (!resolved && programmeArtCache.get(url) === pending) programmeArtCache.delete(url)
     return resolved
   } catch {
-    programmeArtCache.delete(url)
+    if (programmeArtCache.get(url) === pending) programmeArtCache.delete(url)
     return null
   }
 }
@@ -2166,8 +2166,10 @@ export async function loadCachedArtwork(
     if (!resolved && typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
     return resolved
   } catch {
-    artworkFailures.delete(cacheMapKey)
-    if (typedArtworkCache.get(cacheMapKey) === pending) typedArtworkCache.delete(cacheMapKey)
+    if (typedArtworkCache.get(cacheMapKey) === pending) {
+      artworkFailures.delete(cacheMapKey)
+      typedArtworkCache.delete(cacheMapKey)
+    }
     return null
   }
 }
@@ -2225,10 +2227,10 @@ export async function loadLocalMediaArtwork(
   }
   try {
     const resolved = await pending
-    if (!resolved) localArtworkCache.delete(key)
+    if (!resolved && localArtworkCache.get(key) === pending) localArtworkCache.delete(key)
     return resolved
   } catch {
-    localArtworkCache.delete(key)
+    if (localArtworkCache.get(key) === pending) localArtworkCache.delete(key)
     return null
   }
 }

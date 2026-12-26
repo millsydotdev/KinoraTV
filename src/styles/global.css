@@ -1373,8 +1373,12 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
 }
 
-.skip-link { position: fixed; left: 12px; top: -60px; z-index: 100; background: var(--accent); color: var(--accent-ink); padding: 10px 14px; border-radius: var(--r-s); font-weight: 600; }
-.skip-link:focus { top: 12px; }
+.skip-link { --skip-available-width: max(0px, calc(var(--skip-visual-width, 100vw) - var(--safe-left, 0px) - var(--safe-right, 0px))); --skip-available-height: max(0px, calc(var(--skip-visual-height, 100dvh) - var(--safe-top, 0px) - var(--safe-bottom, 0px))); --skip-inline-gap: min(12px, calc(var(--skip-available-width) / 8)); --skip-block-gap: min(12px, calc(var(--skip-available-height) / 8)); position: fixed; left: calc(var(--skip-visual-left, 0px) + var(--safe-left, 0px) + var(--skip-inline-gap)); top: 0; transform: translateY(-100%); pointer-events: none; z-index: 100; background: var(--accent); color: var(--accent-ink); padding: 10px min(14px, calc(var(--skip-available-width) / 8)); border-radius: var(--r-s); font-weight: 600; box-sizing: border-box; max-inline-size: max(1px, calc(var(--skip-available-width) - var(--skip-inline-gap) - var(--skip-inline-gap))); overflow-wrap: anywhere; }
+.skip-link:focus { top: calc(var(--skip-visual-top, 0px) + var(--safe-top, 0px) + var(--skip-block-gap)); transform: none; pointer-events: auto; }
+/* A pinched player can have very little vertical room. Keep both native
+   owners in separate scrollable lanes rather than force a 44px banner
+   outside the visual viewport or over the focused Skip link. */
+.skip-link[data-protect-player-notice]:focus { max-block-size: max(1px, calc(var(--skip-available-height) / 2 - var(--skip-block-gap))); padding-block: min(10px, max(0px, calc(var(--skip-available-height) / 8 - 1px))); overflow: auto; }
 
 /* Shell */
 .shell {

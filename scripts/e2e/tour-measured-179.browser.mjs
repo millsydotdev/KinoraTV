@@ -137,6 +137,57 @@ try {
    }
    const anchored=g=>g.bounded&&g.match>=0&&g.cue&&g.targets[g.match].hit&&!g.missing&&!g.obscured
    const detached=g=>g.bounded&&g.match<0&&!g.ringRect&&!g.cue&&!g.pointer&&(g.obscured||g.missing)
+   // The exact failed 390×844 large-text pre-playback receipt had both
+   // cards visible but Classic entirely covered by the anchored callout.
+   // A real clear lane exists; checking only the selected ring is insufficient.
+   const restoredProtected=g=>anchored(g)&&(!(cfg.width===390&&cfg.height===844&&cfg.textSize==='large')||
+     (g.protection?.intersection===0&&g.targets.length===2&&g.targets.every(t=>t.visible&&t.centerHit&&!t.selfBlocked)))
+   const pauseGeometry=async()=>panel.getByRole('button',{name:'Pause tour',exact:true}).evaluate(button=>{
+     const owner=button.closest('.guided-tour-callout'),body=button.closest('.guided-tour-callout-body'),v=visualViewport
+     const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
+     const b=rect(button),p=rect(owner),s=body?getComputedStyle(body):null
+     const visual={left:v.offsetLeft,top:v.offsetTop,right:v.offsetLeft+v.width,bottom:v.offsetTop+v.height,scale:v.scale}
+     const clipped={...visual},clips=[]
+     for(let e=button.parentElement;e&&e!==document.documentElement&&e!==document.body;e=e.parentElement){
+       const r=rect(e),css=getComputedStyle(e),x=r.left+e.clientLeft,y=r.top+e.clientTop
+       const overflowX=/^(auto|scroll|hidden|clip|overlay)$/.test(css.overflowX||css.overflow)
+       const overflowY=/^(auto|scroll|hidden|clip|overlay)$/.test(css.overflowY||css.overflow)
+       if(overflowX){clipped.left=Math.max(clipped.left,x);clipped.right=Math.min(clipped.right,x+e.clientWidth)}
+       if(overflowY){clipped.top=Math.max(clipped.top,y);clipped.bottom=Math.min(clipped.bottom,y+e.clientHeight)}
+       if(overflowX||overflowY)clips.push({name:e.className,rect:r,scrollTop:e.scrollTop,clientHeight:e.clientHeight,scrollHeight:e.scrollHeight,overflowX,overflowY})
+     }
+     const hit=document.elementFromPoint((b.left+b.right)/2,(b.top+b.bottom)/2)
+     const fullyVisible=b.width>0&&b.height>0&&b.left>=clipped.left-1&&b.top>=clipped.top-1&&b.right<=clipped.right+1&&b.bottom<=clipped.bottom+1
+     return {button:b,panel:p,body:body&&rect(body),bodyScroll:body&&{scrollTop:body.scrollTop,clientHeight:body.clientHeight,scrollHeight:body.scrollHeight,overflowY:s.overflowY},
+       visual,clips,fullyVisible,hit:!!hit&&button.contains(hit),actualHit:hit?.outerHTML.slice(0,180)??null,placement:owner.dataset.placement}
+   })
+   const pauseActually=async(label,expectedProgress)=>{
+     const pause=panel.getByRole('button',{name:'Pause tour',exact:true})
+     assert.equal(await pause.count(),1)
+     const receipt={before:await pauseGeometry()};(row.pauseControls??={})[label]=receipt
+     try{
+       // Scroll only through this actual control's normal browser scroll
+       // path, then require a complete painted button and native hit. The
+       // trusted click/tap below is still the sole progress-changing action.
+       await pause.scrollIntoViewIfNeeded()
+       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+       receipt.afterScroll=await pauseGeometry()
+       if(label==='before-playback-pause'&&cfg.width===390&&cfg.height===844&&cfg.textSize==='large'){
+         receipt.afterScrollProtected=await page.evaluate(getGeometry)
+         assert.ok(restoredProtected(receipt.afterScrollProtected),JSON.stringify({label,receipt}))
+       }
+       assert.ok(receipt.afterScroll.fullyVisible&&receipt.afterScroll.hit,JSON.stringify({label,receipt}))
+       assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),expectedProgress)
+       await pause[cfg.touch?'tap':'click']()
+       await panel.waitFor({state:'hidden'})
+       const paused=JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key))
+       assert.deepEqual(paused,{...JSON.parse(expectedProgress),status:'paused'});receipt.paused=paused
+     }catch(error){
+       receipt.failure=String(error)
+       try{receipt.atFailure=await pauseGeometry();const png=await page.screenshot({path:path.join(out,name+'-'+label+'-failure.png'),animations:'disabled'});receipt.failurePngSha256=sha(png)}catch{}
+       throw error
+     }
+   }
    await observe('initial',g=>anchored(g)&&g.targets[g.match].focus)
    // Actual CSS class change, without replacing or editing the rendered target
    // geometry. This fixture only hides the genuine controls for the test.
@@ -219,7 +270,7 @@ try {
    await page.setViewportSize({width:cfg.width,height:cfg.height})
    await page.evaluate(()=>{document.querySelector('#tour-ci-higher-menu').remove();document.querySelector('#tour-ci-aria-modal').remove()})
    await page.locator(selector).first().evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}))
-   await observe('scroll-restored',anchored)
+   await observe('scroll-restored',restoredProtected)
    if(cfg.touch){
     const client=await context.newCDPSession(page)
     const layout=await page.evaluate(()=>[innerWidth,innerHeight])
@@ -230,10 +281,9 @@ try {
     }finally{await client.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});await client.detach()}
     await page.waitForFunction(()=>visualViewport.scale===1)
     await page.locator(selector).first().evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}))
-    await observe('pinch-restored',anchored)
+    await observe('pinch-restored',restoredProtected)
    }
-   await panel.getByRole('button',{name:'Pause tour',exact:true}).click()
-   await panel.waitFor({state:'hidden'})
+   await pauseActually('before-playback-pause',initial)
    // Separate resumed journey; no existing visibility/cover/scroll/pinch
    // scenario is replaced. Begin playback via the actual owning app UI.
    await page.goto(new URL('/podcasts',origin).href)
@@ -371,8 +421,7 @@ try {
     await page.waitForFunction(()=>{const a=document.querySelector('aside.audio-player-bar audio');return a===window.__tourCiDecoder&&a.paused})
     assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),resumed)
     row.playbackPausedByRealControl=true
-    await panel.getByRole('button',{name:'Pause tour',exact:true}).click()
-    await panel.waitFor({state:'hidden'})
+    await pauseActually('after-playback-pause',resumed)
    } finally {
     await safeClient.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:0,right:0,bottom:0,left:0}})
     await safeClient.detach()

@@ -50,6 +50,28 @@ timer cancellation, programme expiry and playback resume. They are not
 physical TV/remote, speakers, OS suspend, installed-package or platform
 certification. A failed or unavailable prerequisite is not a pass.
 
+## Native finite podcast manual seek (#250 scoped gate)
+
+The separate mandatory `podcast-seek-250` phase uses the same independently
+qualified generated 30-second AAC-LC M4A and private software sink as #251,
+but a new exact `env-ci-podcast-seek-250` profile. It admits the actual feed
+through Sources, reads back the native subscription/episode vault, verifies
+the exact decoded Blob bytes, pauses the advancing actual decoder and reads
+its saved owner checkpoint. Genuine native range pointer and keyboard
+actions then have to produce the matching trusted `seeked` on that exact
+paused decoder before the single actual owner progress write/readback. The
+observer delegates the original Storage write and never supplies events,
+ranges, clocks, source or progress. It also verifies real same-decoder
+resume and eventual old-owner retirement. The evidence records actual
+ordered events and screenshots, not the fixture's target alone.
+
+A current run that refuses the range, lands outside the 50-ms decoder
+tolerance, writes ahead of its matching seeked, cannot read its checkpoint,
+or cannot qualify the actual instrument is a failure. This is bounded
+native finite-direct podcast proof only. It does not accept the whole
+S07.3 direct/HLS/native cancellation, DASH scope, queue/end, audio/video
+ownership or physical platform requirements, nor prove external streams.
+
 ## Native Downloads lifecycle (#090)
 
 Hosted native CI also requires `run-download-090-isolated.sh` after the

@@ -2,6 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OfflineBanner } from './OfflineBanner'
 import { CategoryDrawer } from './CategoryDrawer'
 import type { Bouquet } from '../lib/bouquetManager'
 
@@ -37,6 +38,32 @@ describe('CategoryDrawer', () => {
     trigger?.remove()
     trigger = null
     vi.useRealTimers()
+  })
+
+  it('keeps the open drawer below the current shell notice as it wraps and disappears', async () => {
+    await act(async () => {
+      root.render(<div className="shell">
+        <OfflineBanner />
+        <main id="main" className="main is-live-page">
+          <CategoryDrawer open onClose={() => {}} groups={['All']} activeGroup="All"
+            onSelectGroup={() => {}} categoryCounts={new Map()} onOpenManager={() => {}} />
+        </main>
+      </div>)
+    })
+    const backdrop = host.querySelector<HTMLElement>('[role="presentation"].category-drawer-backdrop')!
+    const main = host.querySelector('main')!
+    let height = 60
+    vi.spyOn(main, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, height, 960, 800 - height))
+    await act(async () => { window.dispatchEvent(new Event('offline')) })
+    await vi.waitFor(() => expect(backdrop.style.paddingTop).toBe('60px'))
+    height = 86
+    window.dispatchEvent(new Event('resize'))
+    expect(backdrop.style.paddingTop).toBe('86px')
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(host.querySelector('[role="status"]')).not.toBeNull()
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Dismiss banner"]')!.click() })
+    await vi.waitFor(() => expect(backdrop.style.paddingTop).toBe(''))
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
   })
 
   it('renders nothing when open is false', async () => {

@@ -1873,8 +1873,25 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(slider,target)
       slider.dispatchEvent(new Event('input',{bubbles:true}))
     })
+    const compactRange = () => host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+    const assignments: number[] = []
+    const descriptor = Object.getOwnPropertyDescriptor(audio, 'currentTime')!
+    Object.defineProperty(audio, 'currentTime', { ...descriptor, set: (target: number) => {
+      assignments.push(target)
+      descriptor.set!.call(audio, target)
+    } })
     await request('10')
+    // Reproduce the split native input/change lifecycle: React commits
+    // between events, while the actual decoder has not yet acknowledged.
+    expect(compactRange().value).toBe('10')
+    expect(compactRange().getAttribute('aria-valuetext')).toContain('awaiting confirmation')
+    await act(async () => compactRange().dispatchEvent(new Event('change', { bubbles: true })))
+    expect(assignments).toEqual([10])
+    expect(compactRange().value).toBe('10')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
     await request('20')
+    expect(compactRange().value).toBe('20')
+    expect(assignments).toEqual([10, 20])
     expect(podcastProgress.save).not.toHaveBeenCalled()
     seeking = false; position = 10
     await decoderSeeked(audio)
@@ -1886,6 +1903,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(podcastProgress.save).not.toHaveBeenCalled()
     await decoderSeeked(audio)
     expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(progressId,20000,false,'original-owner')
+    expect(compactRange().value).toBe('20')
+    expect(compactRange().hasAttribute('aria-valuetext')).toBe(false)
     podcastProgress.save.mockClear()
 
     vi.useFakeTimers()
@@ -1895,6 +1914,8 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       await decoderSeeked(audio)
       await act(async () => vi.advanceTimersByTimeAsync(5100))
       expect(host.textContent).toContain('Audio seek was not confirmed')
+      expect(compactRange().value).toBe('20')
+      expect(compactRange().hasAttribute('aria-valuetext')).toBe(false)
       expect(podcastProgress.save).not.toHaveBeenCalled()
       await act(async () => host.querySelector<HTMLButtonElement>('.audio-player-info')!.click())
       const expanded = document.querySelector('.audio-now-playing-overlay, dialog.audio-phone-sheet')!
@@ -1907,6 +1928,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       refused = false
       await act(async () => expanded.querySelector<HTMLButtonElement>('.anp-seek-feedback button')!.click())
       expect(expanded.querySelector('.anp-seek-feedback [role="status"]')?.textContent).toBe('Seeking audio…')
+      expect(expanded.querySelector<HTMLInputElement>('input[aria-label="Seek audio position"]')?.value).toBe('30')
       expect(expanded.querySelector('.anp-seek-feedback button')).toBeNull()
       seeking = false;position = 30
       await decoderSeeked(audio)
@@ -1917,7 +1939,16 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       podcastProgress.save.mockClear()
       await request('40')
       seeking = false; position = 37
+      expect(compactRange().value).toBe('40')
       decoderOverride = 'https://wrong-decoder.invalid/wrong.wav'
+      // The same element can already have a different decoder address
+      // before the first native event. An unrelated rerender cannot expose
+      // the old owner's requested thumb while the saved clock is unchanged.
+      await render()
+      expect(host.querySelector('audio')).toBe(audio)
+      expect(compactRange().value).toBe('30')
+      expect(compactRange().hasAttribute('aria-valuetext')).toBe(false)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
       await act(async () => audio.dispatchEvent(new Event('pause')))
       await act(async () => audio.dispatchEvent(new Event('emptied')))
       await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))

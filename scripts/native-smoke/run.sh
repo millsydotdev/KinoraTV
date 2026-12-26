@@ -11,6 +11,13 @@ fi
 ENV=$1; KIND=$2; PHASE=$3; NS=${4:-host}; TZV=${5:-}
 REPO=$(cd "$(dirname "$0")/../.." && pwd); HERE=$REPO/scripts/native-smoke
 node "$HERE/smoke.mjs" --check-phase "$PHASE" "$KIND"
+if [ "$PHASE" = podcast-seek-250 ]; then
+  test "$ENV" = ci-podcast-seek-250 && test "$KIND" = dev
+  test "${KINORA_250_DISPOSABLE:-}" = 1
+  test "${KINORA_251_FIXTURE_MODE:-}" = generated-ci
+  test ! -e "${KINORA_SMOKE_DIR:?Explicit disposable smoke root required}/env-$ENV"
+  test ! -L "$KINORA_SMOKE_DIR/env-$ENV"
+fi
 READY_TIMEOUT=${KINORA_SMOKE_READY_TIMEOUT_S:-30}
 if [[ ! "$READY_TIMEOUT" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
   echo "KINORA_SMOKE_READY_TIMEOUT_S must be an integer between 0 and 9999." >&2

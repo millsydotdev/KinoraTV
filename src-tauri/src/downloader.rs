@@ -697,6 +697,7 @@ pub struct DownloadEngine {
     policy: Policy,
     persist_lock: Mutex<()>,
     capacity_probe: Arc<Semaphore>,
+    interactive_capacity_waiter: Arc<Semaphore>,
     capacity_query: fn(&Path) -> (u64, u64),
 }
 
@@ -769,6 +770,7 @@ impl DownloadEngine {
             policy,
             persist_lock: Mutex::new(()),
             capacity_probe: Arc::new(Semaphore::new(1)),
+            interactive_capacity_waiter: Arc::new(Semaphore::new(1)),
             capacity_query: crate::local_media::query_disk_metrics,
         };
         if needs_migration && engine.persist_snapshot(&loaded_items).is_err() {
@@ -824,17 +826,73 @@ impl DownloadEngine {
         let Ok(permit) = Arc::clone(&self.capacity_probe).try_acquire_owned() else {
             return DownloadStorageCapacity::Unavailable;
         };
-        let engine = Arc::clone(self);
-        let probe = tokio::task::spawn_blocking(move || {
-            // Timing out the caller cannot interrupt a filesystem syscall. Do
-            // not allow another probe until this worker has actually exited.
-            let _permit = permit;
-            engine.storage_capacity(Some(query_disk_metrics))
-        });
+        // Background transfers keep their non-waiting admission and original
+        // bounded worker timeout. A busy probe is not evidence of a full disk.
+        let probe = self.spawn_capacity_probe(permit, query_disk_metrics, None);
         match tokio::time::timeout(max_wait, probe).await {
             Ok(Ok(capacity)) => capacity,
             _ => DownloadStorageCapacity::Unavailable,
         }
+    }
+
+    /// One interactive request may wait for an already running probe. Its
+    /// original deadline covers both permit admission and actual filesystem
+    /// work. Never enqueue another worker while a timed-out one still owns
+    /// the permit, and never convert an unavailable reading into zero space.
+    pub async fn read_interactive_storage_capacity(
+        self: &Arc<Self>,
+        query_disk_metrics: Option<impl FnOnce(&Path) -> (u64, u64) + Send + 'static>,
+        max_wait: Duration,
+    ) -> DownloadStorageCapacity {
+        let Some(query_disk_metrics) = query_disk_metrics else {
+            return DownloadStorageCapacity::Unsupported;
+        };
+        let deadline = tokio::time::Instant::now() + max_wait;
+        let permit = match Arc::clone(&self.capacity_probe).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                let Ok(_waiter) = Arc::clone(&self.interactive_capacity_waiter).try_acquire_owned()
+                else {
+                    return DownloadStorageCapacity::Unavailable;
+                };
+                match tokio::time::timeout_at(
+                    deadline,
+                    Arc::clone(&self.capacity_probe).acquire_owned(),
+                )
+                .await
+                {
+                    Ok(Ok(permit)) => permit,
+                    _ => return DownloadStorageCapacity::Unavailable,
+                }
+            }
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return DownloadStorageCapacity::Unavailable;
+        }
+        let probe = self.spawn_capacity_probe(permit, query_disk_metrics, Some(deadline));
+        match tokio::time::timeout_at(deadline, probe).await {
+            Ok(Ok(capacity)) if tokio::time::Instant::now() <= deadline => capacity,
+            _ => DownloadStorageCapacity::Unavailable,
+        }
+    }
+
+    fn spawn_capacity_probe(
+        self: &Arc<Self>,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        query_disk_metrics: impl FnOnce(&Path) -> (u64, u64) + Send + 'static,
+        deadline: Option<tokio::time::Instant>,
+    ) -> tokio::task::JoinHandle<DownloadStorageCapacity> {
+        let engine = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            // Timing out or cancelling the caller cannot interrupt a
+            // filesystem syscall. Retain the permit until this actual worker
+            // exits. An interactive task queued too long never starts a query.
+            let _permit = permit;
+            if deadline.is_some_and(|end| tokio::time::Instant::now() >= end) {
+                return DownloadStorageCapacity::Unavailable;
+            }
+            engine.storage_capacity(Some(query_disk_metrics))
+        })
     }
 
     fn storage_capacity(
@@ -3432,6 +3490,16 @@ mod tests {
         }
         assert_eq!(probes.load(Ordering::SeqCst), 1);
 
+        let interactive = engine
+            .read_interactive_storage_capacity(
+                Some(|_: &Path| panic!("timed-out interactive wait must never start a query")),
+                Duration::from_millis(35),
+            )
+            .await;
+        assert_eq!(interactive, DownloadStorageCapacity::Unavailable);
+        assert_eq!(engine.interactive_capacity_waiter.available_permits(), 1);
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
         release_tx.send(()).unwrap();
         let recovered = tokio::time::timeout(Duration::from_secs(1), async {
             loop {
@@ -3453,6 +3521,107 @@ mod tests {
                 total_bytes: 100,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn interactive_capacity_waits_once_for_current_background_probe() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let temp = TempDir::new("interactive-capacity");
+        let engine = loopback_engine(&temp);
+        fs::create_dir(temp.path().join("downloads")).unwrap();
+        assert_eq!(
+            engine
+                .read_interactive_storage_capacity(
+                    Some(|_: &Path| panic!("expired interactive deadline must never query")),
+                    Duration::ZERO,
+                )
+                .await,
+            DownloadStorageCapacity::Unavailable
+        );
+        let probes = Arc::new(AtomicUsize::new(0));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let background = tokio::spawn({
+            let engine = Arc::clone(&engine);
+            let probes = Arc::clone(&probes);
+            async move {
+                engine
+                    .read_storage_capacity(
+                        Some(move |_: &Path| {
+                            probes.fetch_add(1, Ordering::SeqCst);
+                            started_tx.send(()).unwrap();
+                            release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                            (100, 40)
+                        }),
+                        Duration::from_secs(2),
+                    )
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(1), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let interactive = tokio::spawn({
+            let engine = Arc::clone(&engine);
+            let probes = Arc::clone(&probes);
+            async move {
+                engine
+                    .read_interactive_storage_capacity(
+                        Some(move |_: &Path| {
+                            probes.fetch_add(1, Ordering::SeqCst);
+                            (100, 60)
+                        }),
+                        Duration::from_secs(1),
+                    )
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while engine.interactive_capacity_waiter.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        // Additional UI or background calls cannot queue a second worker.
+        assert_eq!(
+            engine
+                .read_interactive_storage_capacity(
+                    Some(|_: &Path| panic!("second interactive waiter must not start")),
+                    Duration::from_secs(1),
+                )
+                .await,
+            DownloadStorageCapacity::Unavailable
+        );
+        assert_eq!(
+            engine
+                .read_storage_capacity(
+                    Some(|_: &Path| panic!("background probe must not wait or start")),
+                    Duration::from_secs(1),
+                )
+                .await,
+            DownloadStorageCapacity::Unavailable
+        );
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        release_tx.send(()).unwrap();
+        assert_eq!(
+            background.await.unwrap(),
+            DownloadStorageCapacity::Available {
+                available_bytes: 40,
+                total_bytes: 100,
+            }
+        );
+        assert_eq!(
+            interactive.await.unwrap(),
+            DownloadStorageCapacity::Available {
+                available_bytes: 60,
+                total_bytes: 100,
+            }
+        );
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+        assert_eq!(engine.interactive_capacity_waiter.available_permits(), 1);
     }
 
     async fn wait_for_failed_download(engine: &DownloadEngine, id: &str) -> DownloadItem {

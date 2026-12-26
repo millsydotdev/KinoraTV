@@ -11,7 +11,7 @@ test('operator inventory maps exact native paths and CSS to maintained actual sc
  assert.deepEqual(plan.syntax,['scripts/e2e/guide-catch-up.browser.mjs','scripts/native-smoke/download-090.mjs'])
  assert.deepEqual(plan.visual,['appearance','downloads','guide','hosted-ui'])
  assert.equal(plan.native,true)
- for(const name of ['cli','profile-fixture','performance-budget','install-driver','caption-raster','control-readiness'])assert.ok(plan.nodeTests.includes('scripts/native-smoke/'+name+'.test.mjs'))
+ for(const name of ['cli','profile-fixture','performance-budget','install-driver','caption-raster','control-readiness','podcast-seek-250'])assert.ok(plan.nodeTests.includes('scripts/native-smoke/'+name+'.test.mjs'))
  assert.throws(()=>planOperatorPreflight([{status:'T',file:'scripts/native-smoke/smoke.mjs'}]),/type changed/)
  assert.throws(()=>parseOperatorChanges('M\0../foreign\0'),/Unsafe/)
  assert.throws(()=>parseOperatorChanges('R100\0a\0b\0'))

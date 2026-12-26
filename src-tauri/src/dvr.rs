@@ -6345,36 +6345,106 @@ mod tests {
             let capture = export_capture(&engine, &success, &source_assets, "b", &output).await;
             (failed, success, capture)
         });
-        // Protect A and the successful retry. The only quota-eligible unprotected
-        // completed item B is removed; canceled/failed metadata is not media.
+        // All three real finite captures are typed saved portions, not completed
+        // programmes. Automatic cleanup must preserve these bytes even when
+        // unprotected, quota is exceeded, or their retention age has elapsed.
         engine.protect_recording(&a.id, true).unwrap();
         engine.protect_recording(&retried.id, true).unwrap();
-        settings.max_storage_bytes = engine.get_storage_info().used_by_recordings_bytes
-            - get(&engine, &b.id).file_size_bytes;
-        engine.save_config(settings.clone()).unwrap();
-        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+        let total = engine.get_storage_info().used_by_recordings_bytes;
         assert_eq!(
-            engine.get_storage_info().used_by_recordings_bytes,
-            settings.max_storage_bytes
+            engine
+                .verified_cleanup_total(&engine.recordings.lock().unwrap())
+                .unwrap(),
+            total
         );
-        assert!(!engine.get_recordings().iter().any(|r| r.id == b.id));
-        assert!(!Path::new(
-            &reopened
-                .get_recordings()
-                .iter()
-                .find(|r| r.id == b.id)
-                .unwrap()
-                .file_path
-                .clone()
-                .unwrap()
-        )
-        .exists());
+        let b_size = get(&engine, &b.id).file_size_bytes;
+        assert!(b_size > 0 && total > b_size);
+        settings.max_storage_bytes = total - b_size;
+        engine.save_config(settings.clone()).unwrap();
+        let quota_before = view(&engine);
+        let quota_metadata = fs::read(temp.path().join("dvr").join(RECORDINGS_FILE)).unwrap();
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(view(&engine), quota_before);
+        assert_eq!(
+            fs::read(temp.path().join("dvr").join(RECORDINGS_FILE)).unwrap(),
+            quota_metadata
+        );
+        assert_eq!(engine.get_storage_info().used_by_recordings_bytes, total);
+        assert!(total > settings.max_storage_bytes);
         assert!(get(&engine, &a.id).is_protected && get(&engine, &retried.id).is_protected);
+        assert!(!get(&engine, &b.id).is_protected);
         let quota = view(&engine);
         storage_stages.insert("quota".into(), storage_view(&engine));
-        // The actual completed recording A is made deliberately old in the
-        // disposable metadata to exercise retention without waiting days.
-        // Explicitly unprotect A, reset quota, and age *only* that captured item.
+        let saved_captures = [
+            captures[0].clone(),
+            captures[1].clone(),
+            retry_capture.clone(),
+        ];
+        let captured_ids = saved_captures
+            .iter()
+            .map(|capture| capture["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        let exported_bytes = saved_captures
+            .iter()
+            .map(|capture| capture["fileSizeBytes"].as_u64().unwrap())
+            .sum::<u64>();
+        let mut non_media_rows = Vec::new();
+        {
+            let rows = engine.recordings.lock().unwrap();
+            for row in rows
+                .iter()
+                .filter(|row| !captured_ids.contains(&row.id.as_str()))
+            {
+                assert_eq!(row.duration_secs, 0);
+                let physical = engine
+                    .prepare_cleanup_intent(row)
+                    .unwrap()
+                    .map_or(0, |intent| {
+                        assert!(intent.files.iter().all(|file| file.name == "playlist.m3u8"));
+                        intent
+                            .files
+                            .iter()
+                            .map(|file| file.identity.bytes)
+                            .sum::<u64>()
+                    });
+                assert_eq!(physical, row.file_size_bytes);
+                non_media_rows.push(json!({"id":row.id,"bytes":physical}));
+            }
+        }
+        assert_eq!(
+            exported_bytes
+                + non_media_rows
+                    .iter()
+                    .map(|row| row["bytes"].as_u64().unwrap())
+                    .sum::<u64>(),
+            total
+        );
+        let verified_after_quota = engine
+            .verified_cleanup_total(&engine.recordings.lock().unwrap())
+            .unwrap();
+        assert_eq!(verified_after_quota, total);
+        async fn verify_exported(engine: &DvrEngine, output: &Path, capture: &serde_json::Value) {
+            let id = capture["id"].as_str().unwrap();
+            let files = capture["files"].as_array().unwrap();
+            for file in files {
+                let name = file["name"].as_str().unwrap();
+                let expected = fs::read(output.join(id).join(name)).unwrap();
+                let response = engine
+                    .serve("GET", &format!("/dvr/{id}/{name}"), None, &[])
+                    .await;
+                assert_eq!(response.status, 200);
+                assert_eq!(response.body, expected);
+                assert_eq!(digest(&response.body), file["sha256"].as_str().unwrap());
+            }
+        }
+        run(async {
+            for capture in &saved_captures {
+                verify_exported(&engine, &output, capture).await;
+            }
+        });
+        // Independently exercise retention on an unprotected typed partial.
+        // Shift the disposable metadata's whole timeline, not its captured
+        // bytes or status; the earlier real capture receipts remain unchanged.
         settings.max_storage_bytes = 0;
         settings.auto_delete_unprotected = true;
         settings.retention_days = 1;
@@ -6383,24 +6453,49 @@ mod tests {
         {
             let mut rows = engine.recordings.lock().unwrap();
             let aged = rows.iter_mut().find(|r| r.id == a.id).unwrap();
-            aged.capture_ended_at = Some(now_secs() - 2 * 86_400);
+            let age = 2 * 86_400;
+            aged.start_time -= age;
+            aged.end_time -= age;
+            aged.created_at -= age;
+            aged.capture_started_at = aged.capture_started_at.map(|time| time - age);
+            aged.capture_ended_at = aged.capture_ended_at.map(|time| time - age);
+            assert!(now_secs() - aged.capture_ended_at.unwrap() >= 86_400);
+            assert_eq!(aged.partial_reason, Some(PartialReason::SourceEndedEarly));
             DvrEngine::atomic_write_json(engine.dir.as_ref().unwrap(), RECORDINGS_FILE, &*rows)
                 .unwrap();
         }
-        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
-        assert!(!engine.get_recordings().iter().any(|r| r.id == a.id));
+        let retention_before = view(&engine);
+        let retention_metadata = fs::read(temp.path().join("dvr").join(RECORDINGS_FILE)).unwrap();
+        assert_eq!(engine.check_storage_and_cleanup().unwrap(), 0);
+        assert_eq!(view(&engine), retention_before);
+        assert_eq!(
+            fs::read(temp.path().join("dvr").join(RECORDINGS_FILE)).unwrap(),
+            retention_metadata
+        );
+        assert_eq!(engine.get_storage_info().used_by_recordings_bytes, total);
+        assert!(!get(&engine, &a.id).is_protected);
         assert!(get(&engine, &retried.id).is_protected);
         let retained = view(&engine);
         storage_stages.insert("retained".into(), storage_view(&engine));
-        assert_eq!(
-            view(&DvrEngine::new(Some(temp.path().to_path_buf()))),
-            retained
-        );
+        let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+        assert_eq!(view(&cold), retained);
+        let verified_after_retention = cold
+            .verified_cleanup_total(&cold.recordings.lock().unwrap())
+            .unwrap();
+        assert_eq!(verified_after_retention, total);
+        run(async {
+            for capture in &saved_captures {
+                verify_exported(&cold, &output, capture).await;
+            }
+        });
+        drop(cold);
         let final_trace = trace.0.lock().unwrap().0.clone();
-        let receipt = json!({"kind":"headless-native-dvr-authored-overlap","limits":"test-only localhost policy, no native UI/package/physical provider; retention uses explicitly authored age",
+        let receipt = json!({"kind":"headless-native-dvr-authored-overlap","limits":"test-only localhost policy, no native UI/package/physical provider; retention uses explicitly authored age; typed partials are not automatic-cleanup candidates",
             "scheduled":scheduled,"active":active,"firstCompleted":first_done,"failed":failed,"quota":quota,"retained":retained,
             "captures":[captures[0].clone(),captures[1].clone(),retry_capture],"storageStages":storage_stages,"rawProgrammeGapSecs":b.start_time-a.end_time,
             "paddedOverlap":true,"concurrentManifestBarrier":true,"transientNativeRetryCount":transient_failure_count,
+            "quotaDeletedCount":0,"retentionDeletedCount":0,"typedPartialQuotaRetained":true,"typedPartialRetentionRetained":true,"coldServedBytesExact":true,
+            "verifiedPhysicalBytes":total,"verifiedAfterQuotaBytes":verified_after_quota,"verifiedAfterRetentionBytes":verified_after_retention,"nonMediaRows":non_media_rows,
             "coldReloadExact":true,"metadataWriteRefusedWithoutMutation":true,"trace":final_trace});
         fs::write(
             output.join("receipt.json"),
@@ -8869,13 +8964,13 @@ mod tests {
             let Some((family, name)) = request.trim_start_matches('/').split_once('/') else {
                 return http("404 Not Found", "", "not a fixture");
             };
-            if !matches!(family, "paced" | "early") {
+            if !matches!(family, "paced" | "paced-retention" | "early") {
                 return http("404 Not Found", "", "not a fixture");
             }
             let Some(bytes) = fixture_http.get(name) else {
                 return http("404 Not Found", "", "not a fixture");
             };
-            if family == "paced" && name.ends_with(".ts") {
+            if matches!(family, "paced" | "paced-retention") && name.ends_with(".ts") {
                 std::thread::sleep(Duration::from_secs(2));
             }
             http_bytes(
@@ -8920,6 +9015,7 @@ mod tests {
             row
         };
         let paced = schedule("paced", before + 1, before + 5);
+        let paced_retention = schedule("paced-retention", before + 1, before + 5);
         let early = schedule("early", before + 30, before + 35);
         run(async {
             engine.tick(now_secs()).unwrap();
@@ -8931,16 +9027,17 @@ mod tests {
                             row.status,
                             RecordingStatus::Completed | RecordingStatus::Failed
                         )
-                    }) {
+                    }) && engine.active_captures.lock().unwrap().is_empty()
+                    {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             })
             .await
-            .expect("native timed capture reached terminal state");
+            .expect("native timed capture reached terminal state and retired workers");
             let rows = engine.get_recordings();
-            for planned in [&paced, &early] {
+            for planned in [&paced, &paced_retention, &early] {
                 let actual = rows.iter().find(|r| r.id == planned.id).unwrap();
                 assert_eq!(
                     (actual.start_time, actual.end_time),
@@ -8949,10 +9046,12 @@ mod tests {
                 assert!(actual.capture_started_at.is_some());
                 let case = if planned.id == paced.id {
                     "paced"
+                } else if planned.id == paced_retention.id {
+                    "paced-retention"
                 } else {
                     "early"
                 };
-                if case == "paced" {
+                if case != "early" {
                     assert_eq!(actual.status, RecordingStatus::Completed);
                     assert_eq!(actual.partial_reason, None);
                     assert!(actual.capture_ended_at.unwrap() >= planned.end_time);
@@ -9084,6 +9183,203 @@ mod tests {
                         &serde_json::to_vec_pretty(&receipt).unwrap(),
                     );
                 }
+            }
+            // Positive automatic cleanup is a separate completed-media case.
+            // Both candidates were genuinely captured and proven to cover their
+            // programmes above; the early partial must remain playable.
+            let paced_row = rows.iter().find(|r| r.id == paced.id).unwrap();
+            let retention_row = rows.iter().find(|r| r.id == paced_retention.id).unwrap();
+            let early_row = rows.iter().find(|r| r.id == early.id).unwrap();
+            assert!(
+                paced_row.is_expiry_or_quota_eligible()
+                    && retention_row.is_expiry_or_quota_eligible()
+            );
+            assert!(!early_row.is_expiry_or_quota_eligible());
+            let path = |row: &Recording| PathBuf::from(row.file_path.as_deref().unwrap());
+            let paced_path = path(paced_row);
+            let retention_path = path(retention_row);
+            let absent = |path: &Path| matches!(fs::symlink_metadata(path),Err(error) if error.kind()==std::io::ErrorKind::NotFound);
+            let early_prefix = format!("/dvr/{}/", early.id);
+            let early_manifest = engine
+                .serve("GET", &format!("{early_prefix}playlist.m3u8"), None, &[])
+                .await;
+            assert_eq!(early_manifest.status, 200);
+            let early_segments = std::str::from_utf8(&early_manifest.body)
+                .unwrap()
+                .lines()
+                .filter(|line| line.starts_with("segment_"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert_eq!(early_segments.len(), names.len());
+            engine.protect_recording(&paced_retention.id, true).unwrap();
+            let mut cleanup_cfg = engine.get_config();
+            let total = engine.get_storage_info().used_by_recordings_bytes;
+            assert_eq!(
+                engine
+                    .verified_cleanup_total(&engine.recordings.lock().unwrap())
+                    .unwrap(),
+                total
+            );
+            assert!(paced_row.file_size_bytes > 0 && total > paced_row.file_size_bytes);
+            cleanup_cfg.max_storage_bytes = total - paced_row.file_size_bytes;
+            engine.save_config(cleanup_cfg.clone()).unwrap();
+            assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+            assert_eq!(
+                engine.get_storage_info().used_by_recordings_bytes,
+                cleanup_cfg.max_storage_bytes
+            );
+            let verified_after_quota = engine
+                .verified_cleanup_total(&engine.recordings.lock().unwrap())
+                .unwrap();
+            assert_eq!(verified_after_quota, cleanup_cfg.max_storage_bytes);
+            assert!(absent(&paced_path) && absent(paced_path.parent().unwrap()));
+            assert!(retention_path.is_file());
+            assert!(!engine.get_recordings().iter().any(|r| r.id == paced.id));
+            assert!(engine
+                .get_recordings()
+                .iter()
+                .any(|r| r.id == paced_retention.id && r.is_protected));
+            assert_eq!(
+                engine
+                    .serve(
+                        "GET",
+                        &format!("/dvr/{}/playlist.m3u8", paced.id),
+                        None,
+                        &[]
+                    )
+                    .await
+                    .status,
+                404
+            );
+            let after_quota = engine.get_recordings().len();
+            assert_eq!(after_quota, 2);
+            let retention_manifest = engine
+                .serve(
+                    "GET",
+                    &format!("/dvr/{}/playlist.m3u8", paced_retention.id),
+                    None,
+                    &[],
+                )
+                .await;
+            assert_eq!(retention_manifest.status, 200);
+            assert_eq!(retention_manifest.body, fs::read(&retention_path).unwrap());
+            let retention_segments = std::str::from_utf8(&retention_manifest.body)
+                .unwrap()
+                .lines()
+                .filter(|line| line.starts_with("segment_"))
+                .collect::<Vec<_>>();
+            assert_eq!(retention_segments.len(), names.len());
+            for (saved_name, source_name) in retention_segments.iter().zip(&names) {
+                let response = engine
+                    .serve(
+                        "GET",
+                        &format!("/dvr/{}/{saved_name}", paced_retention.id),
+                        None,
+                        &[],
+                    )
+                    .await;
+                assert_eq!(response.status, 200);
+                assert_eq!(&response.body, &assets[source_name]);
+            }
+
+            // Retention is independent of quota. Shift only the other completed
+            // fixture's durable whole timeline by two days; no media is changed.
+            cleanup_cfg.max_storage_bytes = 0;
+            cleanup_cfg.auto_delete_unprotected = true;
+            cleanup_cfg.retention_days = 1;
+            engine.save_config(cleanup_cfg).unwrap();
+            engine
+                .protect_recording(&paced_retention.id, false)
+                .unwrap();
+            {
+                let mut rows = engine.recordings.lock().unwrap();
+                let aged = rows
+                    .iter_mut()
+                    .find(|r| r.id == paced_retention.id)
+                    .unwrap();
+                let age = 2 * 86_400;
+                aged.start_time -= age;
+                aged.end_time -= age;
+                aged.created_at -= age;
+                aged.capture_started_at = aged.capture_started_at.map(|time| time - age);
+                aged.capture_ended_at = aged.capture_ended_at.map(|time| time - age);
+                assert!(now_secs() - aged.capture_ended_at.unwrap() >= 86_400);
+                assert_eq!(aged.status, RecordingStatus::Completed);
+                DvrEngine::atomic_write_json(engine.dir.as_ref().unwrap(), RECORDINGS_FILE, &*rows)
+                    .unwrap();
+            }
+            assert_eq!(engine.check_storage_and_cleanup().unwrap(), 1);
+            assert!(absent(&retention_path) && absent(retention_path.parent().unwrap()));
+            assert_eq!(
+                engine
+                    .serve(
+                        "GET",
+                        &format!("/dvr/{}/playlist.m3u8", paced_retention.id),
+                        None,
+                        &[]
+                    )
+                    .await
+                    .status,
+                404
+            );
+            assert_eq!(
+                engine.get_storage_info().used_by_recordings_bytes,
+                early_row.file_size_bytes
+            );
+            let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+            let kept = cold.get_recordings();
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].id, early.id);
+            assert_eq!(
+                kept[0].partial_reason,
+                Some(PartialReason::SourceEndedEarly)
+            );
+            assert!(!kept[0].is_protected);
+            for deleted in [&paced, &paced_retention] {
+                assert_eq!(
+                    cold.serve(
+                        "GET",
+                        &format!("/dvr/{}/playlist.m3u8", deleted.id),
+                        None,
+                        &[]
+                    )
+                    .await
+                    .status,
+                    404
+                );
+            }
+            assert!(absent(&paced_path) && absent(paced_path.parent().unwrap()));
+            assert!(absent(&retention_path) && absent(retention_path.parent().unwrap()));
+            let cold_manifest = cold
+                .serve("GET", &format!("{early_prefix}playlist.m3u8"), None, &[])
+                .await;
+            assert_eq!(cold_manifest.status, 200);
+            assert_eq!(cold_manifest.body, early_manifest.body);
+            for (saved_name, source_name) in early_segments.iter().zip(&names) {
+                let response = cold
+                    .serve("GET", &format!("{early_prefix}{saved_name}"), None, &[])
+                    .await;
+                assert_eq!(response.status, 200);
+                assert_eq!(&response.body, &assets[source_name]);
+            }
+            assert_eq!(
+                cold.get_storage_info().used_by_recordings_bytes,
+                early_row.file_size_bytes
+            );
+            let verified_retained = cold
+                .verified_cleanup_total(&cold.recordings.lock().unwrap())
+                .unwrap();
+            assert_eq!(verified_retained, early_row.file_size_bytes);
+            if let Some(dir) = &evidence_dir {
+                let receipt = serde_json::json!({"kind":"native-completed-quota-and-retention","quotaDeleted":paced.id,
+                    "retentionDeleted":paced_retention.id,"retainedTypedPartial":early.id,"quotaDeletedCount":1,"retentionDeletedCount":1,
+                    "rowsAfterQuota":after_quota,"rowsAfterColdRetention":kept.len(),"beforeBytes":total,
+                    "retainedBytes":early_row.file_size_bytes,"verifiedAfterQuotaBytes":verified_after_quota,"verifiedRetainedBytes":verified_retained,"coldServedBytesExact":true,"protectedCompletedBytesExactAfterQuota":true,
+                    "exactDeletedPathsAndParentNotFound":true,"coldDeletedServeRefused":true,"authoredRetentionAgeDays":2});
+                evidence_file(
+                    &dir.join("cleanup-receipt.json"),
+                    &serde_json::to_vec_pretty(&receipt).unwrap(),
+                );
             }
         });
     }

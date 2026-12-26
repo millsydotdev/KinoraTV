@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, type KeyboardEvent } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { Icon, resolveIconName, type IconName } from './Icon'
 import type { Bouquet } from '../lib/bouquetManager'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -48,6 +48,37 @@ export function CategoryDrawer({
   const drawerRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const focusTimeoutRef = useRef<number | null>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const backdrop = drawerRef.current?.parentElement
+    const main = backdrop?.closest('main')
+    const shell = main?.closest('.shell')
+    if (!backdrop || !main || !shell) return
+
+    const place = () => {
+      const top = shell.querySelector(':scope > .offline-banner') ? main.getBoundingClientRect().top : 0
+      backdrop.style.paddingTop = top > 0 ? Math.ceil(top) + 'px' : ''
+    }
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    const trackNotice = () => {
+      resize?.disconnect()
+      const notice = shell.querySelector(':scope > .offline-banner')
+      if (notice) resize?.observe(notice)
+      place()
+    }
+    const changes = new MutationObserver(trackNotice)
+    changes.observe(shell, { childList: true })
+    trackNotice()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place)
+    return () => {
+      changes.disconnect()
+      resize?.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place)
+    }
+  }, [open])
 
   useEffect(() => {
     if (open) {

@@ -316,10 +316,10 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
     return { left: viewLeft, top: viewTop, safeWidth: width, maxHeight, arrowOffset: 0, placement: 'dock' }
   }
   if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
-    return { left: exclusion.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' }
+    return { left: exclusion.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: viewBottom - verticalTop, placement: 'right' }
   } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
     const available = Math.min(sideWidth, leftSpace)
-    return { left: exclusion.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: safeHeight, placement: 'left' }
+    return { left: exclusion.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: viewBottom - verticalTop, placement: 'left' }
   } else {
     const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
     // Never point an arrow into a nonexistent lane. A detached, scrollable

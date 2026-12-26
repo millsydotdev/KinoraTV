@@ -2131,21 +2131,12 @@ function useStoreValue(
         }
         const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
         const programmes = new Map(days.get(day))
-        // Every answering owner reports the whole day for this member, not a delta.
-        // An acknowledged empty retry must clear provisional slots rather than promote
-        // them to current listings. Keep unrelated members and incomplete rows intact.
-        const checkedMembers = new Set(checked)
-        for (const id of checkedMembers) programmes.set(id, dayProgrammes.get(id) ?? [])
-        for (const [id, items] of dayProgrammes) {
-          if (checkedMembers.has(id)) continue
-          const existing = programmes.get(id)
-          if (!existing || existing.length === 0) {
-            programmes.set(id, items)
-          } else if (items.length > 0) {
-            const combined = new Map(existing.map((p) => [p.id, p]))
-            items.forEach((p) => combined.set(p.id, p))
-            programmes.set(id, [...combined.values()])
-          }
+        // Each owner returns a whole day. A retry can select a different owner,
+        // so replace its predecessor's slots. Only a complete reply can clear them.
+        for (const id of checked) programmes.set(id, dayProgrammes.get(id) ?? [])
+        for (const id of incomplete) {
+          const items = dayProgrammes.get(id)
+          if (items && (items.length > 0 || !programmes.has(id))) programmes.set(id, items)
         }
         days.set(day, programmes)
         let failed = e.key === epgKey ? e.failed : NO_FAILURES
@@ -2820,18 +2811,19 @@ function useStoreValue(
         setXtreamSources((current) => [...current.filter((saved) => saved.id !== source.id), source])
         replaceCatalogue(source.id, catalogue, source.enabled !== false)
       },
-      commitXtreamSource: async (sourceId:string,token:string,name:string,isCurrent:()=>boolean)=>{
-        if(!inNativeShell()||isKidsMode||!canWriteProfileOwner()||!isCurrent()||!canSave.current||
+      commitXtreamSource: async (sourceId:string,token:string,name:string,isCurrent:(phase:'admit'|'feedback')=>boolean)=>{
+        if(!inNativeShell()||isKidsMode||!canSave.current||
             sourceRestoreGate.current||pendingSourceRemoval.current||pendingSetupPlaylistSave.current||
-            xtreamMutationPending.current.has(sourceId))throw new Error('Saved sources are busy or unavailable. Review the provider again.')
+            xtreamMutationPending.current.has(sourceId)||!canWriteProfileOwner()||!isCurrent('admit')||
+            sourceRestoreGate.current||pendingSourceRemoval.current||pendingSetupPlaylistSave.current||xtreamMutationPending.current.has(sourceId))throw new Error('Saved sources are busy or unavailable. Review the provider again.')
         const lease=acquireSavedSourceWriteLease()
         if(!lease)throw new Error('The saved-source writer is busy. Review the provider again.')
+        if(!beginXtreamMutation(sourceId)){lease.release();throw new Error('The provider changed before it could be saved.')}
         sourceRestoreGate.current=true
-        beginXtreamMutation(sourceId)
         let invoked=false,retainGate=false
         try{
           await Promise.all([lease.ready,...sourceWrites.current])
-          if(!canWriteProfileOwner()||!isCurrent())throw new Error('The active profile or setup changed. Review the provider again.')
+          if(!canWriteProfileOwner()||!isCurrent('admit')||!canWriteProfileOwner()||!isCurrent('admit'))throw new Error('The active profile or setup changed. Review the provider again.')
           invoked=true
           const receipt=await commitPreparedXtreamSource(sourceId,token,name,lease)
           const {source,catalogue}=receipt
@@ -2844,7 +2836,7 @@ function useStoreValue(
               current.map(saved=>saved.id===sourceId?row:saved):[...current,row])
             replaceCatalogue(sourceId,catalogue,source.enabled!==false,false)
           })
-          return {...receipt,ownerCurrent:canWriteProfileOwner()&&isCurrent()}
+          return {...receipt,ownerCurrent:canWriteProfileOwner()&&isCurrent('feedback')}
         }catch(error){
           const safelyRefused=Boolean(error&&typeof error==='object'&&'code'in error&&error.code==='cancelled')
           if(invoked&&!safelyRefused){

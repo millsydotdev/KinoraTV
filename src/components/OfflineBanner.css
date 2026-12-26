@@ -50,6 +50,34 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
+/* The player notice follows the actual visual viewport during pinch or
+ * keyboard obstruction. A focused Skip link reserves the earlier lane;
+ * its native fragment action and the notice's own status/dismiss remain
+ * separate. In a short lane the notice itself is a genuine scroll region. */
+.offline-banner.is-player-visual-lane {
+  --offline-available-height: max(0px, calc(var(--offline-skip-viewport-bottom) - var(--offline-skip-focus-top) - var(--safe-bottom, 0px)));
+  --offline-available-width: max(0px, calc(var(--offline-visual-width) - var(--safe-left, 0px) - var(--safe-right, 0px)));
+  top: var(--offline-skip-focus-top);
+  left: calc(var(--offline-visual-left) + var(--safe-left, 0px));
+  right: auto;
+  inline-size: var(--offline-available-width);
+  max-block-size: var(--offline-available-height);
+  min-block-size: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: min(8px, calc(var(--offline-available-height) / 8));
+  padding-inline: min(16px, calc(var(--offline-available-width) / 8));
+}
+.offline-banner.is-skip-focus-offset {
+  /* Keep the original animation clock; a focus change must not restart it. */
+  transform: none !important;
+}
+.offline-banner.is-player-visual-lane .offline-banner-content { min-inline-size: 0; overflow-wrap: anywhere; }
+.offline-banner.is-player-visual-lane .offline-banner-content > svg { flex: 0 0 auto; }
+.offline-banner.is-player-visual-lane .offline-banner-dismiss { flex: 0 0 auto; min-inline-size: 44px; min-block-size: 44px; }
+
 /* All ordinary application routes share a shell. Reserve the notice's
  * actual intrinsic height before the sidebar/main row so the top navigation,
  * including the phone menu button, stays painted and actionable offline.

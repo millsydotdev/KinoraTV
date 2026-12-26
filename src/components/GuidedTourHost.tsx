@@ -49,7 +49,7 @@ export function GuidedTourHost() {
   const [audioDockRect, setAudioDockRect] = useState<TargetRect | null>(null)
   const [targetResolved, setTargetResolved] = useState(false)
   const [viewport, setViewport] = useState(readTourViewport)
-  const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220, actionGeometry: '' })
+  const [calloutSize, setCalloutSize] = useState({ width: 360, height: 220, actionGeometry: '', protectedGeometry: '' })
   const [position, setPosition] = useState<TourPosition>({ left: 12, top: 12, arrowOffset: 0, placement: 'center' })
   const calloutRef = useRef<HTMLElement>(null)
   const targetRef = useRef<HTMLElement | null>(null)
@@ -63,6 +63,9 @@ export function GuidedTourHost() {
     : savedTour
   const currentStep = tour?.steps[tourStep]
   const targetFlyout = target?.closest<HTMLElement>('.sidebar-flyout') ?? null
+  // Both coordinated appearance choices stay reachable, including before
+  // playback starts and while a real narrow visual viewport is restored.
+  const presetGroup = target?.closest<HTMLElement>('[data-tour-protect="appearance-presets"]') ?? null
   // A route can reserve actual space when overlaying the surface would
   // obstruct its content. Keep each presentation tied to its own route.
   const inlinePresentation = pathname === '/setup' && currentStep?.id === 'setup-devices' ? 'inline'
@@ -297,25 +300,28 @@ export function GuidedTourHost() {
       setViewport((previous) => !targetFlyout && Object.keys(measured).every(key=>measured[key as keyof typeof measured]===previous[key as keyof typeof measured]) ? previous : measured)
       if (calloutRef.current) {
         const callout = calloutRef.current.getBoundingClientRect()
-        const actionGeometry = target?.closest('[data-tour-protect="appearance-presets"]')
+        const actionGeometry = presetGroup
           ? [...calloutRef.current.querySelectorAll('button')].map(button => button.getBoundingClientRect().height).join(',')
           : ''
-        setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height && previous.actionGeometry === actionGeometry
-          ? previous : { width: callout.width, height: callout.height, actionGeometry })
+        const protectedRect = presetGroup?.isConnected ? presetGroup.getBoundingClientRect() : null
+        const protectedGeometry = protectedRect ? [protectedRect.left, protectedRect.top, protectedRect.right, protectedRect.bottom].join(',') : ''
+        setCalloutSize((previous) => previous.width === callout.width && previous.height === callout.height && previous.actionGeometry === actionGeometry && previous.protectedGeometry === protectedGeometry
+          ? previous : { width: callout.width, height: callout.height, actionGeometry, protectedGeometry })
       }
     })
     if (target) observer.observe(target)
     if (targetFlyout) observer.observe(targetFlyout)
+    if (presetGroup) observer.observe(presetGroup)
     if (calloutRef.current) {
       observer.observe(calloutRef.current)
       // A capped outer scroll body may not resize when an enabled label
       // wraps. Observe actual protected-step actions as well.
-      if (target?.closest('[data-tour-protect="appearance-presets"]')) {
+      if (presetGroup) {
         for (const button of calloutRef.current.querySelectorAll('button')) observer.observe(button)
       }
     }
     return () => observer.disconnect()
-  }, [target, targetFlyout, tourStep, currentStep?.presentation, readerSurface])
+  }, [target, targetFlyout, presetGroup, tourStep, currentStep?.presentation, readerSurface])
 
   useEffect(() => {
     if (currentStep?.presentation !== 'overview') return
@@ -410,11 +416,9 @@ export function GuidedTourHost() {
     const bounds = { viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, height }
     const compactOverview = !tv && ((viewport.right-viewport.left) <= 600 ||
       ((viewport.bottom-viewport.top) <= 560 && window.matchMedia('(pointer: coarse)').matches))
-    const activePlayback = viewBottom !== viewportBottom
-    const presetGroup = activePlayback ? target?.closest<HTMLElement>('[data-tour-protect="appearance-presets"]') : null
-    const protectedRect = targetFlyout ? rectOf(targetFlyout) : presetGroup ? rectOf(presetGroup) : undefined
+    const protectedRect = targetFlyout ? rectOf(targetFlyout) : presetGroup?.isConnected ? rectOf(presetGroup) : undefined
     let minimumDockHeight: number | null = null
-    if (presetGroup && body) {
+    if (presetGroup?.isConnected && body) {
       // A compact dock may scroll its prose, but at least one complete action
       // must fit the visible body at a time. Measure the largest enabled
       // actual action, so every action can be scrolled fully into view. This
@@ -432,11 +436,11 @@ export function GuidedTourHost() {
       const needed = shell + verticalPadding(bodyStyle) + Math.max(...heights)
       if (heights.length && heights.every(height => Number.isFinite(height) && height > 0) && Number.isFinite(needed) && needed > 0) minimumDockHeight = Math.ceil(needed)
     }
-    const packed = presetGroup && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
+    const packed = presetGroup?.isConnected && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
       : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv, minimumDockHeight: presetGroup ? minimumDockHeight : undefined }))
-  }, [currentStep?.presentation, inlineSlot, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
+  }, [currentStep?.presentation, inlineSlot, readerSurface, targetRect, target, targetFlyout, presetGroup, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
     if (!tourId) return

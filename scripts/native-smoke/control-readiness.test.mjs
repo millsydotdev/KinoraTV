@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {Window} from 'happy-dom'
-import {ownedControlReadySource} from './control-readiness.mjs'
+import {ownedControlReadySource,nativeControlActionableSource} from './control-readiness.mjs'
 test('090 authored feed region can mount before exact retry control; only the one enabled owned episode advances',async()=>{
   const window=new Window(),document=window.document
   try{
@@ -31,5 +31,27 @@ test('090 exact Library launcher text and one mounted receiver are required',asy
     assert.equal(ready(),false)
     document.querySelector('button').textContent='Downloads';assert.equal(ready(),true)
     document.querySelector('button').disabled=true;assert.equal(ready(),false)
+  }finally{await window.happyDOM.abort()}
+})
+test('250 exact native enabled audio range needs explicit admission; ordinary controls retain their contract',async()=>{
+  const window=new Window(),document=window.document
+  try{
+    document.body.innerHTML='<aside class="audio-player-bar" aria-label="Audio Playback Bar"><input type="range" data-native-range-keys="true" aria-label="Seek audio position"><button>Play</button><div role="slider" aria-label="Seek audio position"></div></aside>'
+    const bar=document.querySelector('aside'),range=bar.querySelector('input'),button=bar.querySelector('button'),fake=bar.querySelector('div')
+    const ready=(element,options={})=>Function('element','options','return ('+nativeControlActionableSource+')(element,options)')(element,options)
+    assert.equal(ready(button),true)
+    assert.equal(ready(button,{nativeRange:true}),false)
+    assert.equal(ready(range),false)
+    assert.equal(ready(range,{nativeRange:'true'}),false)
+    assert.equal(ready(range,{nativeRange:true}),true)
+    assert.equal(ready(fake,{nativeRange:true}),false)
+    range.disabled=true;assert.equal(ready(range,{nativeRange:true}),false);range.disabled=false
+    range.setAttribute('aria-disabled','true');assert.equal(ready(range,{nativeRange:true}),false);range.removeAttribute('aria-disabled')
+    bar.setAttribute('inert','');assert.equal(ready(range,{nativeRange:true}),false);bar.removeAttribute('inert')
+    bar.hidden=true;assert.equal(ready(range,{nativeRange:true}),false);bar.hidden=false
+    range.removeAttribute('data-native-range-keys');assert.equal(ready(range,{nativeRange:true}),false);range.setAttribute('data-native-range-keys','true')
+    bar.setAttribute('aria-label','Other player');assert.equal(ready(range,{nativeRange:true}),false);bar.setAttribute('aria-label','Audio Playback Bar')
+    range.setAttribute('aria-label','Volume');assert.equal(ready(range,{nativeRange:true}),false);range.setAttribute('aria-label','Seek audio position')
+    assert.equal(ready(range,{nativeRange:true}),true)
   }finally{await window.happyDOM.abort()}
 })

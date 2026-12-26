@@ -54,6 +54,7 @@ const TraktSettingsModal = lazy(() => import('./components/TraktSettingsModal').
 const DownloadsModal = lazy(() => import('./components/DownloadsModal').then((m) => ({ default: m.DownloadsModal })))
 import { AudioPlayerBar } from './components/AudioPlayerBar'
 import { OfflineBanner } from './components/OfflineBanner'
+import { SkipToContent, type SkipFocusLane } from './components/SkipToContent'
 import { UpdateNotificationBanner } from './components/UpdateNotificationBanner'
 import { HeaderNavigationProvider } from './components/HeaderNavigation'
 import { GuidedTourHost } from './components/GuidedTourHost'
@@ -266,6 +267,11 @@ function Shell() {
   const isSetupRoute = pathname === '/setup'
   // Full-window screens: no sidebar.
   const inPlayer = pathname.startsWith('/watch/') || pathname === '/setup'
+  const [skipFocusLane, setSkipFocusLane] = useState<SkipFocusLane | null>(null)
+  const publishSkipFocusLane = useCallback((next: SkipFocusLane | null) => setSkipFocusLane(previous =>
+    previous?.noticeTop === next?.noticeTop && previous?.viewportBottom === next?.viewportBottom &&
+    previous?.viewportLeft === next?.viewportLeft && previous?.viewportWidth === next?.viewportWidth &&
+    previous?.skipFocused === next?.skipFocused && previous?.constrained === next?.constrained ? previous : next), [])
   const [navOpen, setNavOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const paletteReturnFocusRef = useRef<HTMLElement | null>(null)
@@ -1019,9 +1025,9 @@ function Shell() {
 
   return (
     <NavMenuContext.Provider value={openNav}>
-      <a href="#main" className="skip-link">Skip to content</a>
+      <SkipToContent protectPlayerNotice={inPlayer && !isSetupRoute} onFocusLane={publishSkipFocusLane} />
       <div className={isSetupRoute ? 'shell is-setup' : inPlayer ? '' : `shell${pathname === '/books' ? ' is-books' : ''}${mediaLibrary.currentAudio ? ' has-audio-bar' : ''}`}>
-      <OfflineBanner />
+      <OfflineBanner skipFocusLane={inPlayer && !isSetupRoute ? skipFocusLane : null} />
       {!inPlayer && !isSetupRoute && <Sidebar open={navOpen} onClose={closeNav} />}
       <main id="main" data-podcast-dock-scroll={pathname === '/podcasts' ? 'true' : undefined} className={`main${pathname === '/live' ? ' is-live-page' : ''}`} tabIndex={-1}>
         {!inPlayer && !isSetupRoute && <UpdateNotificationBanner onViewReleaseNotes={openWhatsNew} />}

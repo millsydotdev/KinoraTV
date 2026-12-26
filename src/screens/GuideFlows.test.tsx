@@ -303,6 +303,40 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.requests).toHaveLength(2)
   })
 
+  it('keeps only the latest usable day when a different Guide owner answers a partial retry', async () => {
+    const secondGuide = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
+    native.loadSources.mockResolvedValue(loaded([savedGuide, secondGuide]))
+    await mount('/sources')
+    const probe = captureFutureDay()
+    const missing = (guide: string): GuideAnswer => ({
+      guide, loaded: false, matches: [{ id: 'One.uk', channel: null }], programmes: [],
+    })
+    await probe.request(oneId)
+    await act(async () => probe.requests[0]!.result.resolve([
+      missing(savedGuide.id),
+      { ...probe.loadedAnswer('One.uk', 'Fallback listing'), guide: secondGuide.id },
+    ]))
+    expect(probe.titles(oneId)).toEqual(['Fallback listing'])
+    expect(probe.readiness(oneId)).toBe('failed')
+
+    const primary = probe.loadedAnswer('One.uk', 'Shifted listing')
+    await probe.request(oneId, true)
+    await act(async () => probe.requests[1]!.result.resolve([
+      { ...primary, programmes: primary.programmes.map((p) => ({ ...p, start: p.start + MIN })) },
+      missing(secondGuide.id),
+    ]))
+    expect(probe.titles(oneId)).toEqual(['Shifted listing'])
+    expect(activeStore.programmeAt(activeStore.findChannel(oneId)!, probe.day + MIN)).toBeUndefined()
+    expect(probe.readiness(oneId)).toBe('failed')
+
+    await probe.request(oneId, true)
+    await act(async () => probe.requests[2]!.result.resolve([
+      { ...primary, programmes: [] }, missing(secondGuide.id),
+    ]))
+    expect(probe.titles(oneId)).toEqual(['Shifted listing'])
+    expect(probe.readiness(oneId)).toBe('failed')
+  })
+
   it('replaces provisional same-member listings when all Guide owners later confirm an empty window', async () => {
     const secondGuide = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
     native.loadSources.mockResolvedValue(loaded([savedGuide, secondGuide]))

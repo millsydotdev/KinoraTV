@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readCaptionRaster } from './caption-raster.mjs'
+import { nativeControlActionableSource } from './control-readiness.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
@@ -23,16 +24,28 @@ const phases = new Set([
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr', 'dvr-075', 'sleep-night-091', 'podcast-credit-251',
+  'dvr', 'dvr-075', 'sleep-night-091', 'podcast-credit-251', 'podcast-seek-250',
   'download-090-start', 'download-090-resume', 'download-090-offline',
   'source-file-239-add', 'source-file-239-remove', 'source-file-239-cold',
 ])
-if (!phases.has(phase) || !['dev', 'release'].includes(kind)) {
+if (!phases.has(phase) || !['dev', 'release'].includes(kind) || phase==='podcast-seek-250'&&kind!=='dev') {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
   console.error('Supported phases: %s', [...phases].join(', '))
   process.exit(2)
 }
 if (app === '--check-phase') process.exit(0)
+if (phase === 'podcast-seek-250') {
+  assert.equal(kind,'dev')
+  assert.equal(process.env.KINORA_250_DISPOSABLE,'1','Explicit disposable native manual seek admission required')
+  assert.equal(process.env.KINORA_251_FIXTURE_MODE,'generated-ci','Exact generated native AAC fixture required')
+  const root=fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  const base=path.join(root,'env-ci-podcast-seek-250')
+  for(const [variable,leaf] of [['XDG_DATA_HOME','data'],['XDG_CACHE_HOME','cache'],['XDG_CONFIG_HOME','config']]){
+    const directory=path.join(base,leaf)
+    assert.equal(fs.realpathSync(process.env[variable]),directory)
+    assert.deepEqual(fs.readdirSync(directory),[],'Native manual seek requires a fresh disposable owner root')
+  }
+}
 if (phase.startsWith('source-file-239-')) {
   assert.equal(kind,'dev')
   assert.equal(process.env.KINORA_239_DISPOSABLE,'1')
@@ -161,7 +174,7 @@ const nativeControlState = (selector,options={}) => js(`const options=arguments[
     if(n!==e&&(n===document.scrollingElement||/^(auto|scroll|overlay)$/.test(cs.overflowY)||/^(auto|scroll|overlay)$/.test(cs.overflowX))&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1)){
       const p=n.getBoundingClientRect();scrollParents.push({class:n.className,tag:n.tagName,top:p.top,bottom:p.bottom,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft,clientHeight:n.clientHeight,scrollHeight:n.scrollHeight})}}
   const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
-  const actionable=e.matches('button:not(:disabled),summary')&&e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]');
+  const actionable=(${nativeControlActionableSource})(e,options);
   const hitOwned=!!hit&&(hit===e||e.contains(hit));
   // For an expanded Settings disclosure, the target's full box must
   // fit its clipping ancestors, not merely have a positive layout rect.
@@ -1356,7 +1369,8 @@ try {
     await runDownload090({phase,FX,go,until,js,jsAsync,pointerClickSel,pointerClickText,clickStableNative,setValue,pressEscape,capture,wait,ok,note})
   }
 
-  if (phase === 'podcast-credit-251') {
+  if (phase === 'podcast-credit-251' || phase === 'podcast-seek-250') {
+    const manualSeek250=phase==='podcast-seek-250'
     // Two explicitly separate provenance arms: retained exact authorized audio
     // or a newly generated, qualified synthetic CI tone. Neither is browser-shaped IPC.
     const {createHash}=await import('node:crypto')
@@ -1406,10 +1420,12 @@ try {
     const readVault=async()=>await jsAsync(`const done=arguments[arguments.length-1];
       window.__TAURI_INTERNALS__.invoke('load_podcast_profile',{profileId:arguments[0]})
         .then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,owner)
-    const sourceFile=kind=>`podcast-251-${kind}.xml`
-    const mediaFile=kind=>`podcast-251-${kind}${ext}`
-    for(const [kind,known] of [['rss-known',true],['atom-known',true],['rss-unknown',false],['atom-unknown',false]]){
-      const rss=kind.startsWith('rss'),show='Owned #251 '+kind,episode='Episode '+kind
+    const prefix=manualSeek250?'podcast-250':'podcast-251'
+    const sourceFile=kind=>`${prefix}-${kind}.xml`
+    const mediaFile=kind=>`${prefix}-${kind}${ext}`
+    const arms=manualSeek250?[['rss-known',true]]:[['rss-known',true],['atom-known',true],['rss-unknown',false],['atom-unknown',false]]
+    for(const [kind,known] of arms){
+      const rss=kind.startsWith('rss'),show='Owned #'+(manualSeek250?'250':'251')+' '+kind,episode='Episode '+kind
       const publisher=known?'Actual Publisher '+kind:undefined
       const editor='Editor Contact '+kind,guest='Episode Guest '+kind,description='Description is not publisher '+kind
       const url=S1+'/'+sourceFile(kind),audioUrl=S1+'/'+mediaFile(kind)
@@ -1454,7 +1470,9 @@ try {
       assert.ok(sub);assert.equal(sub.title,show);assert.equal(sub.author??undefined,publisher);assert.equal(sub.authorSource??undefined,known?(rss?'itunes':'atom'):undefined)
       // Subscription schema deliberately retains identity but not the show synopsis.
       // The exact episode synopsis must remain description metadata, never publisher.
-      assert.ok(persisted.episodes[sub.id].some(e=>e.title===episode&&e.audioUrl===audioUrl&&e.description===description))
+      const matchingEpisode=persisted.episodes[sub.id].filter(e=>e.title===episode&&e.audioUrl===audioUrl&&e.description===description)
+      assert.ok(matchingEpisode.length>0)
+      if(manualSeek250)assert.equal(matchingEpisode.length,1,'exact current durable episode identity')
       assert.equal(await js("return localStorage.getItem('kinora.active_profile.v1')"),owner)
       await go('/podcasts')
       const playSelector=`button[aria-label="Play ${episode}"]`
@@ -1557,6 +1575,10 @@ try {
         assert.ok(dsp?.topology&&dsp.rms>0.0001&&dsp.graphState==='running'&&dsp.volume>0&&dsp.volume<=1,'Exact active DSP output unavailable')
         assert.deepEqual(dsp.gains,[0,0,0],'Fresh profile or restored prior EQ must be Flat')
         assert.equal(dsp.fftSize,64,'Initial playback uses the owned compact analysis graph')
+        if(manualSeek250){
+          const {runManualPodcastSeek250}=await import('./podcast-seek-250.mjs')
+          await runManualPodcastSeek250({owner,episodeId:matchingEpisode[0].id,episode,attachedSrc,mediaSha,js,until,clickStableNative,pressKey,capture,note})
+        }else{
         assert(await js(`const a=document.querySelector('.audio-player-bar audio'),g=window.__251Graphs.find(row=>row.element===a),nodes=window.__251DSPNodes.filter(row=>row.context===g?.context&&row.kind==='analyser');
           if(nodes.length!==1)return false;window.__251OwnedAnalyzer=nodes[0].node;return true`),'Exact owned analyzer identity must be retained')
         // Select the real app EQ control and verify the actual live nodes, not
@@ -1581,6 +1603,7 @@ try {
         const spokenDSP=await eq251('Spoken Word',[-5,5,1],dsp)
         const flatDSP=await eq251('Flat',[0,0,0],spokenDSP)
         note('251 exact guarded fetch and decoded Blob with full advancing DSP topology and signal',JSON.stringify({kind,mediaHits:mediaHits(),...attachment,dsp,spokenDSP,flatDSP}))
+        }
       }catch(error){
         const state=await js(`const a=document.querySelector('.audio-player-bar audio');return {
           path:location.pathname,title:document.querySelector('.audio-player-name')?.textContent??null,
@@ -1636,6 +1659,14 @@ try {
         throw error
       }finally{
         await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];delete window.__251OwnedAnalyzer;delete window.__251DSPReceipt; window.__251Observer?.abort()').catch(()=>{})
+      }
+      if(manualSeek250){
+        assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}],'manual seek must remain on exact admitted finite Blob without extra fetch')
+        assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact manual seek native stop control unavailable')
+        await clickStableNative('.audio-player-btn-close','250-exact-stop')
+        assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Manual seek owner decoder did not retire')
+        ok('actual native finite AAC podcast pointer and keyboard seek, exact pre/post acknowledgment checkpoint and same decoder resume/retirement',true)
+        continue
       }
       // Reuse the actual Now Playing panel opened for the EQ interaction.
       // Never click the compact trigger while that modal is still overlaying it.

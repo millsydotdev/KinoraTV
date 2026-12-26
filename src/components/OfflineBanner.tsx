@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FocusEvent } from 'react'
 import { Icon } from './Icon'
 import './OfflineBanner.css'
+import type { SkipFocusLane } from './SkipToContent'
 
 const RESTORED_NOTICE_MS = 3500
 
-export function OfflineBanner() {
+export function OfflineBanner({ skipFocusLane = null }: { skipFocusLane?: SkipFocusLane | null } = {}) {
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false))
   const [justRestored, setJustRestored] = useState(false)
   const [dismissed, setDismissed] = useState(false)
-  const restoreDismiss = useRef<HTMLButtonElement>(null)
+  const noticeOwner = useRef<HTMLDivElement>(null)
+  const [noticeFocused, setNoticeFocused] = useState(false)
   const expireOnBlur = useRef(false)
   const restoredTimer = useRef<number | null>(null)
 
@@ -36,7 +38,7 @@ export function OfflineBanner() {
       setDismissed(false)
       restoredTimer.current = window.setTimeout(() => {
         restoredTimer.current = null
-        if (document.activeElement === restoreDismiss.current) {
+        if (noticeOwner.current?.contains(document.activeElement)) {
           expireOnBlur.current = true
         } else {
           setJustRestored(false)
@@ -53,11 +55,32 @@ export function OfflineBanner() {
     }
   }, [])
 
+  const offsetClass = skipFocusLane ? ` is-player-visual-lane${skipFocusLane.skipFocused ? ' is-skip-focus-offset' : ''}` : ''
+  const offsetStyle = skipFocusLane ? ({ '--offline-skip-focus-top': `${skipFocusLane.noticeTop}px`,
+    '--offline-skip-viewport-bottom': `${skipFocusLane.viewportBottom}px`,
+    '--offline-visual-left': `${skipFocusLane.viewportLeft}px`, '--offline-visual-width': `${skipFocusLane.viewportWidth}px` } as CSSProperties) : undefined
+
+  // Any special visual lane is an explicitly keyboard-scrollable region.
+  // Actual wrapped text or horizontal overflow can occur even at >=44px
+  // lane height. Do not guess from the lane height or insert an ordinary
+  // extra stop; retain an already-focused physical notice until it blurs.
+  const noticeTabIndex = skipFocusLane || (noticeFocused && noticeOwner.current === document.activeElement) ? 0 : undefined
+  const onNoticeFocus = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) setNoticeFocused(true)
+  }
+  const onNoticeBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) setNoticeFocused(false)
+    if (justRestored && expireOnBlur.current && !event.currentTarget.contains(event.relatedTarget)) {
+      expireOnBlur.current = false
+      setJustRestored(false)
+    }
+  }
+
   if (dismissed) return null
 
   if (justRestored) {
     return (
-      <div className="offline-banner is-online-restored" role="status">
+      <div ref={noticeOwner} className={`offline-banner is-online-restored${offsetClass}`} style={offsetStyle} tabIndex={noticeTabIndex} onFocus={onNoticeFocus} onBlur={onNoticeBlur} role="status">
         <div className="offline-banner-content">
           <Icon name="check" size={16} />
           <span>Back online. Sources and guides will refresh on their next update.</span>
@@ -65,12 +88,6 @@ export function OfflineBanner() {
         <button
           type="button"
           className="offline-banner-dismiss"
-          ref={restoreDismiss}
-          onBlur={() => {
-            if (!expireOnBlur.current) return
-            expireOnBlur.current = false
-            setJustRestored(false)
-          }}
           onClick={() => setJustRestored(false)}
           aria-label="Dismiss banner"
         >
@@ -83,7 +100,7 @@ export function OfflineBanner() {
   if (!isOffline) return null
 
   return (
-    <div className="offline-banner" role="alert">
+    <div ref={noticeOwner} className={`offline-banner${offsetClass}`} style={offsetStyle} tabIndex={noticeTabIndex} onFocus={onNoticeFocus} onBlur={onNoticeBlur} role="alert">
       <div className="offline-banner-content">
         <Icon name="warning" size={16} />
         <span>You are currently offline. Kinora is operating with cached schedules and saved library content.</span>

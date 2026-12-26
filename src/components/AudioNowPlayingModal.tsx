@@ -41,6 +41,7 @@ export interface AudioNowPlayingModalProps {
   focusDesktopClose?: boolean
   mixerSampleRate?: number | null
   currentTime?: number
+  seekPreviewTime?: number
   duration?: number
   onSeek?: (timeSec: number) => void
   onSkip?: (deltaSec: number) => void
@@ -104,6 +105,7 @@ export function AudioNowPlayingModal({
   focusDesktopClose,
   mixerSampleRate,
   currentTime = 0,
+  seekPreviewTime,
   duration = 0,
   onSeek,
   onSkip,
@@ -407,7 +409,8 @@ export function AudioNowPlayingModal({
               {phoneSeekable && Number.isFinite(duration) && duration > 0 && onSeek && (
                 <div className="anp-seek-row audio-phone-seek">
                   <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
-                  <input type="range" min={0} max={duration} step={1} value={Math.min(currentTime, duration)}
+                  <input type="range" min={0} max={duration} step={1} value={Math.min(seekPreviewTime ?? currentTime, duration)}
+                    aria-valuetext={seekPreviewTime === undefined ? undefined : `Requested ${seekPreviewTime} seconds, awaiting confirmation`}
                     onChange={(e) => onSeek(parseFloat(e.target.value))} aria-label="Seek audio position" className="anp-seek-slider" />
                   <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
                 </div>
@@ -462,7 +465,8 @@ export function AudioNowPlayingModal({
         {!radio && Number.isFinite(duration) && duration > 0 && onSeek && (
           <div className="anp-seek-row">
             <span className="anp-time tnum">{`${Math.floor(currentTime / 60)}:${String(Math.floor(currentTime % 60)).padStart(2, '0')}`}</span>
-            <input type="range" min={0} max={duration} step={1} value={Math.min(currentTime, duration)}
+            <input type="range" min={0} max={duration} step={1} value={Math.min(seekPreviewTime ?? currentTime, duration)}
+              aria-valuetext={seekPreviewTime === undefined ? undefined : `Requested ${seekPreviewTime} seconds, awaiting confirmation`}
               onChange={(e) => onSeek(parseFloat(e.target.value))} aria-label="Seek audio position" className="anp-seek-slider" />
             <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
           </div>

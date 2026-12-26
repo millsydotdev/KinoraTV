@@ -13,6 +13,7 @@ chmod 700 "$KINORA_SMOKE_DIR/runtime"
 export XDG_RUNTIME_DIR="$KINORA_SMOKE_DIR/runtime"
 E="$KINORA_SMOKE_DIR/evidence"
 test -x src-tauri/target/debug/kinora
+node --test scripts/native-smoke/podcast-seek-250.test.mjs > "$E/podcast-250-receipt-validator.log" 2>&1
 {
   printf 'Commit: %s\n' "$GITHUB_SHA"
   printf 'Scope: Linux WebKitGTK native development binary, local fixtures only\n'
@@ -38,6 +39,7 @@ cleanup() {
     # Retain only the four explicitly authored #251 route names, not headers,
     # credentials, or other source addresses.
     awk '$2=="GET" && $3~/^\/podcast-251-(rss|atom)-(known|unknown)\.(xml|m4a|mp3)$/ {print $2,$3}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/podcast-251-fixture-routes.txt"
+    awk '($2=="GET" || $2=="RESP") && $1~/^[0-9]+\.[0-9]+$/ && $3~/^\/podcast-250-rss-known\.(xml|m4a)$/ {if($2=="GET")print $1,$2,$3;else if($4~/^[0-9][0-9][0-9]$/)print $1,$2,$3,$4}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/podcast-250-fixture-routes.txt"
     # Exact authored playback route requests and response statuses only. The
     # raw fixture log keeps query strings and headers private, including on failure.
     awk '($2=="GET" || $2=="RESP") && $1~/^[0-9]+\.[0-9]+$/ {split($3,p,"?"); if(p[1]~/^\/(master\.m3u8|progressive\.mp4|drm\.m3u8|(slow\/)?hls\/(index\.m3u8|seg[0-9]{2}\.ts)|aes\/(index\.m3u8|seg[0-9]{2}\.ts|key\.bin)|missing\/(index\.m3u8|seg[0-9]{2}\.ts))$/){if($2=="GET")print $1,$2,p[1];else if($4~/^[0-9][0-9][0-9]$/)print $1,$2,p[1],$4}}' "$KINORA_SMOKE_DIR/fixture.log" > "$E/playback-fixture-routes.txt"
@@ -65,7 +67,7 @@ for phase in fresh playback guide; do
   awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log" || phase_status=1
   test "$phase_status" -eq 0
 done
-# Both product-specific phases are mandatory. Preserve each independent
+# All product-specific phases are mandatory. Preserve each independent
 # terminal evidence even if the other fails; any failure fails the native job.
 new_status=0
 # Run existing required phases first; a fixture-generation problem is a new
@@ -150,8 +152,8 @@ if [ "$audio_251_status" -ne 0 ] && [ -n "$pulse_pid" ]; then
   wait "$pulse_pid" 2>/dev/null || true
   pulse_pid=
 fi
-for phase in podcast-credit-251 sleep-night-091; do
-  if [ "$phase" = podcast-credit-251 ] && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ] || [ "$encoded_251_status" -ne 0 ]; }; then
+for phase in podcast-credit-251 podcast-seek-250 sleep-night-091; do
+  if { [ "$phase" = podcast-credit-251 ] || [ "$phase" = podcast-seek-250 ]; } && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ] || [ "$encoded_251_status" -ne 0 ]; }; then
     printf '%s NOT RUN (encoded fixture exit=%s, private native audio prerequisite exit=%s, encoded decode prerequisite exit=%s)\n' "$phase" "$fixture_251_status" "$audio_251_status" "$encoded_251_status" | tee -a "$E/product-phase-status.txt"
     new_status=1
     continue
@@ -164,6 +166,8 @@ for phase in podcast-credit-251 sleep-night-091; do
   phase_env=ci
   if [ "$phase" = podcast-credit-251 ]; then
     phase_env=ci-podcast-credit-251
+  elif [ "$phase" = podcast-seek-250 ]; then
+    phase_env=ci-podcast-seek-250
   elif [ "$phase" = sleep-night-091 ]; then
     # The preceding native Guide stress test intentionally imported 10,000
     # channels. The #091 acceptance owns a separate fresh playback profile.
@@ -175,7 +179,11 @@ for phase in podcast-credit-251 sleep-night-091; do
       new_status=1
       continue
   fi
-  bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  if [ "$phase" = podcast-seek-250 ]; then
+    KINORA_250_DISPOSABLE=1 bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  else
+    bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  fi
   if [ -f "$KINORA_SMOKE_DIR/tauri-driver.log" ]; then
     cp "$KINORA_SMOKE_DIR/tauri-driver.log" "$E/driver-$phase.log"
   else

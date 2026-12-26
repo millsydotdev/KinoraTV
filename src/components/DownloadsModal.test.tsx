@@ -194,15 +194,25 @@ describe('DownloadsModal', () => {
     await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
     const panel = host.querySelector<HTMLElement>('[aria-label="Download storage"]')!
     const refresh = panel.querySelector('button')!
+    const state = panel.querySelector<HTMLElement>('[role="status"]')!
+    expect(state.dataset.capacityStatus).toBe('available')
+    expect(state.dataset.availableBytes).toBe('0')
+    expect(state.dataset.totalBytes).toBe('1024')
     expect(panel.textContent).toContain('0 B available for downloads')
     expect(panel.textContent).toContain('Low storage space')
     expect(panel.textContent).toContain('Low space never automatically deletes saved downloads.')
     expect(nativeModule.deleteDownload).not.toHaveBeenCalled()
     await act(async () => refresh.click())
+    expect(state.dataset.capacityStatus).toBe('unavailable')
+    expect(state.hasAttribute('data-available-bytes')).toBe(false)
+    expect(state.hasAttribute('data-total-bytes')).toBe(false)
     expect(panel.textContent).toContain('Download space couldn’t be checked.')
     expect(panel.textContent).not.toContain('Low storage space')
     expect(host.textContent).toContain('Dune: Part Two')
     await act(async () => refresh.click())
+    expect(state.dataset.capacityStatus).toBe('available')
+    expect(state.dataset.availableBytes).toBe(String(2 * 1024 ** 3))
+    expect(state.dataset.totalBytes).toBe(String(4 * 1024 ** 3))
     expect(panel.textContent).toContain('2.00 GB available for downloads')
     expect(panel.textContent).not.toContain('Low storage space')
   })
@@ -210,6 +220,10 @@ describe('DownloadsModal', () => {
   it('shows unavailable platform support without offering a misleading refresh', async () => {
     await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
     const panel = host.querySelector<HTMLElement>('[aria-label="Download storage"]')!
+    const state = panel.querySelector<HTMLElement>('[role="status"]')!
+    expect(state.dataset.capacityStatus).toBe('unsupported')
+    expect(state.hasAttribute('data-available-bytes')).toBe(false)
+    expect(state.hasAttribute('data-total-bytes')).toBe(false)
     expect(panel.textContent).toContain('Space reporting isn’t supported')
     expect(panel.querySelector('button')).toBeNull()
     expect(host.textContent).toContain('Dune: Part Two')

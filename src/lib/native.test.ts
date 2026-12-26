@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import {
+  loadLocalMediaArtwork,
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, GuideFileAdmissionRetired, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
@@ -594,6 +595,57 @@ describe('native boundary', () => {
     await expect(old).resolves.toBeNull()
     await expect(loadChannelLogo(url, channelKey, 'shared')).resolves.toBe(current)
     expect(shell.invoke).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    ['programme', 'missing'], ['programme', 'rejected'],
+    ['local', 'missing'], ['local', 'rejected'],
+  ])('keeps replacement %s artwork when a pre-clear read finishes as %s', async (kind, outcome) => {
+    shell.inside = true
+    const read = kind === 'programme'
+      ? () => loadProgrammeArtwork(`https://images.example/clear-${outcome}.png`)
+      : () => loadLocalMediaArtwork(`clear-${outcome}`, 'still')
+    let finishOld!: () => void
+    shell.invoke
+      .mockReturnValueOnce(new Promise((resolve, reject) => {
+        finishOld = () => outcome === 'missing' ? resolve(null) : reject(new Error('Old read failed'))
+      }))
+      .mockResolvedValueOnce(20)
+      .mockResolvedValueOnce({ mimeType: 'image/png', bytes: [137, 80, 78, 71, 13, 10, 26, 10] })
+
+    const old = read()
+    await expect(clearArtworkCache()).resolves.toBe(20)
+    const current = await read()
+    expect(current).toContain('data:image/png;base64,')
+    finishOld()
+    await expect(old).resolves.toBeNull()
+    await expect(read()).resolves.toBe(current)
+    expect(shell.invoke).toHaveBeenCalledTimes(3)
+  })
+
+  it('preserves the retry reason and deadline when a superseded artwork request rejects', async () => {
+    vi.useFakeTimers()
+    try {
+      shell.inside = true
+      const key = 'replacement-timeout'
+      const url = 'https://images.example/replacement.jpg'
+      let rejectOld!: (error: Error) => void
+      shell.invoke
+        .mockReturnValueOnce(new Promise((_, reject) => { rejectOld = reject }))
+        .mockResolvedValueOnce({ artwork: null, failure: { reason: 'timeout', retryAfterMs: 30_000 } })
+
+      const old = loadCachedArtwork(key, url)
+      await expect(loadCachedArtwork(key, url, true)).resolves.toBeNull()
+      expect(getArtworkFailure(key, url)).toEqual({ reason: 'timeout', retryAfterMs: 30_000 })
+      vi.advanceTimersByTime(1_000)
+      rejectOld(new Error('Old read failed'))
+      await expect(old).resolves.toBeNull()
+      expect(getArtworkFailure(key, url)).toEqual({ reason: 'timeout', retryAfterMs: 29_000 })
+      vi.advanceTimersByTime(29_000)
+      expect(getArtworkFailure(key, url)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps a forced artwork refresh cached when an older request fails later', async () => {

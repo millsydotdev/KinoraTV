@@ -1062,7 +1062,7 @@ mod desktop {
     ) -> Result<downloader::DownloadStorageCapacity, ingest::IngestError> {
         Ok(downloader
             .inner()
-            .read_storage_capacity(
+            .read_interactive_storage_capacity(
                 cfg!(any(unix, windows)).then_some(local_media::query_disk_metrics),
                 std::time::Duration::from_secs(2),
             )

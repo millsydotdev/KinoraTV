@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { deriveChannelBadges } from '../lib/qualityBadges'
 import { IngestError, type SavedXtreamSource } from '../lib/native'
-import { ProfileProvider } from '../state/profiles'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import type {
   XtreamCatalogue,
   XtreamConnectionReport,
@@ -247,6 +247,232 @@ describe('Xtream Codes IPTV Provider Integration', () => {
     expect(bodyText).toContain('EPG Guide: Available')
     expect(bodyText).toContain('Catch-up TV: Supported')
     expect(bodyText).toContain('Account Status: Active (Expires: 2027-12-31)')
+  })
+
+  it('retires a held provider A and a reviewed B on query-only owner navigation', async()=>{
+    const a:SavedXtreamSource={id:'xt-route-owner-a',name:'Authored Route A',addedAt:1000,lastSuccess:1000,movies:0,series:0,
+      liveChannels:0,hasLive:false,hasVod:false,hasSeries:false,hasEpg:false,hasCatchup:false,status:null,expDate:null,enabled:true}
+    const b:SavedXtreamSource={...a,id:'xt-route-owner-b',name:'Authored Route B'}
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({sources:[],guides:[],mappings:[],xtreamSources:[a,b],notice:null})
+    const prepared=(sourceId:string,token:string,movies:number)=>({sourceId,token,movies,series:0,liveChannels:0,
+      liveCategories:0,vodCategories:1,seriesCategories:0,hasEpg:false,hasCatchup:false,status:null,expDate:null})
+    let finishA:()=>void=()=>{throw Error('Provider A has not been admitted')}
+    mockNative.prepareXtreamSource.mockImplementationOnce((sourceId:string)=>new Promise(resolve=>{
+      finishA=()=>resolve(prepared(sourceId,'a'.repeat(32),11))
+    })).mockImplementationOnce(async(sourceId:string)=>prepared(sourceId,'b'.repeat(32),22))
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    const route=(id:string)=>'/sources/add?kind=xtream&source='+id
+    await act(async()=>root.render(<MemoryRouter initialEntries={[route(a.id)]}><ProfileProvider><StoreProvider><ToastProvider>
+      <Link to={route(a.id)}>Fixture route A</Link><Link to={route(b.id)}>Fixture route B</Link>
+      <Routes><Route path="/sources/add" element={<AddSource/>}/></Routes>
+    </ToastProvider></StoreProvider></ProfileProvider></MemoryRouter>));await act(async()=>{})
+    const input=(selector:string,value:string)=>{
+      const field=host.querySelector<HTMLInputElement>(selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,value)
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(el=>el.textContent?.includes(label))!
+    const link=(label:string)=>[...host.querySelectorAll<HTMLAnchorElement>('a')].find(el=>el.textContent===label)!
+    const fill=async(suffix:string)=>act(async()=>{
+      input('input[type="url"]','https://fixture-'+suffix+'.example')
+      input('input[autocomplete="username"]','authored-'+suffix)
+      input('input[type="password"]','disposable-'+suffix)
+    })
+    await fill('a')
+    await act(async()=>button('Reconnect & Refresh').click())
+    expect(mockNative.prepareXtreamSource).toHaveBeenCalledWith(a.id,true,'https://fixture-a.example','authored-a','disposable-a')
+    await act(async()=>link('Fixture route B').click())
+    expect(host.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('')
+    expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+    await act(async()=>finishA())
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('a'.repeat(32))
+    expect(host.textContent).not.toContain('Provider services discovered')
+    await fill('b')
+    await act(async()=>button('Reconnect & Refresh').click())
+    expect(mockNative.prepareXtreamSource).toHaveBeenLastCalledWith(b.id,true,'https://fixture-b.example','authored-b','disposable-b')
+    expect(host.textContent).toContain('Movies / VOD: 22 titles')
+    await act(async()=>button('Continue').click())
+    expect(host.textContent).toContain(b.name)
+    expect(button('Add Provider Source')).toBeDefined()
+    await act(async()=>link('Fixture route A').click())
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('b'.repeat(32))
+    expect(host.textContent).not.toContain('Single unified provider source')
+    expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+  })
+
+  it('retires reviewed provider occurrences on same-source and profile ABA, and a batched route round-trip',async()=>{
+    const a:SavedXtreamSource={id:'xt-setup-aba-a',name:'Authored ABA A',addedAt:1000,lastSuccess:1000,movies:0,series:0,
+      liveChannels:0,hasLive:false,hasVod:false,hasSeries:false,hasEpg:false,hasCatchup:false,status:null,expDate:null,enabled:true}
+    const b:SavedXtreamSource={...a,id:'xt-setup-aba-b',name:'Authored ABA B'}
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({sources:[],guides:[],mappings:[],xtreamSources:[a,b],notice:null})
+    let sequence=0
+    mockNative.prepareXtreamSource.mockImplementation(async(sourceId:string)=>({
+      sourceId,token:String(++sequence).repeat(32),movies:1,series:0,liveChannels:0,liveCategories:0,
+      vodCategories:1,seriesCategories:0,hasEpg:false,hasCatchup:false,status:null,expDate:null
+    }))
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'fixture-second-adult',name:'Other Adult',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:2}
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    const route=(id:string)=>'/sources/add?kind=xtream&source='+id
+    let store!:ReturnType<typeof useStore>,profiles!:ReturnType<typeof useProfiles>,navigate!:ReturnType<typeof useNavigate>
+    function OwnerInspection(){
+      store=useStore();profiles=useProfiles();navigate=useNavigate();return null
+    }
+    await act(async()=>root.render(<MemoryRouter initialEntries={[route(a.id)]}><ProfileProvider><StoreProvider><ToastProvider>
+      <OwnerInspection/><Routes><Route path="/sources/add" element={<AddSource/>}/></Routes>
+    </ToastProvider></StoreProvider></ProfileProvider></MemoryRouter>));await act(async()=>{})
+    const input=(selector:string,value:string)=>{
+      const field=host.querySelector<HTMLInputElement>(selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,value)
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(el=>el.textContent?.includes(label))!
+    const review=async()=>{
+      await act(async()=>{
+        input('input[type="url"]','https://authored-aba.example')
+        input('input[autocomplete="username"]','authored')
+        input('input[type="password"]','disposable')
+      })
+      await act(async()=>button('Reconnect & Refresh').click())
+      expect(host.textContent).toContain('Provider services discovered')
+    }
+    await review()
+    const staleContinue=button('Continue')
+    await act(async()=>{
+      store.toggleXtreamSource(a.id,false);store.toggleXtreamSource(a.id,true)
+      // Click the formerly reviewed form before React can publish the new row.
+      staleContinue.click()
+    })
+    expect(host.textContent).not.toContain('Single unified provider source')
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('1'.repeat(32))
+    await review()
+    await act(async()=>button('Continue').click())
+    const staleAdd=button('Add Provider Source')
+    await act(async()=>{
+      expect(profiles.switchProfileWithPin('fixture-second-adult').success).toBe(true)
+      expect(profiles.switchProfileWithPin('default').success).toBe(true)
+      staleAdd.click()
+    })
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('2'.repeat(32))
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
+    await review()
+    await act(async()=>{
+      navigate(route(b.id));navigate(route(a.id))
+    })
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('3'.repeat(32))
+    expect(host.textContent).not.toContain('Provider services discovered')
+    expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+  })
+
+  it('zeros an internal Xtream draft when leaving its Radio route and retires same-query navigation',async()=>{
+    mockNative.inNativeShell.mockReturnValue(true)
+    let finish:()=>void=()=>{throw Error('Provider preview not admitted')}
+    mockNative.prepareXtreamSource.mockImplementationOnce((sourceId:string)=>new Promise(resolve=>{
+      finish=()=>resolve({sourceId,token:'d'.repeat(32),movies:7,series:0,liveChannels:0,
+        liveCategories:0,vodCategories:1,seriesCategories:0,hasEpg:false,hasCatchup:false,status:null,expDate:null})
+    }))
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'fixture-radio-secondary',name:'Other Adult',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:2}
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    let profiles!:ReturnType<typeof useProfiles>,navigate!:ReturnType<typeof useNavigate>
+    function OwnerInspection(){profiles=useProfiles();navigate=useNavigate();return null}
+    const route='/sources/add?kind=radio'
+    await act(async()=>root.render(<MemoryRouter initialEntries={[route]}><ProfileProvider><StoreProvider><ToastProvider>
+      <OwnerInspection/><Routes><Route path="/sources/add" element={<AddSource/>}/></Routes>
+    </ToastProvider></StoreProvider></ProfileProvider></MemoryRouter>));await act(async()=>{})
+    const select=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(el=>el.textContent?.includes(label))!
+    const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(el=>el.textContent?.includes(label))!
+    const field=(selector:string)=>host.querySelector<HTMLInputElement>(selector)!
+    const input=(selector:string,value:string)=>{
+      const el=field(selector)
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(el,value)
+      el.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    const fill=async()=>act(async()=>{
+      input('input[type="url"]','https://authored-radio-route.example')
+      input('input[autocomplete="username"]','authored')
+      input('input[type="password"]','disposable')
+    })
+    expect(host.textContent).toContain('Audio Stream URL')
+    await act(async()=>select('Movies & Series').click())
+    await fill()
+    expect(field('input[type="password"]').value).toBe('disposable')
+    await act(async()=>select('Radio Stream').click())
+    expect(host.textContent).toContain('Audio Stream URL')
+    expect(field('input[inputmode="url"]').value).toBe('')
+    expect(host.querySelector('input[type="password"]')).toBeNull()
+    await act(async()=>{
+      expect(profiles.switchProfileWithPin('fixture-radio-secondary').success).toBe(true)
+      expect(profiles.switchProfileWithPin('default').success).toBe(true)
+    })
+    await act(async()=>select('Movies & Series').click())
+    expect(field('input[type="url"]').value).toBe('')
+    expect(field('input[autocomplete="username"]').value).toBe('')
+    expect(field('input[type="password"]').value).toBe('')
+    expect(mockNative.prepareXtreamSource).not.toHaveBeenCalled()
+    await fill()
+    await act(async()=>button('Connect & Import Provider Services').click())
+    expect(mockNative.prepareXtreamSource).toHaveBeenCalledTimes(1)
+    // Same exact query, new occurrence while an internal provider read is held.
+    await act(async()=>navigate(route))
+    expect(host.textContent).toContain('Audio Stream URL')
+    await act(async()=>finish())
+    expect(mockNative.cancelPreparedXtreamSource).toHaveBeenCalledWith('d'.repeat(32))
+    expect(host.textContent).not.toContain('Provider services discovered')
+    expect(field('input[inputmode="url"]').value).toBe('')
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+  })
+
+  it('does not report a held connection test for a changed or restored credential draft', async()=>{
+    let finish:()=>void=()=>{throw Error('Connection test has not been admitted')}
+    mockNative.testXtreamConnection.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve(sampleReport)}))
+    mockNative.testXtreamConnection.mockResolvedValueOnce({...sampleReport,message:'Fresh authored test result'})
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    await act(async()=>root.render(<MemoryRouter initialEntries={['/sources/add?kind=xtream']}><StoreProvider><ToastProvider>
+      <Routes><Route path="/sources/add" element={<AddSource/>}/></Routes>
+    </ToastProvider></StoreProvider></MemoryRouter>))
+    const input=(selector:string,value:string)=>{
+      const field=host.querySelector<HTMLInputElement>(selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,value)
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(el=>el.textContent?.includes(label))!
+    await act(async()=>{
+      input('input[type="url"]','https://fixture-test.example')
+      input('input[autocomplete="username"]','authored')
+      input('input[type="password"]','original-disposable')
+    })
+    await act(async()=>button('Test Connection').click())
+    expect(mockNative.testXtreamConnection).toHaveBeenCalledTimes(1)
+    await act(async()=>host.querySelector('form.add-form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+    expect(mockNative.prepareXtreamSource).not.toHaveBeenCalled()
+    await act(async()=>input('input[type="password"]','changed-disposable'))
+    await act(async()=>input('input[type="password"]','original-disposable'))
+    expect(button('Testing connection…').disabled).toBe(true)
+    // Native work can finish, but the result must not adopt the replacement draft.
+    await act(async()=>finish())
+    expect(host.textContent).not.toContain(sampleReport.message)
+    expect(button('Test Connection').disabled).toBe(false)
+    await act(async()=>button('Test Connection').click())
+    expect(mockNative.testXtreamConnection).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('Fresh authored test result')
+    expect(mockNative.prepareXtreamSource).not.toHaveBeenCalled()
+    expect(mockNative.commitPreparedXtreamSource).not.toHaveBeenCalled()
   })
 
   it('imports an Xtream provider as ONE managed source and integrates Live TV into store.channels', async () => {

@@ -473,7 +473,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
         </p>
 
         <section className="downloads-capacity" aria-label="Download storage">
-          <div className="downloads-capacity-state" role="status">
+          <div className="downloads-capacity-state" role="status"
+            data-capacity-status={capacity.status}
+            data-available-bytes={capacity.status === 'available' ? capacity.availableBytes : undefined}
+            data-total-bytes={capacity.status === 'available' ? capacity.totalBytes : undefined}>
             <span>Saved files stay on this device until you delete them. Low space never automatically deletes saved downloads.</span>
             {capacity.status === 'checking' && 'Checking available download space…'}
             {capacity.status === 'unavailable' && 'Download space couldn’t be checked.'}

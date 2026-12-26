@@ -1,6 +1,6 @@
 import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { Tabs } from '../components/design-system/Tabs'
@@ -1361,6 +1361,15 @@ const typeOptions: { value: ExtendedSourceKind; label: string; icon: IconName }[
 
 /** Full-page add flow from the mockup: Discover, Validate, Add. Validate is a real import through Rust. */
 export function AddSource() {
+  // Every Add Source URL can enter Xtream through its source-type picker.
+  // A router occurrence must therefore own the entire form, even when its
+  // query initially names Radio/M3U. Local type selection does not navigate.
+  const location=useLocation()
+  const routeOwner=location.key
+  return <AddSourceFlow key={routeOwner}/>
+}
+
+function AddSourceFlow() {
   const capturePodcastProfileOwner=useProfileFeedbackOwner()
   const store = useStore()
   const toast = useToast()
@@ -1379,6 +1388,7 @@ export function AddSource() {
       ? (kindParam as ExtendedSourceKind)
       : 'm3u'
   const [kind, setKind] = useState<ExtendedSourceKind>(initialKind)
+  const currentSourceKind=useRef(initialKind)
   const podcastSetupLink = searchParams.get('onboarding') === 'podcasts'
   const podcastManager = `/sources?tab=my-sources${podcastSetupLink ? '&onboarding=podcasts' : ''}`
   const podcastOwner = useRef({ profileId: store.activeProfile.id, active: false, path: store.setupPath, interests: store.setupInterests })
@@ -1464,8 +1474,12 @@ export function AddSource() {
     origin: GuideSource['origin']; url: string | null; label: string; summary: GuideSummary; matches: { matched: number; wanted: number } | null
   } | null>(null)
   const [forPlaylists, setForPlaylists] = useState(() => store.playlists.map((p) => p.id))
-  const [xtreamPreview, setXtreamPreview] = useState<{ server: string; prepared:PreparedXtreamSource; owner:object } | null>(null)
+  type XtreamSetupOwner={profile:object;sourceId:string;profileCurrent:()=>boolean;sourceCurrent:()=>boolean}
+  const [xtreamPreview, setXtreamPreview] = useState<{ server: string; prepared:PreparedXtreamSource; owner:XtreamSetupOwner } | null>(null)
+  const xtreamDraftOwner=useRef<XtreamSetupOwner|null>(null)
   const [testingXtream, setTestingXtream] = useState(false)
+  const xtreamTestPending=useRef<object|null>(null)
+  const xtreamTestRevision=useRef(0)
   const [xtreamTestResult, setXtreamTestResult] = useState<XtreamConnectionReport | null>(null)
   const xtreamId = useRef(sourceParam ?? `xt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
   const xtreamPreparedToken=useRef<string|null>(null)
@@ -1480,6 +1494,11 @@ export function AddSource() {
     xtreamPreparedToken.current=null
     if(token&&!xtreamCommitting.current)void cancelPreparedXtreamSource(token).catch(()=>false)
     setXtreamPreview(null)
+  }
+  const retireXtreamTest=()=>{
+    ++xtreamTestRevision.current
+    setXtreamTestResult(null)
+    setErrors({})
   }
   const isXtream = kind === 'xtream'
   const isStalker = kind === 'stalker'
@@ -1497,10 +1516,60 @@ export function AddSource() {
   useEffect(() => {
     if (sourceToReconnect) setName(sourceToReconnect.name)
   }, [sourceToReconnect?.id])
-  useEffect(() => {
+  const captureXtreamSetupOwner=():XtreamSetupOwner|null=>{
+    const profile=xtreamProfileOwner.current,profileCurrent=store.canWriteSourceOwner
+    const sourceId=xtreamId.current
+    if(currentSourceKind.current!=='xtream'||!xtreamPageActive.current||store.isKidsMode||!profileCurrent()||(sourceParam&&(!sourceToReconnect||sourceParam!==sourceId)))return null
+    const sourceCurrent=sourceParam?store.captureXtreamRemovalOwner(sourceId):()=>true
+    if(!sourceCurrent||!sourceCurrent()||!profileCurrent()||profile!==xtreamProfileOwner.current||!xtreamPageActive.current)return null
+    return {profile,sourceId,profileCurrent,sourceCurrent}
+  }
+  const xtreamSetupCurrent=(owner:XtreamSetupOwner)=>{
+    const exact=()=>currentSourceKind.current==='xtream'&&xtreamPageActive.current&&xtreamProfileOwner.current===owner.profile&&xtreamId.current===owner.sourceId
+    return exact()&&owner.profileCurrent()&&owner.sourceCurrent()&&owner.profileCurrent()&&exact()
+  }
+  const retireXtreamSetup=()=>{
+    ++attempt.current
+    xtreamDraftOwner.current=null
+    retireXtreamTest()
+    discardXtreamPreview()
+    reading.current=false;setBusy(false);setStep(1)
+    setUsername('');setPassword('');setUrl('');setName(sourceToReconnect?.name??'')
+    setErrors({url:'The source or active profile changed. Review this provider again.'})
+  }
+  const changeSourceKind=(next:ExtendedSourceKind)=>{
+    const previous=currentSourceKind.current
+    if(previous===next)return
+    if(previous==='xtream'||next==='xtream'){
+      if(reading.current||xtreamTestPending.current||xtreamCommitting.current)return
+      // Retire the old occurrence before React commits the new picker state.
+      // No radio/playlist field can inherit the provider address or credentials.
+      currentSourceKind.current=next
+      ++attempt.current
+      xtreamDraftOwner.current=null
+      retireXtreamTest();discardXtreamPreview()
+      setUsername('');setPassword('');setUrl('');setName('')
+    }else currentSourceKind.current=next
+    setKind(next)
+  }
+  const editXtreamDraft=(apply:(value:string)=>void,value:string)=>{
+    if(currentSourceKind.current!=='xtream'||!xtreamPageActive.current)return
+    const draft=xtreamDraftOwner.current??captureXtreamSetupOwner()
+    if(!draft||!xtreamSetupCurrent(draft)){retireXtreamSetup();return}
+    xtreamDraftOwner.current=draft
+    retireXtreamTest();apply(value)
+  }
+  useLayoutEffect(()=>{
+    const draft=xtreamDraftOwner.current
+    // The native commit already admitted owns its own transaction and may
+    // advance this provider revision itself. Only retire uncommitted drafts.
+    if(draft&&!xtreamCommitting.current&&!xtreamSetupCurrent(draft))retireXtreamSetup()
+  },[store.sourceEditOwner,sourceToReconnect,sourceParam?store.xtreamSourceRevisions[sourceParam]:undefined])
+  useLayoutEffect(() => {
     xtreamPageActive.current = true
     return () => {
       xtreamPageActive.current = false
+      ++xtreamTestRevision.current
       // A preview is only an opaque native memory token, never a connected
       // source. Cancelling it cannot disconnect an existing provider.
       const token=xtreamPreparedToken.current
@@ -1509,6 +1578,7 @@ export function AddSource() {
   }, [])
 
   const handleTestXtream = async () => {
+    if(currentSourceKind.current!=='xtream'||!xtreamPageActive.current)return
     if (!url.trim() || !username.trim() || !password) {
       setErrors({
         url: !url.trim() ? 'Enter your provider server address.' : undefined,
@@ -1516,19 +1586,36 @@ export function AddSource() {
       })
       return
     }
+    if(reading.current||xtreamTestPending.current)return
+    const owner=xtreamDraftOwner.current??captureXtreamSetupOwner()
+    if(owner&&!xtreamSetupCurrent(owner)){retireXtreamSetup();return}
+    if(!owner){
+      setErrors({url:'The exact provider is unavailable. Return to Sources and try again.'});return
+    }
+    xtreamDraftOwner.current=owner
+    const request={}
+    const revision=++xtreamTestRevision.current
+    xtreamTestPending.current=request
+    const exact=()=>xtreamPageActive.current&&xtreamTestPending.current===request&&
+      xtreamDraftOwner.current===owner&&xtreamTestRevision.current===revision
+    const current=()=>exact()&&xtreamSetupCurrent(owner)&&exact()
     setTestingXtream(true)
     setXtreamTestResult(null)
     setErrors({})
     try {
+      if(!current())return
       const res = await testXtreamConnection(url.trim(), username, password)
+      if(!current())return
+      if(!res)return setErrors({url:'Connection testing is unavailable. Use the installed Kinora app and try again.'})
       setXtreamTestResult(res)
-      if (res && !res.success) {
-        setErrors({ url: res.message })
-      }
-    } catch (e) {
-      setErrors({ url: e instanceof Error ? e.message : 'Connection test failed.' })
+      if (!res.success) setErrors({ url: res.message })
+    } catch {
+      if(current())setErrors({ url: 'Connection test failed. Check the address and login, then try again.' })
     } finally {
-      setTestingXtream(false)
+      if(xtreamTestPending.current===request){
+        xtreamTestPending.current=null
+        if(xtreamPageActive.current)setTestingXtream(false)
+      }
     }
   }
 
@@ -1828,6 +1915,7 @@ export function AddSource() {
       return
     }
     if (isXtream) {
+      if(currentSourceKind.current!=='xtream'||!xtreamPageActive.current||xtreamTestPending.current)return
       if (!url.trim() || !username.trim() || !password) {
         setErrors({ url: !url.trim() ? 'Enter your provider server address.' : undefined, name: !username.trim() || !password ? 'Enter the provider username and password.' : undefined })
         return
@@ -1837,17 +1925,20 @@ export function AddSource() {
       const token = ++attempt.current
       setBusy(true)
       setErrors({})
-      const owner=xtreamProfileOwner.current
-      const owns=store.canWriteSourceOwner
-      if(!owns()||!nativeSourceImportAvailable||store.isKidsMode||(sourceParam&&!sourceToReconnect)){
+      const owner=xtreamDraftOwner.current??captureXtreamSetupOwner()
+      if(owner&&!xtreamSetupCurrent(owner)){retireXtreamSetup();return}
+      if(!owner||!nativeSourceImportAvailable){
         reading.current=false;setBusy(false);setErrors({url:'The exact provider is unavailable. Return to Sources and try again.'});return
       }
       discardXtreamPreview()
+      xtreamDraftOwner.current=owner
+      const current=()=>xtreamPageActive.current&&token===attempt.current&&xtreamDraftOwner.current===owner&&xtreamSetupCurrent(owner)&&token===attempt.current
       const server=url.trim()
-      void prepareXtreamSource(xtreamId.current,Boolean(sourceToReconnect),server,username,password).then(async prepared=>{
-        if(!xtreamPageActive.current||token!==attempt.current||owner!==xtreamProfileOwner.current||!owns()){
+      if(!current()){retireXtreamSetup();return}
+      void prepareXtreamSource(owner.sourceId,Boolean(sourceToReconnect),server,username,password).then(async prepared=>{
+        if(!current()){
           if(prepared)await cancelPreparedXtreamSource(prepared.token).catch(()=>false)
-          if(xtreamPageActive.current&&token===attempt.current){reading.current=false;setBusy(false);setUsername('');setPassword('')}
+          if(xtreamPageActive.current&&token===attempt.current&&xtreamDraftOwner.current===owner)retireXtreamSetup()
           return
         }
         setUsername('')
@@ -1860,7 +1951,10 @@ export function AddSource() {
         if(!name.trim())setName(sourceToReconnect?.name??'My provider')
         setStep(2)
       }).catch(()=>{
-        if(!xtreamPageActive.current||token!==attempt.current)return
+        if(!current()){
+          if(xtreamPageActive.current&&token===attempt.current&&xtreamDraftOwner.current===owner)retireXtreamSetup()
+          return
+        }
         setUsername('')
         setPassword('')
         reading.current=false
@@ -1988,13 +2082,16 @@ export function AddSource() {
       return
     }
     if(xtreamPreview){
-      if(reading.current||!checkName())return
-      if(xtreamPreview.owner!==xtreamProfileOwner.current||xtreamPreparedToken.current!==xtreamPreview.prepared.token||store.isKidsMode||!store.canWriteSourceOwner()){
-        discardXtreamPreview();setStep(1);setErrors({url:'The source setup changed. Review this provider again.'});return
+      if(reading.current)return
+      if(xtreamDraftOwner.current!==xtreamPreview.owner||xtreamPreparedToken.current!==xtreamPreview.prepared.token||!xtreamSetupCurrent(xtreamPreview.owner)){
+        retireXtreamSetup();return
       }
+      if(!checkName())return
       const prepared=xtreamPreview.prepared
       const token=++attempt.current
-      const current=()=>xtreamPageActive.current&&token===attempt.current&&xtreamProfileOwner.current===xtreamPreview.owner&&store.canWriteSourceOwner()
+      const owner=xtreamPreview.owner
+      const exact=()=>xtreamPageActive.current&&token===attempt.current&&xtreamDraftOwner.current===owner&&xtreamProfileOwner.current===owner.profile
+      const current=(phase:'admit'|'feedback'='feedback')=>exact()&&owner.profileCurrent()&&(phase==='feedback'||owner.sourceCurrent())&&owner.profileCurrent()&&exact()
       reading.current=true;xtreamCommitting.current=true;setBusy(true);setErrors({})
       void store.commitXtreamSource(prepared.sourceId,prepared.token,name.trim(),current).then(receipt=>{
         xtreamPreparedToken.current=null
@@ -2013,7 +2110,7 @@ export function AddSource() {
         xtreamPreparedToken.current=null
         if(xtreamPageActive.current&&token===attempt.current){
           setBusy(false)
-          if(!current()){setXtreamPreview(null);setStep(1)}
+          if(!current())retireXtreamSetup()
         }
       })
       return
@@ -2113,7 +2210,7 @@ export function AddSource() {
   if (savedSourceUnavailable && !isPersonalMedia) return (
     <>
       <PageHeader title="Saved sources unavailable" tabs={<Link className="text-link" to="/sources"><Icon name="back" size={16} />Back to Sources</Link>} />
-      <div className="page add-source"><StateBlock icon="sources" title="Source configuration unavailable" action={<Link to="/sources/add?kind=podcast" className="btn btn-secondary" onClick={()=>setKind('podcast')}>Add an independent feed</Link>}>
+      <div className="page add-source"><StateBlock icon="sources" title="Source configuration unavailable" action={<Link to="/sources/add?kind=podcast" className="btn btn-secondary" onClick={()=>changeSourceKind('podcast')}>Add an independent feed</Link>}>
         {store.storageNotice === 'newer-version'
           ? <>{STORAGE_NOTICES['newer-version']} Open this library in the newer Kinora version that wrote it, or another compatible version, before editing.</>
           : <>{STORAGE_NOTICES.unreadable} Restart Kinora to try reading the saved sources again before editing.</>}
@@ -2144,21 +2241,23 @@ export function AddSource() {
             {!sourceToReconnect && (
               <div className="field" data-tour="source-type">
                 <span>Source Type</span>
-                <Segmented label="Source type" value={kind} onChange={(next) => { setKind(next); setErrors({}) }} options={typeOptions} className="type-picker" />
+                <fieldset disabled={busy||testingXtream} className="add-source-fields">
+                  <Segmented label="Source type" value={kind} onChange={changeSourceKind} options={typeOptions} className="type-picker" />
+                </fieldset>
               </div>
             )}
             <label className="field">
               <span>Provider server address</span>
-              <input className="input input-lg" type="url" inputMode="url" autoComplete="url" value={url} onChange={(e) => { setUrl(e.target.value); setXtreamTestResult(null) }} placeholder="https://provider.example:8080" aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
+              <input className="input input-lg" type="url" inputMode="url" autoComplete="url" value={url} onChange={(e) => editXtreamDraft(setUrl,e.target.value)} placeholder="https://provider.example:8080" aria-invalid={errors.url ? true : undefined} disabled={busy} autoFocus />
               {errors.url ? <span className="field-error" role="alert">{errors.url}</span> : <span className="field-hint">Enter the server address from your IPTV provider.</span>}
             </label>
             <label className="field">
               <span>Username</span>
-              <input className="input" type="text" autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); setXtreamTestResult(null) }} disabled={busy} />
+              <input className="input" type="text" autoComplete="username" value={username} onChange={(e) => editXtreamDraft(setUsername,e.target.value)} disabled={busy} />
             </label>
             <label className="field">
               <span>Password</span>
-              <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => { setPassword(e.target.value); setXtreamTestResult(null) }} disabled={busy} />
+              <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => editXtreamDraft(setPassword,e.target.value)} disabled={busy} />
               {errors.name && <span className="field-error" role="alert">{errors.name}</span>}
             </label>
 
@@ -2209,7 +2308,7 @@ export function AddSource() {
             <fieldset disabled={busy} className="add-source-fields">
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
-              <Segmented label="Source type" value={kind} onChange={setKind} options={savedSourceUnavailable ? typeOptions.filter(option=>['radio','podcast','api','custom'].includes(option.value)) : typeOptions} className="type-picker" />
+              <Segmented label="Source type" value={kind} onChange={changeSourceKind} options={savedSourceUnavailable ? typeOptions.filter(option=>['radio','podcast','api','custom'].includes(option.value)) : typeOptions} className="type-picker" />
             </div>
 
             {kind !== 'podcast' && <label className="field">
@@ -2318,7 +2417,7 @@ export function AddSource() {
           <form className="add-form" onSubmit={(e) => { e.preventDefault(); scanUrl() }} aria-busy={busy}>
             {!sourceParam&&<div className="field" data-tour="source-type">
               <span>Source Type</span>
-              <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
+              <Segmented label="Source type" value={kind} onChange={changeSourceKind} options={typeOptions} className="type-picker" />
             </div>}
             <label className="field">
               <span>Stalker portal address</span>
@@ -2372,7 +2471,7 @@ export function AddSource() {
             <VirtualKeyboard open={vkOpen && nativeSourceImportAvailable} value={url} onChange={updatePlaylistUrl} onSubmit={() => { setVkOpen(false); void scanUrl() }} onClose={() => setVkOpen(false)} title={isGuide ? 'Enter Guide URL' : 'Enter Playlist URL'} urlMode />
             <div className="field" data-tour="source-type">
               <span>Source Type</span>
-              <Segmented label="Source type" value={kind} onChange={setKind} options={typeOptions} className="type-picker" />
+              <Segmented label="Source type" value={kind} onChange={changeSourceKind} options={typeOptions} className="type-picker" />
             </div>
             <button type="submit" className="btn btn-primary btn-block" disabled={busy || !nativeSourceImportAvailable}>{busy ? (isGuide ? 'Reading guide…' : 'Reading playlist…') : 'Scan & Validate'}</button>
             <button type="button" className="btn btn-secondary btn-block" onClick={() => fileInput.current?.click()} disabled={busy || !nativeSourceImportAvailable}>
@@ -2423,7 +2522,7 @@ export function AddSource() {
         )}
 
         {step === 2 && xtreamPreview?.prepared && (
-          <form className="add-form" onSubmit={(e) => { e.preventDefault(); if (checkName()) setStep(3) }}>
+          <form className="add-form" onSubmit={(e) => { e.preventDefault(); if(xtreamDraftOwner.current!==xtreamPreview.owner||xtreamPreparedToken.current!==xtreamPreview.prepared.token||!xtreamSetupCurrent(xtreamPreview.owner)){retireXtreamSetup();return} if (checkName()) setStep(3) }}>
             <div className="validate-box">
               <p className="validate-status is-ok"><Icon name="check" size={18} />Provider services discovered</p>
               <ul className="check-list">

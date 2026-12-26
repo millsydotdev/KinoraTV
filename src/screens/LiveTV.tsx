@@ -50,6 +50,7 @@ import { assessStalkerLiveTune } from '../lib/stalkerLiveTune'
 import { getLastInputSource, type InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { focusAndReveal } from '../lib/remoteNav'
+import { createGuideClockCache, createGuideViewportDecorations, createGuideFrameOwner, createGuideDecorationInvalidator, type GuideFrameReceipt, type GuideFrameMode } from '../lib/guideViewportDecorations'
 import './LiveTV.css'
 
 // Guide row height per density setting (px), mirrored by --guide-row in global.css.
@@ -353,6 +354,8 @@ export function LiveTV() {
   const dayEnd = addDays(dayStart, 1)
   const guideFold = useMemo(() => findLocalClockFold(dayStart, dayEnd), [dayStart, dayEnd])
   const gridClock = useCallback((instant: number) => guideClockInFold(instant, prefs.timeFormat, guideFold), [guideFold, prefs.timeFormat])
+  const programmeClock = useMemo(() => createGuideClockCache(gridClock), [gridClock])
+  const guideTimeZone = view === 'guide' && prefs.guideShowOverview ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''
   const selectionActor = JSON.stringify([profileId, activeProfile?.createdAt ?? null, getProfileOwnershipSnapshot()?.epoch ?? null])
   type ProgrammeSelection = { programme: Programme; day: number; stage: 'preview' | 'details'; actor: string }
   type ProgrammeReturn = { origin: HTMLElement | null; programmeId: string; channelId: string; actor: string; day: number; grid: boolean; scroll: { left: number; top: number } | null }
@@ -657,7 +660,6 @@ export function LiveTV() {
 
   // Geometry: the visible window shows `guideZoom` hours across whatever width the guide has.
   const scroller = useRef<HTMLDivElement>(null)
-  const scrollRaf = useRef<number | null>(null)
   const scrollLeftRef = useRef(0)
   const overviewWindowRef = useRef<HTMLSpanElement>(null)
   const overviewRangeRef = useRef<HTMLInputElement>(null)
@@ -690,21 +692,24 @@ export function LiveTV() {
   const dayMinutes = (dayEnd - dayStart) / MIN
   const geometryRef = useRef({ left: scrollState.left, width: scrollState.clientWidth, colW, ppm })
 
-  const syncOverviewFromLeft = useCallback((leftPx: number) => {
-    const trackW = Math.max(0, (scroller.current?.clientWidth || scrollState.clientWidth) - colW)
+  const syncOverviewFromLeft = useCallback((owner: HTMLElement, leftPx: number, exact: () => boolean) => {
+    if (!exact()) return
+    if (!overviewWindowRef.current && !overviewRangeRef.current && !overviewReadoutRef.current) return
+    const trackW = Math.max(0, (owner.clientWidth || scrollState.clientWidth) - colW)
     const totalW = ppm * dayMinutes
     if (totalW <= 0) return
-    const scrollWidth = scroller.current?.scrollWidth ?? 0
+    const scrollWidth = owner.scrollWidth
     const maxLeft = Math.max(0, scrollWidth > 0 ? scrollWidth - (trackW + colW) : totalW - trackW)
     const visibleMins = trackW / ppm
     const windowW = Math.min(100, (visibleMins / dayMinutes) * 100)
     const windowL = Math.min(100 - windowW, Math.max(0, (leftPx / totalW) * 100))
-    if (overviewWindowRef.current) {
-      overviewWindowRef.current.style.left = `${windowL}%`
-    }
     const startMs = dayStart + (leftPx / ppm) * MIN
     const endMs = leftPx >= maxLeft - 1 ? dayEnd : Math.min(dayEnd, dayStart + ((leftPx + trackW) / ppm) * MIN)
     const label = `${gridClock(startMs)} to ${gridClock(endMs)}`
+    if (!exact()) return
+    if (overviewWindowRef.current && overviewWindowRef.current.style.left !== `${windowL}%`) {
+      overviewWindowRef.current.style.left = `${windowL}%`
+    }
     if (overviewReadoutRef.current && overviewReadoutRef.current.textContent !== label) {
       overviewReadoutRef.current.textContent = label
     }
@@ -713,152 +718,79 @@ export function LiveTV() {
       if (overviewRangeRef.current.value !== nextVal) {
         overviewRangeRef.current.value = nextVal
       }
-      overviewRangeRef.current.setAttribute('aria-valuetext', label)
+      if (overviewRangeRef.current.getAttribute('aria-valuetext') !== label) overviewRangeRef.current.setAttribute('aria-valuetext', label)
     }
   }, [colW, dayEnd, dayMinutes, dayStart, gridClock, ppm, scrollState.clientWidth])
 
-  const shiftedLabelsRef = useRef<Set<HTMLElement>>(new Set())
-  const syncGuideHeaderLabels = useCallback(() => {
-    const container = scroller.current
-    if (!container) return
-    // The sticky channel column occludes the timeline's left edge. Keep
-    // real tick/now anchors intact and position only their painted labels.
-    const corner = container.querySelector<HTMLElement>('.guide-corner')
-    if (corner) {
-      const left = corner.getBoundingClientRect().right
-      const right = container.getBoundingClientRect().left + container.clientLeft + container.clientWidth
-      const ticks = container.querySelectorAll<HTMLElement>('.tick-label')
-      for (const tick of ticks) {
-        const bounds = tick.getBoundingClientRect()
-        tick.style.visibility = bounds.left >= left && bounds.right <= right ? '' : 'hidden'
-      }
-      const nowAnchor = container.querySelector<HTMLElement>('.guide-now-indicator')
-      const nowLabel = nowAnchor?.querySelector<HTMLElement>('.guide-now-label')
-      if (nowAnchor && nowLabel) {
-        const anchor = nowAnchor.getBoundingClientRect().left
-        const width = nowLabel.getBoundingClientRect().width
-        const visible = width > 0 && right - left >= width && anchor >= left && anchor <= right
-        nowAnchor.style.visibility = visible ? '' : 'hidden'
-        if (visible) {
-          const labelLeft = Math.max(left, Math.min(right - width, anchor - width / 2))
-          nowLabel.style.transform = `translateX(${labelLeft - anchor}px)`
-          nowAnchor.style.setProperty('--now-stem-x', `${anchor - labelLeft}px`)
-        }
-      }
+  const viewportDecorations = useMemo(() => createGuideViewportDecorations(), [])
+  const guideFrames = useMemo(() => createGuideFrameOwner(
+    callback => window.requestAnimationFrame(callback), id => window.cancelAnimationFrame(id),
+  ), [])
+  const decorationInvalidator = useMemo(() => createGuideDecorationInvalidator(
+    callback => new ResizeObserver(callback), document.fonts,
+    owner => { const receipt = guideFrames.forOwner(owner); if (receipt) guideFrames.enqueue(receipt, 'invalidate') },
+  ), [guideFrames])
+  const applyGuideFrame = useCallback((receipt: GuideFrameReceipt, mode: GuideFrameMode) => {
+    const exact = () => scroller.current === receipt.owner && guideFrames.isCurrent(receipt)
+    const frame = guideFrames.read(receipt)
+    if (!frame || !exact()) return
+    scrollLeftRef.current = frame.left
+    // Retain the old committed geometry's anchor until the zoom effect has
+    // projected it onto the new width/scale. Never substitute a requested target.
+    const previousGeometry = geometryRef.current
+    if (previousGeometry.width === scrollState.clientWidth && previousGeometry.colW === colW && previousGeometry.ppm === ppm) {
+      previousGeometry.left = frame.left
     }
-  }, [])
+    if (mode === 'observe') return
+    viewportDecorations.sync(receipt.owner, frame.left, frame.width,
+      left => syncOverviewFromLeft(receipt.owner, left, exact), mode !== 'scroll', exact)
+    if (!exact()) return
+    if (mode === 'commit' && frame.width === scrollState.clientWidth && frame.height === scrollState.clientHeight) return
+    const hStep = Math.max(360, Math.round(Math.max(240, frame.width - colW) * 0.55))
+    setScrollState(prev => {
+      // A deferred React updater must not publish a retired occurrence.
+      if (!exact()) return prev
+      const sameSize = prev.clientWidth === frame.width && prev.clientHeight === frame.height
+      if (mode === 'commit' && sameSize) return prev
+      if (mode === 'jump') {
+        if (sameSize && prev.left === frame.left && prev.top === frame.top) return prev
+      } else if (sameSize && Math.ceil(prev.top / rowH) === Math.ceil(frame.top / rowH) && Math.abs(prev.left - frame.left) < hStep) {
+        return prev
+      }
+      return { left: frame.left, top: frame.top, clientWidth: frame.width, clientHeight: frame.height }
+    })
+  }, [guideFrames, viewportDecorations, syncOverviewFromLeft, colW, rowH, ppm, scrollState.clientWidth, scrollState.clientHeight])
 
-  const syncStraddlingLabels = useCallback((leftPx: number) => {
-    const container = scroller.current
-    if (!container) return
-    syncGuideHeaderLabels()
-    const nextShifted = new Set<HTMLElement>()
-    const nodes = container.querySelectorAll<HTMLElement>('.prog[data-p-left]')
-    for (let i = 0; i < nodes.length; i++) {
-      const cell = nodes[i]!
-      const pLeft = Number(cell.dataset.pLeft)
-      const pWidth = Number(cell.dataset.pWidth)
-      if (pLeft < leftPx && pLeft + pWidth > leftPx + 36) {
-        const label = cell.querySelector<HTMLElement>('.prog-label')
-        if (label) {
-          const maxShift = Math.max(0, pWidth - 76)
-          const dx = Math.min(Math.round(leftPx - pLeft), maxShift)
-          if (dx > 0) {
-            label.style.transform = `translateX(${dx}px)`
-            label.style.setProperty('--prog-label-shift', `${dx}px`)
-            nextShifted.add(label)
-          }
-        }
-      }
-    }
-    for (const prev of shiftedLabelsRef.current) {
-      if (!nextShifted.has(prev)) {
-        prev.style.transform = ''
-        prev.style.removeProperty('--prog-label-shift')
-      }
-    }
-    shiftedLabelsRef.current = nextShifted
-  }, [syncGuideHeaderLabels])
-
-  // Synchronize after render and measurement, including clock/zoom changes,
-  // without turning each horizontal scroll pixel into a React render.
+  // Only the latest committed callback may observe the actual scroller. A
+  // pending rAF on a reused element is retired/reissued after a zoom/day
+  // change; the first/late size or font notification uses the same frame gate.
   useLayoutEffect(() => {
-    syncGuideHeaderLabels()
+    const owner = scroller.current
+    const previous = guideFrames.forOwner(owner)
+    const receipt = guideFrames.commit(owner, applyGuideFrame)
+    if (receipt) receipt.apply(receipt, previous ? 'commit' : 'jump')
+    else viewportDecorations.clear()
+    decorationInvalidator.commit(owner)
   })
+  useLayoutEffect(() => () => {
+    decorationInvalidator.clear()
+    guideFrames.clear()
+    viewportDecorations.clear()
+  }, [decorationInvalidator, guideFrames, viewportDecorations])
 
   const onGridScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const left = el.scrollLeft
-    const top = el.scrollTop
-    const clientWidth = el.clientWidth || 1200
-    const clientHeight = el.clientHeight || 0
-    scrollLeftRef.current = left
-    geometryRef.current.left = left
-
-    // In React testing environment (happy-dom), update synchronously for act()
+    const receipt = guideFrames.forOwner(e.currentTarget)
+    if (!receipt || scroller.current !== receipt.owner) return
+    // Preserve actual synchronous refs for remote/key repeat without doing
+    // timeline layout work until the owning frame. DOM test mode stays synchronous.
     if (typeof window !== 'undefined' && (window as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) {
-      setScrollState({ left, top, clientWidth, clientHeight })
+      receipt.apply(receipt, 'jump')
       return
     }
+    receipt.apply(receipt, 'observe')
+    guideFrames.enqueue(receipt)
+  }, [guideFrames])
 
-    if (scrollRaf.current !== null) return
-    scrollRaf.current = requestAnimationFrame(() => {
-      scrollRaf.current = null
-      const current = scroller.current
-      const curLeft = current ? current.scrollLeft : left
-      const curTop = current ? current.scrollTop : top
-      const curW = current?.clientWidth || clientWidth
-      const curH = current?.clientHeight || clientHeight
-      scrollLeftRef.current = curLeft
-      geometryRef.current.left = curLeft
-      syncOverviewFromLeft(curLeft)
-      syncStraddlingLabels(curLeft)
-      // Only re-render when crossing a row boundary, a large horizontal virtualisation step,
-      // or a viewport resize; straddling labels stay pinned via compositor-only translateX.
-      const hStep = Math.max(360, Math.round(Math.max(240, curW - colW) * 0.55))
-      setScrollState((prev) => {
-        // The virtual tour follows the first whole visible row. A one-pixel
-        // clip changes that row even while the old floor index is unchanged.
-        const sameRow = Math.ceil(prev.top / rowH) === Math.ceil(curTop / rowH)
-        const sameHWindow = Math.abs(prev.left - curLeft) < hStep
-        if (sameRow && sameHWindow && prev.clientWidth === curW && prev.clientHeight === curH) {
-          return prev
-        }
-        return { left: curLeft, top: curTop, clientWidth: curW, clientHeight: curH }
-      })
-    })
-  }, [colW, rowH, syncOverviewFromLeft, syncStraddlingLabels])
-
-  useEffect(() => {
-    return () => {
-      if (scrollRaf.current !== null) {
-        cancelAnimationFrame(scrollRaf.current)
-      }
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    const measure = () => {
-      scrollLeftRef.current = el.scrollLeft
-      setScrollState((prev) => {
-        const nextW = el.clientWidth || 1200
-        const nextH = el.clientHeight || 0
-        if (prev.left === el.scrollLeft && prev.clientWidth === nextW && prev.clientHeight === nextH) return prev
-        return {
-          ...prev,
-          left: el.scrollLeft,
-          clientWidth: nextW,
-          clientHeight: nextH,
-        }
-      })
-    }
-    const ro = new ResizeObserver(measure)
-    measure()
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [view, channelMode, visible.length])
   const x = (t: number) => {
     const val = ((t - dayStart) / MIN) * ppm
     return Number.isFinite(val) ? val : 0
@@ -866,16 +798,11 @@ export function LiveTV() {
 
   const scrollToTime = (t: number, smooth = true) => {
     const el = scroller.current
-    const maxLeft = el ? Math.max(0, el.scrollWidth - el.clientWidth) : Number.POSITIVE_INFINITY
+    const receipt = guideFrames.forOwner(el)
+    if (!el || !receipt || receipt.apply !== applyGuideFrame) return
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth)
     const targetLeft = Math.min(maxLeft, Math.max(0, x(t) - 30 * ppm))
-    scrollLeftRef.current = targetLeft
-    geometryRef.current.left = targetLeft
-    scroller.current?.scrollTo({ left: targetLeft, behavior: uiScrollBehavior(smooth) })
-    syncOverviewFromLeft(targetLeft)
-    syncStraddlingLabels(targetLeft)
-    if (!smooth) {
-      setScrollState((prev) => (prev.left === targetLeft ? prev : { ...prev, left: targetLeft }))
-    }
+    guideFrames.scroll(receipt, { left: targetLeft, behavior: uiScrollBehavior(smooth) }, smooth ? 'scroll' : 'jump')
   }
 
   const changeGuideDay = (offset: number, pendingTarget?: number) => {
@@ -906,18 +833,22 @@ export function LiveTV() {
 
   useLayoutEffect(() => {
     const el = scroller.current
-    if (!el || el.clientWidth !== scrollState.clientWidth) return
+    const receipt = guideFrames.forOwner(el)
+    if (!el || !receipt || receipt.apply !== applyGuideFrame || el.clientWidth !== scrollState.clientWidth || !guideFrames.isCurrent(receipt)) return
     const previous = geometryRef.current
     if (previous.width !== scrollState.clientWidth || previous.colW !== colW || previous.ppm !== ppm) {
       const previousVisibleWidth = previous.width - previous.colW
       const centerMinute = (previous.left + previousVisibleWidth / 2) / previous.ppm
       const nextLeft = centerMinute * ppm - (el.clientWidth - colW) / 2
-      el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, nextLeft))
-      scrollLeftRef.current = el.scrollLeft
-      setScrollState((prev) => ({ ...prev, left: el.scrollLeft, clientWidth: el.clientWidth }))
+      const target = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, nextLeft))
+      if (!guideFrames.isCurrent(receipt)) return
+      el.scrollLeft = target
+      if (!guideFrames.isCurrent(receipt)) return
+      receipt.apply(receipt, 'jump')
     }
-    geometryRef.current = { left: el.scrollLeft, width: scrollState.clientWidth, colW, ppm }
-  }, [ppm, colW, scrollState.clientWidth])
+    const actual = guideFrames.read(receipt)
+    if (actual) geometryRef.current = { left: actual.left, width: actual.width, colW, ppm }
+  }, [ppm, colW, scrollState.clientWidth, guideFrames, applyGuideFrame])
 
   // Position once per day and presentation, preserving user navigation across filtering and zoom.
   const positioned = useRef('')
@@ -1557,15 +1488,12 @@ export function LiveTV() {
   const visibleTrackRight = scrollState.left + scrollState.clientWidth - colW
   const overviewValue = maxScroll > 0 ? visibleTrackLeft >= maxScroll - 1 ? 1000 : Math.max(0, visibleTrackLeft / maxScroll * 1000) : 0
   const moveOverview = (left: number) => {
-    const boundary = scroller.current ? Math.max(0, scroller.current.scrollWidth - scroller.current.clientWidth) : maxScroll
+    const owner = scroller.current
+    const receipt = guideFrames.forOwner(owner)
+    if (!owner || !receipt || receipt.apply !== applyGuideFrame) return
+    const boundary = Math.max(0, owner.scrollWidth - owner.clientWidth)
     const target = Math.max(0, Math.min(boundary, left))
-    scroller.current?.scrollTo({ left: target, behavior: 'auto' })
-    const actual = scroller.current?.scrollLeft ?? target
-    scrollLeftRef.current = actual
-    geometryRef.current.left = actual
-    syncOverviewFromLeft(actual)
-    syncStraddlingLabels(actual)
-    setScrollState((prev) => (prev.left === actual ? prev : { ...prev, left: actual }))
+    guideFrames.scroll(receipt, { left: target, behavior: 'auto' }, 'jump')
   }
   const visibleDayMinutes = Math.max(0, (scrollState.clientWidth - colW) / ppm)
   const overviewReadout = `${gridClock(dayStart + (visibleTrackLeft / ppm) * MIN)} to ${gridClock(visibleTrackLeft >= maxScroll - 1 ? dayEnd : Math.min(dayEnd, dayStart + (visibleTrackRight / ppm) * MIN))}`
@@ -2468,7 +2396,7 @@ export function LiveTV() {
             <div className="guide-overview-readout">
               <span className="guide-overview-kicker">SHOWING</span>
               <strong ref={overviewReadoutRef} className="tnum">{overviewReadout}</strong>
-              <span className="guide-overview-zone">{Intl.DateTimeFormat().resolvedOptions().timeZone}</span>
+              <span className="guide-overview-zone">{guideTimeZone}</span>
             </div>
           </div>
         )}
@@ -2552,7 +2480,7 @@ export function LiveTV() {
                           style={{ left: tickX }}
                         >
                           <span className="tick-mark" aria-hidden="true" />
-                          {isLabeled && <span className="tick-label">{gridClock(t)}</span>}
+                          {isLabeled && <span className="tick-label">{programmeClock(t)}</span>}
                         </span>
                       )
                     })}
@@ -2749,6 +2677,8 @@ export function LiveTV() {
                                 cursor = Math.max(cursor, effStop)
                                 continue
                               }
+                              const startClock = programmeClock(p.start)
+                              const stopClock = programmeClock(p.stop)
                               const progRec = retainedListing ? undefined : store.getRecordingForProgramme(p.id, c.id, p.start)
                               const recordingLabel = progRec?.status === 'recording'
                                 ? ', recording in progress'
@@ -2788,8 +2718,8 @@ export function LiveTV() {
                                     setFocusId(p.id)
                                     setFocusChannelId(c.id)
                                   }}
-                                  title={`${p.title} (${gridClock(p.start)} - ${gridClock(p.stop)})`}
-                                  aria-label={`${p.title}, ${c.name}, ${gridClock(p.start)} to ${gridClock(p.stop)}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${hasReminder ? ', reminder set' : ''}`}
+                                  title={`${p.title} (${startClock} - ${stopClock})`}
+                                  aria-label={`${p.title}, ${c.name}, ${startClock} to ${stopClock}${onNow ? ', scheduled now' : ''}${nowAtLiveEdge ? playbackAnnouncement : ''}${retainedListing ? ', last available listing, read-only details' : ''}${catchupLabel}${recordingLabel}${hasReminder ? ', reminder set' : ''}`}
                                 >
                                   <span className="prog-label">
                                     {prefs.guideArt && w >= 180 && (
@@ -2829,7 +2759,7 @@ export function LiveTV() {
                                     </span>
                                     {w >= 70 && (retainedListing
                                       ? <span className="prog-time">Last available</span>
-                                      : <span className="prog-time tnum">{w >= 120 ? `${gridClock(p.start)} - ${gridClock(p.stop)}` : gridClock(p.start)}</span>)}
+                                      : <span className="prog-time tnum">{w >= 120 ? `${startClock} - ${stopClock}` : startClock}</span>)}
                                   </span>
                                 </button>
                               )

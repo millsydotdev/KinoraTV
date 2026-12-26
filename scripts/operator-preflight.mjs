@@ -8,7 +8,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 
 const ROOT=fileURLToPath(new URL('../',import.meta.url))
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
-const fixedNative=['scripts/native-smoke/cli.test.mjs','scripts/native-smoke/profile-fixture.test.mjs','scripts/native-smoke/performance-budget.test.mjs','scripts/native-smoke/install-driver.test.mjs','scripts/native-smoke/caption-raster.test.mjs','scripts/native-smoke/control-readiness.test.mjs']
+const fixedNative=['scripts/native-smoke/cli.test.mjs','scripts/native-smoke/profile-fixture.test.mjs','scripts/native-smoke/performance-budget.test.mjs','scripts/native-smoke/install-driver.test.mjs','scripts/native-smoke/caption-raster.test.mjs','scripts/native-smoke/control-readiness.test.mjs','scripts/native-smoke/podcast-seek-250.test.mjs']
 const unique=items=>[...new Set(items)].sort()
 function ordinaryPath(file){return typeof file==='string'&&file.length>0&&file.length<=4096&&!/[\\\x00-\x1f\x7f-\x9f]/.test(file)&&!path.isAbsolute(file)&&!file.split('/').some(part=>!part||part==='.'||part==='..')}
 export function syntaxKind(file){
