@@ -1570,29 +1570,34 @@ function AppearanceSection({
             setPref('appearance', { ...prefs.appearance, environmentTint: null })
           }}>Clear tint</button>}
         </div>
-        {prefs.appearance.accentDistribution === 'custom' && <div className="settings-appearance-roles" aria-label="Custom accent role influence">
+        {(prefs.appearance.accentDistribution === 'custom' || Object.keys(prefs.appearance.roleOverrides).length > 0) && <div className="settings-appearance-roles" aria-label="Custom accent role influence">
           <div className="settings-appearance-roles-heading">
-            <div><strong>Role influence</strong><span>Unchanged roles inherit Balanced defaults. Focus colours stay contrast-checked.</span></div>
+            <div><strong>Role influence</strong><span>Unchanged roles inherit {prefs.appearance.accentDistribution === 'minimal' ? 'Minimal' : prefs.appearance.accentDistribution === 'immersive' ? 'Immersive' : 'Balanced'} defaults. Custom role overrides remain active across distributions until reset. Focus colours stay contrast-checked.</span></div>
             {Object.keys(prefs.appearance.roleOverrides).length > 0 && <button type="button" className="btn btn-secondary" onClick={(event) => {
-              // This button retires with the last override. Keep the receiver
-              // in the same role group rather than dropping focus to the body.
-              const firstRole = event.currentTarget.closest('.settings-appearance-roles')?.querySelector<HTMLInputElement>('input[type="range"]')
-              firstRole?.focus({ preventScroll: true })
+              // Reset can retire the entire editor outside Custom. Return to
+              // the distribution selector if there will be no role controls.
+              const receiver = prefs.appearance.accentDistribution === 'custom'
+                ? event.currentTarget.closest('.settings-appearance-roles')?.querySelector<HTMLInputElement>('input[type="range"]')
+                : event.currentTarget.closest('#set-colour-environment')?.querySelector<HTMLSelectElement>('#appearance-accent-distribution')
+              receiver?.focus({ preventScroll: true })
               setPref('appearance', { ...prefs.appearance, roleOverrides: {} })
             }}>Reset all roles</button>}
           </div>
           {ACCENT_ROLES.map((role: AccentRole) => {
             const override = prefs.appearance.roleOverrides[role]
-            const value = override ?? defaultAccentRoleValue('balanced', role)
+            const value = override ?? defaultAccentRoleValue(prefs.appearance.accentDistribution, role)
             return <div className="settings-appearance-role" key={role}>
               <label htmlFor={`accent-role-${role}`}>{ACCENT_ROLE_LABELS[role]}<small>{override === undefined ? 'Inherited' : 'Custom'}</small></label>
-              <input id={`accent-role-${role}`} type="range" data-native-range-keys="true" min="0" max="100" step="5" value={Math.round(value * 100)} aria-valuetext={`${Math.round(value * 100)} percent accent influence`} onChange={(event) => setPref('appearance', { ...prefs.appearance, roleOverrides: { ...prefs.appearance.roleOverrides, [role]: Number(event.target.value) / 100 } })} />
+              <input id={`accent-role-${role}`} type="range" data-native-range-keys="true" min="0" max="100" step="1" value={Math.round(value * 100)} aria-valuetext={`${Math.round(value * 100)} percent accent influence`} onChange={(event) => setPref('appearance', { ...prefs.appearance, roleOverrides: { ...prefs.appearance.roleOverrides, [role]: Number(event.target.value) / 100 } })} />
               <output htmlFor={`accent-role-${role}`}>{Math.round(value * 100)}%</output>
               {override !== undefined && <button type="button" className="btn btn-secondary" aria-label={`Reset ${ACCENT_ROLE_LABELS[role]} to inherited`} onClick={(event) => {
-                const slider = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
-                slider?.focus({ preventScroll: true })
                 const roleOverrides = { ...prefs.appearance.roleOverrides }
                 delete roleOverrides[role]
+                const lastOverrideOutsideCustom = prefs.appearance.accentDistribution !== 'custom' && Object.keys(roleOverrides).length === 0
+                const receiver = lastOverrideOutsideCustom
+                  ? event.currentTarget.closest('#set-colour-environment')?.querySelector<HTMLSelectElement>('#appearance-accent-distribution')
+                  : event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
+                receiver?.focus({ preventScroll: true })
                 setPref('appearance', { ...prefs.appearance, roleOverrides })
               }}>Reset</button>}
             </div>

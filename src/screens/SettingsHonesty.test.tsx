@@ -2440,6 +2440,98 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem('kinora.prefs.v2.colour-peer')).toBe(peer)
   }, 20_000)
 
+  it('keeps active custom colour roles visible when switching distribution and resets their true inherited defaults', async () => {
+    const appearance = { ...defaultPrefs.appearance, accentDistribution: 'custom' as const, accentIntensity: 1,
+      roleOverrides: { navigationSelection: .75, contentSelection: .55 } }
+    const peer = JSON.stringify({ ...defaultPrefs, appearance: { ...defaultPrefs.appearance, roleOverrides: { focus: .4 } } })
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, appearance }))
+    localStorage.setItem('kinora.prefs.v2.role-peer', peer)
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const section = document.querySelector<HTMLElement>('#set-colour-environment')!
+    const distribution = section.querySelector<HTMLSelectElement>('#appearance-accent-distribution')!
+    const read = () => JSON.parse(localStorage.getItem('kinora.prefs.v2')!)
+    const roles = () => section.querySelector('.settings-appearance-roles')
+    const slider = (role: string) => section.querySelector<HTMLInputElement>(`#accent-role-${role}`)!
+    const reset = (name: string) => section.querySelector<HTMLButtonElement>(`[aria-label="Reset ${name} to inherited"]`)!
+    const changeDistribution = async (mode: string) => act(async () => {
+      distribution.value = mode
+      distribution.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await changeDistribution('minimal')
+    expect(roles()?.textContent).toContain('inherit Minimal defaults')
+    expect(slider('navigationSelection').value).toBe('75')
+    expect(slider('contentSelection').value).toBe('55')
+    expect(slider('navigationIcons').value).toBe('30')
+    expect(document.documentElement.style.getPropertyValue('--selection-bg')).toContain('15%')
+    await act(async () => { reset('Navigation selection').focus(); reset('Navigation selection').click() })
+    expect(document.activeElement).toBe(slider('navigationSelection'))
+    // The actual Minimal default is 12%, not Balanced 35%, or a rounded 10%.
+    expect(slider('navigationSelection').value).toBe('12')
+    expect(slider('contentSelection').value).toBe('55')
+    expect(reset('Navigation selection')).toBeNull()
+    await act(async () => { reset('Content selection').focus(); reset('Content selection').click() })
+    expect(roles()).toBeNull()
+    expect(document.activeElement).toBe(distribution)
+    expect(document.documentElement.style.getPropertyValue('--selection-bg')).toContain('3%')
+    expect(read().appearance).toEqual(appearance)
+    expect(localStorage.getItem('kinora.prefs.v2.role-peer')).toBe(peer)
+
+    await act(async () => appearanceDraftButton('Discard preview')!.click())
+    expect(distribution.value).toBe('custom')
+    expect(slider('navigationSelection').value).toBe('75')
+    expect(slider('contentSelection').value).toBe('55')
+    await changeDistribution('immersive')
+    expect(roles()?.textContent).toContain('inherit Immersive defaults')
+    await act(async () => { reset('Navigation selection').focus(); reset('Navigation selection').click() })
+    expect(slider('navigationSelection').value).toBe('64')
+    expect(slider('contentSelection').value).toBe('55')
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(read().appearance).toEqual({ ...appearance, accentDistribution: 'immersive', roleOverrides: { contentSelection: .55 } })
+    expect(localStorage.getItem('kinora.prefs.v2.role-peer')).toBe(peer)
+  }, 20_000)
+
+  it('exposes an imported legacy preset with role overrides and returns focus when the entire override editor retires', async () => {
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const primary = localStorage.getItem('kinora.prefs.v2')
+    const appearance = { ...defaultPrefs.appearance, accentDistribution: 'minimal' as const, accentIntensity: 1,
+      roleOverrides: { navigationSelection: .75, contentSelection: .55 } }
+    const fileData = { app: 'Kinora', kind: 'appearance-looks', version: 1, looks: [{
+      id: 'look-legacy-role-fixture', name: 'Imported role overrides', createdAt: 1, updatedAt: 2,
+      settings: appearanceLookSettings({ ...defaultPrefs, appearance }),
+    }] }
+    let pending!: FileReader
+    vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) { pending = this })
+    const importInput = document.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!
+    Object.defineProperty(importInput, 'files', { value: [new File([JSON.stringify(fileData)], 'legacy-looks.json')] })
+    await act(async () => importInput.dispatchEvent(new Event('change', { bubbles: true })))
+    await act(async () => {
+      Object.defineProperty(pending, 'result', { value: JSON.stringify(fileData) })
+      pending.dispatchEvent(new Event('load'))
+    })
+    const key = 'kinora.appearance.looks.v1'
+    const imported = JSON.parse(localStorage.getItem(key)!)
+    expect(imported.looks[0].settings.appearance).toEqual(appearance)
+    const preview = document.querySelector<HTMLButtonElement>('[aria-label="Preview Imported role overrides"]')!
+    await act(async () => preview.click())
+    const section = document.querySelector<HTMLElement>('#set-colour-environment')!
+    const distribution = section.querySelector<HTMLSelectElement>('#appearance-accent-distribution')!
+    expect(distribution.value).toBe('minimal')
+    expect(section.querySelector<HTMLInputElement>('#accent-role-navigationSelection')?.value).toBe('75')
+    expect(section.querySelector<HTMLInputElement>('#accent-role-contentSelection')?.value).toBe('55')
+    const reset = [...section.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Reset all roles')!
+    await act(async () => { reset.focus(); reset.click() })
+    expect(section.querySelector('.settings-appearance-roles')).toBeNull()
+    expect(document.activeElement).toBe(distribution)
+    expect(document.documentElement.style.getPropertyValue('--selection-bg')).toContain('3%')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(primary)
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(imported)
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).appearance).toEqual({ ...appearance, roleOverrides: {} })
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(imported)
+  }, 20_000)
+
   it('preserves the chosen geometry parent when editing one role and resets only that role', async () => {
     const primary = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'rounded', intensity: 100, overrides: {} } })
     const peer = JSON.stringify({ ...defaultPrefs, geometry: { version: 1, preset: 'soft', intensity: 75, overrides: { structural: 31 } } })
