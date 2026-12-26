@@ -480,8 +480,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Check bundletool provisioning contract (offline)
+        run: node --test scripts/setup-android-bundletool.node-test.cjs
+
       - name: Provision pinned bundle manifest inspector
-        run: bash scripts/setup-android-bundletool.sh
+        env:
+          KINORA_BUNDLETOOL_METADATA_TOKEN: ${{ github.token }}
+        run: bash scripts/setup-android-bundletool.sh --authenticated-metadata
 
       - name: Build and verify actual Remote store APK and AAB
         run: |
@@ -609,8 +614,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Check bundletool provisioning contract (offline)
+        run: node --test scripts/setup-android-bundletool.node-test.cjs
+
       - name: Provision pinned bundle manifest inspector
-        run: bash scripts/setup-android-bundletool.sh
+        env:
+          KINORA_BUNDLETOOL_METADATA_TOKEN: ${{ github.token }}
+        run: bash scripts/setup-android-bundletool.sh --authenticated-metadata
 
       - name: Build and verify actual TV store APK and AAB
         env:

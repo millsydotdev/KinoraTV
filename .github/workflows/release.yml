@@ -654,7 +654,7 @@ jobs:
           echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
           "$sdk_home/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_home" "build-tools;37.0.0"
           echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
-          bash scripts/setup-android-bundletool.sh
+          bash scripts/setup-android-bundletool.sh --anonymous
 
       - name: Verify all release assets, checksums, Minisign signatures, and updater manifest
         run: |
