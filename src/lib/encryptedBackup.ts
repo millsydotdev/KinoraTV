@@ -4,6 +4,7 @@
 // Built strictly on the standard Web Crypto API with zero runtime dependencies.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
+import { hasDuplicateJsonKeys, planBookProgressRestore, readingProgressStorageKey } from './bookParser'
 import { planPortableMediaServerRestore } from './portableMediaServerBackup'
 import { getBouquetStorageKey } from './bouquetManager'
 import { getSmartCollectionStorageKey } from './smartCollections'
@@ -346,7 +347,8 @@ export async function decryptBackupPayload(
       ciphertext,
     )
 
-    const jsonString = new TextDecoder().decode(decrypted)
+    const jsonString = new TextDecoder('utf-8', { fatal: true }).decode(decrypted)
+    if (hasDuplicateJsonKeys(jsonString)) throw new Error('Invalid backup contents: ambiguous duplicate JSON keys.')
     const payload = JSON.parse(jsonString) as KinoraBackupPayload
 
     if (!payload || payload.app !== 'Kinora' || typeof payload.prefs !== 'object') {
@@ -716,6 +718,18 @@ export async function executeTransactionalRestore<
   if (options.restorePrefs && !hasRestorableBackupPreferences(payload))
     throw new Error('The selected preferences contain no restorable settings. No changes were made.')
 
+  const restoreProgress = options.restoreOpds !== false && payload.readingProgress !== undefined
+  if (restoreProgress && (!storage || progressStorageKey !== readingProgressStorageKey(profileId)))
+    throw new Error('Current profile reading progress storage could not be verified. No changes were made.')
+  let progressBaseline: string | null = null
+  try { if (restoreProgress) progressBaseline = storage!.getItem(progressStorageKey) }
+  catch { throw new Error('Current profile reading progress could not be read safely. No changes were made.') }
+  const progressPlan = restoreProgress ? planBookProgressRestore(progressBaseline, payload.readingProgress, profileId) : null
+  if (progressPlan && progressPlan.status !== 'ready')
+    throw new Error(progressPlan.status === 'conflict'
+      ? 'Existing reading progress conflicts with the backup. Deselect OPDS and reading progress to preserve it. No changes were made.'
+      : 'Current or backup reading progress could not be read safely. Existing bytes were kept. No changes were made.')
+
   const playlistsToRestore = options.restoreLocalMusicPlaylists !== false && payload.localMusicPlaylists !== undefined
     ? parseLocalMusicPlaylists(payload.localMusicPlaylists)
     : []
@@ -788,6 +802,8 @@ export async function executeTransactionalRestore<
         throw new Error('Current profile playback calibrations changed before restoration. No changes were made.')
       if(restoreSubtitleAppearance&&k===subtitleKey&&(subtitleBaseline?.status!=='ready'||raw!==subtitleBaseline.raw))
         throw new Error('Current profile subtitle appearance changed before restoration. No changes were made.')
+      if (restoreProgress && k === progressStorageKey && raw !== progressBaseline)
+        throw new Error('Current reading progress changed before restoration. No changes were made.')
       prevStorage.set(k, raw)
     }
   }
@@ -853,6 +869,7 @@ export async function executeTransactionalRestore<
       if(!prevStorage.has(key))throw new Error('Unverified backup storage key.')
       const expected=attemptedStorage.has(key)?attemptedStorage.get(key):prevStorage.get(key)
       if(storage.getItem(key)!==expected)throw new Error('A selected setting changed during restoration.')
+      assertMutationOwner()
       attemptedStorage.set(key,value)
       storage.setItem(key,value)
       if(storage.getItem(key)!==value)throw new Error('Could not confirm restored local data.')
@@ -1059,8 +1076,8 @@ export async function executeTransactionalRestore<
       if (payload.opdsCatalogs) {
         trackedStorage!.setItem('kinora.opds.catalogs.v1', JSON.stringify(payload.opdsCatalogs))
       }
-      if (payload.readingProgress) {
-        trackedStorage!.setItem(progressStorageKey, JSON.stringify(payload.readingProgress))
+      if (progressPlan?.status === 'ready' && progressPlan.raw !== progressBaseline && progressPlan.raw !== null) {
+        trackedStorage!.setItem(progressStorageKey, progressPlan.raw)
       }
     }
 
@@ -1105,6 +1122,12 @@ export async function executeTransactionalRestore<
     if(restoredSubtitleAppearance&&storage?.getItem(subtitleKey)!==JSON.stringify(restoredSubtitleAppearance))
       throw new Error('Restored subtitle appearance changed before completion.')
     if (userPreferencesAttempted && !adapters.userPreferenceRestore!.verifyAndPublish()) throw Error('User preference restoration could not be verified.')
+    if (progressPlan?.status === 'ready') {
+      assertMutationOwner()
+      if (storage?.getItem(progressStorageKey) !== progressPlan.raw)
+        throw new Error('Restored reading progress changed before completion.')
+      assertMutationOwner()
+    }
     if (options.restorePersonalMedia && payload.personalMedia) {
       if (!adapters.importPersonalMedia || adapters.importPersonalMedia(payload.personalMedia as TPersonalMedia) === false) {
         throw new Error('Could not restore the selected personal media library.')

@@ -64,48 +64,168 @@ export function readingProgressStorageKey(profileId = 'default'): string {
   return profileId === 'default' ? READING_PROGRESS_PREFIX : `${READING_PROGRESS_PREFIX}.${profileId}`
 }
 
-export function loadAllBookProgress(profileId = 'default'): Record<string, BookReadingProgress> {
-  if (typeof localStorage === 'undefined') return {}
+export type BookProgressRead =
+  | { status: 'missing' | 'ready'; profileId: string; raw: string | null; entries: Record<string, BookReadingProgress> }
+  | { status: 'blocked'; profileId: string }
+
+type AdmittedBookProgress = Exclude<BookProgressRead, { status: 'blocked' }>
+export type BookProgressWrite =
+  | { status: 'saved'; receipt: AdmittedBookProgress }
+  | { status: 'refused'; reason: 'owner' | 'changed' | 'blocked' | 'unconfirmed' }
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === 'object' && !Array.isArray(value))
+const ordinal = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+
+function checkedProgressRow(key: string, value: unknown): BookReadingProgress | null {
+  if (!record(value) || Object.keys(value).some((field) => !['bookKey', 'title', 'author', 'format', 'chapterIndex', 'paragraphIndex', 'totalChapters', 'percent', 'bookmarks', 'updatedAt'].includes(field)) || !text(key) || value.bookKey !== key || !text(value.title)
+    || !ordinal(value.chapterIndex) || !ordinal(value.totalChapters) || value.totalChapters === 0
+    || value.chapterIndex >= value.totalChapters
+    || (value.paragraphIndex !== undefined && !ordinal(value.paragraphIndex))
+    || typeof value.percent !== 'number' || !Number.isFinite(value.percent) || value.percent < 0 || value.percent > 100
+    || !text(value.updatedAt)
+    || (value.author !== undefined && typeof value.author !== 'string')
+    || (value.format !== undefined && typeof value.format !== 'string')
+    || (value.bookmarks !== undefined && !Array.isArray(value.bookmarks))) return null
+  const bookmarks = value.bookmarks ?? []
+  if (!Array.isArray(bookmarks)) return null
+  const ids = new Set<string>()
+  for (const bookmark of bookmarks) {
+    if (!record(bookmark) || Object.keys(bookmark).some((field) => !['id', 'chapterIndex', 'paragraphIndex', 'label', 'createdAt'].includes(field)) || !text(bookmark.id) || ids.has(bookmark.id)
+      || !ordinal(bookmark.chapterIndex) || bookmark.chapterIndex >= value.totalChapters
+      || (bookmark.paragraphIndex !== undefined && !ordinal(bookmark.paragraphIndex))
+      || !text(bookmark.label) || !text(bookmark.createdAt)) return null
+    ids.add(bookmark.id)
+  }
+  return { ...value, bookmarks } as unknown as BookReadingProgress
+}
+
+// JSON.parse silently accepts duplicate object keys. Refuse ambiguous raw
+// revisions rather than collapsing an earlier value during a later write.
+export function hasDuplicateJsonKeys(raw: string): boolean {
+  const stack: (Set<string> | null)[] = []
+  for (const token of raw.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/gs)) {
+    const value = token[0]
+    if (value === '{') stack.push(new Set())
+    else if (value === '[') stack.push(null)
+    else if (value === '}' || value === ']') stack.pop()
+    else if (value.startsWith('"')) {
+      let next = token.index! + value.length
+      while (next < raw.length && /\s/.test(raw[next]!)) next += 1
+      if (raw[next] !== ':') continue
+      const keys = stack[stack.length - 1]
+      const key = JSON.parse(value) as string
+      if (!keys || keys.has(key)) return true
+      keys.add(key)
+    }
+  }
+  return false
+}
+
+/** A malformed row blocks the whole document for mutation; no salvage rewrite. */
+export function decodeBookProgress(raw: string | null, profileId: string): BookProgressRead {
   try {
-    const raw = localStorage.getItem(readingProgressStorageKey(profileId))
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    return Object.fromEntries(Object.entries(parsed).flatMap(([key, value]) => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return []
-      const entry = value as Record<string, unknown>
-      if (typeof entry.bookKey !== 'string' || typeof entry.title !== 'string'
-        || !Number.isFinite(entry.chapterIndex) || !Number.isFinite(entry.totalChapters)
-        || (entry.paragraphIndex !== undefined && (!Number.isSafeInteger(entry.paragraphIndex) || (entry.paragraphIndex as number) < 0))
-        || !Number.isFinite(entry.percent) || typeof entry.updatedAt !== 'string'
-        || (entry.author !== undefined && typeof entry.author !== 'string')
-        || (entry.format !== undefined && typeof entry.format !== 'string')
-        || (entry.bookmarks !== undefined && !Array.isArray(entry.bookmarks))) return []
-      const bookmarks = (entry.bookmarks as unknown[] | undefined)?.filter((bookmark) => {
-        if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) return false
-        const item = bookmark as Record<string, unknown>
-        return typeof item.id === 'string' && Number.isFinite(item.chapterIndex)
-          && (item.paragraphIndex === undefined || (Number.isSafeInteger(item.paragraphIndex) && (item.paragraphIndex as number) >= 0))
-          && typeof item.label === 'string' && typeof item.createdAt === 'string'
-      }) ?? []
-      return [[key, { ...entry, bookmarks } as BookReadingProgress]]
-    }))
+    if (raw === null) return { status: 'missing', profileId, raw, entries: {} }
+    const value: unknown = JSON.parse(raw)
+    if (!record(value) || hasDuplicateJsonKeys(raw)) return { status: 'blocked', profileId }
+    const entries: [string, BookReadingProgress][] = []
+    for (const [key, row] of Object.entries(value)) {
+      const checked = checkedProgressRow(key, row)
+      if (!checked) return { status: 'blocked', profileId }
+      entries.push([key, checked])
+    }
+    return { status: 'ready', profileId, raw, entries: Object.fromEntries(entries) }
   } catch {
-    return {}
+    return { status: 'blocked', profileId }
   }
 }
 
-export function saveBookProgress(entry: BookReadingProgress, profileId = 'default'): void {
-  if (typeof localStorage === 'undefined') return
+export function readBookProgress(profileId: string): BookProgressRead {
   try {
-    const all = loadAllBookProgress(profileId)
-    all[entry.bookKey] = {
-      ...entry,
-      updatedAt: new Date().toISOString(),
-    }
-    localStorage.setItem(readingProgressStorageKey(profileId), JSON.stringify(all))
+    return decodeBookProgress(localStorage.getItem(readingProgressStorageKey(profileId)), profileId)
   } catch {
-    // Storage quota safety
+    return { status: 'blocked', profileId }
+  }
+}
+
+function sameProgressEntry(a: BookReadingProgress, b: BookReadingProgress): boolean {
+  return a.bookKey === b.bookKey && a.title === b.title && a.author === b.author && a.format === b.format &&
+    a.chapterIndex === b.chapterIndex && a.paragraphIndex === b.paragraphIndex && a.totalChapters === b.totalChapters &&
+    a.percent === b.percent && a.updatedAt === b.updatedAt && a.bookmarks.length === b.bookmarks.length &&
+    a.bookmarks.every((left, index) => {
+      const right = b.bookmarks[index]
+      return Boolean(right && left.id === right.id && left.chapterIndex === right.chapterIndex &&
+        left.paragraphIndex === right.paragraphIndex && left.label === right.label && left.createdAt === right.createdAt)
+    })
+}
+
+/** Explicit backup recovery merges distinct editions, never guesses between
+ * contradictory checkpoints or replaces an unreadable local document. */
+export function planBookProgressRestore(raw: string | null, incoming: unknown, profileId: string):
+  | { status: 'ready'; raw: string | null }
+  | { status: 'blocked' | 'conflict' } {
+  const local = decodeBookProgress(raw, profileId)
+  if (local.status === 'blocked') return { status: 'blocked' }
+  try {
+    const incomingRaw = JSON.stringify(incoming)
+    if (typeof incomingRaw !== 'string') return { status: 'blocked' }
+    const restored = decodeBookProgress(incomingRaw, profileId)
+    if (restored.status === 'blocked') return { status: 'blocked' }
+    const additions: Record<string, BookReadingProgress> = Object.create(null)
+    for (const [id, entry] of Object.entries(restored.entries)) {
+      if (Object.prototype.hasOwnProperty.call(local.entries, id)) {
+        const previous = local.entries[id]
+        if (!previous || !sameProgressEntry(previous, entry)) return { status: 'conflict' }
+      } else {
+        additions[id] = entry
+      }
+    }
+    if (!Object.keys(additions).length) return { status: 'ready', raw }
+    return { status: 'ready', raw: JSON.stringify({ ...(raw === null ? {} : JSON.parse(raw)), ...additions }) }
+  } catch {
+    return { status: 'blocked' }
+  }
+}
+
+/** Best-effort exact localStorage compare/readback, not a cross-process CAS. */
+export function saveBookProgress(
+  entry: BookReadingProgress,
+  profileId: string,
+  editionId: string,
+  expected: AdmittedBookProgress,
+  ownerCurrent: () => boolean,
+): BookProgressWrite {
+  if (expected.profileId !== profileId || entry.bookKey !== editionId) {
+    return { status: 'refused', reason: 'owner' }
+  }
+  if (!checkedProgressRow(editionId, entry)) return { status: 'refused', reason: 'blocked' }
+  try {
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    const storage = localStorage
+    const key = readingProgressStorageKey(profileId)
+    const current = readBookProgress(profileId)
+    if (current.status === 'blocked') return { status: 'refused', reason: 'blocked' }
+    if (current.raw !== expected.raw) return { status: 'refused', reason: 'changed' }
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    const old = Object.prototype.hasOwnProperty.call(current.entries, editionId) ? current.entries[editionId] : undefined
+    const nextEntry = { ...old, ...entry, updatedAt: new Date().toISOString() }
+    // Page-only formats have no paragraph field; do not retain a stale one.
+    if (entry.paragraphIndex === undefined) delete nextEntry.paragraphIndex
+    const rawDocument = current.raw === null ? {} : JSON.parse(current.raw) as Record<string, unknown>
+    const next = JSON.stringify({ ...rawDocument, [editionId]: nextEntry })
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    if (storage.getItem(key) !== expected.raw) return { status: 'refused', reason: 'changed' }
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    storage.setItem(key, next)
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    const receipt = readBookProgress(profileId)
+    if (!ownerCurrent()) return { status: 'refused', reason: 'owner' }
+    if (receipt.status !== 'ready' || receipt.raw !== next) return { status: 'refused', reason: 'unconfirmed' }
+    return { status: 'saved', receipt }
+  } catch {
+    return { status: 'refused', reason: 'unconfirmed' }
   }
 }
 

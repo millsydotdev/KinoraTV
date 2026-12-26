@@ -42,6 +42,31 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     savedSources: [{ id: 'src-1', name: 'UK Freeview' }],
   }
 
+  it.each([
+    '{"app":"Kinora","version":3,"prefs":{},"readingProgress":{},"readingProgress":{}}',
+    '{"app":"Kinora","version":3,"prefs":{},"readingProgress":{"pdf:edition":{},"pdf:\\u0065dition":{}}}',
+  ])('refuses authenticated backup plaintext containing ambiguous progress JSON keys', async (raw) => {
+    // Real AES-GCM container fixture: normal export cannot create duplicate
+    // JSON members, so construct the authenticated plaintext independently.
+    const passphrase = 'authored-duplicate-fixture'
+    const encoder = new TextEncoder()
+    const salt = crypto.getRandomValues(new Uint8Array(16))
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
+    const key = await crypto.subtle.deriveKey(
+      {name:'PBKDF2', salt, iterations:100000, hash:'SHA-256'}, material,
+      {name:'AES-GCM',length:256}, false, ['encrypt'],
+    )
+    const encrypted = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, encoder.encode(raw)))
+    const header = encoder.encode('KINORA_BACKUP_V1')
+    const container = new Uint8Array(header.length + salt.length + iv.length + encrypted.length)
+    container.set(header, 0)
+    container.set(salt, header.length)
+    container.set(iv, header.length + salt.length)
+    container.set(encrypted, header.length + salt.length + iv.length)
+    await expect(decryptBackupPayload(container.buffer, passphrase)).rejects.toThrow('ambiguous duplicate JSON keys')
+  })
+
   it('refuses absent user preference authority and recovers an attempted false receipt without raw alias writes', async () => {
     const payload: KinoraBackupPayload = { app:'Kinora',version:3,exportedAt:'2026-12-01T00:00:00Z',prefs:{},library:{},userPreferences:{version:1,ratings:{incoming:'like'}} }
     const options: RestoreSelectionOptions = {restorePrefs:true,restoreLibrary:false,restoreSources:false,restoreBouquets:false,restoreSmartCollections:false,restorePersonalMedia:false}
@@ -499,7 +524,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
   it('rolls back all React, localStorage, and native Rust stores when restoration fails mid-way', async () => {
     const kv = new Map<string, string>([
       ['kinora.bouquets.v1.profile-a', JSON.stringify({ bouquets: [{ id: 'bq-orig', name: 'Original' }] })],
-      ['kinora.reading_progress.v1.profile-a', JSON.stringify({ 'epub:old': { percent: 40 } })],
+      ['kinora.reading_progress.v1.profile-a', JSON.stringify({ 'epub:old': { bookKey: 'epub:old', title: 'Old', chapterIndex: 0, totalChapters: 3, percent: 40, bookmarks: [], updatedAt: '2026-11-26T18:00:00.000Z' } })],
     ])
     const storage = {
       getItem: (k: string) => kv.get(k) ?? null,
@@ -525,7 +550,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       library: { favourites: ['channel:new'], watchlist: ['movie:new'] },
       personalMedia: { resources: ['new-res'] },
       bouquets: { bouquets: [{ id: 'bq-new', name: 'Restored', channelIds: [], createdAt: 1, updatedAt: 2 }] },
-      readingProgress: { 'epub:new': { percent: 90 } },
+      readingProgress: { 'epub:new': { bookKey: 'epub:new', title: 'New', chapterIndex: 2, totalChapters: 3, percent: 90, bookmarks: [], updatedAt: '2026-11-26T18:00:00.000Z' } },
       nativeSourcesState: { sources: [{ id: 'pl-new' }], guides: [{ id: 'gd-new' }], mappings: [] },
       localLibraries: [
         { id: 'lib-new', name: 'New NAS', folders: ['/mnt/nas'], mediaType: 'movies' },
@@ -596,7 +621,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       bouquets: [{ id: 'bq-orig', name: 'Original' }],
     })
     expect(JSON.parse(kv.get('kinora.reading_progress.v1.profile-a')!)).toEqual({
-      'epub:old': { percent: 40 },
+      'epub:old': { bookKey: 'epub:old', title: 'Old', chapterIndex: 0, totalChapters: 3, percent: 40, bookmarks: [], updatedAt: '2026-11-26T18:00:00.000Z' },
     })
   })
 
@@ -608,7 +633,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       prefs: { theme: 'dark', volume: 78 },
       library: { favourites: ['channel:bbc1'], watchlist: ['movie:arrival'], watched: ['movie:arrival'], collections: [] },
       bouquets: { bouquets: [{ id: 'bq-uk', name: 'UK Freeview', channelIds: [], createdAt: 1, updatedAt: 2 }] },
-      readingProgress: { 'pdf:handbook': { chapterIndex: 4, totalChapters: 12, percent: 42 } },
+      readingProgress: { 'pdf:handbook': { bookKey: 'pdf:handbook', title: 'Handbook', chapterIndex: 4, totalChapters: 12, percent: 42, bookmarks: [], updatedAt: '2026-11-26T18:00:00.000Z' } },
       mediaServers: [{ id: 'jf-1', serverType: 'jellyfin', name: 'Home Jellyfin', url: 'http://192.168.1.50:8096', authToken: '[PROTECTED]' }],
       podcastSubscriptions: [{ id: 'pod-1', feedUrl: 'https://podcast.example/feed.xml', title: 'Private feed' }],
       podcastProgress: { 'episode-1': { positionMs: 1200, isFinished: false } },
@@ -699,7 +724,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       version: 1, hiddenCategories: [], categoryOrder: [], bouquets: [{ id: 'bq-uk', name: 'UK Freeview', channelIds: [], createdAt: 1, updatedAt: 2 }],
     })
     expect(JSON.parse(freshKv.get('kinora.reading_progress.v1.profile-fresh')!)).toEqual({
-      'pdf:handbook': { chapterIndex: 4, totalChapters: 12, percent: 42 },
+      'pdf:handbook': { bookKey: 'pdf:handbook', title: 'Handbook', chapterIndex: 4, totalChapters: 12, percent: 42, bookmarks: [], updatedAt: '2026-11-26T18:00:00.000Z' },
     })
     const restoredServer = JSON.parse(freshKv.get('kinora.media_servers.v1')!)[0]
     expect(restoredServer).toMatchObject({ authToken: '', requiresReauthentication: true, name: 'Home Jellyfin' })
@@ -994,6 +1019,53 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       // A peer mutation is not ours to guess at or overwrite.
       expect(current[0]).toEqual(mode==='peer changed'?{...peer,scanIntervalHours:99}:peer)
     }
+  })
+
+  it.each(['identical', 'distinct edition'] as const)('refuses late reading progress drift before the irreversible shelf merge: %s', async mode => {
+    const key = 'kinora.reading_progress.v1.owner'
+    const original = {bookKey:'txt:original',title:'Original',format:'txt',chapterIndex:0,totalChapters:3,percent:30,bookmarks:[],updatedAt:'2026-12-01T00:00:00Z'}
+    const incoming = mode === 'identical' ? original : {...original,bookKey:'txt:incoming',title:'Distinct edition'}
+    const before = JSON.stringify({[original.bookKey]:original})
+    const external = JSON.stringify({[original.bookKey]:{...original,chapterIndex:2,percent:90,updatedAt:'2026-12-01T01:00:00Z'}})
+    const values = new Map([[key,before]])
+    const progressWrites: string[] = []
+    let entered!:()=>void, release!:()=>void
+    const pending = new Promise<void>(resolve => { entered=resolve })
+    const wait = new Promise<void>(resolve => { release=resolve })
+    let folders:TransactionalRestoreLocalLib[] = [], reads=0
+    const shelfImport = vi.fn(() => true)
+    const restore=executeTransactionalRestore({
+      app:'Kinora',version:3,exportedAt:'2026-12-01T00:00:00Z',prefs:{},library:{},
+      readingProgress:{[incoming.bookKey]:incoming}, personalMedia:{resources:[]},
+      localLibraries:[{id:'new-folder',name:'New',folders:['/fixture/new'],mediaType:'movies'}],
+    },{
+      restorePrefs:false,restoreLibrary:false,restoreSources:true,restoreBouquets:false,
+      restoreSmartCollections:false,restorePersonalMedia:true,restoreOpds:true,
+    },{
+      profileId:'owner',progressStorageKey:key,aiVoiceStorageKey:'voice',
+      storage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>{if(k===key)progressWrites.push(v);values.set(k,v)},removeItem:k=>{values.delete(k)}},
+      getPrefs:()=>({}),importPrefs:()=>{},getLibrary:()=>({}),importLibrary:()=>{},importPersonalMedia:shelfImport,
+      loadSources:async()=>null,saveSources:async()=>{},requireLocalFolderWriteReceipt:true,
+      getLocalLibraries:async()=>{
+        if (++reads===3) { entered(); await wait }
+        return structuredClone(folders)
+      },
+      saveLocalLibrary:async lib=>{folders=[...folders,lib];return lib},
+      deleteLocalLibrary:async id=>{folders=folders.filter(lib=>lib.id!==id);return true},
+      checkLocalPathsExist:async paths=>paths.map(()=>true),
+      dvrGetConfig:async()=>null,dvrSaveConfig:async()=>{},dvrGetRules:async()=>[],dvrSaveRule:async()=>{},dvrDeleteRule:async()=>{},
+    })
+    const failed=expect(restore).rejects.toMatchObject({message:'Restored reading progress changed before completion.',rollbackComplete:mode==='identical'})
+    await pending
+    expect(progressWrites).toHaveLength(mode==='identical'?0:1)
+    if(mode==='identical')expect(values.get(key)).toBe(before)
+    else expect(JSON.parse(values.get(key)!)).toEqual({[original.bookKey]:original,[incoming.bookKey]:incoming})
+    values.set(key,external)
+    release()
+    await failed
+    expect(values.get(key)).toBe(external)
+    expect(progressWrites).toHaveLength(mode==='identical'?0:1)
+    expect(shelfImport).not.toHaveBeenCalled()
   })
 
   it('does not overwrite newer same-profile preferences/library or unrelated storage while recovering a deferred restore failure',async()=>{

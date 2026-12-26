@@ -101,7 +101,7 @@ vi.mock('../state/bookshelf', () => ({
 }))
 vi.mock('../lib/bookParser', () => ({
   extractParagraphsFromHtml: vi.fn(),
-  loadAllBookProgress: (profileId = 'default') => progressByProfile.get(profileId) ?? {},
+  readBookProgress: (profileId: string) => ({ status: 'ready', profileId, raw: null, entries: progressByProfile.get(profileId) ?? {} }),
   parseLocalBookFile,
   parsePlainTextToChapters: vi.fn(),
 }))

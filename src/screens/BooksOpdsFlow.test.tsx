@@ -8,7 +8,7 @@ import { ProfileProvider, useProfiles } from '../state/profiles'
 import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { StoreProvider } from '../state/store'
 import { BooksScreen } from './BooksScreen'
-import { loadAllBookProgress } from '../lib/bookParser'
+import { readBookProgress } from '../lib/bookParser'
 import * as bookParser from '../lib/bookParser'
 import { getBookshelfStorageKey, loadCachedBookFile } from '../state/bookshelf'
 
@@ -403,7 +403,10 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
       shelfBtn!.click()
     })
     await vi.waitFor(() => expect(host.textContent).toContain('Stars filled the northern horizon'))
-    const savedProgress = loadAllBookProgress('default')
+    const receipt = readBookProgress('default')
+    expect(receipt.status).toBe('ready')
+    if (receipt.status === 'blocked') throw new Error('reader progress unavailable')
+    const savedProgress = receipt.entries
     const voyageProgress = Object.values(savedProgress).find((p) => p.chapterIndex === 1)
     expect(voyageProgress).toBeDefined()
     expect(voyageProgress!.bookmarks.length).toBeGreaterThanOrEqual(1)

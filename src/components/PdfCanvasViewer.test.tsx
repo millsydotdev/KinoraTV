@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
 
+const renderFixture = vi.hoisted(() => ({ hold: false, pending: [] as Array<{page: number; release: () => void}> }))
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   GlobalWorkerOptions: {},
   getDocument: ({ data }: { data: Uint8Array }) => ({
@@ -20,7 +21,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
       getPageIndex: async ({ num }: { num: number; gen: number }) => num === 12 ? 0 : 1,
       getPage: async (pageNumber: number) => ({
         getViewport: ({ scale }: { scale: number }) => ({ width: 100 * scale, height: 140 * scale }),
-        render: () => ({ promise: Promise.resolve() }),
+        render: () => ({ promise: renderFixture.hold ? new Promise<void>((release) => renderFixture.pending.push({page: pageNumber, release})) : Promise.resolve() }),
         getTextContent: async () => ({ items: [
           ...(pageNumber === 2 ? [{ str: 'The searchable' }, { str: 'phrase is here' }] : []),
           ...(pageNumber === 3 ? [{ str: 'Another SEARCHABLE' }, { str: 'phrase' }] : []),
@@ -40,6 +41,8 @@ describe('PDF viewer keyboard navigation', () => {
   let root: Root
 
   beforeEach(() => {
+    renderFixture.hold = false
+    renderFixture.pending.length = 0
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -91,6 +94,45 @@ describe('PDF viewer keyboard navigation', () => {
 
     await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([1]), title: 'Test PDF', pageIndex: 2 })))
     expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 3 of 3')
+  })
+
+  it('admits actual decoder total and confirms the alternate completed page after initial canvas cancellation', async () => {
+    renderFixture.hold = true
+    const ready = vi.fn((pages: number) => pages === 3 ? 2 : 0)
+    const rendered = vi.fn()
+    const bytes = new Uint8Array([1])
+    function OwnedPdf() {
+      const [page, setPage] = useState(0)
+      return createElement(PdfCanvasViewer, {
+        bytes, title: 'Held PDF', pageIndex: page,
+        onDocumentReady: (pages: number) => {
+          const index = ready(pages)
+          setPage(index)
+          return index
+        },
+        onPageChange: rendered,
+      })
+    }
+    await act(async () => root.render(createElement(OwnedPdf)))
+    await vi.waitFor(() => expect(renderFixture.pending.some(p => p.page === 3)).toBe(true))
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(ready).toHaveBeenCalledWith(3)
+    expect(rendered).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 3 of 3')
+    // Genuine viewer navigation retires the held initial page without a
+    // completion receipt. Releasing it must not report a rendered page.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Previous PDF page"]')!.click())
+    await vi.waitFor(() => expect(renderFixture.pending.some(p => p.page === 2)).toBe(true))
+    expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 2 of 3')
+    await act(async () => {
+      for (const pending of renderFixture.pending.filter(p => p.page === 3)) pending.release()
+    })
+    expect(rendered).not.toHaveBeenCalled()
+    await act(async () => {
+      for (const pending of renderFixture.pending.filter(p => p.page === 2)) pending.release()
+    })
+    expect(rendered).toHaveBeenCalledTimes(1)
+    expect(rendered).toHaveBeenCalledWith(1, 3)
   })
 
   it('lists only in-range local outline destinations and navigates the resolved named page', async () => {

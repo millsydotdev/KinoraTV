@@ -47,7 +47,7 @@ import { recordBackupHistory } from '../lib/encryptedBackup'
 import { notifyCalibrationRestored, readCalibration } from '../lib/playerCalibration'
 import { readSubtitleAppearance, subtitleAppearanceStorageEvent } from '../lib/subtitleAppearance'
 import { AI_VOICE_CONFIG_STORAGE_KEY, loadAiVoiceConfig } from '../lib/voiceAndAgent'
-import { loadAllBookProgress, readingProgressStorageKey } from '../lib/bookParser'
+import { readBookProgress, readingProgressStorageKey } from '../lib/bookParser'
 import { podcastStorageKey, PODCAST_PROGRESS_STORAGE_KEY, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../lib/podcast/storage'
 import './EncryptedBackupModal.css'
 
@@ -337,7 +337,9 @@ export function EncryptedBackupModal({
       } catch {}
 
       const localMusicPlaylists = readLocalMusicPlaylists(localStorage, profileId)
-      const readingProgressData = loadAllBookProgress(profileId)
+      const progressReceipt = readBookProgress(profileId)
+      if (progressReceipt.status === 'blocked') throw new Error('Current profile reading progress could not be read safely. No vault file was created.')
+      const readingProgressData = progressReceipt.entries
       const aiVoiceData = loadAiVoiceConfig()
 
       if(!operation.current())return

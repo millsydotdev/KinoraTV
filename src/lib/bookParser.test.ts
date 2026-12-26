@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { deflateRawSync } from 'node:zlib'
 import { MAX_BOOK_FILE_BYTES } from './bookLimits'
 import {
   cachedFileMatchesEdition,
   extractParagraphsFromHtml,
   extractZipEntries,
-  loadAllBookProgress,
+  readBookProgress,
+  planBookProgressRestore,
+  type BookReadingProgress,
   parseEpubBuffer,
   parseLocalBookFile,
   parsePlainTextToChapters,
@@ -323,7 +325,9 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
   })
 
   it('persists profile-scoped reading progress and bookmarks', () => {
-    saveBookProgress(
+    const expected = readBookProgress('profile-a')
+    if (expected.status === 'blocked') throw new Error('test storage unavailable')
+    expect(saveBookProgress(
       {
         bookKey: 'epub:northern-meridian',
         title: 'Northern Meridian',
@@ -333,14 +337,15 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
         bookmarks: [{ id: 'bm-1', chapterIndex: 1, label: 'Section 2', createdAt: '2026-11-26T00:00:00Z' }],
         updatedAt: '2026-11-26T00:00:00Z',
       },
-      'profile-a',
-    )
+      'profile-a', 'epub:northern-meridian', expected, () => true,
+    ).status).toBe('saved')
 
-    expect(loadAllBookProgress('profile-a')['epub:northern-meridian']?.percent).toBe(100)
-    expect(loadAllBookProgress('profile-b')['epub:northern-meridian']).toBeUndefined()
+    const a = readBookProgress('profile-a'), b = readBookProgress('profile-b')
+    expect(a.status === 'ready' && a.entries['epub:northern-meridian']?.percent).toBe(100)
+    expect(b.status).toBe('missing')
   })
 
-  it('keeps valid progress while skipping malformed saved rows and bookmarks', () => {
+  it('blocks mutation of a document containing malformed saved rows and bookmarks', () => {
     localStorage.setItem('kinora.reading_progress.v1.profile-a', JSON.stringify({
       'epub:valid': {
         bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
@@ -363,16 +368,10 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
       'epub:broken': { bookKey: 'epub:broken', title: 'Broken' },
     }))
 
-    expect(loadAllBookProgress('profile-a')).toEqual({
-      'epub:valid': {
-        bookKey: 'epub:valid', title: 'Valid', chapterIndex: 1, totalChapters: 2,
-        paragraphIndex: 2, percent: 100, updatedAt: '2026-12-08T00:00:00.000Z',
-        bookmarks: [
-          { id: 'bm-1', chapterIndex: 1, paragraphIndex: 2, label: 'Section 2', createdAt: '2026-12-08T00:00:00.000Z' },
-          { id: 'bm-legacy', chapterIndex: 0, label: 'Old section', createdAt: '2026-12-08T00:00:00.000Z' },
-        ],
-      },
-    })
+    const raw = localStorage.getItem('kinora.reading_progress.v1.profile-a')
+    expect(readBookProgress('profile-a')).toEqual({ status: 'blocked', profileId: 'profile-a' })
+    expect(localStorage.getItem('kinora.reading_progress.v1.profile-a')).toBe(raw)
+
   })
 
   it('validates real PDF headers and stores raw PDF bytes for canvas rendering', async () => {
@@ -437,5 +436,92 @@ describe('local comic archives', () => {
     await expect(open([{ name: '01.png', content: huge }])).rejects.toThrow('oversized raster page')
     await expect(open([{ name: '01.png', content: page }, { name: '02.webp', content: page }])).rejects.toThrow('unsupported page images')
     await expect(open([{ name: 'notes.txt', content: 'No comic pages' }])).rejects.toThrow('No readable PNG or JPEG pages')
+  })
+})
+
+describe('checked book progress receipts', () => {
+  const profile = 'checked-reader'
+  const key = 'kinora.reading_progress.v1.checked-reader'
+  const book: BookReadingProgress = {
+    bookKey: 'txt:edition-a', title: 'Same title', chapterIndex: 1, paragraphIndex: 2,
+    totalChapters: 3, percent: 45, bookmarks: [], updatedAt: '2026-12-01T00:00:00Z',
+  }
+  beforeEach(() => localStorage.clear())
+  const receipt = () => {
+    const current = readBookProgress(profile)
+    if (current.status === 'blocked') throw new Error('fixture not admitted')
+    return current
+  }
+
+  it.each(['{broken', 'null', '[]', '', '{"a":{},"a":{}}', '{"txt:wrong":{"bookKey":"txt:other"}}'])('refuses corrupt bytes without writing: %s', (raw) => {
+    const expected = receipt()
+    localStorage.setItem(key, raw)
+    expect(readBookProgress(profile).status).toBe('blocked')
+    expect(saveBookProgress(book, profile, book.bookKey, expected, () => true)).toEqual({ status: 'refused', reason: 'blocked' })
+    expect(localStorage.getItem(key)).toBe(raw)
+  })
+
+  it('merges distinct backup editions without changing siblings, refusing ambiguity and bad raw bytes', () => {
+    const peer = { ...book, bookKey: 'txt:peer' }
+    const raw = JSON.stringify({ [peer.bookKey]: peer })
+    const plan = planBookProgressRestore(raw, { [book.bookKey]: book }, profile)
+    expect(plan.status === 'ready' && JSON.parse(plan.raw!)).toEqual({ [peer.bookKey]: peer, [book.bookKey]: book })
+    expect(planBookProgressRestore('{broken', { [book.bookKey]: book }, profile)).toEqual({ status: 'blocked' })
+    expect(planBookProgressRestore(raw, { [peer.bookKey]: { ...peer, chapterIndex: 2 } }, profile)).toEqual({ status: 'conflict' })
+    expect(planBookProgressRestore(raw, { [peer.bookKey]: { ...peer, privatePlaybackUrl: 'fixture-only' } }, profile)).toEqual({ status: 'blocked' })
+    expect(planBookProgressRestore(raw, { [peer.bookKey]: peer }, profile)).toEqual({ status: 'ready', raw })
+    const reordered = Object.fromEntries(Object.entries(peer).reverse())
+    expect(planBookProgressRestore(raw, { [peer.bookKey]: reordered }, profile)).toEqual({ status: 'ready', raw })
+  })
+
+  it('refuses stale sibling revisions and foreign profile or edition receipts', () => {
+    const initial = receipt()
+    const peer = { ...book, bookKey: 'txt:edition-b', chapterIndex: 0 }
+    const saved = saveBookProgress(peer, profile, peer.bookKey, initial, () => true)
+    expect(saved.status).toBe('saved')
+    const raw = localStorage.getItem(key)
+    expect(saveBookProgress(book, profile, book.bookKey, initial, () => true)).toEqual({ status: 'refused', reason: 'changed' })
+    expect(saveBookProgress(book, 'foreign', book.bookKey, receipt(), () => true)).toEqual({ status: 'refused', reason: 'owner' })
+    expect(saveBookProgress(book, profile, peer.bookKey, receipt(), () => true)).toEqual({ status: 'refused', reason: 'owner' })
+    expect(saveBookProgress(book, profile, book.bookKey, receipt(), () => false)).toEqual({ status: 'refused', reason: 'owner' })
+    expect(localStorage.getItem(key)).toBe(raw)
+    expect(readBookProgress('foreign').status).toBe('missing')
+  })
+
+  it('refuses authority retired during the final storage comparison before any setItem', () => {
+    const expected = receipt()
+    const original = localStorage.getItem.bind(localStorage)
+    let current = true
+    let reads = 0
+    const get = vi.spyOn(localStorage, 'getItem').mockImplementation((name) => {
+      const value = original(name)
+      if (name === key && ++reads === 2) current = false
+      return value
+    })
+    const write = vi.spyOn(localStorage, 'setItem')
+    try {
+      expect(saveBookProgress(book, profile, book.bookKey, expected, () => current)).toEqual({ status: 'refused', reason: 'owner' })
+      expect(write).not.toHaveBeenCalled()
+    } finally { get.mockRestore(); write.mockRestore() }
+    expect(localStorage.getItem(key)).toBeNull()
+  })
+
+  it.each(['throws', 'silently refuses'])('retains the exact sibling and old checkpoint if storage %s', (failure) => {
+    const initial = receipt()
+    expect(saveBookProgress(book, profile, book.bookKey, initial, () => true).status).toBe('saved')
+    const before = receipt()
+    const raw = before.raw
+    const original = localStorage.setItem.bind(localStorage)
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) original(name, value)
+      else if (failure === 'throws') throw new DOMException('quota', 'QuotaExceededError')
+    })
+    try {
+      expect(saveBookProgress({ ...book, chapterIndex: 2 }, profile, book.bookKey, before, () => true))
+        .toEqual({ status: 'refused', reason: 'unconfirmed' })
+      expect(localStorage.getItem(key)).toBe(raw)
+    } finally { spy.mockRestore() }
+    const retried = saveBookProgress({ ...book, chapterIndex: 2 }, profile, book.bookKey, before, () => true)
+    expect(retried.status === 'saved' && retried.receipt.entries[book.bookKey]?.chapterIndex).toBe(2)
   })
 })

@@ -6,6 +6,8 @@ export interface PdfCanvasViewerProps {
   title: string
   initialPage?: number
   pageIndex?: number
+  /** Optional owner admission after actual document load; returns the initial page. */
+  onDocumentReady?: (totalPages: number) => number
   onPageChange?: (pageIndex: number, totalPages: number) => void
 }
 
@@ -85,6 +87,7 @@ export function PdfCanvasViewer({
   title,
   initialPage = 0,
   pageIndex,
+  onDocumentReady,
   onPageChange,
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -174,10 +177,13 @@ export function PdfCanvasViewer({
         }
 
         docRef.current = doc
-        const clamped = Math.max(1, Math.min((pageIndexRef.current ?? initialPage) + 1, doc.numPages))
+        const admittedPage = onDocumentReady ? onDocumentReady(doc.numPages) : (pageIndexRef.current ?? initialPage)
+        const clamped = Math.max(1, Math.min(admittedPage + 1, doc.numPages))
         setNumPages(doc.numPages)
         setPageNumber(clamped)
-        onPageChange?.(clamped - 1, doc.numPages)
+        // With explicit document admission, page progress is confirmed only
+        // after successful canvas rendering, not merely after opening bytes.
+        if (!onDocumentReady) onPageChange?.(clamped - 1, doc.numPages)
         setLoading(false)
         void readLocalOutline(doc, () => !cancelled).then((entries) => {
           if (!cancelled) setOutline(entries)

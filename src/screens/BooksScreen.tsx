@@ -23,7 +23,7 @@ import {
   type BookshelfEntry,
   type BookshelfReadResult,
 } from '../state/bookshelf'
-import { cachedFileMatchesEdition, loadAllBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
+import { cachedFileMatchesEdition, readBookProgress, parseLocalBookFile, type ParsedBook } from '../lib/bookParser'
 import { getDownloads, inNativeShell, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, downloadCleanupPending, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
@@ -237,7 +237,9 @@ export function BooksScreen() {
     }
   }, [shelfRevealId])
 
-  const recentProgress = Object.values(renderedOwner ? loadAllBookProgress(profileId) : {})
+  const [, refreshProgressRead] = useState(0)
+  const readingProgress = renderedOwner ? readBookProgress(profileId) : null
+  const recentProgress = Object.values(readingProgress && readingProgress.status !== 'blocked' ? readingProgress.entries : {})
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 4)
 
@@ -835,6 +837,12 @@ export function BooksScreen() {
           </div>
         )}
 
+        {readingProgress?.status === 'blocked' && (
+          <div role="status" className="book-reader-admission-notice">
+            Saved reading progress is unavailable. Existing storage has not been changed.{' '}
+            <button type="button" className="btn btn-secondary btn-small" onClick={() => refreshProgressRead((value) => value + 1)}>Retry reading progress</button>
+          </div>
+        )}
         {recentProgress.length > 0 && (
           <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem', color: 'var(--text-2)' }}>
             <span>Reading progress:</span>

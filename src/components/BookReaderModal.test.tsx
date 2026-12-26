@@ -1,15 +1,32 @@
 // @vitest-environment happy-dom
-import { act, StrictMode, useState } from 'react'
+import { act, StrictMode, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BookReaderModal } from './BookReaderModal'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 
+const pdfFixture = vi.hoisted(() => ({
+  hold: false,
+  generations: [] as Array<{ ready?: (pages: number) => number; rendered?: (page: number, pages: number) => void }>,
+}))
 vi.mock('./PdfCanvasViewer', () => ({
-  PdfCanvasViewer: ({ pageIndex = 0, onPageChange }: { pageIndex?: number; onPageChange?: (pageIndex: number, totalPages: number) => void }) => (
-    <div data-testid="pdf-view" data-page-index={pageIndex}>
-      <button type="button" onClick={() => onPageChange?.(pageIndex + 1, 5)}>Next PDF page</button>
-    </div>
-  ),
+  PdfCanvasViewer: ({ pageIndex = 0, onDocumentReady, onPageChange }: {
+    pageIndex?: number; onDocumentReady?: (pages: number) => number; onPageChange?: (page: number, pages: number) => void
+  }) => {
+    useEffect(() => {
+      pdfFixture.generations.push({ ready: onDocumentReady, rendered: onPageChange })
+      if (!pdfFixture.hold) {
+        const admittedPage = onDocumentReady?.(5) ?? pageIndex
+        onPageChange?.(admittedPage, 5)
+      }
+    }, [])
+    return (
+      <div data-testid="pdf-view" data-page-index={pageIndex}>
+        <button type="button" onClick={() => onPageChange?.(pageIndex + 1, 5)}>Next PDF page</button>
+      </div>
+    )
+  },
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -19,6 +36,8 @@ const chapters = [
   { title: 'Second chapter', content: ['Second chapter text.'] },
 ]
 
+const fixtureBook = { id: 'book:test book', title: 'Test book', author: 'Reader', format: 'txt' as const, chapters }
+
 function ReaderHarness() {
   const [open, setOpen] = useState(false)
   return (
@@ -26,7 +45,7 @@ function ReaderHarness() {
       <dialog aria-label="Book details">
         <button type="button" onClick={() => setOpen(true)}>Open reader</button>
       </dialog>
-      <BookReaderModal isOpen={open} onClose={() => setOpen(false)} title="Test book" chapters={chapters} />
+      <BookReaderModal isOpen={open} onClose={() => setOpen(false)} title="Test book" initialBook={fixtureBook} />
     </>
   )
 }
@@ -37,6 +56,8 @@ describe('Book reader keyboard and modal behavior', () => {
 
   beforeEach(async () => {
     localStorage.clear()
+    pdfFixture.hold = false
+    pdfFixture.generations.length = 0
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -203,6 +224,179 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(JSON.parse(localStorage.getItem('kinora.reading_progress.v1') ?? '{}')['epub:bookmark'].bookmarks).toMatchObject([
       { chapterIndex: 0, paragraphIndex: 2, label: expect.stringContaining('paragraph 3') },
     ])
+  })
+
+  it('never overwrites malformed progress and exposes unavailable instead of bookmark success', async () => {
+    const key = 'kinora.reading_progress.v1'
+    const damaged = '{bad existing progress'
+    localStorage.setItem(key, damaged)
+    const { reader, content } = await openReader()
+    expect(reader.textContent).toContain('Original data was not changed.')
+    await act(async () => content.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!.click())
+    expect(reader.textContent).toContain('Bookmark was not confirmed.')
+    expect(localStorage.getItem(key)).toBe(damaged)
+    expect(reader.querySelector('[role="status"]')?.textContent).not.toContain('Bookmarked Section')
+    expect([...reader.querySelectorAll('button')].find((button) => button.textContent === 'Retry saving progress')?.disabled).toBe(true)
+  })
+
+  it('retains the last confirmed checkpoint and bookmarks when a write fails; exact retry and cold reopen recover', async () => {
+    const key = 'kinora.reading_progress.v1'
+    const { reader, content } = await openReader()
+    const before = localStorage.getItem(key)
+    expect(before).not.toBeNull()
+    const original = localStorage.setItem.bind(localStorage)
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((name,value) => {
+      if (name === key) throw new DOMException('quota', 'QuotaExceededError')
+      original(name,value)
+    })
+    try {
+      await act(async () => content.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+      expect(reader.textContent).toContain('This position is unsaved.')
+      await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!.click())
+      expect(reader.textContent).toContain('Bookmark was not confirmed.')
+      expect(localStorage.getItem(key)).toBe(before)
+    } finally { spy.mockRestore() }
+    await act(async () => [...reader.querySelectorAll('button')].find(b => b.textContent === 'Retry saving progress')!.click())
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!.click())
+    expect(reader.querySelector('[role="status"]')?.textContent).toBe('Bookmarked Section 2, paragraph 1')
+    const confirmed = localStorage.getItem(key)!
+    expect(JSON.parse(confirmed)[fixtureBook.id]).toMatchObject({ chapterIndex: 1, paragraphIndex: 0, bookmarks: [{chapterIndex:1,paragraphIndex:0}] })
+    await act(async () => root.render(null))
+    await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title={fixtureBook.title} initialBook={fixtureBook} />))
+    expect(container.querySelector('h2')?.textContent).toBe('Second chapter')
+    expect(localStorage.getItem(key)).toBe(confirmed)
+    await act(async () => container.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')!.click())
+    expect(container.textContent).toContain('Section 2, paragraph 1')
+  })
+
+  it('does not replace a concurrent newer edition checkpoint; explicit reload restores the saved sibling', async () => {
+    const key = 'kinora.reading_progress.v1'
+    const { reader } = await openReader()
+    const old = JSON.parse(localStorage.getItem(key)!)
+    old[fixtureBook.id] = { ...old[fixtureBook.id], chapterIndex: 1, paragraphIndex: 0, bookmarks: [{id:'newer',chapterIndex:1, label:'Newer saved section',createdAt:'2026-12-01T00:00:00Z'}] }
+    const sibling = { ...old[fixtureBook.id], bookKey: 'txt:peer' }
+    const newer = JSON.stringify({ ...old, 'txt:peer': sibling })
+    localStorage.setItem(key, newer)
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!.click())
+    expect(reader.textContent).toContain('changed elsewhere')
+    expect(localStorage.getItem(key)).toBe(newer)
+    await act(async () => [...reader.querySelectorAll('button')].find(b => b.textContent === 'Reload saved progress (discard unsaved position)')!.click())
+    expect(reader.querySelector('h2')?.textContent).toBe('Second chapter')
+    expect(localStorage.getItem(key)).toBe(newer)
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')!.click())
+    expect(reader.textContent).toContain('Newer saved section')
+  })
+
+  it('keeps same-title different editions and A to B to A profile epochs separate', async () => {
+    await act(async () => root.render(null))
+    seedProfileRegistryFixture('reader-peer')
+    const a = 'kinora.reading_progress.v1', b = 'kinora.reading_progress.v1.reader-peer'
+    const peer = { ...fixtureBook, id: 'txt:other-edition' }
+    const prior = { [peer.id]: { bookKey:peer.id, title:peer.title, format:'txt', chapterIndex:1,totalChapters:2,percent:100,bookmarks:[],updatedAt:'2026-12-01T00:00:00Z' } }
+    const peerBytes = JSON.stringify(prior)
+    localStorage.setItem(b,peerBytes)
+    const control: { current: ReturnType<typeof useProfiles> | null } = {current:null}
+    function Controller() {
+      control.current = useProfiles()
+      return <BookReaderModal isOpen onClose={() => {}} title={fixtureBook.title} initialBook={fixtureBook}/>
+    }
+    await act(async () => root.render(<ProfileProvider><Controller/></ProfileProvider>))
+    for (let i=0;i<10;i++) await act(async () => { await Promise.resolve() })
+    const reader = () => container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Test book"]')!
+    await act(async () => reader().querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click())
+    const aBytes = localStorage.getItem(a)
+    expect(JSON.parse(aBytes!)[fixtureBook.id].chapterIndex).toBe(1)
+    await act(async () => control.current!.switchProfile('reader-peer'))
+    expect(reader().querySelector('h2')?.textContent).toBe('First chapter')
+    expect(JSON.parse(localStorage.getItem(b)!)[peer.id]).toEqual(prior[peer.id])
+    const bBytes = localStorage.getItem(b)
+    await act(async () => control.current!.switchProfile('default'))
+    expect(reader().querySelector('h2')?.textContent).toBe('Second chapter')
+    expect(localStorage.getItem(a)).toBe(aBytes)
+    expect(localStorage.getItem(b)).toBe(bBytes)
+  })
+
+  it('qualifies held PDF page totals before publishing bookmarks and rejects callbacks from retired same-byte profile views', async () => {
+    await act(async () => root.render(null))
+    seedProfileRegistryFixture('reader-peer')
+    pdfFixture.hold = true
+    const a = 'kinora.reading_progress.v1', b = 'kinora.reading_progress.v1.reader-peer'
+    const pdf = { id: 'pdf:qualified', title: 'Held PDF', author: 'Reader', format: 'pdf' as const, chapters: [], pdfBytes: new Uint8Array([37,80,68,70]) }
+    const progress = (totalChapters: number, chapterIndex: number, label: string) => JSON.stringify({
+      [pdf.id]: { bookKey: pdf.id, title: pdf.title, format: 'pdf', chapterIndex, totalChapters, percent: 60,
+        bookmarks: [{ id: 'bm-held', chapterIndex, label, createdAt: '2026-12-01T00:00:00Z' }], updatedAt: '2026-12-01T00:00:00Z' },
+    })
+    const aBytes = progress(5, 3, 'Admitted page four')
+    const bBytes = progress(8, 6, 'Wrong claimed page seven')
+    localStorage.setItem(a, aBytes)
+    localStorage.setItem(b, bBytes)
+    const control: { current: ReturnType<typeof useProfiles> | null } = {current:null}
+    function Controller() {
+      control.current = useProfiles()
+      return <BookReaderModal isOpen onClose={() => {}} title={pdf.title} initialBook={pdf}/>
+    }
+    await act(async () => root.render(<ProfileProvider><Controller/></ProfileProvider>))
+    for (let i=0;i<10;i++) await act(async () => { await Promise.resolve() })
+    const reader = () => container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Held PDF"]')!
+    const page = () => reader().querySelector('[data-testid="pdf-view"]')?.getAttribute('data-page-index')
+    const bookmark = () => reader().querySelector<HTMLButtonElement>('button[title="Save bookmark for this page"]')!
+    const first = pdfFixture.generations.at(-1)!
+    expect(page()).toBe('0')
+    expect(bookmark().disabled).toBe(true)
+    expect(reader().textContent).not.toContain('Admitted page four')
+    await act(async () => { expect(first.ready?.(5)).toBe(3) })
+    expect(page()).toBe('3')
+    expect(bookmark().disabled).toBe(true)
+    await act(async () => first.rendered?.(3,5))
+    expect(bookmark().disabled).toBe(false)
+    expect(localStorage.getItem(a)).toBe(aBytes)
+    await act(async () => control.current!.switchProfile('reader-peer'))
+    const second = pdfFixture.generations.at(-1)!
+    expect(second).not.toBe(first)
+    expect(page()).toBe('0')
+    await act(async () => { first.ready?.(5); first.rendered?.(4,5) })
+    expect(page()).toBe('0')
+    expect(localStorage.getItem(a)).toBe(aBytes)
+    expect(localStorage.getItem(b)).toBe(bBytes)
+    await act(async () => { expect(second.ready?.(5)).toBe(0) })
+    expect(reader().textContent).toContain('actual pages')
+    expect(reader().textContent).not.toContain('Wrong claimed page seven')
+    await act(async () => { second.rendered?.(0,5); second.rendered?.(1,5) })
+    expect(page()).toBe('1')
+    expect(localStorage.getItem(b)).toBe(bBytes)
+    await act(async () => control.current!.switchProfile('default'))
+    const third = pdfFixture.generations.at(-1)!
+    expect(third).not.toBe(second)
+    expect(page()).toBe('0')
+    await act(async () => { second.rendered?.(2,5); expect(third.ready?.(5)).toBe(3); third.rendered?.(3,5) })
+    expect(page()).toBe('3')
+    expect(localStorage.getItem(a)).toBe(aBytes)
+    expect(localStorage.getItem(b)).toBe(bBytes)
+  })
+
+  it('accepts a genuine alternate PDF page when navigation cancels the initial admitted render', async () => {
+    pdfFixture.hold = true
+    const key = 'kinora.reading_progress.v1'
+    const pdf = { id: 'pdf:alternate', title: 'Alternate PDF', author: 'Reader', format: 'pdf' as const, chapters: [], pdfBytes: new Uint8Array([37,80,68,70]) }
+    const before = JSON.stringify({ [pdf.id]: { bookKey: pdf.id, title: pdf.title, format: 'pdf', chapterIndex: 3,
+      totalChapters: 5, percent: 80, bookmarks: [], updatedAt: '2026-12-01T00:00:00Z' } })
+    localStorage.setItem(key, before)
+    await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title={pdf.title} initialBook={pdf}/>))
+    const callbacks = pdfFixture.generations.at(-1)!
+    const reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Alternate PDF"]')!
+    const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this page"]')!
+    await act(async () => { expect(callbacks.ready?.(5)).toBe(3) })
+    expect(bookmark.disabled).toBe(true)
+    expect(localStorage.getItem(key)).toBe(before)
+    // The viewer's initial page-three render was canceled. Its next receipt
+    // represents the actual completed page, not a synthetic "initial" success.
+    await act(async () => callbacks.rendered?.(4,5))
+    expect(bookmark.disabled).toBe(false)
+    expect(reader.querySelector('[data-testid="pdf-view"]')?.getAttribute('data-page-index')).toBe('4')
+    expect(JSON.parse(localStorage.getItem(key)!)[pdf.id].chapterIndex).toBe(4)
+    await act(async () => bookmark.click())
+    expect(JSON.parse(localStorage.getItem(key)!)[pdf.id].bookmarks).toMatchObject([{chapterIndex:4,label:'Page 5'}])
   })
 
   it('restores the saved chapter and bookmarks when a book is reopened', async () => {

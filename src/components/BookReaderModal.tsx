@@ -1,14 +1,16 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
 import { Icon } from './Icon'
-import { useProfiles } from '../state/profiles'
+import { isProfileStoreMutationAllowed, useProfiles } from '../state/profiles'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
 import { type ReaderPreferences } from '../lib/readerPreferences'
 import { useReaderAppearance } from '../state/useReaderAppearance'
 import {
-  loadAllBookProgress,
+  readBookProgress,
   parseLocalBookFile,
   saveBookProgress,
   type BookBookmark,
+  type BookProgressRead,
+  type BookReadingProgress,
   type BookChapter,
   type ParsedBook,
 } from '../lib/bookParser'
@@ -60,8 +62,16 @@ export function BookReaderModal({
   initialBook = null,
   shelfAdmission,
 }: BookReaderModalProps) {
-  const { activeProfile } = useProfiles()
+  const { activeProfile, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
+  const admitted = getProfileOwnershipSnapshot()
+  const standalone = admitted === null && profileId === 'default' && isProfileOwnershipCurrent()
+  const owner = admitted?.profileId === profileId ? JSON.stringify(admitted) : standalone ? 'standalone:default' : null
+  const sameOwner = () => {
+    const current = getProfileOwnershipSnapshot()
+    return owner !== null && isProfileOwnershipCurrent() &&
+      (standalone ? current === null : current?.profileId === profileId && JSON.stringify(current) === owner)
+  }
   const dialogRef = useRef<HTMLDialogElement>(null)
   const readerSurfaceRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -94,11 +104,12 @@ export function BookReaderModal({
   useLayoutEffect(() => {
     setLoadingFile(false)
     return () => { localFileGeneration.current += 1 }
-  }, [initialBook, isOpen, profileId])
+  }, [initialBook, isOpen, profileId, owner])
 
   const [currentPage, setCurrentPage] = useState(0)
   const [paragraphIndex, setParagraphIndex] = useState(0)
   const [pdfPageCount, setPdfPageCount] = useState(0)
+  const [pdfRenderedGeneration, setPdfRenderedGeneration] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([])
   const readerAppearance = useReaderAppearance(profileId, isOpen)
   const setReaderPreferences = readerAppearance.commit
@@ -115,16 +126,19 @@ export function BookReaderModal({
   const [bookSearch, setBookSearch] = useState('')
   // The saved position must be applied before the first save, or the mount
   // render writes its zero position over this profile's saved progress.
-  const [restoredBookKey, setRestoredBookKey] = useState<string | null>(null)
+  const progressGeneration = useRef(0)
+  const progressSession = useRef<{ owner: string | null; edition: string | null; generation: number; receipt: BookProgressRead; refused: boolean; pdfCandidate?: BookReadingProgress; pdfPages?: number; pdfInitialPage?: number; pdfAwaitingRender?: boolean } | null>(null)
+  const [restoredGeneration, setRestoredGeneration] = useState(0)
+  const [progressIssue, setProgressIssue] = useState<string | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setLoadedBook(initialBook)
     setUseSamplePreview(false)
     setLoadError(null)
     setReaderStatus('')
     setBookSearch('')
     setPdfPageCount(0)
-  }, [initialBook, isOpen, profileId])
+  }, [initialBook, isOpen, profileId, owner])
 
   useEffect(() => {
     const surface = readerSurfaceRef.current
@@ -136,10 +150,6 @@ export function BookReaderModal({
       document.removeEventListener('fullscreenchange', sync)
       if (document.fullscreenElement === surface) void document.exitFullscreen?.().catch(() => {})
     }
-  }, [isOpen])
-
-  useEffect(() => {
-    if (!isOpen) setRestoredBookKey(null)
   }, [isOpen])
 
   // Clean up PDF object URLs when unmounting or swapping books
@@ -159,6 +169,8 @@ export function BookReaderModal({
     (chapters && chapters.length > 0 ? chapters : useSamplePreview ? SAMPLE_TYPOGRAPHY_CHAPTERS : [])
 
   const bookKey = loadedBook?.id ?? `book:${effectiveTitle.toLowerCase().trim()}`
+  // Title-only sample/provided text is not an authoritative edition.
+  const progressEdition = loadedBook?.id ?? null
   const totalPages = Math.max(1, effectiveChapters.length)
   const activeChapter = effectiveChapters[currentPage] ?? effectiveChapters[0] ?? null
   const searchTerm = bookSearch.trim().toLocaleLowerCase()
@@ -179,27 +191,49 @@ export function BookReaderModal({
     ? Math.round(((currentPage + 1) / Math.max(1, progressPageCount)) * 100)
     : Math.round((paragraphOffset + Math.min(paragraphIndex, chapterParagraphCount - 1) + 1) / totalParagraphs * 100)
 
-  // Restore saved reading progress & bookmarks on open
-  useEffect(() => {
-    if (!isOpen) return
-    const all = loadAllBookProgress(profileId)
-    const saved = all[bookKey]
-    if (saved) {
-      const pageCount = isPdfMode ? saved.totalChapters : effectiveChapters.length
-      const clamped = Math.max(0, Math.min(saved.chapterIndex, Math.max(0, pageCount - 1)))
-      const savedParagraph = Math.max(0, Math.min(saved.paragraphIndex ?? 0, Math.max(0, (effectiveChapters[clamped]?.content.length ?? 1) - 1)))
-      restorePositionRef.current = pageOnly ? null : { chapterIndex: clamped, paragraphIndex: savedParagraph }
-      setCurrentPage(clamped)
-      setParagraphIndex(savedParagraph)
-      setBookmarks(Array.isArray(saved.bookmarks) ? saved.bookmarks : [])
-    } else {
-      restorePositionRef.current = pageOnly ? null : { chapterIndex: 0, paragraphIndex: 0 }
-      setCurrentPage(0)
-      setParagraphIndex(0)
-      setBookmarks([])
+  const progressViewCurrent = () => {
+    const current = progressSession.current
+    return Boolean(isOpen && current && current.owner === owner && current.edition === progressEdition &&
+      current.generation === restoredGeneration && progressGeneration.current === restoredGeneration && sameOwner())
+  }
+
+  const positionMatchesEdition = (saved: BookReadingProgress, pages: number) => {
+    if (saved.totalChapters !== pages || (saved.format !== undefined && saved.format !== loadedBook?.format)) return false
+    const locationValid = (chapterIndex: number, paragraph?: number) => chapterIndex >= 0 && chapterIndex < pages &&
+      (pageOnly ? paragraph === undefined : paragraph === undefined || paragraph < Math.max(1, effectiveChapters[chapterIndex]?.content.length ?? 0))
+    return locationValid(saved.chapterIndex, saved.paragraphIndex) && saved.bookmarks.every((bm) => locationValid(bm.chapterIndex, bm.paragraphIndex))
+  }
+
+  // Restore only from a checked exact profile/edition/revision. An unreadable
+  // document is not a new reader and cannot be replaced by a zero checkpoint.
+  const restoreProgress = () => {
+    const generation = ++progressGeneration.current
+    const receipt = sameOwner() && isProfileStoreMutationAllowed() && progressEdition !== null && isOpen ? readBookProgress(profileId)
+      : { status: 'blocked' as const, profileId }
+    const candidate = receipt.status !== 'blocked' && progressEdition !== null &&
+      Object.prototype.hasOwnProperty.call(receipt.entries, progressEdition) ? receipt.entries[progressEdition] : undefined
+    const saved = !isPdfMode && candidate && positionMatchesEdition(candidate, effectiveChapters.length) ? candidate : undefined
+    const refused = receipt.status === 'blocked' || Boolean(!isPdfMode && candidate && !saved)
+    progressSession.current = {
+      owner, edition: progressEdition, generation, receipt, refused,
+      ...(isPdfMode ? { ...(candidate ? { pdfCandidate: candidate } : {}), pdfAwaitingRender: true } : {}),
     }
-    setRestoredBookKey(bookKey)
-  }, [isOpen, bookKey, profileId, effectiveChapters.length, isPdfMode, pageOnly, readingMode])
+    setPdfPageCount(0)
+    setProgressIssue(progressEdition && refused ? 'Saved reading progress could not be read or matched to this edition. Original data was not changed. Reading is available for this session only.' : null)
+    setRestoredGeneration(generation)
+    const page = saved?.chapterIndex ?? 0
+    const paragraph = saved?.paragraphIndex ?? 0
+    restorePositionRef.current = pageOnly ? null : { chapterIndex: page, paragraphIndex: paragraph }
+    setCurrentPage(page)
+    setParagraphIndex(paragraph)
+    setBookmarks(saved?.bookmarks ?? [])
+    setReaderStatus('')
+  }
+  useLayoutEffect(() => {
+    if (isOpen) restoreProgress()
+    return () => { progressGeneration.current += 1; progressSession.current = null }
+  }, [isOpen, progressEdition, loadedBook, owner, profileId, effectiveChapters.length, isPdfMode, pageOnly])
+
 
   useEffect(() => {
     const position = restorePositionRef.current
@@ -224,25 +258,99 @@ export function BookReaderModal({
     restorePositionRef.current = null
   }, [isOpen, pageOnly, currentPage, readingMode, effectiveChapters.length])
 
-  // Persist reading progress automatically whenever chapter changes
+  const persistProgress = (desiredBookmarks: BookBookmark[], retry = false): boolean => {
+    const session = progressSession.current
+    if (!session || !progressViewCurrent() || progressEdition === null || progressPageCount === 0 || useSamplePreview || session.pdfAwaitingRender) return false
+    if (session.receipt.status === 'blocked' || (session.refused && !retry)) return false
+    if (!isProfileStoreMutationAllowed()) {
+      session.refused = true
+      setProgressIssue('Profile storage is busy. This reading position is unsaved. Retry saving when restoration finishes.')
+      return false
+    }
+    const prior = Object.prototype.hasOwnProperty.call(session.receipt.entries, progressEdition) ? session.receipt.entries[progressEdition] : undefined
+    if (prior && !positionMatchesEdition(prior, progressPageCount)) {
+      session.refused = true
+      setProgressIssue('Saved progress does not match this edition’s actual pages. Original data was not changed.')
+      return false
+    }
+    const entry = {
+      bookKey: progressEdition,
+      title: effectiveTitle,
+      author: effectiveAuthor,
+      format: loadedBook?.format,
+      chapterIndex: currentPage,
+      ...(pageOnly ? {} : { paragraphIndex }),
+      totalChapters: progressPageCount,
+      percent: readingPercent,
+      bookmarks: desiredBookmarks,
+      updatedAt: new Date().toISOString(),
+    }
+    // A cold open of a valid checkpoint needs no rewrite. An explicit retry
+    // must still revalidate the raw revision, even if the position is unchanged.
+    if (!retry && prior && prior.chapterIndex === entry.chapterIndex && (prior.paragraphIndex ?? 0) === (entry.paragraphIndex ?? 0)
+      && JSON.stringify(prior.bookmarks) === JSON.stringify(desiredBookmarks)) {
+      const current = readBookProgress(profileId)
+      if (current.status !== 'blocked' && current.raw === session.receipt.raw && progressViewCurrent()) return true
+      session.refused = true
+      if (progressViewCurrent()) setProgressIssue('Saved reading progress changed or could not be read. Reload saved progress before trying again.')
+      return false
+    }
+    const result = saveBookProgress(entry, profileId, progressEdition, session.receipt, () => progressViewCurrent() && isProfileStoreMutationAllowed())
+    if (!progressViewCurrent()) return false
+    if (result.status !== 'saved') {
+      session.refused = true
+      setProgressIssue(result.reason === 'changed'
+        ? 'Saved reading progress changed elsewhere. This position is unsaved. Reload saved progress before trying again.'
+        : 'Reading progress could not be saved or confirmed. This position is unsaved. Retry saving or reload saved progress.')
+      return false
+    }
+    session.receipt = result.receipt
+    session.refused = false
+    setProgressIssue(null)
+    return true
+  }
+
+  // Persist only after the committed owner/view restoration, never an old
+  // render from a previous profile, edition or close/reopen generation.
   useEffect(() => {
-    if (!isOpen || progressPageCount === 0 || useSamplePreview || restoredBookKey !== bookKey) return
-    saveBookProgress(
-      {
-        bookKey,
-        title: effectiveTitle,
-        author: effectiveAuthor,
-        format: loadedBook?.format ?? 'text',
-        chapterIndex: currentPage,
-        ...(pageOnly ? {} : { paragraphIndex }),
-        totalChapters: progressPageCount,
-        percent: readingPercent,
-        bookmarks,
-        updatedAt: new Date().toISOString(),
-      },
-      profileId,
-    )
-  }, [isOpen, bookKey, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex, progressPageCount, readingPercent, bookmarks, profileId, useSamplePreview, pageOnly, restoredBookKey])
+    if (progressViewCurrent()) persistProgress(bookmarks)
+  }, [isOpen, progressEdition, effectiveTitle, effectiveAuthor, loadedBook?.format, currentPage, paragraphIndex,
+    progressPageCount, readingPercent, bookmarks, profileId, owner, useSamplePreview, pageOnly, restoredGeneration, pdfRenderedGeneration])
+
+  // A PDF's stored total is only a claim. Qualify against the newly loaded
+  // document before exposing its saved page/bookmarks or selecting a page.
+  const admitPdfDocument = (pages: number): number => {
+    const session = progressSession.current
+    if (!session || !progressViewCurrent() || !isPdfMode || !Number.isSafeInteger(pages) || pages <= 0) return 0
+    if (session.pdfPages !== undefined) return session.pdfInitialPage ?? 0
+    const candidate = session.pdfCandidate
+    const saved = candidate && positionMatchesEdition(candidate, pages) ? candidate : undefined
+    if (candidate && !saved) {
+      session.refused = true
+      setProgressIssue('Saved progress does not match this PDF’s actual pages. Original data was not changed.')
+    }
+    const page = saved?.chapterIndex ?? 0
+    session.pdfPages = pages
+    session.pdfInitialPage = page
+    session.pdfAwaitingRender = true
+    setCurrentPage(page)
+    setBookmarks(saved?.bookmarks ?? [])
+    setPdfPageCount(pages)
+    return page
+  }
+  const confirmPdfPage = (page: number, pages: number) => {
+    const session = progressSession.current
+    if (!session || !progressViewCurrent() || session.pdfPages !== pages ||
+      !Number.isSafeInteger(page) || page < 0 || page >= pages) return
+    if (session.pdfAwaitingRender) {
+      // Navigation may cancel the initial canvas before it finishes. The
+      // current viewer cancels retired render callbacks, so the first actual
+      // completed in-range page of this admitted generation may confirm.
+      session.pdfAwaitingRender = false
+      setPdfRenderedGeneration(session.generation)
+    }
+    setCurrentPage(page)
+  }
 
   // Text zoom belongs to the reading surface, not the toolbar or PDF viewer.
   useEffect(() => {
@@ -301,26 +409,41 @@ export function BookReaderModal({
   }
 
   const addBookmark = () => {
+    if (!progressViewCurrent()) return
     if (!activeChapter && !isPdfMode) return
     const existing = bookmarks.find((b) => b.chapterIndex === currentPage && (pageOnly || (b.paragraphIndex ?? 0) === paragraphIndex))
     if (existing) {
+      if (progressEdition !== null && !persistProgress(bookmarks)) return
       setReaderStatus(`Already bookmarked: ${existing.label}`)
       return
     }
     const next: BookBookmark = {
-      id: `bm-${Date.now()}`,
+      id: `bm-${crypto.randomUUID()}`,
       chapterIndex: currentPage,
       ...(!pageOnly ? { paragraphIndex } : {}),
       label: pageOnly ? `Page ${currentPage + 1}` : `Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}: ${activeChapter!.title.slice(0, 40)}`,
       createdAt: new Date().toISOString(),
     }
     const updated = [...bookmarks, next]
+    if (progressEdition !== null && !persistProgress(updated)) {
+      if (progressViewCurrent()) setReaderStatus('Bookmark was not confirmed. Retry or reload saved progress, then try again.')
+      return
+    }
+    if (!progressViewCurrent()) return
     setBookmarks(updated)
-    setReaderStatus(pageOnly ? `Bookmarked Page ${currentPage + 1}` : `Bookmarked Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}`)
+    const label = pageOnly ? `Bookmarked Page ${currentPage + 1}` : `Bookmarked Section ${currentPage + 1}, paragraph ${paragraphIndex + 1}`
+    setReaderStatus(progressEdition === null ? `${label} for this session only` : label)
   }
 
   const removeBookmark = (id: string) => {
-    setBookmarks((prev) => prev.filter((b) => b.id !== id))
+    if (!progressViewCurrent()) return
+    const updated = bookmarks.filter((b) => b.id !== id)
+    if (progressEdition !== null && !persistProgress(updated)) {
+      if (progressViewCurrent()) setReaderStatus('Bookmark removal was not confirmed. Existing saved bookmarks were not replaced.')
+      return
+    }
+    setBookmarks(updated)
+    setReaderStatus(progressEdition === null ? 'Session bookmark removed.' : 'Bookmark removed.')
   }
 
   const goToSection = (index: number) => {
@@ -508,6 +631,7 @@ export function BookReaderModal({
               type="button"
               className="book-reader-tool-btn"
               onClick={addBookmark}
+              disabled={isPdfMode && (pdfPageCount === 0 || pdfRenderedGeneration !== restoredGeneration)}
               title={pageOnly ? 'Save bookmark for this page' : 'Save bookmark for this paragraph'}
             >
               <Icon name="bookmark" size={15} />
@@ -531,6 +655,11 @@ export function BookReaderModal({
         <p className="book-reader-admission-notice" role="status">{shelfAdmission.message}</p>
       )}
       <div className="book-reader-status" role="status">{readerStatus}</div>
+      {progressIssue && <div className="book-reader-status">
+        <span role="alert">{progressIssue}</span>{' '}
+        <button type="button" className="book-reader-tool-btn" disabled={progressSession.current?.receipt.status === 'blocked'} onClick={() => persistProgress(bookmarks, true)}>Retry saving progress</button>{' '}
+        <button type="button" className="book-reader-tool-btn" onClick={() => { if (progressViewCurrent()) restoreProgress() }}>Reload saved progress (discard unsaved position)</button>
+      </div>}
       {readerAppearance.error && <div className="book-reader-status">
         <span role="status">{readerAppearance.error}</span>{' '}
         <button type="button" className="book-reader-tool-btn" onClick={readerAppearance.reload}>Reload appearance</button>
@@ -686,7 +815,7 @@ export function BookReaderModal({
               ))}
             </div>
           )}
-          {isPdfMode && bookmarks.length === 0 && <p role="status">No bookmarks saved.</p>}
+          {isPdfMode && bookmarks.length === 0 && <p role="status">{progressIssue ? 'Saved bookmarks unavailable.' : pdfPageCount === 0 ? 'Checking saved bookmarks…' : 'No bookmarks saved.'}</p>}
         </section>
       )}
 
@@ -705,16 +834,15 @@ export function BookReaderModal({
         )}
 
         {isPdfMode && loadedBook?.pdfBytes ? (
-          <PdfCanvasViewer
+          progressViewCurrent() ? <PdfCanvasViewer
+            key={JSON.stringify([owner, progressEdition, restoredGeneration])}
             bytes={loadedBook.pdfBytes}
             title={effectiveTitle}
             initialPage={currentPage}
             pageIndex={currentPage}
-            onPageChange={(pageIdx, pdfTotal) => {
-              setCurrentPage(pageIdx)
-              setPdfPageCount(pdfTotal)
-            }}
-          />
+            onDocumentReady={admitPdfDocument}
+            onPageChange={confirmPdfPage}
+          /> : <p role="status">Preparing the PDF reader…</p>
         ) : isComicMode && activeChapter?.illustrations?.[0] ? (
           <ComicPage key={`${bookKey}:${currentPage}`} {...activeChapter.illustrations[0]} />
         ) : activeChapter ? readingMode === 'continuous' ? (
