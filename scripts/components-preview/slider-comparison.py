@@ -5,6 +5,7 @@ import json
 import math
 import subprocess
 import traceback
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -89,31 +90,89 @@ def raf2(page):
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
 
-def value_of(control):
+def value_of(control, timeout=None):
+    # Fresh locator resolution for every read; no stale ElementHandle or RAF.
+    kwargs={} if timeout is None else {"timeout":timeout}
     return control.evaluate("""e => ({
       tag:e.tagName, type:e.getAttribute('type'),
+      native:e instanceof HTMLInputElement&&e.type==='range',
+      connected:e.isConnected, focused:document.activeElement===e,
+      focusVisible:e.matches(':focus-visible'), readOnly:e.readOnly,
       value:Number(e.value??e.getAttribute('aria-valuenow')),
+      valueAsNumber:e.valueAsNumber, valueRaw:e.value,
       min:Number(e.min??e.getAttribute('aria-valuemin')), max:Number(e.max??e.getAttribute('aria-valuemax')), step:e.step||null,
+      minRaw:e.min, maxRaw:e.max, stepRaw:e.step,
       ariaNow:e.getAttribute('aria-valuenow'),
       ariaMin:e.getAttribute('aria-valuemin'),
       ariaMax:e.getAttribute('aria-valuemax'),
       ariaText:e.getAttribute('aria-valuetext'),
-      disabled:e.disabled
-    })""")
+      disabled:e.disabled, id:e.id, ariaLabel:e.getAttribute('aria-label')
+    })""", **kwargs)
 
 
-def wait_value(page, control, expected, operation):
-    try:
-        page.wait_for_function(
-            "([e,n]) => Number(e.value??e.getAttribute('aria-valuenow')) === n",
-            arg=[control.element_handle(), expected],
-            timeout=2500,
-        )
-    except TimeoutError as exc:
-        raise AssertionError(
-            f"{operation}: expected {expected}, observed {value_of(control)}"
-        ) from exc
-    assert value_of(control)["value"] == expected
+def coherent_value(sample, expected, which, require_focus):
+    # Explicitly distinct real source semantics. Official is step 1 with
+    # plain numeric aria-valuetext; Kinora is step 5 with a percent label.
+    if not isinstance(expected,(int,float)) or isinstance(expected,bool) or not math.isfinite(expected) or expected!=int(expected):
+        return False
+    expected=int(expected)
+    step=1 if which=="official" else 5
+    if expected<0 or expected>100 or expected%step:
+        return False
+    value=str(expected)
+    aria_text=value if which=="official" else value+"%"
+    return bool(
+        sample.get("native") is True and sample.get("connected") is True
+        and sample.get("tag")=="INPUT" and sample.get("type")=="range"
+        and sample.get("disabled") is False and sample.get("readOnly") is False
+        and sample.get("value")==expected and sample.get("valueAsNumber")==expected and sample.get("valueRaw")==value
+        and sample.get("min")==0 and sample.get("max")==100 and sample.get("step")==str(step)
+        and sample.get("minRaw")=="0" and sample.get("maxRaw")=="100" and sample.get("stepRaw")==str(step)
+        and sample.get("ariaText")==aria_text
+        and sample.get("ariaNow") in (None,value)
+        and sample.get("ariaMin") in (None,"0") and sample.get("ariaMax") in (None,"100")
+        and (not require_focus or sample.get("focused") is True)
+    )
+
+
+def wait_value(control, expected, operation, *, which, record, require_focus=False):
+    # Keep the original 2500ms wall deadline. Three identical coherent current
+    # native samples, not a value read after a timeout. A blocked render/GPU
+    # cannot let a later sample retroactively satisfy this operation.
+    started=time.monotonic()
+    deadline=started+2.5
+    transition={"operation":operation,"expected":expected,"requireFocus":require_focus,
+                "budgetMs":2500,"samples":[],"admitted":False}
+    record.setdefault("valueTransitions",[]).append(transition)
+    previous=None
+    consecutive=0
+    while time.monotonic()<deadline:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:break
+        try:
+            sample=value_of(control,timeout=remaining*1000)
+        except TimeoutError as exc:
+            transition["timeout"]=str(exc)
+            break
+        measured=time.monotonic()
+        within=measured<=deadline
+        valid=within and coherent_value(sample,expected,which,require_focus)
+        if valid:
+            consecutive=consecutive+1 if sample==previous else 1
+        else:
+            consecutive=0
+        transition["samples"].append({"elapsedMs":(measured-started)*1000,
+            "withinDeadline":within,"coherent":valid,"consecutive":consecutive,"native":sample})
+        previous=sample if valid else None
+        if consecutive>=3:
+            transition["admitted"]=True
+            checkpoint()
+            return sample
+        if not within:break
+        time.sleep(min(.05,max(0,deadline-time.monotonic())))
+    checkpoint()
+    latest=transition["samples"][-1] if transition["samples"] else None
+    raise AssertionError(f"{operation}: expected {expected}; no three current coherent samples by 2500ms; last {latest}")
 
 
 def theme_receipt(page):
@@ -373,7 +432,7 @@ def case(browser, scheme, forced, which):
         record["theme"] = theme_receipt(page)
         assert record["theme"]["forced"] == forced, "requested forced-colors mode did not apply"
         initial = value_of(control)
-        record["initial"] = initial
+        record["initial"] = wait_value(control,initial["value"],"native initial",which=which,record=record)
         assert not initial["disabled"], "comparison slider is disabled"
         assert (initial["min"], initial["max"]) == (0, 100), \
             f"unexpected actual range bounds: {initial}"
@@ -398,28 +457,27 @@ def case(browser, scheme, forced, which):
             page.keyboard.press("Home")
             for _ in range(8):
                 page.keyboard.press("ArrowRight")
-            wait_value(page, control, 40, "align Kinora to matched 40")
+            wait_value(control,40,"align Kinora to matched 40",which=which,record=record,require_focus=True)
             record["alignedBy"] = "native Home plus eight ArrowRight presses"
         else:
             assert initial["value"] == 40, \
                 f"reference sample must start at 40; got {initial}"
 
-        record["matched"] = value_of(control)
+        record["matched"] = wait_value(control,40,"matched baseline before capture",which=which,record=record,require_focus=True)
         assert record["matched"]["value"] == 40
         record["optical40"] = optical_receipt(page, which, control, wrapper, forced)
         record["captures"]["value-40"] = capture(page,control,wrapper,track,name+"-value-40",optical=optical)
 
         # Prove native keyboard adjustments and end stops, then restore 40.
         page.keyboard.press("ArrowRight")
-        wait_value(page, control, 41 if which == "official" else 45, "ArrowRight")
-        record["afterArrowRight"] = value_of(control)
+        record["afterArrowRight"] = wait_value(control,41 if which=="official" else 45,"ArrowRight",which=which,record=record,require_focus=True)
         page.keyboard.press("End")
-        wait_value(page, control, 100, "End")
+        record["afterEnd"] = wait_value(control,100,"End",which=which,record=record,require_focus=True)
         page.keyboard.press("Home")
-        wait_value(page, control, 0, "Home")
+        record["afterHome"] = wait_value(control,0,"Home",which=which,record=record,require_focus=True)
         for _ in range(8 if which == "kinora" else 40):
             page.keyboard.press("ArrowRight")
-        wait_value(page, control, 40, "restore matched value")
+        record["restoredValue"] = wait_value(control,40,"restore matched value",which=which,record=record,require_focus=True)
         record["keyboardVerified"] = True
 
         # Focus evidence uses the genuine Tab sequence and the component's
@@ -442,12 +500,11 @@ def case(browser, scheme, forced, which):
         y=box['y']+box['height']/2
         page.mouse.move(x(.40),y);page.mouse.down()
         page.mouse.move(x(.55),y,steps=5)
-        wait_value(page,control,55,"actual pointer drag")
+        record["heldValue"] = wait_value(control,55,"actual pointer drag",which=which,record=record)
         if which=='kinora':assert track.get_attribute('data-pressed')=='true','actual pointer ownership absent'
-        record['heldValue']=value_of(control)
         record['heldOptical']=optical_receipt(page,which,control,wrapper,forced)
         record['captures']['held-drag']=capture(page,control,wrapper,track,name+'-held-drag',optical=optical)
-        page.mouse.up();wait_value(page,control,55,"pointer release")
+        page.mouse.up();record["releasedValue"] = wait_value(control,55,"pointer release",which=which,record=record)
         record['releasedOptical']=optical_receipt(page,which,control,wrapper,forced)
         record['captures']['released']=capture(page,control,wrapper,track,name+'-released',optical=optical)
         if optical:

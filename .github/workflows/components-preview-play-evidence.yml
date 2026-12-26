@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/components-preview-play-evidence.yml'
       - 'scripts/components-preview/play-comparison.py'
+      - 'scripts/components-preview/play_contrast_witness.py'
+      - 'scripts/components-preview/test_play_contrast_witness.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
       - 'src/vendor/liquid-glass-source/**'
@@ -60,6 +62,10 @@ jobs:
           "$python" -m venv "$RUNNER_TEMP/play-review"
           "$RUNNER_TEMP/play-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/play-preflight/python-install.log"
           "$RUNNER_TEMP/play-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/play-preflight/browser-install.log"
+      - name: Verify independent raster witness math
+        run: |
+          cd scripts/components-preview
+          "$RUNNER_TEMP/play-review/bin/python" -m unittest test_play_contrast_witness.py
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |

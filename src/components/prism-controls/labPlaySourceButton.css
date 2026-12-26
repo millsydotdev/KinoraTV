@@ -1,0 +1,18 @@
+/* Dedicated Lab-only source Play face, not the shared production Button. */
+.kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] {
+  min-inline-size: min(138px, 100%);
+  max-inline-size: 100%;
+}
+.kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .ds-btn-label {
+  font-size: calc(18px * var(--type-scale-body, 1));
+  font-weight: var(--type-weight-heading, 650);
+  line-height: 1.2;
+}
+.kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .kp-lab-playback-stack {
+  gap: .5em;
+  align-items: center;
+}
+.kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .kp-lab-playback-play {
+  inline-size: 1.35em;
+  block-size: 1.35em;
+}

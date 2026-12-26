@@ -42,6 +42,64 @@ interface PrismPopoverProps {
   over?: Over; side?: Side; align?: Align
   open?: boolean; defaultOpen?: boolean; onOpenChange?: (open: boolean) => void; disabled?: boolean
 }
+type FocusReturnMode = 'immediate' | 'after-pointer'
+type PointerReturn = { phase: 'waiting' | 'released' | 'retired'; onReleased?: () => void; cancel: () => void }
+type FocusReturnOwner = { mode: FocusReturnMode; anchor: HTMLButtonElement; panel: HTMLDivElement; pointer?: PointerReturn; expiry?: number }
+function retireFocusOwner(owner: FocusReturnOwner | null): void {
+  if (!owner) return
+  owner.pointer?.cancel()
+  if (owner.expiry !== undefined) window.clearTimeout(owner.expiry)
+  owner.expiry = undefined
+}
+// A captured pointerdown can precede touch focus by an entire held gesture.
+// Subscribe at admission so even a controlled close that commits after release
+// can distinguish its exact current pointer. Never return focus while held.
+function waitForPointerRelease(pointerId: number, abandon: () => void): PointerReturn {
+  let deadline = 0, uncommitted = 0
+  const remove = () => {
+    window.removeEventListener('pointerup', finish, true)
+    window.removeEventListener('pointercancel', finish, true)
+    window.clearTimeout(deadline)
+  }
+  const pointer: PointerReturn = {
+    phase: 'waiting',
+    cancel: () => {
+      remove(); window.removeEventListener('blur', retire); window.removeEventListener('pointerdown', retireOnNext, true); window.clearTimeout(uncommitted)
+      pointer.phase = 'retired'; pointer.onReleased = undefined
+    },
+  }
+  function retire() { pointer.cancel(); abandon() }
+  // The original pointerdown already passed window capture before this
+  // listener was installed. Any subsequent down is a new interaction,
+  // even if the browser later reuses the same pointerId.
+  function retireOnNext() { retire() }
+  function finish(event: PointerEvent) {
+    if (event.pointerId !== pointerId || pointer.phase !== 'waiting') return
+    remove(); pointer.phase = 'released'
+    if (pointer.onReleased) pointer.onReleased()
+    else {
+      // An ignored controlled close must not confer focus authority on a
+      // later unrelated programmatic close. Allow this gesture's commit only.
+      uncommitted = window.setTimeout(() => { if (!pointer.onReleased) retire() }, 0)
+    }
+  }
+  window.addEventListener('pointerup', finish, true)
+  window.addEventListener('pointercancel', finish, true)
+  window.addEventListener('pointerdown', retireOnNext, true)
+  window.addEventListener('blur', retire)
+  // An abandoned gesture (lost release, backgrounded window) cannot leave
+  // a lasting listener or later steal focus. Expiry never restores focus.
+  deadline = window.setTimeout(retire, 15_000)
+  return pointer
+}
+function canReturnFocus(anchor: HTMLButtonElement): boolean {
+  if (!anchor.isConnected || anchor.disabled || anchor.matches(':disabled') || anchor.closest('[hidden],[inert],[aria-hidden="true"]')) return false
+  for (let element: HTMLElement | null = anchor; element; element = element.parentElement) {
+    const style = getComputedStyle(element)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.contentVisibility === 'hidden') return false
+  }
+  return true
+}
 const focusable = 'button:not(:disabled),a[href],input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])'
 const visibleViewport = ():Rect => {
   const viewport = window.visualViewport
@@ -59,23 +117,76 @@ export function PrismPopover({ triggerLabel, title, description, actions = [], c
   const [retained, setRetained] = useState(expanded)
   const mounted = expanded || retained
   const [placement, setPlacement] = useState<Placement | null>(null)
-  const restore = useRef(false), focused = useRef(false)
-  const request = useCallback((next: boolean, returnFocus = false) => {
+  const restore = useRef<FocusReturnOwner | null>(null), focused = useRef(false)
+  const request = useCallback((next: boolean, returnFocus?: FocusReturnMode, pointerEvent?: PointerEvent) => {
     if (next === expanded || next && disabled) return
-    if (!next) restore.current = returnFocus
+    if (next) { retireFocusOwner(restore.current); restore.current = null }
+    else if (returnFocus && trigger.current && panel.current) {
+      retireFocusOwner(restore.current)
+      const owner: FocusReturnOwner = { mode: returnFocus, anchor: trigger.current, panel: panel.current }
+      if (returnFocus === 'after-pointer' && pointerEvent) {
+        owner.pointer = waitForPointerRelease(pointerEvent.pointerId, () => {
+          if (restore.current === owner) restore.current = null
+        })
+      }
+      restore.current = owner
+      if (returnFocus === 'immediate') {
+        // A controlled parent may ignore Escape/action/toggle. Only a close
+        // committed in this action's task may use its focus-return owner.
+        owner.expiry = window.setTimeout(() => {
+          if (restore.current === owner) { restore.current = null; retireFocusOwner(owner) }
+        }, 0)
+      }
+    } else if (restore.current?.mode === 'immediate') {
+      // A later focus-only dismissal cannot adopt an ignored close.
+      retireFocusOwner(restore.current); restore.current = null
+    }
+    // focusin can follow an outside pointer in the same browser interaction.
+    // Keep its pending owner; an actual newly focused outside control wins
+    // when the deferred return checks document.activeElement after close.
     if (open === undefined) setUncontrolled(next)
     onOpenChange?.(next)
   }, [expanded, disabled, open, onOpenChange])
 
+  useLayoutEffect(() => () => { retireFocusOwner(restore.current); restore.current = null }, [])
+
+  // Focus return belongs to the actual open/closed lifetime, not the retained
+  // animation shell. Reduced motion can unmount that shell synchronously.
+  useLayoutEffect(() => {
+    if (expanded) { retireFocusOwner(restore.current); restore.current = null; return }
+    focused.current = false
+    const owner = restore.current
+    restore.current = null
+    if (!owner) return
+    const returnIfUnclaimed = () => {
+      if (trigger.current !== owner.anchor || !canReturnFocus(owner.anchor)) return
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement || owner.panel.contains(active)) {
+        owner.anchor.focus({ preventScroll: true })
+      }
+    }
+    if (owner.mode === 'immediate') { retireFocusOwner(owner); returnIfUnclaimed(); return }
+    // Wait for this exact pointer's release/cancel, then defer past native
+    // pointerup/click default focus. A held or expired touch cannot restore.
+    const pointer = owner.pointer
+    if (!pointer || pointer.phase === 'retired') return
+    let pending = 0
+    const schedule = () => {
+      if (pointer.phase !== 'released') return
+      pending = window.setTimeout(() => {
+        if (pointer.phase === 'released') returnIfUnclaimed()
+        retireFocusOwner(owner)
+      }, 0)
+    }
+    pointer.onReleased = schedule
+    if (pointer.phase === 'released') schedule()
+    return () => { window.clearTimeout(pending); retireFocusOwner(owner) }
+  }, [expanded])
+
   // Keep the visual shell for a short close animation, immediately retire all
-  // interaction/accessibility during that animation. Focus returns on the actual close.
+  // interaction/accessibility during that animation.
   useLayoutEffect(() => {
     if (expanded) { setRetained(true); return }
-    focused.current = false
-    if (restore.current) {
-      restore.current = false
-      if (trigger.current && !trigger.current.disabled && (document.activeElement === document.body || !document.activeElement || panel.current?.contains(document.activeElement))) trigger.current.focus({preventScroll:true})
-    }
     if (!retained) return
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce') { setRetained(false); return }
     const timer = window.setTimeout(() => setRetained(false), 350)
@@ -124,11 +235,11 @@ export function PrismPopover({ triggerLabel, title, description, actions = [], c
   useLayoutEffect(() => {
     if (!expanded) return
     const owns = (target: EventTarget | null) => target instanceof Node && (trigger.current?.contains(target) || panel.current?.contains(target))
-    const outsidePointer = (event: PointerEvent) => { if (!event.composedPath().some(owns)) request(false) }
+    const outsidePointer = (event: PointerEvent) => { if (!event.composedPath().some(owns)) request(false, 'after-pointer', event) }
     const outsideFocus = (event: FocusEvent) => { if (!owns(event.target)) request(false) }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || !owns(event.target)) return
-      event.preventDefault(); event.stopPropagation(); request(false, true)
+      event.preventDefault(); event.stopPropagation(); request(false, 'immediate')
     }
     document.addEventListener('pointerdown', outsidePointer, true)
     document.addEventListener('focusin', outsideFocus)
@@ -140,19 +251,19 @@ export function PrismPopover({ triggerLabel, title, description, actions = [], c
     '--kp-popover-origin-x': `${placement.originX}px`, '--kp-popover-origin-y': `${placement.originY}px` } as CSSProperties : undefined
   return <div className="kp-popover-anchor">
     <PrismButton ref={trigger} className="kp-popover-trigger" disabled={disabled} aria-haspopup="dialog" aria-expanded={expanded}
-      aria-controls={mounted ? id : undefined} onClick={() => request(!expanded, expanded)}>{triggerLabel}</PrismButton>
+      aria-controls={mounted ? id : undefined} onClick={() => request(!expanded, expanded ? 'immediate' : undefined)}>{triggerLabel}</PrismButton>
     {mounted && <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined}
       tabIndex={-1} popover="manual" aria-modal={false} aria-hidden={!expanded || undefined} inert={!expanded || undefined}
       className="kp-popover-panel material-surface" data-material-surface="popover" data-state={expanded ? 'open' : 'closing'}
       data-placement={placement?.side} data-positioned={Boolean(placement) || undefined} style={style}
       onAnimationEnd={event => { if (event.target === event.currentTarget && !expanded) setRetained(false) }}>
       <div ref={content} className="kp-popover-content">
-        <header><h2 id={`${id}-title`}>{title}</h2><button className="kp-popover-close" type="button" aria-label="Close popover" onClick={() => request(false,true)}><Icon name="close" size={18}/></button></header>
+        <header><h2 id={`${id}-title`}>{title}</h2><button className="kp-popover-close" type="button" aria-label="Close popover" onClick={() => request(false,'immediate')}><Icon name="close" size={18}/></button></header>
         {description && <p id={`${id}-description`}>{description}</p>}
         {children}
         {actions.length > 0 && <div className="kp-popover-actions">{actions.map(action => <PrismButton key={action.id}
           className="kp-popover-action" variant={action.variant === 'solid' ? 'primary' : 'secondary'} disabled={action.disabled}
-          onClick={() => { action.onSelect?.(); request(false,true) }}>{action.label}</PrismButton>)}</div>}
+          onClick={() => { action.onSelect?.(); request(false,'immediate') }}>{action.label}</PrismButton>)}</div>}
       </div>
     </div>}
   </div>

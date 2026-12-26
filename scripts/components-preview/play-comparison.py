@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Genuine pinned optical Play Button evidence; no superiority/production claim."""
 import argparse
+import hashlib
 import json
 import subprocess
 import traceback
@@ -8,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
+from play_contrast_witness import exact_core_witness, parse_rgb
 from playwright.sync_api import sync_playwright
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
@@ -35,6 +37,9 @@ required_artifacts=[f"{side}-{state}{suffix}.png" for side in required_cases
                     for state in (*required_states,"original-rest") for suffix in ("","-viewport")]
 required_artifacts += [f"{state}-side-by-side.png" for state in required_states]
 required_artifacts += ["kinora-pause.png","kinora-pause-viewport.png"]
+if not forced:
+    diagnostic_names=[f"{side}-{state}" for side in required_cases for state in (*required_states,"original-rest")]+["kinora-pause"]
+    required_artifacts += [f"{name}-contrast-{mode}.png" for name in diagnostic_names for mode in ("backing","black","white","restored")]
 report = {
     "classification": "Actual hosted Play optical/interaction evidence, no superiority or release claim",
     "officialSha": args.official_sha, "kinoraSha": args.kinora_sha,
@@ -101,7 +106,7 @@ def signature(v):
     return (v["ready"], v["paint"] and (v["paint"]["hash"],v["paint"]["count"],
             v["paint"]["width"],v["paint"]["height"]),
             tuple(round(rr[k],2) for k in ("left","top","right","bottom")),
-            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"])
+            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"],v["focus"],v["active"],v["color"],v["canvasVisible"])
 
 def settle(page, control, *, optical, native_required=False):
     previous=None; equal=0; seen=None
@@ -116,6 +121,99 @@ def settle(page, control, *, optical, native_required=False):
         if equal>=3:return {"equalSamples":equal,**seen}
         page.wait_for_timeout(100)
     raise AssertionError(f"actual button presentation did not settle: {seen}")
+
+# The exact text owner can be the actual button (upstream initial GlassSwap
+# fragment) or a descendant (Kinora). Resolve both without assuming the first
+# text node, validate a single matching current node and its exact Range.
+TEXT_OWNER_PHASE = r"""(e,p)=>{
+  const selector='[data-play-contrast-owner="'+p.marker+'"]';
+  const owners=[...(e.matches(selector)?[e]:[]),...e.querySelectorAll(selector)];
+  if(owners.length!==1)throw Error('Actual text owner marker missing or ambiguous');
+  const owner=owners[0];
+  if(owner.getAttribute('style')!==p.previous)throw Error('Actual text style changed outside diagnostic');
+  const exactRange=()=>{
+    const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),hits=[];
+    for(let n=w.nextNode();n;n=w.nextNode())if(n.textContent.trim()===p.expected)hits.push(n);
+    if(hits.length!==1||hits[0].parentElement!==owner)throw Error('Exact current actual label owner changed');
+    const r=document.createRange();r.selectNodeContents(hits[0]);
+    return [...r.getClientRects()].filter(v=>v.width&&v.height).map(v=>({left:v.left,top:v.top,right:v.right,bottom:v.bottom}));
+  };
+  // A failed layout witness must not leave our own diagnostic style active.
+  // Restore only this admitted marker and exact last-written inline style.
+  if(p.phase==='restore'){
+    let failure=null;
+    try{if(JSON.stringify(exactRange())!==JSON.stringify(p.rects))throw Error('Actual glyph layout changed on restore')}catch(error){failure=error}
+    if(p.original===null)owner.removeAttribute('style');else owner.setAttribute('style',p.original);
+    owner.removeAttribute('data-play-contrast-owner');
+    if(failure)throw failure;
+    return true;
+  }
+  if(JSON.stringify(exactRange())!==JSON.stringify(p.rects))throw Error('Actual glyph layout changed');
+  if(p.phase==='paint'){
+    owner.style.setProperty('-webkit-text-fill-color',p.paint,'important');
+    return owner.getAttribute('style');
+  }
+  if(p.phase!=='geometry')throw Error('Unknown diagnostic phase');
+  return true;
+}"""
+
+def raster_diagnostic(page,control,name,bounds,full,frame):
+    # Sole text owner for the actual native button. No changes to label, layout,
+    # background, icon, canvas, hover/active/focus, actions, or pair image.
+    marker="kinora-play-contrast-"+name
+    expected="Pause" if name=="kinora-pause" else "Play"
+    admission=control.evaluate("""(e,p)=>{
+      const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+      let n, hits=[];while(n=w.nextNode())if(n.textContent.trim()===p.expected)hits.push(n);
+      if(hits.length!==1)throw Error('Exact actual text owner missing or ambiguous');
+      const node=hits[0],owner=node.parentElement,range=document.createRange();range.selectNodeContents(node);
+      if(!owner||owner.hasAttribute('data-play-contrast-owner'))throw Error('Unexpected owner marker');
+      if([...owner.childNodes].some(c=>c!==node&&c.textContent?.trim()))throw Error('Text owner also owns unrelated content');
+      const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom}));
+      if(!rects.length)throw Error('No actual rendered text rect');
+      const color=getComputedStyle(owner).color;
+      owner.setAttribute('data-play-contrast-owner',p.marker);
+      return {style:owner.getAttribute('style'),rects,color,expected:p.expected};
+    }""",{"expected":expected,"marker":marker})
+    last=admission["style"]
+    admitted=True
+    primary=None
+    files={}
+    try:
+        parse_rgb(admission["color"])
+        for mode,paint in (("backing","transparent"),("black","#000000"),("white","#ffffff")):
+            phase_args={"marker":marker,"expected":expected,"rects":admission["rects"],"previous":last}
+            last=control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"paint","paint":paint})
+            assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed before sentinel capture"
+            assert control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"geometry","previous":last}),"Actual glyph layout changed"
+            file=out/(name+"-contrast-"+mode+".png")
+            page.screenshot(path=str(file),animations="allow")
+            assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed during sentinel capture"
+            assert control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"geometry","previous":last}),"Actual glyph layout changed during sentinel capture"
+            files[mode]=file
+    except BaseException as exc:
+        primary=exc
+        raise
+    finally:
+        if admitted:
+            try:
+                control.evaluate(TEXT_OWNER_PHASE,{"phase":"restore","marker":marker,"expected":expected,
+                    "rects":admission["rects"],"previous":last,"original":admission["style"]})
+            except BaseException:
+                if primary is None:raise
+    restored=out/(name+"-contrast-restored.png")
+    page.screenshot(path=str(restored),animations="allow")
+    assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed restoring text"
+    files["restored"]=restored
+    with Image.open(full) as original,Image.open(files["backing"]) as backing,Image.open(files["black"]) as dark,Image.open(files["white"]) as light,Image.open(restored) as final:
+        result=exact_core_witness(original,backing,dark,light,final,bounds,admission["rects"])
+    result["sourceColor"]=admission["color"]
+    result["viewportFile"]={"path":full.name,"sha256":hashlib.sha256(full.read_bytes()).hexdigest()}
+    result["diagnosticFiles"]={k:{"path":v.name,"sha256":hashlib.sha256(v.read_bytes()).hexdigest()} for k,v in files.items()}
+    if name.startswith("kinora-"):
+        assert result["below4_5"]==0, f"Actual Kinora text contrast failed: {result}"
+    return result
+
 
 def crop(page, control, name, *, optical, native_required=False, stage=None):
     frame=settle(page,control,optical=optical,native_required=native_required)
@@ -145,7 +243,7 @@ def crop(page, control, name, *, optical, native_required=False, stage=None):
     with Image.open(full) as image:
         assert image.size==(1440,900)
         image.crop(bounds).save(out/(name+".png"))
-    return {"bounds":bounds,"frame":frame}
+    return {"bounds":bounds,"frame":frame,"contrast":None if forced else raster_diagnostic(page,control,name,bounds,full,frame)}
 
 def observed(control):
     return control.evaluate("e=>e.__playEvidence.events.slice()")
@@ -228,10 +326,18 @@ def run_case(browser,side):
         if side=="kinora":assert control.get_attribute("data-lab-source-play") is not None
         record["theme"]=page.evaluate("""()=>({scheme:getComputedStyle(document.documentElement).colorScheme,
           forced:matchMedia('(forced-colors: active)').matches,theme:document.documentElement.dataset.theme,
-          material:document.documentElement.dataset.materialStyle,choice:document.documentElement.dataset.prismAppearanceChoice})""")
+          material:document.documentElement.dataset.materialStyle,choice:document.documentElement.dataset.prismAppearanceChoice,
+          inlineScheme:document.documentElement.style.colorScheme,selected:localStorage.getItem('liquid-glass-theme'),
+          preferLight:matchMedia('(prefers-color-scheme: light)').matches,preferDark:matchMedia('(prefers-color-scheme: dark)').matches,
+          forcedAdjust:getComputedStyle(document.documentElement).forcedColorAdjust})""")
         assert record["theme"]["forced"] is forced
         if side=="kinora":assert record["theme"]["choice"]==theme, record["theme"]
-        else:assert record["theme"]["theme"]==scheme and record["theme"]["scheme"]==scheme, record["theme"]
+        else:
+            witness=record["theme"]
+            assert witness["theme"]==scheme and witness["selected"]==scheme and witness["inlineScheme"]==scheme, witness
+            if forced:
+                assert witness["scheme"]=="light dark" and witness["preferLight"] and not witness["preferDark"] and witness["forcedAdjust"]=="auto",witness
+            else: assert witness["scheme"]==scheme,witness
         record["actualControl"]=control.aria_snapshot()
         record["actualStageBefore"]=stage.evaluate("e=>({background:getComputedStyle(e).backgroundColor,texture:getComputedStyle(e).backgroundImage})")
         # Capture the genuine source scene before any stage CSS normalization.
@@ -381,10 +487,18 @@ report["complete"]=bool(
     all(record.get("functional") is True and set(record["captures"])==set(required_states)
         and record.get("originalScene",{}).get("capture") for record in report["cases"].values()) and
     "pause" not in report["cases"]["official"] and report["cases"]["kinora"].get("pause",{}).get("capture") and
-    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 36) and
+    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 96) and
     {p.name for p in out.glob("*.png")}==set(required_artifacts) and
     all((out/file).is_file() and (out/file).stat().st_size>0 for file in required_artifacts)
 )
+if report["complete"] and not forced:
+    for side,record in report["cases"].items():
+        groups=[record["originalScene"]["capture"],*record["captures"].values()]
+        if side=="kinora":groups.append(record["pause"]["capture"])
+        for cap in groups:
+            evidence=cap["contrast"]
+            for row in [evidence["viewportFile"],*evidence["diagnosticFiles"].values()]:
+                assert hashlib.sha256((out/row["path"]).read_bytes()).hexdigest()==row["sha256"],row
 if not report["complete"]:
     report["failures"].append({"incompleteComparisonGroup":args.case})
 report["passed"]=report["complete"] and not report["failures"]
