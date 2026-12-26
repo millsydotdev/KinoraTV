@@ -1,6 +1,7 @@
+import { useProfiles } from '../state/profiles'
 import { AudioQueuePersistenceNotice } from '../components/AudioQueuePersistenceNotice'
 import { useFeatureFlag } from '../lib/featureFlags'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import { getLastInputSource } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -10,13 +11,15 @@ import { PodcastFeedModal } from '../components/PodcastFeedModal'
 import { useToast } from '../components/Toast'
 import { useStore } from '../state/store'
 import { inNativeShell } from '../lib/native'
-import type { PodcastEpisode, PodcastSubscription } from '../lib/podcast'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
+import { verifiedPodcastAuthor, type PodcastEpisode, type PodcastSubscription } from '../lib/podcast/types'
 import {
   canSavePodcastQueue,
   getEpisodePlaybackProgress,
-  getPodcastEpisodes,
-  getPodcastSubscriptions,
+  usePodcastSourceReceipt,
   saveEpisodePlaybackProgress,
+  capturePodcastEpisodeReceipt,
+  podcastEpisodeRouteCurrent,
 } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 
@@ -26,6 +29,7 @@ let podcastSourcesReturn: { entry: string; profileId: string } | null = null
 export function PodcastsScreen() {
   const store = useStore()
   const profileId = store.activeProfile.id
+  const profileEpoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
   const [searchParams, setSearchParams] = useSearchParams()
   const { key: historyEntry } = useLocation()
   const navigationType = useNavigationType()
@@ -42,42 +46,31 @@ export function PodcastsScreen() {
   const sourceDiscoveryEnabled = useFeatureFlag('sourceDiscovery')
   const fromOnboarding = searchParams.get('onboarding') === 'podcasts'
   const toast = useToast()
-  const [storedSubscriptions, setSubscriptions] = useState<PodcastSubscription[]>(() => getPodcastSubscriptions(profileId))
-  const subscriptions=inNativeShell()&&!canSavePodcastQueue(profileId)?[]:storedSubscriptions
-  const [inboxVersion, setInboxVersion] = useState(0)
-  const [episodeQuery, setEpisodeQuery] = useState('')
-  const [activeSubResource, setActiveSubResource] = useState<MediaResource | null>(null)
-
-  useEffect(() => {
-    setSubscriptions(getPodcastSubscriptions(profileId))
-    setEpisodeQuery('')
-    setInboxVersion((version) => version + 1)
-  }, [profileId])
-  // A checked native queue write/recovery can retire or refresh the full
-  // profile cache. Do not present stale cached episode rows after that event.
+  const indexReceipt=usePodcastSourceReceipt(profileId)
+  const captureProfileOwner=useProfileFeedbackOwner()
+  const profileOwner=captureProfileOwner()
+  const subscriptions=(inNativeShell()&&!canSavePodcastQueue(profileId)||indexReceipt.status!=='ready'||!indexReceipt.current()?[]:indexReceipt.subscriptions)
+  const ownerRows=subscriptions.flatMap(sub=>{
+    const receipt=capturePodcastEpisodeReceipt(profileId,sub.feedUrl)
+    return receipt&&indexReceipt.status==='ready'&&indexReceipt.current()&&JSON.stringify(receipt.subscription)===JSON.stringify(sub)?[{sub,receipt:{...receipt,current:()=>indexReceipt.current()&&receipt.current()}}]:[]
+  })
+  const [inboxVersion,setInboxVersion]=useState(0)
+  const [episodeQuery,setEpisodeQuery]=useState('')
+  const [activeSubResource,setActiveSubResource]=useState<MediaResource|null>(null)
   useEffect(()=>{
-    if(!inNativeShell())return
-    setSubscriptions(getPodcastSubscriptions(profileId))
+    setEpisodeQuery('')
     setInboxVersion(version=>version+1)
-  },[profileId,store.mediaLibrary.audioQueueStatus])
+    setActiveSubResource(null)
+  },[profileId])
+  useEffect(()=>{setInboxVersion(version=>version+1)},[profileId,store.mediaLibrary.audioQueueStatus])
 
-  const unplayedInbox = useMemo(() => {
-    void inboxVersion
-    const needle = episodeQuery.trim().toLocaleLowerCase()
-    const items: Array<{ sub: PodcastSubscription; ep: PodcastEpisode; dateMs: number }> = []
-    for (const sub of subscriptions) {
-      const eps = getPodcastEpisodes(sub.id, profileId)
-      for (const ep of eps) {
-        const prog = getEpisodePlaybackProgress(ep.id, profileId)
-        if (prog?.isFinished) continue
-        if (needle && ![ep.title, sub.title, sub.author].some((text) => text?.toLocaleLowerCase().includes(needle))) continue
-        const parsedMs = ep.publishedDate ? Date.parse(ep.publishedDate) : 0
-        items.push({ sub, ep, dateMs: Number.isFinite(parsedMs) ? parsedMs : 0 })
-      }
-    }
-    items.sort((a, b) => b.dateMs - a.dateMs)
-    return items.slice(0, 12)
-  }, [subscriptions, inboxVersion, profileId, episodeQuery])
+  const needle=episodeQuery.trim().toLocaleLowerCase()
+  const unplayedInbox=ownerRows.flatMap(({sub,receipt})=>receipt.episodes.flatMap(ep=>{
+    const prog=getEpisodePlaybackProgress(ep.id,profileId)
+    if(prog?.isFinished||needle&&![ep.title,sub.title,verifiedPodcastAuthor(sub)].some(text=>text?.toLocaleLowerCase().includes(needle)))return []
+    const parsedMs=ep.publishedDate?Date.parse(ep.publishedDate):0
+    return [{sub,ep,receipt,dateMs:Number.isFinite(parsedMs)?parsedMs:0}]
+  })).sort((a,b)=>b.dateMs-a.dateMs).slice(0,12)
 
   const inboxList = useRef<HTMLDivElement>(null)
   const inboxHeading = useRef<HTMLHeadingElement>(null)
@@ -91,42 +84,45 @@ export function PodcastsScreen() {
     ;(next ?? inboxHeading.current)?.focus()
   }, [inboxVersion, profileId])
 
-  const playInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
+  type Receipt=NonNullable<ReturnType<typeof capturePodcastEpisodeReceipt>>
+  const inboxOwnerCurrent=(receipt:Receipt,ep:PodcastEpisode)=>{
+    const valid=profileOwner()&&receipt.current()&&receipt.episodes.some(item=>JSON.stringify(item)===JSON.stringify(ep))
+    if(!valid)toast('Saved podcast source changed. Refresh to load its current episodes.')
+    return valid
+  }
+  const playInboxEpisode=(sub:PodcastSubscription,ep:PodcastEpisode,receipt:Receipt)=>{
+    if(!inboxOwnerCurrent(receipt,ep))return
     store.mediaLibrary.playAudio({
-      id: ep.id,
-      name: ep.title,
-      provider: sub.author || 'RSS Feed',
-      collectionTitle: sub.title,
-      streamUrl: ep.audioUrl,
-      artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
-      mediaType: 'podcast',
+      id:ep.id,name:ep.title,provider:verifiedPodcastAuthor(sub)||'RSS Feed',
+      ...(verifiedPodcastAuthor(sub)&&sub.authorSource?{podcastCreditSource:sub.authorSource}:{}),
+      collectionTitle:sub.title,streamUrl:ep.audioUrl,artworkUrl:ep.artworkUrl??sub.artworkUrl??undefined,mediaType:'podcast',
     })
   }
-
-  const requestedPlayRef = useRef<string | null>(null)
-  useEffect(() => {
-    const episodeId = searchParams.get('play')
-    if (!episodeId) {
-      requestedPlayRef.current = null
-      return
+  const requestedPlayRef=useRef<string|null>(null)
+  useEffect(()=>{
+    const episodeId=searchParams.get('play')
+    if(!episodeId){requestedPlayRef.current=null;return}
+    const requestedProfile=searchParams.get('profile'), requestedSubscription=searchParams.get('subscription')
+    const key=JSON.stringify([requestedProfile,requestedSubscription,episodeId,searchParams.get('profileEpoch'),searchParams.get('sourceEpoch')])
+    if(requestedPlayRef.current===key)return
+    if(requestedProfile!==profileId||!requestedSubscription||!profileOwner()||!podcastEpisodeRouteCurrent(profileId,profileEpoch,searchParams)){
+      requestedPlayRef.current=key
+    }else{
+      const matches=ownerRows.filter(row=>row.sub.id===requestedSubscription)
+      const candidates=matches.length===1?matches[0]!.receipt.episodes.filter(ep=>ep.id===episodeId):[]
+      if(candidates.length!==1)return
+      requestedPlayRef.current=key
+      playInboxEpisode(matches[0]!.sub,candidates[0]!,matches[0]!.receipt)
     }
-    if (requestedPlayRef.current === episodeId) return
-    for (const sub of subscriptions) {
-      const episode = getPodcastEpisodes(sub.id, profileId).find((item) => item.id === episodeId)
-      if (!episode) continue
-      requestedPlayRef.current = episodeId
-      playInboxEpisode(sub, episode)
-      const next = new URLSearchParams(searchParams)
-      next.delete('play')
-      setSearchParams(next, { replace: true })
-      return
-    }
-  }, [profileId, playInboxEpisode, searchParams, setSearchParams, subscriptions])
+    const next=new URLSearchParams(searchParams)
+    next.delete('play');next.delete('profile');next.delete('subscription');next.delete('profileEpoch');next.delete('sourceEpoch')
+    setSearchParams(next,{replace:true})
+  },[profileId,profileEpoch,searchParams,setSearchParams,indexReceipt,store.mediaLibrary.audioQueueStatus])
 
-  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number } | null>(null)
+  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number;current:()=>boolean } | null>(null)
   useEffect(() => {
     const pending = queuedToast.current
-    if (!pending || pending.profile !== profileId) { queuedToast.current = null; return }
+    if (!pending || pending.profile !== profileId || !pending.current()) { queuedToast.current = null; return }
     if (store.mediaLibrary.audioQueueStatus === 'saved') {
       const count = store.mediaLibrary.audioQueue.filter(track => track.id === pending.id && track.streamUrl === pending.url).length
       if (count < pending.count) { queuedToast.current = null; return }
@@ -136,29 +132,32 @@ export function PodcastsScreen() {
       queuedToast.current = null
     }
   }, [profileId, store.mediaLibrary.audioQueueStatus, store.mediaLibrary.audioQueue, toast])
-  const queueInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode) => {
+  const queueInboxEpisode = (sub: PodcastSubscription, ep: PodcastEpisode, receipt:Receipt) => {
+    if(!inboxOwnerCurrent(receipt,ep))return
     const queued = store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
-      provider: sub.author || 'RSS Feed',
+      provider: verifiedPodcastAuthor(sub) || 'RSS Feed',
+      ...(verifiedPodcastAuthor(sub) && sub.authorSource ? {podcastCreditSource:sub.authorSource} : {}),
       collectionTitle: sub.title,
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
       mediaType: 'podcast',
     })
-    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,
+    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,current:()=>profileOwner()&&receipt.current(),
       count: store.mediaLibrary.audioQueue.filter(track => track.id === ep.id && track.streamUrl === ep.audioUrl).length + 1 }
     else queuedToast.current = null
   }
 
-  const openSubscription = (sub: PodcastSubscription) => {
+  const openSubscription = (sub: PodcastSubscription,receipt:Receipt) => {
+    if(!profileOwner()||!receipt.current())return
     const asResource: MediaResource = {
       id: sub.id,
       name: sub.title,
       description: `Subscribed RSS podcast feed (${sub.episodesCount} episodes).`,
       category: 'podcasts',
       subcategory: 'rss',
-      provider: sub.author || 'RSS Feed',
+      provider: verifiedPodcastAuthor(sub) || 'RSS Feed',
       url: sub.feedUrl,
       discoveryUrl: sub.feedUrl,
       resourceType: 'rss',
@@ -199,12 +198,12 @@ export function PodcastsScreen() {
         {subscriptions.length > 0 && (
           <div style={{ marginTop: '14px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: '0.8125rem', color: 'var(--text-2)' }}>My Subscriptions ({subscriptions.length}):</span>
-            {subscriptions.map((sub) => (
+            {ownerRows.map(({sub,receipt}) => (
               <span key={sub.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
-                  onClick={() => openSubscription(sub)}
+                  onClick={() => openSubscription(sub,receipt)}
                 >
                   {sub.title} ({sub.episodesCount})
                 </button>
@@ -229,7 +228,7 @@ export function PodcastsScreen() {
               <span className="muted" style={{ fontSize: '0.75rem' }}>Across your subscribed shows</span>
             </div>
             <div ref={inboxList} style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto' }}>
-              {unplayedInbox.map(({ sub, ep }, index) => (
+              {unplayedInbox.map(({ sub, ep, receipt }, index) => (
                 <div
                   key={`${sub.id}:${ep.id}`}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '6px 8px', borderRadius: '6px', background: 'var(--surface-2)' }}
@@ -239,10 +238,10 @@ export function PodcastsScreen() {
                     <div className="muted" style={{ fontSize: '0.74rem' }}>{sub.title}{ep.duration ? ` · ${ep.duration}` : ''}</div>
                   </div>
                   <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
-                    <button type="button" className="btn btn-primary btn-small" onClick={() => playInboxEpisode(sub, ep)} aria-label={`Play ${ep.title}`}>
+                    <button type="button" className="btn btn-primary btn-small" onClick={() => playInboxEpisode(sub, ep, receipt)} aria-label={`Play ${ep.title}`}>
                       <Icon name="play" size={12} />
                     </button>
-                    <button type="button" className="btn btn-secondary btn-small" onClick={() => queueInboxEpisode(sub, ep)} aria-label={`Queue ${ep.title}`}>
+                    <button type="button" className="btn btn-secondary btn-small" onClick={() => queueInboxEpisode(sub, ep, receipt)} aria-label={`Queue ${ep.title}`}>
                       <Icon name="plus" size={12} />
                     </button>
                     <button
@@ -251,6 +250,7 @@ export function PodcastsScreen() {
                       data-podcast-inbox-mark
                       aria-label={`Mark ${ep.title} as played`}
                       onClick={() => {
+                        if(!inboxOwnerCurrent(receipt,ep))return
                         if (!saveEpisodePlaybackProgress(ep.id, 0, true, profileId)) {
                           toast('Could not mark this episode as played. Try again.')
                           return
@@ -283,7 +283,6 @@ export function PodcastsScreen() {
           isOpen={true}
           onClose={() => {
             setActiveSubResource(null)
-            setSubscriptions(getPodcastSubscriptions(profileId))
             setInboxVersion((v) => v + 1)
           }}
           podcast={activeSubResource}

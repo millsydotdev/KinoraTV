@@ -27,7 +27,10 @@ export function cataloguePublisherLabel(resource: PublisherRecord): string {
 // A historical queued track has no discovery URL. Bind legacy suppression
 // to its exact known catalogue playback endpoint, never a bare ID or a
 // guessed relation between arbitrary tracks and provider landing pages.
-export function catalogueTrackPublisherLabel(track: { id: string; streamUrl: string; provider: string }): string {
+export function catalogueTrackPublisherLabel(track: { id: string; streamUrl: string; provider: string; mediaType?: string; podcastCreditSource?: 'itunes' | 'atom' | 'catalogue' }): string {
+  // Legacy podcast queue rows lack credit provenance and may contain an editor's
+  // contact address. Keep their saved bytes, but never present them as author.
+  if (track.mediaType === 'podcast' && !['itunes', 'atom', 'catalogue'].includes(track.podcastCreditSource ?? '')) return 'RSS Feed'
   const known = noPublisherCatalogue.get(track.id)
   if (known?.playbackUrl && track.streamUrl === known.playbackUrl) {
     return cataloguePublisherLabel({ id: track.id, url: known.url, provider: track.provider })

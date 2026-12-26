@@ -230,10 +230,10 @@ describe('Media Category Screens', () => {
 
   it('uses the feed author as the provider when playing an inbox episode', async () => {
     localStorage.setItem(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify([{
-      id: 'feed-1', feedUrl: 'https://podcasts.example/feed.xml', title: 'Example Show', author: 'Example Publisher', episodesCount: 1,
+      id: 'feed-1', feedUrl: 'https://podcasts.example/feed.xml', title: 'Example Show', author: 'Example Publisher', authorSource: 'itunes', episodesCount: 1,
     }]))
     localStorage.setItem(PODCAST_EPISODES_STORAGE_KEY, JSON.stringify({
-      'feed-1': [{ id: 'episode-1', podcastId: 'feed-1', title: 'Latest Episode', audioUrl: 'https://podcasts.example/episode.mp3', publishedDate: '2026-12-07' }],
+      'feed-1': [{ id: 'episode-1', podcastId: 'feed-1', guid: 'episode-1', description: '', duration: '', mimeType: 'audio/mpeg', title: 'Latest Episode', audioUrl: 'https://podcasts.example/episode.mp3', publishedDate: '2026-12-07' }],
     }))
 
     function PodcastPlaybackHarness() {

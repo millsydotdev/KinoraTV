@@ -1170,11 +1170,11 @@ try {
     for(const [kind,known] of [['rss-known',true],['atom-known',true],['rss-unknown',false],['atom-unknown',false]]){
       const rss=kind.startsWith('rss'),show='Owned #251 '+kind,episode='Episode '+kind
       const publisher=known?'Actual Publisher '+kind:undefined
-      const guest='Episode Guest '+kind,description='Description is not publisher '+kind
+      const editor='Editor Contact '+kind,guest='Episode Guest '+kind,description='Description is not publisher '+kind
       const url=S1+'/'+sourceFile(kind),audioUrl=S1+'/'+mediaFile(kind)
       fs.writeFileSync(FX+'/'+mediaFile(kind),media)
       const xml=rss?`<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0"><channel>
-        <title>${show}</title><description>${description}</description>${known?`<itunes:author>${publisher}</itunes:author>`:''}
+        <title>${show}</title><description>${description}</description><managingEditor>${editor}</managingEditor>${known?`<itunes:author>${publisher}</itunes:author>`:''}
         <item><title>${episode}</title><itunes:author>${guest}</itunes:author><guid isPermaLink="false">owner-${kind}</guid>
         <description>${description}</description><enclosure url="${audioUrl}" type="${mime}" length="${media.length}"/></item></channel></rss>`
         :`<feed xmlns="http://www.w3.org/2005/Atom"><title>${show}</title><subtitle>${description}</subtitle>
@@ -1201,7 +1201,7 @@ try {
       await pointerClickText('button','Validate & Review')
       assert(await until("document.querySelector('.validate-status.is-ok')?.textContent.includes('Feed read successfully')",30000),'Actual guarded feed fetch failed')
       const preview=await js("return document.querySelector('.validate-box')?.innerText")
-      assert.ok(preview.includes(show)&&preview.includes(episode)&&!preview.includes(guest),preview)
+      assert.ok(preview.includes(show)&&preview.includes(episode)&&!preview.includes(guest)&&!preview.includes(editor),preview)
       if(known)assert.ok(preview.includes(publisher),preview)
       await pointerClickText('button','Continue')
       await pointerClickText('button','Add Source')
@@ -1210,7 +1210,7 @@ try {
       assert.equal(receipt.error,undefined)
       const persisted=JSON.parse(receipt.value)
       const sub=persisted.subscriptions.find(s=>s.feedUrl===url)
-      assert.ok(sub);assert.equal(sub.title,show);assert.equal(sub.author??undefined,publisher)
+      assert.ok(sub);assert.equal(sub.title,show);assert.equal(sub.author??undefined,publisher);assert.equal(sub.authorSource??undefined,known?(rss?'itunes':'atom'):undefined)
       // Subscription schema deliberately retains identity but not the show synopsis.
       // The exact episode synopsis must remain description metadata, never publisher.
       assert.ok(persisted.episodes[sub.id].some(e=>e.title===episode&&e.audioUrl===audioUrl&&e.description===description))

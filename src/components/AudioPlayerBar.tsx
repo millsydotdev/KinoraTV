@@ -394,7 +394,7 @@ export function AudioPlayerBar({
     }
   }, [clearPlaybackIntent])
 
-  const podcastResumeKey = track?.mediaType === 'podcast' ? `${profileId}:podcast:${track.id}` : null
+  const podcastResumeKey = track?.mediaType === 'podcast' && !track.podcastPreview ? `${profileId}:podcast:${track.id}` : null
   const audiobookResumeKey = track?.mediaType === 'audiobook' ? `${profileId}:audiobook:${track.id}` : null
   const isCurrentAudioSource = (el: HTMLAudioElement) => {
     const ready = sourceReadyRef.current
@@ -649,7 +649,7 @@ export function AudioPlayerBar({
         ms.metadata = new MediaMetadata({
           title: track.name,
           artist: catalogueTrackPublisherLabel(track),
-          album: track.mediaType === 'podcast' ? 'Podcast' : track.mediaType === 'audiobook' ? 'Audiobook' : 'Kinora Audio',
+          album: track.mediaType === 'podcast' ? (track.podcastPreview?'Podcast preview':'Podcast') : track.mediaType === 'audiobook' ? 'Audiobook' : 'Kinora Audio',
         })
       }
       ms.playbackState = isPlaying ? 'playing' : 'paused'
@@ -1465,7 +1465,7 @@ export function AudioPlayerBar({
     compactSeekOwner.streamUrl === track.streamUrl
   const spokenSeekable = !spokenTrack || isSeekable
   const mediaKind = track.mediaType === 'radio' ? 'Live radio'
-    : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? 'Podcast'
+    : track.mediaType === 'audiobook' ? 'Audiobook' : track.mediaType === 'podcast' ? (track.podcastPreview?'Podcast preview':'Podcast')
     : track.mediaType === 'music' ? 'Music' : 'Audio'
   const spokenTitle = track.collectionTitle?.trim()
   const displayCredit = spokenTitle || catalogueTrackPublisherLabel(track)
@@ -1847,7 +1847,7 @@ export function AudioPlayerBar({
             if (!seekWasPending && playIntentRef.current && repeatMode === 'one' && audioRef.current) {
               audioRef.current.currentTime = 0
               setCurrentTime(0)
-              if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
+              if ((track.mediaType === 'podcast' && !track.podcastPreview) || track.mediaType === 'audiobook') {
                 saveEpisodePlaybackProgress(progressTrackId(track), 0, false, profileId)
               }
               void audioRef.current.play().catch(() => {})
@@ -1874,7 +1874,7 @@ export function AudioPlayerBar({
                 }
               }
             }
-            if (track.mediaType === 'podcast' || track.mediaType === 'audiobook') {
+            if ((track.mediaType === 'podcast' && !track.podcastPreview) || track.mediaType === 'audiobook') {
               if (!seekWasPending) saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
             }
             if (playIntentRef.current && queue.length > 0 && onPlayNext) {

@@ -2,12 +2,13 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MediaCategoryPage } from './MediaCategoryPage'
 import { ToastProvider } from './Toast'
 import { StoreContext, StoreProvider, useStore } from '../state/store'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import type { MediaResource } from '../data/personalLibrary'
+import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -41,6 +42,13 @@ function MixedCategory() {
       <MediaCategoryPage categoryId="radio" />
     </StoreContext.Provider>
   )
+}
+
+function LegacyCreditCategory({ resource, onPlay }: {resource:MediaResource;onPlay:ReturnType<typeof useStore>['mediaLibrary']['playAudio']}) {
+  const store = useStore()
+  return <StoreContext.Provider value={{ ...store, mediaLibrary: { ...store.mediaLibrary, allResources: [resource], playAudio: onPlay } }}>
+    <MediaCategoryPage categoryId={resource.category} />
+  </StoreContext.Provider>
 }
 
 function EnableKidsMode() {
@@ -129,6 +137,21 @@ describe('MediaCategoryPage discovery result groups', () => {
       .find((button) => button.textContent?.trim() === label)
     await act(async () => { detailAction('Pause Audio')!.click() })
     expect(detailAction('Play Stream')).toBeTruthy()
+  })
+
+  it('uses the same exact legacy catalogue publisher policy in direct playback as in cards', async () => {
+    const source = DISCOVERED_RESOURCES.find(resource => resource.id === 'res-music-imslp')!
+    // Authored historical saved-record shape; no network or playback is executed.
+    const resource: MediaResource = {...source, resourceType:'stream', playbackType:'audio', provider:source.provides, artworkUrl:undefined}
+    const play = vi.fn<ReturnType<typeof useStore>['mediaLibrary']['playAudio']>()
+    await act(async () => root.render(<MemoryRouter><ToastProvider><ProfileProvider><StoreProvider>
+      <LegacyCreditCategory resource={resource} onPlay={play}/>
+    </StoreProvider></ProfileProvider></ToastProvider></MemoryRouter>))
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Play stream"]')!
+    expect(button).toBeTruthy()
+    await act(async () => button.click())
+    expect(play).toHaveBeenCalledWith(expect.objectContaining({id:resource.id,provider:UNKNOWN_CATALOGUE_PUBLISHER}))
+    expect(resource.provider).toBe(source.provides)
   })
 
   it('closes an open unsafe resource detail when Kids Mode is enabled', async () => {

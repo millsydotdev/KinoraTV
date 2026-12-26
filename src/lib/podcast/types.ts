@@ -10,6 +10,22 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+export type PodcastAuthorSource = 'itunes' | 'atom'
+
+export function verifiedPodcastAuthor(record: {author?: string; authorSource?: PodcastAuthorSource} | undefined): string | undefined {
+  return record && (record.authorSource === 'itunes' || record.authorSource === 'atom') && typeof record.author === 'string' ? record.author.trim() || undefined : undefined
+}
+
+export function canonicalPodcastAddress(value: unknown): string | undefined {
+  if(typeof value !== 'string') return undefined
+  try {
+    const url = new URL(value.trim())
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return undefined
+    url.hash = ''
+    return url.href
+  } catch { return undefined }
+}
+
 export interface PodcastFeed {
   id: string
   feedUrl: string
@@ -17,6 +33,7 @@ export interface PodcastFeed {
   description: string
   link?: string
   author?: string
+  authorSource?: PodcastAuthorSource
   artworkUrl?: string | null
   language?: string
   lastBuildDate?: string
@@ -48,6 +65,7 @@ export interface PodcastSubscription {
   feedUrl: string
   title: string
   author?: string
+  authorSource?: PodcastAuthorSource
   artworkUrl?: string | null
   subscribedAt: string
   lastRefreshedAt: string

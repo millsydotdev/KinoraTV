@@ -1,3 +1,5 @@
+import { useProfiles } from '../state/profiles'
+import { verifiedPodcastAuthor } from '../lib/podcast/types'
 import { cataloguePublisherLabel, catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
 import type { AudioTrackState } from '../state/mediaLibrary'
@@ -41,7 +43,7 @@ import { useLocalMedia } from '../state/localMedia'
 import { useMediaServers } from '../state/mediaServers'
 import { useOwnedStalkerVodItems } from '../lib/useOwnedStalkerVodItems'
 import { useToast } from '../components/Toast'
-import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { getPodcastEpisodes, getPodcastSubscriptions, podcastEpisodeRoute } from '../state/podcastSubscriptions'
 import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { loadBookshelf } from '../state/bookshelf'
 import { useFeatureFlag } from '../lib/featureFlags'
@@ -247,6 +249,7 @@ export function Search() {
 
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
+  const profileEpoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
   const savedKey = profileId === 'default' ? 'kinora.saved_searches.v1' : `kinora.saved_searches.v1.${profileId}`
 
   const [savedSearchState, setSavedSearchState] = useState(() => loadSavedSearches(savedKey))
@@ -349,7 +352,7 @@ export function Search() {
     const findAudio = (kind: 'music' | 'audiobook') => audioCatalogue(
       store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, kind, store.isKidsMode, catalogueStatus==='ready'&&librariesStatus==='ready'?ownedLocalMusicTracks(localCatalogue.music,localLibraries):[],
     ).filter(({ savedResource, localFile }) => scope !== 'library' || Boolean(savedResource || localFile))
-      .filter(({ savedResource, track }) => has(track.name, track.provider, savedResource?.description, ...(savedResource?.tags ?? [])))
+      .filter(({ savedResource, track }) => has(track.name, catalogueTrackPublisherLabel(track), savedResource?.description, ...(savedResource?.tags ?? [])))
       .map(({ savedResource, track, routeId, localFile }) => {
         if (savedResource) matchedSavedAudioIds.add(savedResource.id)
         const page = kind === 'music' ? '/music' : '/audiobooks'
@@ -460,13 +463,13 @@ export function Search() {
         .filter((ep) => !store.isKidsMode || isExternalItemKidSafe(ep.title, null, ep.description))
         .map((ep) => ({ sub, ep })),
     )
-    const podcastEpisodeKeys = new Set(savedPodcastEpisodes.map(({ ep }) => `podcast-episode:${ep.id}`))
+    const podcastEpisodeKeys = new Set(savedPodcastEpisodes.map(({ sub,ep }) => `podcast-episode:${sub.id}:${ep.id}`))
     const podcastEpisodeHits: Hit[] = savedPodcastEpisodes.map(({ sub, ep }) => ({
-      key: `podcast-episode:${ep.id}`,
-      to: `/podcasts?play=${encodeURIComponent(ep.id)}`,
+      key: `podcast-episode:${sub.id}:${ep.id}`,
+      to: podcastEpisodeRoute(profileId,sub.id,ep.id,profileEpoch),
       thumb: <Art src={ep.artworkUrl || sub.artworkUrl || ''} alt={ep.title} contentId={`podcast:${ep.id}`} artworkType="podcast-artwork" fallbackIcon="podcast" />,
       title: ep.title,
-      sub: `${sub.title} · ${sub.author || 'RSS Feed'}${ep.publishedDate ? ` · ${ep.publishedDate}` : ''}`,
+      sub: `${sub.title} · ${verifiedPodcastAuthor(sub) || 'RSS Feed'}${ep.publishedDate ? ` · ${ep.publishedDate}` : ''}`,
       sortYear: Date.parse(ep.publishedDate || '') || 0,
       badge: <span className="res-provenance-pill">Podcast</span>,
     }))

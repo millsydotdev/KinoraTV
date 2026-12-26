@@ -1,3 +1,4 @@
+import { cataloguePublisherLabel } from '../data/cataloguePublisher'
 import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { RadioStationSchedule } from './RadioStationSchedule'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -132,7 +133,8 @@ export function MediaCategoryPage({ categoryId, customBannerHero, featuredIds, c
       store.mediaLibrary.playAudio({
         id: res.id,
         name: res.name,
-        provider: res.provider,
+        provider: cataloguePublisherLabel(res),
+        ...(res.category === 'podcasts' ? { podcastCreditSource: 'catalogue' as const } : {}),
         streamUrl,
         artworkUrl: res.artworkUrl,
         accentHue: res.accentHue,

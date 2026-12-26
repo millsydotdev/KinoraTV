@@ -31,10 +31,10 @@ describe('Search saved podcast episodes', () => {
   it('opens a matching subscribed episode in the podcast player', async () => {
     const profileId = 'default'
     localStorage.setItem(podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId), JSON.stringify([{
-      id: 'feed-1', feedUrl: 'https://podcasts.example/feed.xml', title: 'Example Show', author: 'Example Publisher', episodesCount: 1,
+      id: 'feed-1', feedUrl: 'https://podcasts.example/feed.xml', title: 'Example Show', author: 'Example Publisher', authorSource: 'itunes', episodesCount: 1,
     }]))
     localStorage.setItem(podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, profileId), JSON.stringify({
-      'feed-1': [{ id: 'episode-1', podcastId: 'feed-1', title: 'Latest Episode', description: 'A saved episode', audioUrl: 'https://podcasts.example/episode.mp3', publishedDate: '2026-12-07' }],
+      'feed-1': [{ id: 'episode-1', podcastId: 'feed-1', guid: 'episode-1', duration: '', mimeType: 'audio/mpeg', title: 'Latest Episode', description: 'A saved episode', audioUrl: 'https://podcasts.example/episode.mp3', publishedDate: '2026-12-07' }],
     }))
 
     const host = document.createElement('div')

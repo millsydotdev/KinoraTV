@@ -147,9 +147,9 @@ function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
   const description = cleanHtmlText(directChild(channel, 'description')?.textContent || '')
   const link = directChild(channel, 'link')?.textContent?.trim() || feedUrl
 
-  // Channel author
-  const itunesAuthor = directChild(channel, 'author', ITUNES_NS)?.textContent?.trim()
-  const author = itunesAuthor || directChild(channel, 'managingEditor')?.textContent?.trim() || undefined
+  // A managingEditor is editorial/contact metadata (often an email address),
+  // not a feed author or publisher. Only explicit channel-level credit owns this field.
+  const author = directChild(channel, 'author', ITUNES_NS)?.textContent?.trim() || undefined
 
   // Resolve authored cover addresses against the feed, never against Kinora's page.
   const itunesImg = directChild(channel, 'image', ITUNES_NS)
@@ -241,6 +241,7 @@ function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
       description,
       link,
       author,
+      ...(author ? { authorSource: 'itunes' as const } : {}),
       artworkUrl,
       language,
       lastBuildDate,
@@ -309,6 +310,7 @@ function parseAtomFeed(feed: Element, feedUrl: string): PodcastParseResult {
       description,
       link,
       author,
+      ...(author ? { authorSource: 'atom' as const } : {}),
       artworkUrl,
       categories: ['Atom'],
       episodesCount: episodes.length,

@@ -243,7 +243,7 @@ export function AudioNowPlayingModal({
   const audioEvidence = [...audioBadges, 'Source format not reported', 'Hardware output not verified']
   const provider = subtitle.trim().toLowerCase() !== track.name.trim().toLowerCase() ? subtitle : ''
   const creditedPublisher = spoken && collectionTitle && publisherLabel && !['rss feed', collectionTitle.toLowerCase()].includes(publisherLabel.trim().toLowerCase())
-    ? publisherLabel : ''
+    ? (track.mediaType === 'podcast' && track.podcastCreditSource === 'catalogue' ? 'Source: ' + publisherLabel : publisherLabel) : ''
   const bookmarks = audiobookBookmarks && track.mediaType === 'audiobook' ? (
     <AudiobookBookmarkPanel key={`${audiobookBookmarks.profileId}:${track.id}`} trackId={track.id} {...audiobookBookmarks} />
   ) : null

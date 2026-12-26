@@ -1,3 +1,4 @@
+import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
@@ -54,7 +55,7 @@ import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
 import { SourceIndexDiscovery } from '../components/SourceIndexDiscovery'
 import { MEDIA_TAXONOMY, getCategory } from '../data/mediaTaxonomy'
 import { fetchPodcastFeed, type PodcastParseResult } from '../lib/podcast'
-import { savePodcastSubscription, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
+import { captureUnsavedPodcastSource, captureSavedPodcastResult, savePodcastSubscription, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
 import type { MediaResource } from '../data/personalLibrary'
 import './Sources.css'
 
@@ -1272,6 +1273,7 @@ const typeOptions: { value: ExtendedSourceKind; label: string; icon: IconName }[
 
 /** Full-page add flow from the mockup: Discover, Validate, Add. Validate is a real import through Rust. */
 export function AddSource() {
+  const capturePodcastProfileOwner=useProfileFeedbackOwner()
   const store = useStore()
   const toast = useToast()
   const navigate = useNavigate()
@@ -1312,7 +1314,7 @@ export function AddSource() {
   const [provider, setProvider] = useState('')
   const [description, setDescription] = useState('')
   const [notes, setNotes] = useState('')
-  const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult } | null>(null)
+  const [podcastPreview, setPodcastPreview] = useState<{ profileId: string; feed: PodcastParseResult; ownerCurrent:()=>boolean;profileCurrent:()=>boolean } | null>(null)
   const activeProfile = useRef(store.activeProfile.id)
   // The actual admitted profile epoch changes even if a batched A→B→A
   // transition never renders B. A draft belongs to that exact owner, not
@@ -1559,10 +1561,16 @@ export function AddSource() {
       setBusy(true)
       setErrors({})
       try {
-        const feed = await fetchPodcastFeed(url)
+        const canonical=canonicalPodcastAddress(url)
+        if(!canonical)throw new Error('Use an HTTP or HTTPS podcast feed address.')
+        const profileCurrent=capturePodcastProfileOwner()
+        const ownerCurrent=captureUnsavedPodcastSource(profileId,canonical)
+        if(!profileCurrent()||!ownerCurrent())throw new Error('This podcast source is already saved or unavailable.')
+        const feed = await fetchPodcastFeed(canonical)
         if (token !== attempt.current || profileId !== activeProfile.current) return
+        if(!profileCurrent()||!ownerCurrent()||feed.podcast.feedUrl!==canonical)throw new Error('Podcast source changed during preview. Try again.')
         if (feed.episodes.length === 0) throw new Error('No playable audio episodes were found in this feed.')
-        setPodcastPreview({ feed, profileId })
+        setPodcastPreview({ feed, profileId, ownerCurrent, profileCurrent })
         setStep(2)
       } catch (error) {
         if (token === attempt.current && profileId === activeProfile.current) {
@@ -1785,9 +1793,9 @@ export function AddSource() {
 
   const addPodcast = async () => {
     if (reading.current || !podcastPreview) return
-    const { profileId, feed } = podcastPreview
+    const { profileId, feed, ownerCurrent, profileCurrent } = podcastPreview
     const token = ++attempt.current
-    if (profileId !== activeProfile.current) {
+    if (profileId !== activeProfile.current||!profileCurrent()) {
       setPodcastPreview(null)
       setStep(1)
       setErrors({ url: 'The active profile changed. Review the feed again before adding it.' })
@@ -1797,10 +1805,13 @@ export function AddSource() {
     setBusy(true)
     setErrors({})
     try {
-      if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId,()=>token===attempt.current&&profileId===activeProfile.current)) {
+      let committed:object|undefined
+      const viewCurrent=()=>sourcePageActive.current&&token===attempt.current&&profileId===activeProfile.current&&profileCurrent()
+      if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId,()=>viewCurrent()&&ownerCurrent(),epoch=>{committed=epoch},viewCurrent)) {
         throw new Error('The source could not be saved. Existing subscriptions were not replaced.')
       }
       if (token !== attempt.current || profileId !== activeProfile.current) return
+      if(!viewCurrent()||!captureSavedPodcastResult(profileId,feed.podcast,feed.episodes,undefined,committed))throw new Error('The saved podcast source could not be confirmed.')
       const owner = podcastOwner.current
       if (owner.active && owner.profileId === profileId) {
         store.saveSetupStep(nextOnboardingWorkflowStep(owner.path, owner.interests, 'podcasts'), { completed: 'podcasts' })
@@ -2368,7 +2379,7 @@ export function AddSource() {
             <div className="validate-box">
               <p className="validate-status is-ok"><Icon name="check" size={18} />Feed read successfully</p>
               <h2>{podcastPreview.feed.podcast.title}</h2>
-              <p>{podcastPreview.feed.podcast.author}</p>
+              <p>{verifiedPodcastAuthor(podcastPreview.feed.podcast)}</p>
               <p>{podcastPreview.feed.episodes.length} audio episodes found. Playback has not been tested.</p>
               <ul>{podcastPreview.feed.episodes.slice(0, 5).map((episode) => <li key={episode.guid}>{episode.title}</li>)}</ul>
             </div>

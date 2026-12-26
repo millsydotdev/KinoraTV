@@ -1,3 +1,4 @@
+import { useProfiles } from '../state/profiles'
 /**
  * Unified Genre & Content Discovery Screen for Kinora.
  *
@@ -19,7 +20,7 @@ import { Art } from '../components/ui'
 import { audioCatalogue,ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { isExternalItemKidSafe } from '../lib/kidsMode'
-import { getPodcastEpisodes, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { getPodcastEpisodes, getPodcastSubscriptions, podcastEpisodeRoute } from '../state/podcastSubscriptions'
 import { loadBookshelf } from '../state/bookshelf'
 
 import { PageHeader } from '../components/PageHeader'
@@ -45,6 +46,7 @@ export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
   const { demoTitles, isKidsMode, activeProfile, mediaLibrary } = useStore()
   const profileId = activeProfile?.id ?? 'default'
+  const profileEpoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
   const { catalogue: localCatalogue,libraries:localLibraries,librariesStatus,catalogueStatus } = useLocalMedia()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
@@ -138,8 +140,8 @@ export function DiscoverScreen() {
     for (const sub of getPodcastSubscriptions(profileId)) {
       for (const ep of getPodcastEpisodes(sub.id, profileId)) {
         if (!ep.audioUrl || (isKidsMode && !isExternalItemKidSafe(ep.title, null, ep.description))) continue
-        episodes.set(ep.id, { id: `podcast:${ep.id}`, title: ep.title, detail: sub.title, art: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
-          icon: 'podcast', to: `/podcasts?play=${encodeURIComponent(ep.id)}` })
+        episodes.set(JSON.stringify([sub.id,ep.id]), { id: `podcast:${sub.id}:${ep.id}`, title: ep.title, detail: sub.title, art: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
+          icon: 'podcast', to: podcastEpisodeRoute(profileId,sub.id,ep.id,profileEpoch) })
       }
     }
     ownedEntries.push(...recordings.slice(0, episodes.size ? 5 : 10))

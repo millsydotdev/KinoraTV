@@ -1,4 +1,4 @@
-import { cataloguePublisherLabel } from '../data/cataloguePublisher'
+import { cataloguePublisherLabel, cataloguePublisherName } from '../data/cataloguePublisher'
 import { canProbeResourceEndpoint, hasDirectResourcePlayback } from '../data/provenance'
 import { canLinkRadioStation } from '../lib/radioStationLinks'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -54,6 +54,9 @@ export interface AudioTrackState {
   id: string
   name: string
   provider: string
+  podcastCreditSource?: 'itunes' | 'atom' | 'catalogue'
+  /** Modal-selected transient podcast audition; never persisted or queued. */
+  podcastPreview?: true
   collectionTitle?: string
   streamUrl: string
   artworkUrl?: string
@@ -97,7 +100,7 @@ function readOrdinaryQueue(profileId: string): { raw:string|null; tracks:StoredA
   if (raw === null) return {raw,tracks:[]}
   const parsed: unknown = JSON.parse(raw)
   if (!Array.isArray(parsed) || parsed.some(track => !track || typeof track !== 'object' ||
-    typeof track.id !== 'string' || typeof track.name !== 'string' || typeof track.provider !== 'string' || typeof track.streamUrl !== 'string')) return null
+    typeof track.id !== 'string' || typeof track.name !== 'string' || typeof track.provider !== 'string' || typeof track.streamUrl !== 'string' || track.podcastPreview===true)) return null
   return {raw,tracks:parsed as StoredAudioQueueTrack[]}
 }
 
@@ -141,7 +144,7 @@ const unadmittedQueueState=(profileId:string,owner:object):ReturnType<typeof new
 
 async function persistAudioQueue(tracks: AudioTrackState[], profileId: string, authority:QueueAuthority, current: () => boolean): Promise<AudioQueueSaveStatus> {
   try {
-    if (!current() || tracks.some(isImportedRadio)) return 'unconfirmed'
+    if (!current() || tracks.some(track=>isImportedRadio(track)||track.podcastPreview)) return 'unconfirmed'
     const admitted=readOrdinaryQueue(profileId)
     const ordinaryKey=getQueueStorageKey(profileId),orderKey=getQueueOrderStorageKey(profileId)
     if(!admitted || admitted.tracks.some(isImportedRadio) || admitted.raw!==authority.ordinaryRaw || localStorage.getItem(orderKey)!==authority.layoutRaw)return 'conflict'
@@ -507,7 +510,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [queueOwner, ownerCurrent])
 
   const addToQueue = useCallback((track: AudioTrackState): boolean => {
-    if (isImportedRadio(track) || !ownerCurrent() || currentQueueView.current.owner!==queueOwner || !queueView.available || currentQueueStatus.current==='conflict' || currentQueueStatus.current==='retired-legacy') return false
+    if (isImportedRadio(track) || track.podcastPreview || !ownerCurrent() || currentQueueView.current.owner!==queueOwner || !queueView.available || currentQueueStatus.current==='conflict' || currentQueueStatus.current==='retired-legacy') return false
     updateAudioQueue((prev) => [...prev, track],true)
     return true
   }, [updateAudioQueue, ownerCurrent, queueView.available,queueOwner,audioQueueStatus])
@@ -547,7 +550,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setCurrentAudio((prev) => {
       if (!mayPlay(track) || (imported && importedAudioOccurrence.current !== track)) return prev
       const previous = prev?.track
-      if (prev && previous && !isImportedRadio(previous) && previous.id !== track.id &&
+      if (prev && previous && !isImportedRadio(previous) && !previous.podcastPreview && previous.id !== track.id &&
           (previous.mediaType !== 'music' || heardMusicOccurrences.current.has(prev.occurrence))) {
         setAudioHistory((hist) => [previous, ...hist.filter((h) => h.id !== previous.id)].slice(0, 25))
       }
@@ -568,7 +571,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
 
   // Promote the selected object, not every queued entry with the same ID.
   const promoteQueuedAudio = useCallback((track: AudioTrackState) => {
-    if (isImportedRadio(track)) return
+    if (isImportedRadio(track)||track.podcastPreview) return
     updateAudioQueue((previous) => {
       const selected = previous.indexOf(track)
       if (selected < 0) return previous
@@ -603,7 +606,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
 
   const playAudioSequence = useCallback((sequence: readonly AudioTrackState[]) => {
     const [first, ...remaining] = sequence
-    if (!first || sequence.some(isImportedRadio)) return
+    if (!first || sequence.some(track=>isImportedRadio(track)||track.podcastPreview)) return
     // Put the selected album first without discarding unrelated upcoming media.
     const sequenceIds = new Set(sequence.map((track) => track.id))
     updateAudioQueue((queue) => [...remaining, ...queue.filter((track) => !sequenceIds.has(track.id))],true)
@@ -672,7 +675,21 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
         owner.value.customResources[resource.id] ?? owner.value.items[resource.id]?.customResource
       if (!current || resource.playbackUrl !== current.playbackUrl || !canLinkRadioStation(current, (id) => owner.value.items[id]?.enabled !== false)) return
     }
-    const streamUrl = resource.playbackUrl
+    // Direct Home/Library podcast playback must derive its source credit
+    // from the exact current saved/catalogue occurrence, not caller prose.
+    const currentPodcast = resource.category === 'podcasts'
+      ? DISCOVERED_RESOURCES.find(entry => entry.id === resource.id) ??
+        owner.value.customResources[resource.id] ?? owner.value.items[resource.id]?.customResource
+      : undefined
+    if (resource.category === 'podcasts' && (!currentPodcast || currentPodcast.category !== 'podcasts' ||
+        resourceEndpointIdentity(currentPodcast) !== resourceEndpointIdentity(resource))) return
+    const candidatePodcastPublisher = currentPodcast && typeof currentPodcast.provider === 'string'
+      ? cataloguePublisherName(currentPodcast) : undefined
+    const podcastPublisher = candidatePodcastPublisher && currentPodcast &&
+      ![currentPodcast.description, currentPodcast.provides].some(value =>
+        typeof value === 'string' && value.trim() === candidatePodcastPublisher)
+      ? candidatePodcastPublisher : undefined
+    const streamUrl = currentPodcast?.playbackUrl ?? resource.playbackUrl
     if (!streamUrl) return
     if (activeAudio?.id === resource.id && activeAudio.streamUrl === streamUrl) {
       toggleAudioPlay()
@@ -685,8 +702,9 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       : 'stream'
     playAudio({
       id: resource.id,
-      name: resource.name,
-      provider: cataloguePublisherLabel(resource),
+      name: currentPodcast?.name ?? resource.name,
+      provider: mediaType === 'podcast' ? podcastPublisher ?? 'RSS Feed' : cataloguePublisherLabel(resource),
+      ...(mediaType === 'podcast' && podcastPublisher ? { podcastCreditSource: 'catalogue' as const } : {}),
       streamUrl,
       artworkUrl: resource.artworkUrl,
       accentHue: resource.accentHue,

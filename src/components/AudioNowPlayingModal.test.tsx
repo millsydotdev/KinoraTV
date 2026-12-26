@@ -62,9 +62,17 @@ describe('AudioNowPlayingModal visualizer status', () => {
       await render({...legacy,streamUrl:'https://fixture.invalid/different.wav'},phone)
       expect(credit()).toBe(legacy.provider)
       await render({id:'authored-spoken',name:'Episode',provider:'Owner supplied publisher',
-        collectionTitle:'Authored collection',streamUrl:'https://fixture.invalid/episode.wav',mediaType:'podcast'},phone)
+        collectionTitle:'Authored collection',streamUrl:'https://fixture.invalid/episode.wav',mediaType:'podcast',podcastCreditSource:'itunes'},phone)
       expect(credit()).toBe('Authored collection')
       expect(host.querySelector(phone ? '.audio-phone-publisher' : '.anp-publisher')?.textContent).toBe('Owner supplied publisher')
+      await render({id:'authored-direct-podcast',name:'Direct podcast',provider:'Owner supplied source',
+        streamUrl:'https://fixture.invalid/direct.m4a',mediaType:'podcast',podcastCreditSource:'catalogue'},phone)
+      expect(credit()).toBe('Owner supplied source')
+      await render({id:'uncredited-direct-podcast',name:'Uncredited podcast',provider:'Old unproven contact',
+        streamUrl:'https://fixture.invalid/uncredited.m4a',mediaType:'podcast'},phone)
+      expect(credit()).toBe('RSS Feed')
+      await render({id:'legacy-spoken',name:'Episode',provider:'legacy-contact@example.test',collectionTitle:'Legacy collection',streamUrl:'https://fixture.invalid/legacy.wav',mediaType:'podcast'},phone)
+      expect(host.textContent).not.toContain('legacy-contact@example.test')
     }
     expect(JSON.stringify(legacy)).toBe(before)
   })

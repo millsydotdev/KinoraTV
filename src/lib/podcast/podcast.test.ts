@@ -7,6 +7,10 @@ import {
 } from './parser'
 import {
   getPodcastSubscriptions,
+  capturePodcastEpisodeReceipt,
+  podcastEpisodeRoute,
+  podcastEpisodeRouteCurrent,
+  captureSavedPodcastResult,
   savePodcastSubscription,
   removePodcastSubscription,
   isPodcastSubscribed,
@@ -90,6 +94,7 @@ describe('Podcast RSS and Atom Parser', () => {
     const result = parsePodcastXml(sampleRssXml, 'https://example.com/feed.xml')
     expect(result.podcast.title).toBe('In Our Time: History')
     expect(result.podcast.author).toBe('BBC Radio 4')
+    expect(result.podcast.authorSource).toBe('itunes')
     expect(result.podcast.artworkUrl).toBe('https://example.com/art/in-our-time.jpg')
     expect(result.podcast.categories).toContain('History')
 
@@ -148,8 +153,16 @@ describe('Podcast RSS and Atom Parser', () => {
         artworkUrl: 'https://owner.example/podcasts/episode.png', audioUrl: 'https://owner.example/podcasts/episode.m4a',
       })
     }
-    const rssOwned = parsePodcastXml(rss('<title>Confirmed show</title><description>Show summary</description><itunes:author>Actual publisher</itunes:author><itunes:image href="show.png"/>'), source)
+    const rssEditorOnly = parsePodcastXml(rss('<title>Editor is not author</title><description>Show summary</description><managingEditor>editor-contact@example.test (Contact only)</managingEditor><webMaster>technical@example.test</webMaster>'), source)
+    expect(rssEditorOnly.podcast.author).toBeUndefined()
+    expect(rssEditorOnly.podcast.authorSource).toBeUndefined()
+    expect(rssEditorOnly.podcast.description).toBe('Show summary')
+    expect(rssEditorOnly.episodes[0]?.description).toBe('Episode description, not a publisher')
+    expect(JSON.stringify(rssEditorOnly)).not.toContain('editor-contact@example.test')
+    const rssOwned = parsePodcastXml(rss('<title>Confirmed show</title><description>Show summary</description><managingEditor>editor-contact@example.test</managingEditor><itunes:author>Actual publisher</itunes:author><itunes:image href="show.png"/>'), source)
     const atomOwned = parsePodcastXml(atom('<title>Confirmed show</title><subtitle>Show summary</subtitle><author><name>Actual publisher</name></author><logo>show.png</logo>'), source)
+    expect(rssOwned.podcast.authorSource).toBe('itunes')
+    expect(atomOwned.podcast.authorSource).toBe('atom')
     for (const result of [rssOwned, atomOwned]) {
       expect(result.podcast).toMatchObject({ title: 'Confirmed show', description: 'Show summary', author: 'Actual publisher',
         artworkUrl: 'https://owner.example/podcasts/show.png' })
@@ -334,6 +347,50 @@ describe('Podcast Subscription and Progress Store', () => {
     expect(getPodcastEpisodes('pod-history-test').length).toBe(0)
   })
 
+  it('rejects duplicate GUIDs and cross-source playback IDs before committing',()=>{
+    expect(savePodcastSubscription(testFeed,[testEpisode,{...testEpisode,id:'other',audioUrl:'https://example.com/other.mp3'}])).toBe(false)
+    expect(savePodcastSubscription(testFeed,[testEpisode])).toBe(true)
+    const peer={...testFeed,id:'other',feedUrl:'https://example.com/other.xml'}
+    expect(savePodcastSubscription(peer,[{...testEpisode,podcastId:peer.id}])).toBe(false)
+    expect(getPodcastEpisodes(testFeed.id)).toEqual([testEpisode])
+  })
+
+  it('retires old route and rendered receipt after same-byte owner replacement observed by storage',()=>{
+    expect(savePodcastSubscription(testFeed,[testEpisode])).toBe(true)
+    const receipt=capturePodcastEpisodeReceipt('default',testFeed.feedUrl)!
+    const route=new URL(podcastEpisodeRoute('default',testFeed.id,testEpisode.id,11),'https://fixture.invalid')
+    expect(receipt.current()).toBe(true)
+    expect(podcastEpisodeRouteCurrent('default',11,route.searchParams)).toBe(true)
+    expect(podcastEpisodeRouteCurrent('default',12,route.searchParams)).toBe(false)
+    expect(podcastEpisodeRouteCurrent('other',11,route.searchParams)).toBe(false)
+    window.dispatchEvent(new StorageEvent('storage',{key:podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY)}))
+    expect(receipt.current()).toBe(false)
+    expect(podcastEpisodeRouteCurrent('default',11,route.searchParams)).toBe(false)
+  })
+
+  it('binds post-save result to the exact committed generation and original stable ID',()=>{
+    let committed:object|undefined
+    expect(savePodcastSubscription(testFeed,[testEpisode],'default',()=>true,epoch=>{committed=epoch})).toBe(true)
+    expect(captureSavedPodcastResult('default',testFeed,[testEpisode],undefined,committed)?.subscription.id).toBe(testFeed.id)
+    expect(captureSavedPodcastResult('default',{...testFeed,id:'foreign'},[testEpisode],undefined,committed)).toBeNull()
+    expect(savePodcastSubscription(testFeed,[testEpisode])).toBe(true)
+    expect(captureSavedPodcastResult('default',testFeed,[testEpisode],undefined,committed)).toBeNull()
+  })
+
+  it('does not blindly roll back foreign bytes during an interrupted browser write',()=>{
+    const subKey=podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY),epKey=podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY)
+    const set=localStorage.setItem.bind(localStorage)
+    const foreign=JSON.stringify([{...testFeed,id:'foreign',feedUrl:'https://example.com/foreign.xml'}])
+    const write=vi.spyOn(localStorage,'setItem').mockImplementation((key,value)=>{
+      if(key===epKey){set(subKey,foreign);throw Error('interrupted')}
+      set(key,value)
+    })
+    try{
+      expect(savePodcastSubscription(testFeed,[testEpisode])).toBe(false)
+      expect(localStorage.getItem(subKey)).toBe(foreign)
+    }finally{write.mockRestore()}
+  })
+
   it('keeps the original subscription and indexed episodes on either single-key removal refusal', () => {
     const subKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY)
     const epKey = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY)
@@ -432,6 +489,29 @@ describe('Podcast Subscription and Progress Store', () => {
     expect(getPodcastSubscriptions().map(({ id, title }) => ({ id, title }))).toEqual([{ id: testFeed.id, title: 'Renamed Show' }])
     expect(getPodcastEpisodes(testFeed.id)[0]?.id).toBe(testEpisode.id)
     expect(getEpisodePlaybackProgress(testEpisode.id)?.positionMs).toBe(12000)
+  })
+
+  it('does not expose foreign episode metadata through another show cache slot', () => {
+    expect(savePodcastSubscription(testFeed, [testEpisode], 'profile-owner')).toBe(true)
+    const foreign = { ...testEpisode, id: 'foreign-episode', podcastId: 'other-show', title: 'Unrelated episode', description: 'Unrelated description' }
+    const key = podcastStorageKey(PODCAST_EPISODES_STORAGE_KEY, 'profile-owner')
+    const admitted=localStorage.getItem(key)!
+    expect(getPodcastEpisodes(testFeed.id, 'profile-owner')).toEqual([testEpisode])
+    const mixed=JSON.stringify({[testFeed.id]:[testEpisode, foreign]})
+    localStorage.setItem(key,mixed)
+    // A mixed-owner cache slot is unconfirmed as a whole; never silently
+    // filter it into a supposedly complete, usable source receipt.
+    expect(getPodcastEpisodes(testFeed.id, 'profile-owner')).toEqual([])
+    expect(getPodcastEpisodes('other-show', 'profile-owner')).toEqual([])
+    expect(getPodcastEpisodes(testFeed.id, 'other-profile')).toEqual([])
+    expect(localStorage.getItem(key)).toBe(mixed)
+    // An explicitly restored exact owner slot is readable again.
+    localStorage.setItem(key,admitted)
+    expect(getPodcastEpisodes(testFeed.id, 'profile-owner')).toEqual([testEpisode])
+    const subsKey = podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, 'profile-owner')
+    const owned = getPodcastSubscriptions('profile-owner')[0]!
+    localStorage.setItem(subsKey, JSON.stringify([owned,{...owned,feedUrl:'https://other.example.test/feed.xml'}]))
+    expect(getPodcastEpisodes(testFeed.id, 'profile-owner')).toEqual([])
   })
 
   it('keeps subscriptions, episode caches, and progress within each profile', () => {

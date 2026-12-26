@@ -1,8 +1,9 @@
 import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
 import { downloadAdmissionNotice } from '../lib/downloadAdmission'
+import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
 import { isAudioEnclosure } from '../lib/podcast/parser'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MediaResource } from '../data/personalLibrary'
 import { cataloguePublisherName } from '../data/cataloguePublisher'
 import { Dialog } from './Dialog'
@@ -11,16 +12,21 @@ import { Art } from './ui'
 import { useToast } from './Toast'
 import { inNativeShell } from '../lib/native'
 import { useStore } from '../state/store'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
+import { useProfiles } from '../state/profiles'
 import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
-import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult } from '../lib/podcast'
+import { fetchPodcastFeed, type PodcastEpisode, type PodcastParseResult, type PodcastSubscription } from '../lib/podcast'
 import {
   canSavePodcastQueue,
-  capturePodcastSourceOwner,
+  capturePodcastEpisodeReceipt,
+  captureSavedPodcastResult,
+  captureUnsavedPodcastSource,
+  unsavedPodcastEpisodeAvailable,
+  readPodcastSourceReceipt,
+  usePodcastSourceReceipt,
   getEpisodePlaybackProgress,
-  getPodcastEpisodes,
   saveEpisodePlaybackProgress,
   savePodcastSubscription,
-  getPodcastSubscriptions,
   removePodcastSubscription,
 } from '../state/podcastSubscriptions'
 import './PodcastFeedModal.css'
@@ -56,8 +62,9 @@ export interface PodcastFeedModalProps {
 
 export function PodcastFeedModal(props: PodcastFeedModalProps) {
   const profileId = useStore().activeProfile.id
+  const epoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
   if (!props.isOpen) return null
-  return <PodcastFeedContent key={JSON.stringify([profileId, props.podcast.id, props.podcast.url])} {...props} profileId={profileId} />
+  return <PodcastFeedContent key={JSON.stringify([profileId, epoch, props.podcast.id, props.podcast.url])} {...props} profileId={profileId} />
 }
 
 function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeedModalProps & { profileId: string }) {
@@ -65,79 +72,165 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const downloadHintPrefix = useId()
   const store = useStore()
   const toast = useToast()
+  const captureProfileOwner=useProfileFeedbackOwner()
+  const profileOwner=captureProfileOwner()
   const [searchQuery, setSearchQuery] = useState('')
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest')
   const [episodes, setEpisodes] = useState<PodcastEpisode[]>([])
   const [feed, setFeed] = useState<PodcastParseResult | null>(null)
+  const [cachedSubscription, setCachedSubscription] = useState<PodcastSubscription | undefined>()
+  const previewIdentity=useRef<string|null>(null)
+  const savedOrigin = useRef(false)
+  const savedReceipt = useRef<ReturnType<typeof capturePodcastEpisodeReceipt>>(null)
+  const unsavedCurrent = useRef<()=>boolean>(()=>false)
+  const alive = useRef(true)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [feedError, setFeedError] = useState<string | null>(null)
   const [progressRev, setProgressRev] = useState(0)
   const [subscriptionBusy, setSubscriptionBusy] = useState(false)
   const [subscribed, setSubscribed] = useState(false)
-  const feedUrl = podcast.url
+  const [displayRetired, setDisplayRetired] = useState(false)
+  // Admission exists before a feed has resolved or cached episodes exist.
+  // Its epoch remains a boundary even when there is nothing to paint yet.
+  const [admissionEstablished, setAdmissionEstablished] = useState(false)
+  // Subscribe to the actual profile-scoped source receipt change event, not
+  // just profile prop changes. Never silently bind a new owner at this URL.
+  const sourceIndex = usePodcastSourceReceipt(profileId)
+  const canonicalFeedUrl = canonicalPodcastAddress(podcast.url)
+  const feedUrl = canonicalFeedUrl ?? podcast.url
   const resourceId = podcast.id
+  const exactViewCurrent = admissionEstablished && profileOwner() && (savedReceipt.current ? savedReceipt.current.current() : unsavedCurrent.current())
+  const staleDisplay = displayRetired || (admissionEstablished && !exactViewCurrent)
+  const visibleSubscribed = !staleDisplay && subscribed
+  const visibleEpisodes = staleDisplay ? [] : episodes
   const { copy: copyAddress, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = useCheckedClipboardWrite({
-    text: feedUrl, scope: resourceId, ownerHint: profileId, enabled: isOpen,
+    text: feedUrl, scope: sourceIndex, ownerHint: profileId, enabled: isOpen && exactViewCurrent && !staleDisplay,
   })
   const closeModal = () => { retireCopy(); onClose() }
-  const feedAuthor = feed?.podcast.author?.trim()
-  const publishedSource = cataloguePublisherName(podcast)
+  const displayedMetadata = !staleDisplay && exactViewCurrent ? (feed?.podcast ?? cachedSubscription) : undefined
+  const feedAuthor = verifiedPodcastAuthor(displayedMetadata)
+  const publishedSource = staleDisplay || subscribed || savedOrigin.current || !feed || !exactViewCurrent ? undefined : cataloguePublisherName(podcast)
+  const creditSource = feedAuthor ? displayedMetadata?.authorSource : publishedSource ? 'catalogue' as const : undefined
   const playbackCredit = feedAuthor || publishedSource || 'RSS Feed'
   const feedCredit = feedAuthor ? `By ${feedAuthor}` : publishedSource ? `Source: ${publishedSource}` : 'Publisher not listed'
-  const feedArt = feed?.podcast.artworkUrl || podcast.artworkUrl
+  const feedTitle = staleDisplay ? 'Podcast source changed' : displayedMetadata?.title || podcast.name
+  const feedArt = staleDisplay ? undefined : displayedMetadata?.artworkUrl || podcast.artworkUrl
+  const retiredNotice = 'Podcast source changed. Retry to load its current episodes.'
+
+  // Paint is already fenced above; retire stale cached bytes and controls
+  // before the next paint. A successful own write may publish its exact
+  // new receipt later; external changes never auto-fetch or bind a replacement.
+  useLayoutEffect(() => {
+    if (!admissionEstablished || displayRetired) return
+    // An exact own post-write receipt may have arrived after render but
+    // before this layout effect. Never clear that newly confirmed owner.
+    if (profileOwner() && (savedReceipt.current ? savedReceipt.current.current() : unsavedCurrent.current())) return
+    retireCopy()
+    savedReceipt.current = null
+    unsavedCurrent.current = () => false
+    previewIdentity.current = null
+    setDisplayRetired(true)
+    setCachedSubscription(undefined)
+    setSubscribed(false)
+    setFeed(null)
+    setEpisodes([])
+    setFeedError(retiredNotice)
+    setIsRefreshing(false)
+  }, [sourceIndex, admissionEstablished, exactViewCurrent, displayRetired, retiredNotice, retireCopy])
 
   useEffect(() => {
     if (!isOpen) return
     let active = true
-    const saved = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
-    const sourceCurrent=capturePodcastSourceOwner(profileId,feedUrl)
-    setSubscribed(Boolean(saved))
-    setFeed(null)
-    setEpisodes(saved ? getPodcastEpisodes(saved.id, profileId) : [])
+    setDisplayRetired(false)
+    setAdmissionEstablished(false)
+    const index=readPodcastSourceReceipt(profileId)
+    const saved=canonicalFeedUrl ? capturePodcastEpisodeReceipt(profileId,feedUrl) : null
+    const hasSaved=index.status==='ready'&&index.subscriptions.some(row=>canonicalPodcastAddress(row.feedUrl)===canonicalFeedUrl)
+    if(hasSaved)savedOrigin.current=true
+    const absent=captureUnsavedPodcastSource(profileId,feedUrl)
+    const showSaved=(receipt:ReturnType<typeof capturePodcastEpisodeReceipt>)=>{
+      savedReceipt.current=receipt
+      if(receipt?.current()){
+        setAdmissionEstablished(true)
+        setDisplayRetired(false)
+        // The source event may have retired the previous cached view while
+        // this exact own refresh was committing. Clear that warning only
+        // after the replacement's verified current receipt is admitted.
+        setFeedError(null)
+      }
+      setCachedSubscription(receipt?.subscription)
+      setSubscribed(Boolean(receipt))
+      setFeed(null)
+      setEpisodes(receipt?.episodes??[])
+    }
+    unsavedCurrent.current=absent
+    showSaved(saved)
+
     setFeedError(null)
-    if (!/^https?:\/\//i.test(feedUrl)) {
+    if (!canonicalFeedUrl) {
       setIsRefreshing(false)
       setFeedError('This feed address cannot be refreshed. Use an HTTP or HTTPS feed URL.')
       return
     }
 
+    if(index.status!=='ready'||(hasSaved&&!saved)||!(saved?saved.current():absent())){
+      setIsRefreshing(false)
+      setFeedError('Podcast source or episode ownership is unavailable.')
+      return
+    }
+    setAdmissionEstablished(true)
     setIsRefreshing(true)
     fetchPodcastFeed(feedUrl)
       .then(async (result) => {
-        if (!active) return
+        if (!active || !profileOwner()) return
+        if (result.podcast.feedUrl !== feedUrl) {
+          setFeedError('The returned podcast feed does not match this source.')
+          return
+        }
         if (result.episodes.length === 0) {
           setFeedError('This feed returned no playable episodes.')
           return
         }
-        setFeed(result)
-        // Re-read after fetching so a removed subscription is never silently added back.
-        const latest = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feedUrl || item.id === resourceId)
-        if (!latest || !sourceCurrent()) {
+        if (saved ? !saved.current() : !absent()) {
+          showSaved(null)
+          setFeedError('Podcast source changed during refresh. Retry to load its current episodes.')
+          return
+        }
+        if (!saved) {
+          setDisplayRetired(false)
+          setFeed(result)
           setEpisodes(result.episodes)
           return
         }
-        const savedSuccessfully = await savePodcastSubscription(result.podcast, result.episodes, profileId,()=>active&&sourceCurrent())
-        if (!active) return
+        let committed:object|undefined
+        const savedSuccessfully = await savePodcastSubscription(result.podcast,result.episodes,profileId,()=>active&&profileOwner()&&saved.current(),epoch=>{committed=epoch},()=>active&&profileOwner())
+        if (!active || !profileOwner()) return
         if (!savedSuccessfully) {
+          if(!saved.current())showSaved(null)
           setFeedError('Podcast cache could not be saved. Existing saved data was preserved.')
           return
         }
-        const stored = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === result.podcast.feedUrl)
-        setEpisodes(stored ? getPodcastEpisodes(stored.id, profileId) : result.episodes)
+        const stored=captureSavedPodcastResult(profileId,result.podcast,result.episodes,saved,committed)
+        showSaved(stored)
+        if(!stored || !stored.current())setFeedError('Podcast source changed after refresh. Retry to load its current episodes.')
       })
       .catch((error) => {
-        if (active) setFeedError(error instanceof Error ? error.message : 'Could not load feed episodes.')
+        if (!active || !profileOwner()) return
+        if (saved ? !saved.current() : !absent()) showSaved(null)
+        setFeedError(error instanceof Error ? error.message : 'Could not load feed episodes.')
+
       })
       .finally(() => {
-        if (active) setIsRefreshing(false)
+        if (active && profileOwner()) setIsRefreshing(false)
       })
     return () => { active = false }
-  }, [isOpen, feedUrl, resourceId, profileId, refreshVersion])
+  }, [isOpen, canonicalFeedUrl, feedUrl, resourceId, profileId, refreshVersion])
 
   const filteredEpisodes = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-    const matching = episodes.filter((episode) => !query || episode.title.toLowerCase().includes(query) || episode.description.toLowerCase().includes(query))
+    const matching = (staleDisplay ? [] : episodes).filter((episode) => !query || episode.title.toLowerCase().includes(query) || episode.description.toLowerCase().includes(query))
     return matching.sort((a, b) => {
       const aTime = Date.parse(a.publishedDate)
       const bTime = Date.parse(b.publishedDate)
@@ -145,51 +238,99 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
       if (!Number.isFinite(bTime)) return -1
       return sortOrder === 'newest' ? bTime - aTime : aTime - bTime
     })
-  }, [episodes, searchQuery, sortOrder])
+  }, [episodes, staleDisplay, searchQuery, sortOrder])
 
   const handleToggleSubscribe = async () => {
+    if(staleDisplay||!exactViewCurrent)return
     setSubscriptionBusy(true)
     try {
       if (subscribed) {
-        if (!await removePodcastSubscription(feedUrl, profileId)) throw new Error('Podcast subscription could not be removed.')
+        const receipt=savedReceipt.current
+        if(!profileOwner() || !receipt?.current() || !await removePodcastSubscription(feedUrl,profileId,()=>alive.current&&profileOwner()&&receipt.current(),()=>alive.current&&profileOwner()))throw new Error('Podcast subscription could not be removed.')
+        if(!alive.current||!profileOwner())return
+        savedReceipt.current=null
+        const absent=captureUnsavedPodcastSource(profileId,feedUrl)
+        unsavedCurrent.current=absent
         setSubscribed(false)
+        setCachedSubscription(undefined)
+        setFeed(null)
+        setEpisodes([])
+        if(!absent()){
+          setDisplayRetired(true)
+          setFeedError(retiredNotice)
+          return
+        }
+        setAdmissionEstablished(true)
+        setDisplayRetired(false)
+        setFeedError(null)
         toast(`Unsubscribed from ${podcast.name}`)
       } else if (feed && feed.episodes.length > 0) {
-        if (!await savePodcastSubscription(feed.podcast, feed.episodes, profileId)) throw new Error('Podcast subscription could not be saved.')
-        const stored = getPodcastSubscriptions(profileId).find((item) => item.feedUrl === feed.podcast.feedUrl)
-        if (stored) setEpisodes(getPodcastEpisodes(stored.id, profileId))
+        const absent=unsavedCurrent.current
+        let committed:object|undefined
+        if(!profileOwner() || !absent() || !await savePodcastSubscription(feed.podcast,feed.episodes,profileId,()=>alive.current&&profileOwner()&&absent(),epoch=>{committed=epoch},()=>alive.current&&profileOwner()))throw new Error('Podcast subscription could not be saved.')
+        if(!alive.current||!profileOwner())return
+        const stored=captureSavedPodcastResult(profileId,feed.podcast,feed.episodes,undefined,committed)
+        if(!stored?.current())throw new Error('Saved podcast source could not be confirmed.')
+        savedReceipt.current=stored
+        setAdmissionEstablished(true)
+        setDisplayRetired(false)
+        setFeedError(null)
+        setCachedSubscription(stored.subscription)
+        setFeed(null)
+        setEpisodes(stored.episodes)
         setSubscribed(true)
-        toast(`Subscribed to ${feed.podcast.title}`)
+        toast(`Subscribed to ${stored.subscription.title}`)
       }
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not update podcast subscription. Try again.')
+      if(alive.current&&profileOwner())toast(error instanceof Error ? error.message : 'Could not update podcast subscription. Try again.')
     } finally {
-      setSubscriptionBusy(false)
+      if(alive.current&&profileOwner())setSubscriptionBusy(false)
     }
   }
 
   const handleManualRefresh = () => setRefreshVersion((version) => version + 1)
 
+  const captureEpisodeAction=(ep:PodcastEpisode)=>{
+    const exact=JSON.stringify(ep)
+    const receipt=savedReceipt.current
+    const preview=feed
+    const absent=unsavedCurrent.current
+    return ()=>alive.current&&profileOwner()&&(receipt
+      ?receipt.current()&&receipt.episodes.some(item=>JSON.stringify(item)===exact)
+      :Boolean(preview&&absent()&&unsavedPodcastEpisodeAvailable(profileId,preview.podcast.id,preview.episodes,ep)))
+  }
+  const cachedEpisodeCurrent=(ep:PodcastEpisode)=>{
+    const current=captureEpisodeAction(ep)()
+    if(!current&&alive.current&&profileOwner())toast(savedReceipt.current?'Saved podcast source changed. Retry to load its current episodes.':'Podcast episode ownership is unavailable. Retry or subscribe to its current feed.')
+    return current
+  }
+
   const handlePlayEpisode = (ep: PodcastEpisode) => {
-    const prev = getEpisodePlaybackProgress(ep.id, profileId)
+    if (!cachedEpisodeCurrent(ep)) return
+    const saved=Boolean(savedReceipt.current)
+    const prev=saved?getEpisodePlaybackProgress(ep.id,profileId):null
+    if(!saved&&!previewIdentity.current)previewIdentity.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
     if (prev?.isFinished) {
       saveEpisodePlaybackProgress(ep.id, 0, false, profileId)
     }
     setProgressRev((n) => n + 1)
     store.mediaLibrary.playAudio({
-      id: ep.id,
+      id: saved?ep.id:`podcast-preview:${previewIdentity.current}:${ep.id}`,
+      ...(saved?{}:{podcastPreview:true as const}),
       name: ep.title,
       provider: playbackCredit,
-      collectionTitle: feed?.podcast.title || podcast.name,
+      ...(creditSource ? {podcastCreditSource:creditSource} : {}),
+      collectionTitle: feedTitle,
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
-    toast(prev && !prev.isFinished && prev.positionMs > 2000 ? `Resuming: ${ep.title}` : `Playing: ${ep.title}`)
+    toast(!saved?`Previewing: ${ep.title}`:prev && !prev.isFinished && prev.positionMs > 2000 ? `Resuming: ${ep.title}` : `Playing: ${ep.title}`)
   }
 
   const handleToggleEpisodeFinished = (ep: PodcastEpisode) => {
+    if (!savedReceipt.current || !cachedEpisodeCurrent(ep)) return
     const prev = getEpisodePlaybackProgress(ep.id, profileId)
     const nextFinished = !prev?.isFinished
     if (!saveEpisodePlaybackProgress(ep.id, nextFinished ? 0 : (prev?.positionMs ?? 0), nextFinished, profileId)) {
@@ -200,10 +341,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     toast(nextFinished ? `Marked "${ep.title}" as played` : `Marked "${ep.title}" as unplayed`)
   }
 
-  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number } | null>(null)
+  const queuedToast = useRef<{ profile: string; title: string; id: string; url: string; count: number; current:()=>boolean } | null>(null)
   useEffect(() => {
     const pending = queuedToast.current
-    if (!pending || pending.profile !== profileId) { queuedToast.current = null; return }
+    if (!pending || pending.profile !== profileId || !pending.current()) { queuedToast.current = null; return }
     if (store.mediaLibrary.audioQueueStatus === 'saved') {
       const count = store.mediaLibrary.audioQueue.filter(track => track.id === pending.id && track.streamUrl === pending.url).length
       if (count < pending.count) { queuedToast.current = null; return }
@@ -214,44 +355,57 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     }
   }, [profileId, store.mediaLibrary.audioQueueStatus, store.mediaLibrary.audioQueue, toast])
   const handleQueueEpisode = (ep: PodcastEpisode) => {
+    if (!savedReceipt.current || !cachedEpisodeCurrent(ep)) return
+    const current=captureEpisodeAction(ep)
     const queued = store.mediaLibrary.addToQueue({
       id: ep.id,
       name: ep.title,
       provider: playbackCredit,
-      collectionTitle: feed?.podcast.title || podcast.name,
+      ...(creditSource ? {podcastCreditSource:creditSource} : {}),
+      collectionTitle: feedTitle,
       streamUrl: ep.audioUrl,
       artworkUrl: ep.artworkUrl || feedArt,
       accentHue: podcast.accentHue ?? 25,
       mediaType: 'podcast',
     })
-    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,
+    if (queued) queuedToast.current = { profile: profileId, title: ep.title, id: ep.id, url: ep.audioUrl,current,
       count: store.mediaLibrary.audioQueue.filter(track => track.id === ep.id && track.streamUrl === ep.audioUrl).length + 1 }
     else queuedToast.current = null
   }
 
   const handleDownloadEpisode = async (ep: PodcastEpisode) => {
-    if (!ep.audioUrl || podcastDownloadNotice(ep)) return
+    if (!cachedEpisodeCurrent(ep) || !ep.audioUrl || podcastDownloadNotice(ep)) return
+    const current=captureEpisodeAction(ep)
     try {
       const extMatch = new URL(ep.audioUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)
       const mime = ep.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
       const declaredWave = mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave' || mime === 'audio/vnd.wave'
       const ext = extMatch?.[1]?.toLowerCase() ?? (declaredWave ? 'wav' : 'mp3')
       const item = await startDownload('provider-file', ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
+      if(!current())return
       if (item) {
         toast(`Downloading episode: ${ep.title}`, {
           label: 'View Downloads',
-          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+          run: () => {if(current())window.dispatchEvent(new CustomEvent('kinora:open-downloads'))},
         })
       } else {
         toast('Offline downloads require the Kinora desktop app.')
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not start episode download.')
+      if(current())toast(err instanceof Error ? err.message : 'Could not start episode download.')
     }
   }
 
   const copyFeedUrl = () => {
-    void copyAddress(success => toast(success ? 'Copied RSS Feed URL' : 'Could not access clipboard'))
+    const receipt=savedReceipt.current
+    const absent=unsavedCurrent.current
+    const current=()=>alive.current&&profileOwner()&&(receipt?receipt.current():absent())
+    if(!exactViewCurrent||staleDisplay||!current())return
+    void copyAddress(success => {
+      // The host write itself cannot be retracted. Suppress feedback even
+      // before React processes a same-profile source receipt event.
+      if(current())toast(success ? 'Copied RSS Feed URL' : 'Could not access clipboard')
+    })
   }
 
   if (!isOpen) return null
@@ -261,12 +415,12 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   </Dialog>
 
   return (
-    <Dialog open={isOpen} onClose={closeModal} title={podcast.name} wide>
+    <Dialog open={isOpen} onClose={closeModal} title={feedTitle} wide>
       <div className="podcast-feed-modal">
         {/* Header Bar */}
         <div className="podcast-feed-header">
           {feedArt ? (
-            <Art src={feedArt} alt={podcast.name} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
+            <Art src={feedArt} alt={feedTitle} contentId={`podcast:${podcast.id}`} artworkType="podcast-artwork" className="podcast-feed-cover" fallbackIcon="podcast" />
           ) : (
             <div className="podcast-feed-cover">
               <Icon name="podcast" size={36} />
@@ -274,41 +428,41 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
           )}
 
           <div className="podcast-feed-header-info">
-            <h3 className="podcast-feed-title">{podcast.name}</h3>
+            <h3 className="podcast-feed-title">{feedTitle}</h3>
             <span className="podcast-feed-host">{feedCredit}</span>
             <div className="podcast-feed-meta-row">
               <span className="podcast-feed-rss-badge">
                 <Icon name="link" size={12} />
                 <span>Podcast Feed</span>
               </span>
-              <span>{episodes.length} episodes available</span>
+              <span>{visibleEpisodes.length} episodes available</span>
             </div>
           </div>
 
           <div className="podcast-feed-header-actions" role="group" aria-label="Podcast feed actions">
             <button
               type="button"
-              className={`btn btn-sm ${subscribed ? 'btn-secondary' : 'btn-primary'}`}
+              className={`btn btn-sm ${visibleSubscribed ? 'btn-secondary' : 'btn-primary'}`}
               onClick={handleToggleSubscribe}
-              disabled={subscriptionBusy || isRefreshing || (!subscribed && !feed)}
+              disabled={staleDisplay || subscriptionBusy || isRefreshing || (!visibleSubscribed && !feed)}
             >
-              <Icon name={subscribed ? 'check' : 'plus'} size={14} />
-              <span>{subscribed ? 'Subscribed' : 'Subscribe'}</span>
+              <Icon name={visibleSubscribed ? 'check' : 'plus'} size={14} />
+              <span>{visibleSubscribed ? 'Subscribed' : 'Subscribe'}</span>
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={handleManualRefresh}
-              disabled={isRefreshing}
+              disabled={isRefreshing && !staleDisplay}
             >
               <Icon name="refresh" size={14} />
-              <span>{isRefreshing ? 'Refreshing...' : 'Refresh Feed'}</span>
+              <span>{isRefreshing && !staleDisplay ? 'Refreshing...' : 'Refresh Feed'}</span>
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={copyFeedUrl}
-              disabled={!copyAvailable || clipboardStatus === 'pending'}
+              disabled={staleDisplay || !copyAvailable || clipboardStatus === 'pending'}
               aria-busy={clipboardStatus === 'pending'}
               title="Copy podcast feed URL"
             >
@@ -345,18 +499,20 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
         </div>
 
         {/* Episodes List */}
-        {feedError && (
+        {(staleDisplay || feedError) && (
           <div style={{ padding: '10px 12px', marginBottom: '10px', borderRadius: '8px', border: '1px solid var(--red, #d44)', color: 'var(--red, #f66)', fontSize: '0.8125rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span role="status">{feedError}{episodes.length > 0 ? ' Showing saved episodes.' : ''}</span>
-            <button type="button" className="btn btn-secondary btn-small" onClick={handleManualRefresh} disabled={isRefreshing}>
+            <span role="status">{staleDisplay ? retiredNotice : feedError}{visibleEpisodes.length > 0 ? ' Showing saved episodes.' : ''}</span>
+            <button type="button" className="btn btn-secondary btn-small" onClick={handleManualRefresh} disabled={isRefreshing && !staleDisplay}>
               Retry
             </button>
           </div>
         )}
+        {!staleDisplay&&!subscribed&&feed&&<p id={downloadHintPrefix+'-preview'} className="muted" role="note">Preview episodes without saving listening progress. Subscribe to resume listening, mark episodes played, and add them to your queue.</p>}
         <div className="podcast-episodes-list" role="feed" aria-label="Podcast Episodes" data-progress-rev={progressRev}>
           {filteredEpisodes.length > 0 ? (
             filteredEpisodes.map((ep, index) => {
-              const epProgress = getEpisodePlaybackProgress(ep.id, profileId)
+              const admitted=captureEpisodeAction(ep)()
+              const epProgress = admitted&&subscribed?getEpisodePlaybackProgress(ep.id, profileId):null
               const downloadNotice = podcastDownloadNotice(ep)
               const downloadHintId = `${downloadHintPrefix}-playlist-${index}`
               return (
@@ -375,17 +531,20 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                       type="button"
                       className="btn btn-primary btn-small"
                       onClick={() => handlePlayEpisode(ep)}
+                      disabled={!admitted}
                       aria-label={`Play ${ep.title}`}
+                      aria-describedby={!subscribed?downloadHintPrefix+'-preview':undefined}
                     >
                       <Icon name="play" size={14} />
-                      <span>{epProgress && !epProgress.isFinished && epProgress.positionMs > 0 ? 'Resume' : 'Play'}</span>
+                      <span>{!subscribed?'Preview':epProgress && !epProgress.isFinished && epProgress.positionMs > 0 ? 'Resume' : 'Play'}</span>
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
                       onClick={() => handleToggleEpisodeFinished(ep)}
+                      disabled={!admitted||!subscribed}
                       aria-label={epProgress?.isFinished ? `Mark ${ep.title} unplayed` : `Mark ${ep.title} played`}
-                      title={epProgress?.isFinished ? 'Mark unplayed' : 'Mark played'}
+                      title={!subscribed?'Subscribe to track listening progress':epProgress?.isFinished ? 'Mark unplayed' : 'Mark played'}
                     >
                       <Icon name="check" size={14} />
                     </button>
@@ -393,8 +552,9 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                       type="button"
                       className="btn btn-secondary btn-small"
                       onClick={() => handleQueueEpisode(ep)}
+                      disabled={!admitted||!subscribed}
                       aria-label={`Queue ${ep.title}`}
-                      title="Add to queue"
+                      title={!subscribed?'Subscribe to add to queue':'Add to queue'}
                     >
                       <Icon name="plus" size={14} />
                     </button>
@@ -403,7 +563,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                         type="button"
                         className="btn btn-ghost btn-small"
                         onClick={downloadNotice ? undefined : () => void handleDownloadEpisode(ep)}
-                        disabled={Boolean(downloadNotice)}
+                        disabled={!admitted||Boolean(downloadNotice)}
                         aria-label={`Download ${ep.title}`}
                         aria-describedby={downloadNotice ? downloadHintId : undefined}
                         title={downloadNotice ? undefined : 'Download episode for offline playback'}

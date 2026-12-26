@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePersonalMediaLibrary, type AudioTrackState, type PersonalMediaLibrary } from './mediaLibrary'
-import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
+import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 import type { MediaResource } from '../data/personalLibrary'
 import * as native from '../lib/native'
 import { reloadPodcastProfile } from './podcastSubscriptions'
@@ -438,6 +438,33 @@ let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
     await act(async () => currentLib.removeFromPersonalLibrary(station.id))
     expect(currentLib.isInPersonalLibrary(station.id)).toBe(false)
     expect(localStorage.getItem('kinora.personalMediaLibrary.v1')).toBe(owner)
+  })
+
+  it('uses the exact saved direct podcast source credit for the shared Home and Library play action', async () => {
+    const template=DISCOVERED_RESOURCES.find(entry=>entry.category==='podcasts')!
+    const {id:_catalogueId,...base}=template
+    let knownId:string|null=null,unknownId:string|null=null
+    await act(async()=>{
+      knownId=currentLib.addCustomResource({...base,name:'Authored direct podcast',provider:'Owner supplied source',
+        description:'Episode description, not publisher',provides:'Direct audio',url:'https://fixture.invalid/feed',
+        playbackUrl:'https://fixture.invalid/owned.m4a'})
+      unknownId=currentLib.addCustomResource({...base,name:'Uncredited direct podcast',provider:UNKNOWN_CATALOGUE_PUBLISHER,
+        description:'Not publisher',provides:'Direct audio',url:'https://fixture.invalid/other-feed',
+        playbackUrl:'https://fixture.invalid/other.m4a'})
+    })
+    expect(knownId).not.toBeNull();expect(unknownId).not.toBeNull()
+    const direct=currentLib.allResources.find(entry=>entry.id===knownId)!
+    const unknown=currentLib.allResources.find(entry=>entry.id===unknownId)!
+    expect(currentLib.mySources.some(item=>item.resourceId===knownId)).toBe(true)
+    await act(async()=>currentLib.toggleResourcePlayback({...direct,provider:'Foreign caller prose'}))
+    expect(currentLib.currentAudio).toMatchObject({id:knownId,name:direct.name,streamUrl:direct.playbackUrl,
+      mediaType:'podcast',provider:'Owner supplied source',podcastCreditSource:'catalogue'})
+    const before=currentLib.currentAudio
+    await act(async()=>currentLib.toggleResourcePlayback({...direct,playbackUrl:'https://fixture.invalid/replaced.m4a'}))
+    expect(currentLib.currentAudio).toBe(before)
+    await act(async()=>currentLib.toggleResourcePlayback({...unknown,provider:'False claimed credit'}))
+    expect(currentLib.currentAudio).toMatchObject({id:unknownId,mediaType:'podcast',provider:'RSS Feed'})
+    expect(currentLib.currentAudio?.podcastCreditSource).toBeUndefined()
   })
 
   it('does not start a disabled saved non-radio source', async () => {

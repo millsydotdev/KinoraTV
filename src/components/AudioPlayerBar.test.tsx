@@ -343,6 +343,31 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(status()?.textContent).toBe('Unavailable')
   })
 
+  it('plays an owned transient podcast preview without reading or writing durable checkpoints',async()=>{
+    const track:AudioTrackState={...sampleTrack,id:'podcast-preview:fixture:episode',mediaType:'podcast',podcastPreview:true}
+    await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying profileId="listener" volume={0.8}
+      queue={[]} onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let paused=false,ended=false
+    Object.defineProperty(audio,'paused',{get:()=>paused,configurable:true})
+    Object.defineProperty(audio,'ended',{get:()=>ended,configurable:true})
+    Object.defineProperty(audio,'duration',{value:60,configurable:true})
+    const emit=(name:string)=>act(async()=>{audio.dispatchEvent(new Event(name))})
+    await emit('loadedmetadata')
+    await emit('playing')
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    audio.currentTime=12.5
+    await emit('timeupdate')
+    paused=true
+    await emit('pause')
+    ended=true
+    audio.currentTime=60
+    await emit('ended')
+    expect(podcastProgress.get).not.toHaveBeenCalled()
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+  })
+
   it('reconciles a paused confirmed decoder, saves its checkpoint, and resumes once without reopening', async () => {
     const track: AudioTrackState = { ...sampleTrack, id: 'interrupted-podcast', mediaType: 'podcast' }
     const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
@@ -771,6 +796,17 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       UNKNOWN_CATALOGUE_PUBLISHER, custom.provider, other.provider,
     ])
     expect(JSON.stringify(queue)).toBe(raw)
+  })
+
+  it('keeps current direct podcast source credit in the mini player and hides unproven contact text',async()=>{
+    const direct:AudioTrackState={id:'authored-direct-podcast',name:'Direct podcast',provider:'Owner supplied source',
+      streamUrl:'https://fixture.invalid/direct.m4a',mediaType:'podcast',podcastCreditSource:'catalogue'}
+    const render=(track:AudioTrackState)=>act(async()=>root.render(<AudioPlayerBar track={track} isPlaying={false}
+      volume={0.8} onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await render(direct);await settle()
+    expect(host.querySelector('.audio-player-provider')?.textContent).toBe('Owner supplied source')
+    await render({...direct,id:'unknown-direct',provider:'Old unproven contact',podcastCreditSource:undefined});await settle()
+    expect(host.querySelector('.audio-player-provider')?.textContent).toBe('RSS Feed')
   })
 
   it('retains keyboard removal focus on exact nearest occurrence, then the queue opener when empty', async () => {

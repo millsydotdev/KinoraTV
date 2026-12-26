@@ -161,6 +161,30 @@ describe('native podcast storage migration', () => {
     expect(JSON.parse(vault.value ?? '{}').queue).toEqual([track])
   })
 
+  it('does not expose a foreign episode under another show cache slot in the native profile', async () => {
+    seedRegistry('owner-cache-profile')
+    const foreign = { ...episode, id: 'foreign-episode', podcastId: 'other-show', title: 'Unrelated episode', description: 'Unrelated description' }
+    vault.value = JSON.stringify({ subscriptions: [feed], episodes: { show: [episode, foreign] }, queue: [] })
+    expect(await initializePodcastStorage()).toBe(true)
+    expect(getPodcastEpisodes('show', 'owner-cache-profile')).toEqual([])
+    expect(getPodcastEpisodes('other-show', 'owner-cache-profile')).toEqual([])
+    expect(getPodcastEpisodes('show', 'other-profile')).toEqual([])
+    expect(vault.value).toContain('foreign-episode') // No destructive repair of historical bytes.
+  })
+
+  it('refuses colliding feed IDs and canonical URL aliases without mutating durable native bytes',async()=>{
+    const profile='owner-cache-profile'
+    vault.value=JSON.stringify({subscriptions:[feed],episodes:{show:[episode]},queue:[]})
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    const raw=vault.value
+    const conflicting={...feed,feedUrl:'https://other.example/rss',description:'',categories:[]}
+    expect(await savePodcastSubscription(conflicting,[episode],profile)).toBe(false)
+    expect(vault.value).toBe(raw)
+    vault.value=JSON.stringify({subscriptions:[feed,{...feed,id:'other',feedUrl:feed.feedUrl+'#alias'}],episodes:{show:[episode]},queue:[]})
+    expect(await reloadPodcastProfile(profile)).toBe(true)
+    expect(getPodcastEpisodes('show',profile)).toEqual([])
+  })
+
   it('encrypts migrated feed, episode, and queue data before clearing plaintext', async () => {
     seedRegistry('default')
     localStorage.setItem('kinora.podcast.subscriptions.v1', JSON.stringify([feed]))
