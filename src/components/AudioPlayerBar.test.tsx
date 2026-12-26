@@ -1799,6 +1799,50 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(audio.currentTime).toBe(4)
   })
 
+  it('keeps the newer exact podcast seek when a decoder range read re-enters the old acknowledgment', async () => {
+    const track: AudioTrackState = {
+      ...sampleTrack, id: 'reentrant-seek-ack', streamUrl: 'https://podcast.example.test/reentry.wav', mediaType: 'podcast',
+    }
+    await act(async () => root.render(<AudioPlayerBar track={track} profileId="seek-owner" isPlaying={false} volume={.8}
+      onTogglePlay={()=>{}} onStop={()=>{}} onVolumeChange={()=>{}} />))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=0, seeking=false, reenter=false
+    let reentries=0
+    const writes:number[]=[]
+    const request=(target:string)=>{
+      const slider=host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(slider,target)
+      slider.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    const ranges={length:1,start:()=>0,end:()=>80}
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{writes.push(target);position=target;seeking=true},configurable:true},
+      seeking:{get:()=>seeking,configurable:true},
+      seekable:{get:()=>{
+        if(reenter){reenter=false;reentries++;request('40');position=20;seeking=false}
+        return ranges
+      },configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    await act(async()=>request('20'))
+    expect(position).toBe(20)
+    seeking=false;reenter=true
+    await decoderSeeked(audio)
+    expect(reentries).toBe(1)
+    expect(writes).toEqual([20,40])
+    // The earlier decoder completion still reports 20 despite the newly
+    // admitted 40-second request; it must not retire that successor.
+    expect(position).toBe(20)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Seeking audio')
+    position=40;seeking=false
+    await decoderSeeked(audio)
+    expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(track.id,40000,false,'seek-owner')
+    expect(host.textContent).not.toContain('Seeking audio')
+  })
+
   it.each(['podcast', 'audiobook'] as const)('only commits the latest exact trusted %s seek, bounds refusal and retries', async (mediaType) => {
     const track: AudioTrackState = {
       ...sampleTrack, id: 'decoder-ack', streamUrl: 'https://podcast.example.test/ack.wav', mediaType,
@@ -2092,7 +2136,7 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(podcastProgress.save).toHaveBeenLastCalledWith('audiobook:shared-item-id', 0, true, 'profile-reader')
   })
 
-  it.each(['podcast', 'audiobook'] as const)('resets %s progress when repeat-one restarts playback', async (mediaType) => {
+  it.each(['podcast', 'audiobook'] as const)('resets %s progress only after the current decoder confirms repeat-one restart', async (mediaType) => {
     const track: AudioTrackState = {
       id: 'repeat-progress-fixture', name: 'Repeat Fixture', provider: 'Fixture Source',
       streamUrl: 'https://audio.example.test/repeat.mp3', mediaType,
@@ -2111,13 +2155,298 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     await settle()
 
     const audio = document.querySelector('audio')!
-    audio.currentTime = 270
-    Object.defineProperty(audio, 'ended', { value: true, configurable: true })
+    Object.defineProperty(audio, 'duration', { value: 270, configurable: true })
+    Object.defineProperty(audio, 'seekable', { value: { length: 1, start: () => 0, end: () => 270 }, configurable: true })
+    await act(async () => audio.dispatchEvent(new Event('loadedmetadata')))
+    let position = 270, seeking = false, ended = true
+    Object.defineProperties(audio, {
+      currentTime: { get: () => position, set: (target: number) => { position = target; seeking = true }, configurable: true },
+      seeking: { get: () => seeking, configurable: true },
+      ended: { get: () => ended, configurable: true },
+    })
     await act(async () => audio.dispatchEvent(new Event('ended')))
 
     const progressId = mediaType === 'audiobook' ? 'audiobook:repeat-progress-fixture' : 'repeat-progress-fixture'
-    expect(audio.currentTime).toBe(0)
-    expect(podcastProgress.save).toHaveBeenCalledWith(progressId, 0, false, expect.any(String))
+    expect(position).toBe(0)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    const repeatStarts = vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    await act(async () => audio.dispatchEvent(new Event('ended')))
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(repeatStarts)
+    expect(host.textContent).toContain('Seeking audio')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    seeking = false; ended = false
+    await decoderSeeked(audio,false)
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    await decoderSeeked(audio)
+    expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(progressId, 0, false, expect.any(String))
     expect(podcastProgress.save).not.toHaveBeenCalledWith(progressId, 0, true, expect.any(String))
   })
+
+  it.each([false,true])('does not invent a repeat seek or checkpoint when the decoder refuses zero (setter=%s)', async (refuseSetter) => {
+    const track: AudioTrackState = { ...sampleTrack, id: 'repeat-refused', mediaType: 'podcast' }
+    const toggle = vi.fn()
+    await act(async () => root.render(<AudioPlayerBar track={track} profileId="repeat-owner" isPlaying volume={.8}
+      repeatMode="one" onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}} />))
+    await settle()
+    const audio=host.querySelector('audio')!
+    Object.defineProperties(audio, {
+      duration: { value: 270, configurable: true },
+      seekable: { value: { length: 1, start: () => refuseSetter ? 0 : 20, end: () => 270 }, configurable: true },
+    })
+    await act(async ()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    const assign=vi.fn(()=>{throw new DOMException('Decoder refused repeat','InvalidStateError')})
+    Object.defineProperties(audio, {
+      currentTime: { get: () => 270, set: assign, configurable: true },
+      ended: { value: true, configurable: true },
+    })
+    const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    await act(async ()=>audio.dispatchEvent(new Event('ended')))
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts)
+    expect(assign).toHaveBeenCalledTimes(refuseSetter?1:0)
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(podcastProgress.save).not.toHaveBeenCalledWith(track.id,0,false,'repeat-owner')
+    if(refuseSetter) {
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('Audio seek was not confirmed')
+    } else expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(track.id,0,true,'repeat-owner')
+  })
+
+  it('does not replace a newer manual seek admitted during a repeat-one end range read', async () => {
+    const track: AudioTrackState = {...sampleTrack,id:'repeat-reentrant',mediaType:'podcast'}
+    const toggle=vi.fn()
+    await act(async()=>root.render(<AudioPlayerBar track={track} profileId="end-owner" isPlaying volume={.8}
+      repeatMode="one" onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}} />))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=80, seeking=false, ended=false, reenter=false, hits=0
+    const writes:number[]=[]
+    const request=(target:string)=>{
+      const slider=host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(slider,target)
+      slider.dispatchEvent(new Event('input',{bubbles:true}))
+    }
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{writes.push(target);position=target;seeking=true},configurable:true},
+      seeking:{get:()=>seeking,configurable:true},
+      ended:{get:()=>ended,configurable:true},
+      seekable:{get:()=>{
+        if(reenter){reenter=false;hits++;request('40')}
+        return {length:1,start:()=>0,end:()=>80}
+      },configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    ended=true;reenter=true
+    const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    await act(async()=>audio.dispatchEvent(new Event('ended')))
+    expect(hits).toBe(1)
+    expect(writes).toEqual([40])
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts)
+    expect(toggle).not.toHaveBeenCalled()
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+    ended=false;seeking=false
+    await decoderSeeked(audio)
+    expect(podcastProgress.save).toHaveBeenCalledExactlyOnceWith(track.id,40000,false,'end-owner')
+  })
+
+  it.each(['ack','unreachable','queue'] as const)('lone music repeat-all uses actual seek confirmation and respects queue (%s)', async (scenario)=>{
+    const track:AudioTrackState={...sampleTrack,id:'repeat-all-lone',mediaType:'music'}
+    const toggle=vi.fn(), next=vi.fn()
+    const queue=scenario==='queue'?[{...track,id:'next-song'}]:[]
+    await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying volume={.8} repeatMode="all"
+      queue={queue} onPlayNext={next} onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=80,seeking=false,ended=false
+    const writes:number[]=[]
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{writes.push(target);position=target;seeking=true},configurable:true},
+      seeking:{get:()=>seeking,configurable:true},
+      ended:{get:()=>ended,configurable:true},
+      seekable:{value:{length:1,start:()=>scenario==='unreachable'?10:0,end:()=>80},configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    ended=true
+    await act(async()=>audio.dispatchEvent(new Event('ended')))
+    expect(writes).toEqual(scenario==='ack'?[0]:[])
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts+(scenario==='ack'?1:0))
+    expect(next).toHaveBeenCalledTimes(scenario==='queue'?1:0)
+    expect(toggle).toHaveBeenCalledTimes(scenario==='unreachable'?1:0)
+    if(scenario==='ack'){
+      expect(host.textContent).toContain('Seeking audio')
+      seeking=false;ended=false
+      await decoderSeeked(audio,false)
+      expect(host.textContent).toContain('Seeking audio')
+      await decoderSeeked(audio)
+      expect(host.textContent).not.toContain('Seeking audio')
+    }
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+  })
+
+  it('ignores a held repeat play rejection after a newer manual seek on the same decoder',async()=>{
+    const track:AudioTrackState={...sampleTrack,id:'repeat-play-failed',mediaType:'podcast'}
+    const toggle=vi.fn()
+    await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying volume={.8} repeatMode="one"
+      onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=80,seeking=false,ended=false
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{position=target;seeking=true},configurable:true},
+      seeking:{get:()=>seeking,configurable:true},
+      ended:{get:()=>ended,configurable:true},
+      paused:{value:true,configurable:true},
+      seekable:{value:{length:1,start:()=>0,end:()=>80},configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    let rejectRepeat!:(reason:Error)=>void
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(()=>new Promise<void>((_,reject)=>{rejectRepeat=reject}))
+    ended=true
+    await act(async()=>audio.dispatchEvent(new Event('ended')))
+    expect(position).toBe(0)
+    ended=false;seeking=false
+    await decoderSeeked(audio)
+    await act(async()=>{
+      const slider=host.querySelector<HTMLInputElement>('[aria-label="Seek audio position"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(slider,'40')
+      slider.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    expect(position).toBe(40)
+    await act(async()=>rejectRepeat(new Error('old repeat rejected')))
+    expect(toggle).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('Kinora could not repeat this track')
+    expect(host.textContent).toContain('Seeking audio')
+    seeking=false
+    await decoderSeeked(audio)
+    expect(podcastProgress.save).toHaveBeenLastCalledWith(track.id,40000,false,expect.any(String))
+  })
+
+  it.each(['range-source','range-ended','setter-stop','progress-ended','progress-stop'] as const)(
+    'does not complete an old end after its actual source, owner or ended state changes (%s)',async(scenario)=>{
+      const track:AudioTrackState={...sampleTrack,id:'retiring-end',mediaType:'podcast'}
+      const stop=vi.fn(), toggle=vi.fn(), next=vi.fn()
+      const repeat=scenario.startsWith('progress')?'off':'one'
+      await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying volume={.8} repeatMode={repeat}
+        queue={[{...track,id:'queued-successor'}]} onPlayNext={next} onTogglePlay={toggle}
+        onStop={stop} onVolumeChange={()=>{}}/>))
+      await settle()
+      const audio=host.querySelector('audio')!
+      let source=audio.currentSrc||audio.getAttribute('src')!, ended=false, armed=false, hits=0
+      const stopOwner=()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop playback"]')!.click()
+      const setPosition=vi.fn((_target:number)=>{
+        if(armed && scenario==='setter-stop'){
+          armed=false;hits++;stopOwner()
+        }
+      })
+      Object.defineProperties(audio,{
+        duration:{value:80,configurable:true},
+        currentSrc:{get:()=>source,configurable:true},
+        currentTime:{get:()=>80,set:setPosition,configurable:true},
+        ended:{get:()=>ended,configurable:true},
+        seekable:{get:()=>{
+          if(armed && scenario.startsWith('range')){
+            armed=false;hits++
+            if(scenario==='range-source') source='https://audio.example.test/replacement.mp3'
+            else ended=false
+          }
+          return {length:1,start:()=>0,end:()=>80}
+        },configurable:true},
+      })
+      await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+      if(scenario.startsWith('progress')) podcastProgress.save.mockImplementationOnce(()=>{
+        hits++
+        if(scenario==='progress-ended') ended=false
+        else stopOwner()
+      })
+      const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+      ended=true;armed=true
+      await act(async()=>audio.dispatchEvent(new Event('ended')))
+      expect(hits).toBe(1)
+      expect(next).not.toHaveBeenCalled()
+      expect(toggle).not.toHaveBeenCalled()
+      expect(stop).toHaveBeenCalledTimes(scenario.endsWith('stop')?1:0)
+      expect(setPosition).toHaveBeenCalledTimes(scenario==='setter-stop'?1:0)
+      expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts)
+      expect(podcastProgress.save).toHaveBeenCalledTimes(scenario.startsWith('progress')?1:0)
+    },
+  )
+
+  it('does not let duplicate ended retire a current repeat play rejection before acknowledgment',async()=>{
+    const track:AudioTrackState={...sampleTrack,id:'repeat-duplicate-rejection',mediaType:'podcast'}
+    const toggle=vi.fn()
+    await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying volume={.8} repeatMode="one"
+      onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=80,ended=false
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{position=target},configurable:true},
+      ended:{get:()=>ended,configurable:true},
+      paused:{value:true,configurable:true},
+      seekable:{value:{length:1,start:()=>0,end:()=>80},configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    let rejectRepeat!:(reason:Error)=>void
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(()=>new Promise<void>((_,reject)=>{rejectRepeat=reject}))
+    ended=true
+    await act(async()=>audio.dispatchEvent(new Event('ended')))
+    expect(position).toBe(0)
+    const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+    await act(async()=>audio.dispatchEvent(new Event('ended')))
+    expect(toggle).not.toHaveBeenCalled()
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts)
+    await act(async()=>rejectRepeat(new Error('current repeat rejected')))
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('Kinora could not repeat this track')
+    expect(podcastProgress.save).not.toHaveBeenCalled()
+  })
+
+  it.each([false,true])('permits genuine later completion after a repeat seek expires (queued=%s)',async(hasQueue)=>{
+    const track:AudioTrackState={...sampleTrack,id:'repeat-expired',mediaType:'podcast'}
+    const toggle=vi.fn(),next=vi.fn()
+    await act(async()=>root.render(<AudioPlayerBar track={track} isPlaying volume={.8} repeatMode="one"
+      queue={hasQueue?[{...track,id:'next-after-expired'}]:[]} onPlayNext={next}
+      onTogglePlay={toggle} onStop={()=>{}} onVolumeChange={()=>{}}/>))
+    await settle()
+    const audio=host.querySelector('audio')!
+    let position=80,ended=false,seeking=false
+    const writes:number[]=[]
+    Object.defineProperties(audio,{
+      duration:{value:80,configurable:true},
+      currentTime:{get:()=>position,set:(target:number)=>{writes.push(target);position=target;seeking=true},configurable:true},
+      ended:{get:()=>ended,configurable:true},
+      seeking:{get:()=>seeking,configurable:true},
+      seekable:{value:{length:1,start:()=>0,end:()=>80},configurable:true},
+    })
+    await act(async()=>audio.dispatchEvent(new Event('loadedmetadata')))
+    vi.useFakeTimers()
+    try {
+      ended=true
+      await act(async()=>audio.dispatchEvent(new Event('ended')))
+      expect(writes).toEqual([0])
+      expect(host.textContent).toContain('Seeking audio')
+      // A duplicate from the current pending restart is not a new end.
+      await act(async()=>audio.dispatchEvent(new Event('ended')))
+      expect(next).not.toHaveBeenCalled()
+      expect(toggle).not.toHaveBeenCalled()
+      const starts=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length
+      // The decoder never acknowledges the zero restart. Its later actual end
+      // is a new observation after the unchanged five-second deadline.
+      ended=false;seeking=false
+      await act(async()=>vi.advanceTimersByTimeAsync(5000))
+      expect(host.textContent).toContain('Audio seek was not confirmed')
+      position=80;ended=true
+      await act(async()=>audio.dispatchEvent(new Event('ended')))
+      expect(writes).toEqual([0])
+      expect(vi.mocked(HTMLMediaElement.prototype.play).mock.calls).toHaveLength(starts)
+      expect(next).toHaveBeenCalledTimes(hasQueue?1:0)
+      expect(toggle).toHaveBeenCalledTimes(hasQueue?0:1)
+      expect(podcastProgress.save).not.toHaveBeenCalled()
+    } finally {vi.useRealTimers()}
+  })
+
 })

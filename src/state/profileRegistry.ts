@@ -1,4 +1,6 @@
 import type { UserProfile } from './profiles'
+import { hasDuplicateJsonKeys } from '../lib/bookParser'
+import { decodeStoredPinHash } from '../lib/profilePin'
 import type { IconName } from '../components/Icon'
 
 export const PROFILES_KEY='kinora.profiles.v1'
@@ -23,13 +25,8 @@ export function isStoredProfile(value: unknown): value is UserProfile {
   if (typeof profile.pin !== 'string') return false
   if (profile.pin.length===4 && /^[0-9]{4}$/.test(profile.pin)) return true
   try {
-    const pin = JSON.parse(profile.pin) as Record<string, unknown>
-    return typeof pin.salt === 'string' && pin.salt.length>=32 && pin.salt.length<=128 && !/[^0-9a-f]/i.test(pin.salt) &&
-      typeof pin.hash === 'string' && pin.hash.length===64 && !/[^0-9a-f]/i.test(pin.hash) &&
-      (((pin.version === undefined || pin.version === 1) && !('algorithm' in pin) && !('iterations' in pin)) ||
-        (pin.version === 2 && typeof pin.salt==='string' && pin.salt.length%2===0 && pin.algorithm === 'pbkdf2-sha256' &&
-          typeof pin.iterations === 'number' && Number.isInteger(pin.iterations) &&
-          pin.iterations >= 1 && pin.iterations <= 1_000_000))
+    const pin: unknown = JSON.parse(profile.pin)
+    return !hasDuplicateJsonKeys(profile.pin) && decodeStoredPinHash(pin)!==null
   } catch {
     return false
   }
@@ -63,6 +60,7 @@ function hasExistingKinoraData(storage:RegistryStorage):boolean {
 function parseRegistry(raw:string):UserProfile[]|null {
   try {
     const parsed:unknown=JSON.parse(raw)
+    if(hasDuplicateJsonKeys(raw))return null
     if(!Array.isArray(parsed)||!parsed.length||!parsed.every(isStoredProfile))return null
     const ids=new Set(parsed.map(profile=>profile.id))
     if(ids.size!==parsed.length)return null

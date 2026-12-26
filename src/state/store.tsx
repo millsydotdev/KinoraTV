@@ -96,6 +96,17 @@ export interface XtreamSource extends SavedXtreamSource {
   serverInfo?: XtreamServerInfo | null
 }
 
+export type XtreamRemovalResult = 'saved' | 'cleanup-pending' | 'session-only' | 'failed' | 'uncertain'
+function savedXtreamRow({ id, name, addedAt, lastSuccess, movies, series, liveChannels, hasLive, hasVod, hasSeries, hasEpg, hasCatchup, status, expDate, enabled }: XtreamSource): SavedXtreamSource {
+  return { id, name, addedAt, lastSuccess, movies, series, liveChannels: liveChannels ?? 0,
+    hasLive: Boolean(hasLive), hasVod: Boolean(hasVod), hasSeries: Boolean(hasSeries),
+    hasEpg: Boolean(hasEpg), hasCatchup: Boolean(hasCatchup), status: status ?? null,
+    expDate: expDate ?? null, enabled: enabled !== false }
+}
+function sameSavedXtreamRow(a:SavedXtreamSource,b:SavedXtreamSource):boolean{
+  return sameSourceDocument({sources:[],guides:[],mappings:[],xtreamSources:[a]},
+    {sources:[],guides:[],mappings:[],xtreamSources:[b]})
+}
 export type XtreamRefreshReceipt = { sourceId: string; publication: string; revision: number }
 
 export interface XtreamCatalogueState {
@@ -1045,6 +1056,10 @@ function useStoreValue(
   useLayoutEffect(() => {
     renderedXtream.current = { sources: xtreamSources, catalogue: xtreamCatalogue, revisions: xtreamSourceRevisions }
   }, [xtreamSources, xtreamCatalogue, xtreamSourceRevisions])
+  const renderedSourceDocument = useRef<SavedState>({sources:playlists.map(toSaved), guides:guides.map(toSavedGuide), mappings, xtreamSources:xtreamSources.map(savedXtreamRow)})
+  useLayoutEffect(()=>{
+    renderedSourceDocument.current = {sources:playlistAuthority.current.map(toSaved), guides:guides.map(toSavedGuide), mappings, xtreamSources:xtreamSources.map(savedXtreamRow)}
+  },[playlists,guides,mappings,xtreamSources])
   const xtreamDetailReads = useRef(new Map<string, { owner: XtreamDetailOwner; promise: Promise<XtreamSeriesDetails> }>())
   const advanceXtreamDetailOwner = useCallback((sourceId: string, enabled: boolean | null, replaceConnection = false) => {
     const revision = ++xtreamDetailClock.current
@@ -1272,6 +1287,11 @@ function useStoreValue(
       .then(async (loaded) => {
         if (!live || loaded === null) return // browser preview: sources stay in memory
         if (loaded === 'timeout') return setStorageNotice('unreadable') // never save over what could not be read
+        if(loaded.providerCleanupPending===true){
+          sourceRestoreGate.current=true
+          setSourceRestartRequired('Provider removal was saved, but cached file cleanup remains pending. Restore storage access and restart Kinora to retry cleanup.')
+          return
+        }
         setStorageNotice(loaded.notice)
         setGuideCleanupPending(loaded.guideCleanupPending === true)
         acknowledgedSources.current=sourceDocument(loaded)
@@ -1439,18 +1459,7 @@ function useStoreValue(
     if (sourceRestoreGate.current || !restored || !canSave.current) return
     const saved: SavedState = {
       sources: playlists.map(toSaved), guides: guides.map(toSavedGuide), mappings,
-      xtreamSources: xtreamSources.map(({ id, name, addedAt, lastSuccess, movies, series, liveChannels, hasLive, hasVod, hasSeries, hasEpg, hasCatchup, status, expDate, enabled }) => ({
-        id, name, addedAt, lastSuccess, movies, series,
-        liveChannels: liveChannels ?? 0,
-        hasLive: Boolean(hasLive),
-        hasVod: Boolean(hasVod),
-        hasSeries: Boolean(hasSeries),
-        hasEpg: Boolean(hasEpg),
-        hasCatchup: Boolean(hasCatchup),
-        status: status ?? null,
-        expDate: expDate ?? null,
-        enabled: enabled !== false,
-      })),
+      xtreamSources: xtreamSources.map(savedXtreamRow),
     }
     if (setupPlaylistSave) {
       if (setupPlaylistSave.started) return
@@ -2944,26 +2953,106 @@ function useStoreValue(
       loadXtreamEpg: async (sourceId: string, streamId: string) => {
         return loadXtreamEpg(sourceId, streamId)
       },
-      removeXtreamSource: async (sourceId: string) => {
-        forbidStaleSourceEdit()
+      // The confirmation dialog owns the exact current provider incarnation,
+      // not a reusable ID or a row looked up again when Remove is clicked.
+      captureXtreamRemovalOwner: (sourceId:string):(()=>boolean)|null=>{
+        const owner=xtreamDetailOwners.current.get(sourceId)
+        const selected=renderedXtream.current.sources.find(row=>row.id===sourceId)
+        if(!owner||!selected||isKidsMode||!canWriteProfileOwner()||sourceRestoreGate.current||xtreamMutationPending.current.has(sourceId))return null
+        const expected=savedXtreamRow(selected)
+        return ()=>{
+          const current=renderedXtream.current.sources.find(row=>row.id===sourceId)
+          return Boolean(current&&canWriteProfileOwner()&&xtreamDetailOwners.current.get(sourceId)===owner&&
+            sameSavedXtreamRow(expected,savedXtreamRow(current)))
+        }
+      },
+      removeXtreamSource: async (sourceId: string, callerCurrent:()=>boolean=()=>true): Promise<XtreamRemovalResult> => {
         const owner = xtreamDetailOwners.current.get(sourceId)
-        if (!owner) return
-        if (xtreamMutationPending.current.has(sourceId)) throw new Error('That provider is already being updated.')
-        beginXtreamMutation(sourceId)
-        try {
-          await disconnectXtream(sourceId)
-          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new Error('The provider changed before removal completed.')
-          advanceXtreamDetailOwner(sourceId, null)
-        } finally { endXtreamMutation(sourceId) }
-        setXtreamSources((current) => current.filter((source) => source.id !== sourceId))
-        setXtreamCatalogue((current) => ({
-          movies: current.movies.filter((item) => item.sourceId !== sourceId),
-          series: current.series.filter((item) => item.sourceId !== sourceId),
-          liveStreams: current.liveStreams.filter((item) => item.sourceId !== sourceId),
-          liveCategories: current.liveCategories.filter((item) => item.sourceId !== sourceId),
-          vodCategories: current.vodCategories.filter((item) => item.sourceId !== sourceId),
-          seriesCategories: current.seriesCategories.filter((item) => item.sourceId !== sourceId),
-        }))
+        const current=()=>callerCurrent()&&canWriteProfileOwner()&&callerCurrent()&&xtreamDetailOwners.current.get(sourceId)===owner
+        const selected=renderedXtream.current.sources.find(row=>row.id===sourceId)
+        if(!owner||!selected||isKidsMode||!current()||sourceRestoreGate.current||xtreamMutationPending.current.has(sourceId))return 'failed'
+        const publish=()=>{
+          advanceXtreamDetailOwner(sourceId,null)
+          setXtreamSources(rows=>rows.filter(row=>row.id!==sourceId))
+          setXtreamCatalogue(rows=>({
+            movies:rows.movies.filter(row=>row.sourceId!==sourceId),
+            series:rows.series.filter(row=>row.sourceId!==sourceId),
+            liveStreams:rows.liveStreams.filter(row=>row.sourceId!==sourceId),
+            liveCategories:rows.liveCategories.filter(row=>row.sourceId!==sourceId),
+            vodCategories:rows.vodCategories.filter(row=>row.sourceId!==sourceId),
+            seriesCategories:rows.seriesCategories.filter(row=>row.sourceId!==sourceId),
+          }))
+        }
+        // Browser previews own no native provider configuration or vault.
+        // Hiding this session's fixture is not a durable removal.
+        if(!inNativeShell()){publish();return 'session-only'}
+        if(!canSave.current||pendingSourceRemoval.current||pendingSetupPlaylistSave.current||
+          playlistImportOwners.current.isBusy()||[...guideImportOwners.current.values()].some(row=>row.running)||
+          xtreamMutationPending.current.size||isRefreshingRef.current)return 'failed'
+        const lease=acquireSavedSourceWriteLease()
+        if(!lease)return 'failed'
+        if(!beginXtreamMutation(sourceId)){lease.release();return 'failed'}
+        sourceRestoreGate.current=true
+        let retainGate=false, invoked=false
+        const uncertain=(cleanupPending=false):XtreamRemovalResult=>{
+          retainGate=true
+          sourceRestoreNativeLease.current=lease
+          setStorageNotice('save-failed')
+          setSourceRestartRequired(cleanupPending
+            ?'Provider removal was saved, but cached file cleanup remains pending. Restore storage access and restart Kinora to retry cleanup.'
+            :'Provider removal could not be verified. Restart Kinora to recover the saved provider and credentials before editing.')
+          return cleanupPending?'cleanup-pending':'uncertain'
+        }
+        try{
+          await lease.ready
+          await Promise.allSettled([...sourceWrites.current])
+          if(!current())return 'failed'
+          const view=renderedSourceDocument.current
+          const observed=await loadSources({receiptOnly:true,sourceOperation:true})
+          const expected=observed&&!observed.notice?sourceAddPreimage(view,observed):null
+          const row=expected?.xtreamSources?.find(item=>item.id===sourceId)
+          if(!current()||!expected||!row||!sameSourceDocument(view,renderedSourceDocument.current))return 'failed'
+          if(!sameSavedXtreamRow(row,savedXtreamRow(selected)))return 'failed'
+          const next:SavedState={...expected,xtreamSources:expected.xtreamSources!.filter(item=>item.id!==sourceId)}
+          if(!current())return 'failed'
+          invoked=true
+          let receipt: Awaited<ReturnType<typeof disconnectXtream>>
+          try{
+            receipt=await disconnectXtream(sourceId,row,lease)
+          }catch(error){
+            if(error instanceof IngestError&&error.code==='cancelled'){
+              const before=await loadSources({receiptOnly:true,sourceOperation:true})
+              if(before&&!before.notice&&sameSourceDocument(before,expected))return 'failed'
+            }
+            return uncertain()
+          }
+          // Native has verified both ordered row removal and exact encrypted
+          // vault receipt before reporting pending cleanup. A durable journal
+          // now owns recovery and refuses ordinary source read/write access.
+          // Do not retry the deletion, replay state, or claim cleanup success.
+          if(receipt.sourceId!==sourceId)return uncertain()
+          if(receipt.cacheCleanupPending)return uncertain(true)
+          const readback=await loadSources({receiptOnly:true,sourceOperation:true})
+          if(!readback||readback.notice||!sameSourceDocument(readback,next)||
+            xtreamDetailOwners.current.get(sourceId)!==owner||!sameSourceDocument(view,renderedSourceDocument.current))return uncertain()
+          acknowledgedSources.current=sourceDocument(next)
+          const rendererNext={...view,xtreamSources:view.xtreamSources!.filter(item=>item.id!==sourceId)}
+          lastSaved.current=fingerprintJson(JSON.stringify(rendererNext))
+          // The confirmed device configuration is shared. Publish even if
+          // the initiating profile retired; only its UI acknowledgement is suppressed.
+          flushSync(publish)
+          setStorageNotice(notice=>notice==='save-failed'?null:notice)
+          return 'saved'
+        }catch{
+          return invoked?uncertain():'failed'
+        }finally{
+          endXtreamMutation(sourceId)
+          if(!retainGate){
+            lease.release()
+            sourceRestoreGate.current=false
+            setSourceWriteEpoch(epoch=>epoch+1)
+          }
+        }
       },
     }
   }, [advanceXtreamDetailOwner,isKidsMode,canWriteProfileOwner,beginXtreamMutation,endXtreamMutation])

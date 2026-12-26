@@ -27,6 +27,18 @@ describe('strict exact profile registry admission',()=>{
   expect(m.data.get(ACTIVE_PROFILE_KEY)).toBe('child')
   expect(m.data.get('kinora.library.v2.child')).toBe('peer bytes')
  })
+ it.each([
+  JSON.stringify([adult,child]).replace('"isKids":true','"isKids":false,"isKi\\u0064s":true'),
+  JSON.stringify([adult,{...child,pin:'{"version":1,"salt":"'+'ab'.repeat(16)+'","hash":"'+'cd'.repeat(32)+'","version":1}'}]),
+ ])('refuses duplicate decoded role or PIN keys without touching owner bytes',bad=>{
+  const m=memory({[PROFILES_KEY]:bad,[ACTIVE_PROFILE_KEY]:'child','kinora.library.v2.child':'peer bytes'})
+  expect(readStoredProfileRegistry(m.storage)).toEqual({status:'unavailable'})
+  expect(initializeProfileRegistry(m.storage,adult)).toEqual({status:'unavailable'})
+  expect(m.writes).toEqual([])
+  expect(m.data.get(PROFILES_KEY)).toBe(bad)
+  expect(m.data.get(ACTIVE_PROFILE_KEY)).toBe('child')
+  expect(m.data.get('kinora.library.v2.child')).toBe('peer bytes')
+ })
  it.each([null,'','unknown'])('never chooses the first profile for absent or unmatched active marker %s',active=>{
   const m=memory({[PROFILES_KEY]:raw,...(active===null?{}:{[ACTIVE_PROFILE_KEY]:active})})
   expect(readStoredProfileRegistry(m.storage)).toEqual({status:'unavailable'})

@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { deriveChannelBadges } from '../lib/qualityBadges'
+import { IngestError, type SavedXtreamSource } from '../lib/native'
+import { ProfileProvider } from '../state/profiles'
 import type {
   XtreamCatalogue,
   XtreamConnectionReport,
@@ -430,6 +432,118 @@ describe('Xtream Codes IPTV Provider Integration', () => {
     expect(storeRef!.channels.some((c) => c.name === 'BBC News HD')).toBe(true)
   })
 
+  it('retains the actual provider removal dialog on known native refusal and publishes only exact durable retry', async () => {
+    const a: SavedXtreamSource = {
+      id:'xt-removal-a',name:'Owned Provider',addedAt:1000,lastSuccess:1000,movies:0,series:0,
+      liveChannels:0,hasLive:false,hasVod:false,hasSeries:false,hasEpg:false,hasCatchup:false,
+      status:null,expDate:null,enabled:true,
+    }
+    const sibling:SavedXtreamSource={...a,id:'xt-removal-b',name:'Peer Provider',addedAt:2000}
+    let saved=[a,sibling]
+    const nativeDocument=()=>({sources:[],guides:[],mappings:[],xtreamSources:saved,notice:null})
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockImplementation(async()=>nativeDocument())
+    mockNative.disconnectXtream.mockRejectedValueOnce(new IngestError('cancelled','Authored exact refusal'))
+    let confirm:()=>void=()=>{throw Error('Native removal not yet admitted')}
+    mockNative.disconnectXtream.mockImplementationOnce(()=>new Promise(resolve=>{
+      confirm=()=>{saved=[sibling];resolve({sourceId:a.id,cacheCleanupPending:false})}
+    }))
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    const render=async()=>{await act(async()=>{
+      root.render(<MemoryRouter initialEntries={['/sources']}><ProfileProvider><StoreProvider>
+        <ToastProvider><Routes><Route path="/sources" element={<Sources/>}/></Routes></ToastProvider>
+      </StoreProvider></ProfileProvider></MemoryRouter>)
+    });await act(async()=>{})}
+    const source=(name:string)=>host.querySelector<HTMLButtonElement>(`button[aria-label="${name}, IPTV provider. Open details"]`)
+    const dialogButton=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(button=>button.textContent?.trim()===name)!
+    await render()
+    expect(source(a.name)).not.toBeNull()
+    expect(source(sibling.name)).not.toBeNull()
+    await act(async()=>source(a.name)!.click())
+    await act(async()=>dialogButton('Remove Provider').click())
+    const ordinaryWrites=mockNative.saveSources.mock.calls.length
+    await act(async()=>dialogButton('Remove source').click())
+    expect(dialogButton('Retry removal')).toBeDefined()
+    expect(host.querySelector('dialog[open] [role="alert"]')?.textContent).toContain('Could not confirm provider removal')
+    expect(source(a.name)).not.toBeNull()
+    expect(saved).toEqual([a,sibling])
+    expect(host.textContent).not.toContain('Removed Owned Provider')
+    await act(async()=>dialogButton('Retry removal').click())
+    expect(dialogButton('Removing…')).toBeDefined()
+    expect(host.querySelector('dialog[open] [role="status"]')?.textContent).toContain('Saving this change')
+    expect(source(a.name)).not.toBeNull()
+    expect(mockNative.disconnectXtream).toHaveBeenCalledTimes(2)
+    await act(async()=>dialogButton('Removing…').click())
+    expect(mockNative.disconnectXtream).toHaveBeenCalledTimes(2)
+    expect(mockNative.disconnectXtream.mock.calls.every(([id,expected])=>id===a.id&&JSON.stringify(expected)===JSON.stringify(a))).toBe(true)
+    await act(async()=>confirm())
+    expect(source(a.name)).toBeNull()
+    expect(source(sibling.name)).not.toBeNull()
+    expect(saved).toEqual([sibling])
+    expect(host.textContent).toContain('Removed Owned Provider')
+    expect(mockNative.saveSources.mock.calls.length).toBe(ordinaryWrites)
+    await act(async()=>root.unmount())
+    root=createRoot(host)
+    await render()
+    expect(source(a.name)).toBeNull()
+    expect(source(sibling.name)).not.toBeNull()
+  })
+
+  it('does not let an open provider confirmation remove a same-ID reconnect that commits while it is open', async()=>{
+    const a:SavedXtreamSource={id:'xt-rebound',name:'Rebound Provider',addedAt:1000,lastSuccess:1000,movies:0,series:0,
+      liveChannels:0,hasLive:false,hasVod:false,hasSeries:false,hasEpg:false,hasCatchup:false,status:null,expDate:null,enabled:true}
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({sources:[],guides:[],mappings:[],xtreamSources:[a],notice:null})
+    let finish:()=>void=()=>{throw Error('Reconnect not yet admitted')}
+    mockNative.commitPreparedXtreamSource.mockImplementationOnce(()=>new Promise(resolve=>{
+      finish=()=>resolve({source:{...a},catalogue:{movies:[],series:[],liveStreams:[],liveCategories:[],vodCategories:[],seriesCategories:[]}})
+    }))
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    let store!:ReturnType<typeof useStore>
+    await act(async()=>root.render(<MemoryRouter initialEntries={['/sources']}><ProfileProvider><StoreProvider><ToastProvider>
+      <TestInspector onStore={value=>{store=value}}/><Routes><Route path="/sources" element={<Sources/>}/></Routes>
+    </ToastProvider></StoreProvider></ProfileProvider></MemoryRouter>));await act(async()=>{})
+    const row=()=>host.querySelector<HTMLButtonElement>('button[aria-label="Rebound Provider, IPTV provider. Open details"]')
+    const button=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find(el=>el.textContent?.trim()===label)!
+    await act(async()=>row()!.click())
+    await act(async()=>button('Remove Provider').click())
+    expect(button('Remove source')).toBeDefined()
+    const revision=store.xtreamSourceRevisions[a.id]
+    let reconnected!:ReturnType<typeof store.commitXtreamSource>
+    await act(async()=>{reconnected=store.commitXtreamSource(a.id,'a'.repeat(32),a.name,()=>true)})
+    expect(mockNative.commitPreparedXtreamSource).toHaveBeenCalledTimes(1)
+    await act(async()=>button('Remove source').click())
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+    expect(button('Retry removal')).toBeDefined()
+    await act(async()=>{finish();await reconnected})
+    expect(store.xtreamSourceRevisions[a.id]).not.toBe(revision)
+    expect(row()).not.toBeNull()
+    await act(async()=>button('Retry removal').click())
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+    expect(host.querySelector('dialog[open] [role="alert"]')?.textContent).toContain('This provider changed after confirmation opened.')
+    expect(button('Reopen provider to remove').disabled).toBe(true)
+    expect(host.textContent).not.toContain('Removed Rebound Provider')
+    expect(row()).not.toBeNull()
+  })
+
+  it('shows cold native provider cleanup pending without claiming empty Sources', async()=>{
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({sources:[],guides:[],mappings:[],xtreamSources:[],notice:'unreadable',providerCleanupPending:true})
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    await act(async()=>root.render(<MemoryRouter initialEntries={['/sources']}><StoreProvider><ToastProvider>
+      <Routes><Route path="/sources" element={<Sources/>}/></Routes>
+    </ToastProvider></StoreProvider></MemoryRouter>))
+    await act(async()=>{})
+    expect(host.textContent).toContain('Provider removal was saved, but cached file cleanup remains pending.')
+    expect(host.textContent).toContain('Restart Kinora')
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled()
+    expect(mockNative.saveSources).not.toHaveBeenCalled()
+  })
+
   it('removes an Xtream provider cleanly and evicts all associated media', async () => {
     let storeRef: ReturnType<typeof useStore> | null = null
 
@@ -487,7 +601,7 @@ describe('Xtream Codes IPTV Provider Integration', () => {
       storeRef!.removeXtreamSource('xt-source-evict')
     })
 
-    expect(mockNative.disconnectXtream).toHaveBeenCalledWith('xt-source-evict')
+    expect(mockNative.disconnectXtream).not.toHaveBeenCalled() // Browser fixture owns no saved provider.
     expect(storeRef!.xtreamSources).toHaveLength(0)
     expect(storeRef!.channels.some((c) => c.name === 'BBC News HD')).toBe(false)
   })

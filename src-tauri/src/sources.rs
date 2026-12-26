@@ -320,6 +320,7 @@ pub struct Store {
     read_only: Mutex<bool>,
     // A provider transaction with an uncertain outcome requires native recovery.
     provider_recovery_required: AtomicBool,
+    provider_cleanup_pending: AtomicBool,
     /// The first notice this session: a later load (the page remounting) must still report it.
     notice: Mutex<Option<Notice>>,
     /// One write at a time.
@@ -691,6 +692,7 @@ impl Store {
             directory_authority: None,
             read_only: Mutex::new(read_only),
             provider_recovery_required: AtomicBool::new(false),
+            provider_cleanup_pending: AtomicBool::new(false),
             notice: Mutex::new(None),
             writing: Mutex::new(()),
             revision: AtomicU64::new(0),
@@ -733,6 +735,13 @@ impl Store {
         self.mark_read_only();
     }
 
+    pub(crate) fn mark_provider_cleanup_pending(&self) {
+        self.provider_cleanup_pending.store(true, Ordering::Release);
+        self.mark_provider_recovery_required();
+    }
+    pub(crate) fn provider_cleanup_pending(&self) -> bool {
+        self.provider_cleanup_pending.load(Ordering::Acquire)
+    }
     fn provider_recovery_required(&self) -> bool {
         self.provider_recovery_required.load(Ordering::Acquire)
     }
@@ -1128,6 +1137,81 @@ impl Store {
         let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
         let (saved, _) = self.read_document_locked()?;
         Ok(saved.xtream_sources.into_iter().find(|row| row.id == id))
+    }
+
+    /// Exact ordered provider census; no credential data is returned.
+    pub(crate) fn xtream_rows(&self) -> Result<Vec<SavedXtreamSource>, IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (saved, _) = self.read_document_locked()?;
+        Ok(saved.xtream_sources)
+    }
+
+    /// The only admitted vector difference is removal/restoration of the
+    /// exact target from its original position. Keep unrelated source/guide
+    /// documents live and preserve exact peer-provider ordering.
+    pub(crate) fn xtream_removal_transaction(
+        &self,
+        id: &str,
+        original: &[SavedXtreamSource],
+        expected_removed: bool,
+        remove: bool,
+        vault: impl FnOnce() -> Result<(), (IngestError, bool)>,
+    ) -> Result<(), IngestError> {
+        let _operation = self.writing.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut saved, bindings) = self.read_document_locked()?;
+        let fail = || storage_error("The ordered saved provider owner changed. Reload Sources.");
+        if !id_ok(id, "xt-") || original.iter().filter(|row| row.id == id).count() != 1 {
+            return Err(fail());
+        }
+        let removed: Vec<_> = original
+            .iter()
+            .filter(|row| row.id != id)
+            .cloned()
+            .collect();
+        let expected = if expected_removed {
+            removed.as_slice()
+        } else {
+            original
+        };
+        if saved.xtream_sources.as_slice() != expected {
+            return Err(fail());
+        }
+        if !remove {
+            let target = original.iter().find(|row| row.id == id).ok_or_else(fail)?;
+            if saved
+                .sources
+                .iter()
+                .any(|row| row.name.eq_ignore_ascii_case(&target.name))
+                || saved
+                    .guides
+                    .iter()
+                    .any(|row| row.name.eq_ignore_ascii_case(&target.name))
+                || original
+                    .iter()
+                    .any(|row| row.id != id && row.name.eq_ignore_ascii_case(&target.name))
+            {
+                return Err(fail());
+            }
+        }
+        let previous = saved.clone();
+        saved.xtream_sources = if remove { removed } else { original.to_vec() };
+        self.write_document_locked(saved, &bindings, true)?;
+        match vault() {
+            Ok(()) => Ok(()),
+            Err((error, uncertain)) => {
+                if uncertain
+                    || self
+                        .write_document_locked(previous, &bindings, true)
+                        .is_err()
+                {
+                    self.mark_provider_recovery_required();
+                    return Err(storage_error(
+                        "Provider transaction recovery is required; restart Kinora.",
+                    ));
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Commit one provider row while preserving all unrelated native rows and

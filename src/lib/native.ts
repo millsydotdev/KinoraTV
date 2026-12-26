@@ -799,9 +799,15 @@ export async function retryXtreamArtwork(artworkKey: string, failedSha256: strin
   } catch { return { status: 'refused' } }
 }
 
-export async function disconnectXtream(sourceId: string): Promise<void> {
-  if (!isTauri()) return
-  await invoke('disconnect_xtream', { sourceId })
+export async function disconnectXtream(sourceId: string, expected: SavedXtreamSource, lease: SavedSourceWriteLease): Promise<{ sourceId: string; cacheCleanupPending: boolean }> {
+  if (!isTauri() || sourceWriteLease !== lease || expected.id !== sourceId)
+    throw new IngestError('cancelled', 'The exact saved provider writer is unavailable.')
+  try {
+    const value = await invoke('disconnect_xtream', { sourceId, expected }) as Record<string, unknown> | null
+    if (!value || value.sourceId !== sourceId || typeof value.cacheCleanupPending !== 'boolean')
+      throw new Error('Unknown provider removal receipt')
+    return { sourceId, cacheCleanupPending: value.cacheCleanupPending }
+  } catch (error) { throw toIngestError(error, 'Provider removal could not be verified.') }
 }
 
 /** Returns null if the bridge cannot establish vault availability. */
@@ -2543,7 +2549,7 @@ export function parseSavedMapping(raw: unknown): SavedMapping {
 }
 
 /** Loads saved sources from Rust. `null` outside the native shell (browser dev and tests keep memory-only sources). */
-export async function loadSources(options?: { receiptOnly?: boolean; sourceOperation?: boolean }): Promise<(SavedState & { notice: StorageNotice | null; guideCleanupPending?: boolean }) | null> {
+export async function loadSources(options?: { receiptOnly?: boolean; sourceOperation?: boolean }): Promise<(SavedState & { notice: StorageNotice | null; guideCleanupPending?: boolean; providerCleanupPending?: boolean }) | null> {
   if (!isTauri()) return null
   const raw = await (options?.receiptOnly && options.sourceOperation
     ? invoke('read_saved_sources_receipt', {sourceOperation:true})
@@ -2552,6 +2558,9 @@ export async function loadSources(options?: { receiptOnly?: boolean; sourceOpera
   if (raw?.guideCleanupPending !== undefined && typeof raw.guideCleanupPending !== 'boolean') {
     throw new Error('Saved guide cleanup arrived in an unexpected shape.')
   }
+  if(raw?.providerCleanupPending!==undefined&&typeof raw.providerCleanupPending!=='boolean'){
+    throw new Error('Saved provider cleanup arrived in an unexpected shape.')
+  }
   if (typeof raw !== 'object' || raw === null || !Array.isArray(raw.sources) || !Array.isArray(raw.guides) || raw.guides.length > MAX_GUIDES ||
       !Array.isArray(raw.mappings) || raw.mappings.length > 50_000 || !(raw.xtreamSources === undefined || (Array.isArray(raw.xtreamSources) && raw.xtreamSources.length <= 100)) || !(notice === null || isNotice(notice))) {
     throw new Error('Saved sources arrived in an unexpected shape.')
@@ -2559,6 +2568,7 @@ export async function loadSources(options?: { receiptOnly?: boolean; sourceOpera
   return {
     sources: raw.sources.map(parseSavedSource), guides: raw.guides.map(parseSavedGuide), mappings: raw.mappings.map(parseSavedMapping), notice,
     ...(typeof raw.guideCleanupPending === 'boolean' ? { guideCleanupPending: raw.guideCleanupPending } : {}),
+    ...(typeof raw.providerCleanupPending==='boolean'?{providerCleanupPending:raw.providerCleanupPending}:{}),
     ...(Array.isArray(raw.xtreamSources) ? { xtreamSources: raw.xtreamSources.map(parseSavedXtreamSource) } : {}),
   }
 }

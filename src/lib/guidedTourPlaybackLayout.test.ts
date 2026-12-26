@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTourRect, sameRect, placePackedTourDock, placeTourCallout, playbackSafeTourBottom, type TargetRect } from './guidedTourLayout'
+import { clipTourRect, sameRect, placePackedTourDock, placeTourCallout, playbackSafeTourBottom, tourPositionConstraints, type TargetRect } from './guidedTourLayout'
 
 const box = (left: number, top: number, right: number, bottom: number): TargetRect =>
   ({ left, top, right, bottom, width: right - left, height: bottom - top, radius: 0 })
@@ -19,6 +19,57 @@ describe('tour geometry with an actual playback exclusion', () => {
     expect(placed.placement).toBe('left')
     expect(placed.left + placed.sideWidth!).toBeLessThanOrEqual(group.left - 16)
     expect(placed.top + placed.maxHeight!).toBeLessThanOrEqual(audio.top - 12)
+  })
+
+  it('binds the exact 1440px failed protected preset side placement to the rendered border box', () => {
+    // Actual edd8583 native browser receipt. Solver chose left x284.65625
+    // for a 320px width, but the CSS-rendered panel used 380px and overlapped
+    // the full preset group by 11840.125 square pixels.
+    const frame = { viewLeft: 29, viewTop: 36, viewRight: 1409, viewBottom: 856 }
+    const audio = box(260.796875, 801.3125, 1424, 890)
+    const viewBottom = playbackSafeTourBottom(frame, audio)
+    const target = box(620.65625, 315.09375, 987.484375, 584.1875)
+    const group = box(620.65625, 315.09375, 1368.328125, 584.1875)
+    const result = placeTourCallout({ ...frame, viewBottom, safeWidth: 1380, safeHeight: viewBottom - 36,
+      width: 380, sideWidth: 320, height: 367.109375, targetRect: target, protectedRect: group, tv: false, minimumDockHeight: 84 })
+    expect(result.placement).toBe('left')
+    expect(result.left).toBe(284.65625)
+    const css = tourPositionConstraints(result)
+    expect(css).toMatchObject({ width: 320, maxWidth: 320, minWidth: 0, boxSizing: 'border-box' })
+    expect(result.left + css.width!).toBeLessThanOrEqual(group.left - 16)
+    expect(result.top + css.maxHeight!).toBeLessThanOrEqual(audio.top - 12)
+  })
+
+  it('selects alternate genuinely clear protected placements and bounds their full rendered height', () => {
+    const frame = { viewLeft: 20, viewTop: 30, viewRight: 1020, viewBottom: 780,
+      safeWidth: 1000, safeHeight: 750, width: 380, sideWidth: 320, height: 360, tv: false, minimumDockHeight: 100 }
+    const leftAnchor = box(420, 190, 520, 620)
+    const rightBlocked = box(400, 190, 1000, 620)
+    const left = placeTourCallout({ ...frame, targetRect: leftAnchor, protectedRect: rightBlocked })
+    expect(left.placement).toBe('left')
+    expect(left.left + tourPositionConstraints(left).width!).toBeLessThanOrEqual(rightBlocked.left - 16)
+    const rightAnchor = box(510, 190, 580, 620)
+    const leftBlocked = box(25, 190, 620, 620)
+    const right = placeTourCallout({ ...frame, targetRect: rightAnchor, protectedRect: leftBlocked })
+    expect(right.placement).toBe('right')
+    expect(right.left).toBeGreaterThanOrEqual(leftBlocked.right + 16)
+    const wideLow = box(50, 500, 990, 700)
+    const top = placeTourCallout({ ...frame, targetRect: box(440, 500, 580, 700), protectedRect: wideLow })
+    expect(top.placement).toBe('above')
+    expect(top.top + tourPositionConstraints(top).maxHeight!).toBeLessThanOrEqual(wideLow.top - 14)
+    const wideHigh = box(50, 100, 990, 300)
+    const bottom = placeTourCallout({ ...frame, targetRect: box(440, 100, 580, 300), protectedRect: wideHigh })
+    expect(bottom.placement).toBe('below')
+    expect(bottom.top).toBeGreaterThanOrEqual(wideHigh.bottom + 14)
+    expect(bottom.top + tourPositionConstraints(bottom).maxHeight!).toBeLessThanOrEqual(frame.viewBottom)
+    const compact = box(50, 160, 990, 670)
+    const constrained = placeTourCallout({ ...frame, targetRect: box(440, 160, 580, 670), protectedRect: compact })
+    expect(constrained.placement).toBe('above')
+    expect(constrained.top + tourPositionConstraints(constrained).maxHeight!).toBeLessThanOrEqual(compact.top - 14)
+    expect(tourPositionConstraints(constrained).maxHeight).toBe(116)
+    const enlarged = placeTourCallout({ ...frame, targetRect: box(440, 160, 580, 670), protectedRect: compact, minimumDockHeight: 132 })
+    expect(enlarged.placement).toBe('dock')
+    expect(enlarged.arrowOffset).toBe(0)
   })
 
   it('uses a scrollable top dock for stacked short-screen controls rather than covering audio', () => {

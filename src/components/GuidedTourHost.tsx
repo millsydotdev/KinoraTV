@@ -7,7 +7,7 @@ import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, tourModalAllows, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placePackedTourDock, placeTourCallout, placeTourOverview, tourPositionConstraints, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, tourModalAllows, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import { RestoreTourDemonstration } from './RestoreTourDemonstration'
 import './GuidedTourHost.css'
@@ -435,7 +435,7 @@ export function GuidedTourHost() {
     const packed = presetGroup && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
-      : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv }))
+      : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv, minimumDockHeight: presetGroup ? minimumDockHeight : undefined }))
   }, [currentStep?.presentation, inlineSlot, readerSurface, targetRect, target, targetFlyout, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {
@@ -595,7 +595,7 @@ export function GuidedTourHost() {
       data-target-context={target?.matches('[data-tour^="nav-group-"]') && !targetFlyout ? 'sidebar-group' : undefined}
       data-target-missing={targetResolved && !target ? 'true' : undefined}
       data-target-obscured={targetObscured ? 'true' : undefined}
-      style={inlineSlot ? undefined : { left: position.left, top: position.top, '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
+      style={inlineSlot ? undefined : { left: position.left, top: position.top, ...tourPositionConstraints(position), '--guided-tour-arrow-offset': `${position.arrowOffset}px`, '--guided-tour-safe-width': position.safeWidth ? `${position.safeWidth}px` : undefined, '--guided-tour-side-width': position.sideWidth ? `${position.sideWidth}px` : undefined, '--guided-tour-max-height': position.maxHeight ? `${position.maxHeight}px` : undefined } as CSSProperties}
     >
       <div className="guided-tour-callout-body">
         <div className="guided-tour-topline">

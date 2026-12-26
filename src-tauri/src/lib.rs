@@ -827,9 +827,11 @@ mod desktop {
     #[tauri::command]
     fn disconnect_xtream(
         source_id: String,
+        expected: sources::SavedXtreamSource,
         providers: tauri::State<'_, xtream::Providers>,
-    ) -> Result<(), ingest::IngestError> {
-        providers.disconnect(&source_id)
+        store: tauri::State<'_, sources::Store>,
+    ) -> Result<xtream::RemovedProviderReceipt, ingest::IngestError> {
+        providers.remove_saved_source(&store, &source_id, &expected)
     }
 
     #[tauri::command]
@@ -1887,6 +1889,7 @@ mod desktop {
         #[serde(flatten)]
         loaded: sources::Loaded,
         guide_cleanup_pending: bool,
+        provider_cleanup_pending: bool,
     }
 
     #[tauri::command]
@@ -1912,6 +1915,7 @@ mod desktop {
         Ok(StartupSources {
             loaded,
             guide_cleanup_pending,
+            provider_cleanup_pending: store.provider_cleanup_pending(),
         })
     }
 

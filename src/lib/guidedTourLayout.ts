@@ -2,6 +2,14 @@ import { uiScrollBehavior } from './motion'
 export type TargetRect = { left: number; top: number; right: number; bottom: number; width: number; height: number; radius: number; clipped?: boolean }
 export type TourPosition = { left: number; top: number; arrowOffset: number; sideWidth?: number; maxHeight?: number; safeWidth?: number; placement: 'right' | 'left' | 'above' | 'below' | 'center' | 'dock' | 'sheet' }
 
+/** The rendered fixed border box must use the exact solver dimensions,
+ * regardless of later material or responsive stylesheet width defaults. */
+export function tourPositionConstraints(position: TourPosition) {
+  const width = position.sideWidth ?? position.safeWidth
+  return { width, maxWidth: width, minWidth: width === undefined ? undefined : 0,
+    maxHeight: position.maxHeight, minHeight: position.maxHeight === undefined ? undefined : 0, boxSizing: 'border-box' as const }
+}
+
 export type TourViewport = { width: number; height: number; left: number; top: number; right: number; bottom: number }
 type ClipBounds = { left: number; top: number; right: number; bottom: number }
 
@@ -234,7 +242,7 @@ export function placePackedTourDock(bounds: TourBounds & { width: number; sideWi
   }
 }
 
-export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv }: {
+export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv, minimumDockHeight }: {
   targetRect: TargetRect | null
   protectedRect?: TargetRect
   viewLeft: number
@@ -247,6 +255,7 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
   sideWidth: number
   height: number
   tv: boolean
+  minimumDockHeight?: number | null
 }): TourPosition {
   const visibleHeight = Math.min(height, safeHeight)
   if (safeHeight < 64 || safeWidth < 48) return { left:viewLeft, top:viewTop, safeWidth:Math.min(width,safeWidth), maxHeight:safeHeight, arrowOffset:0, placement:'dock' }
@@ -263,6 +272,49 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
   const verticalTop = clamp(targetRect.top + (targetRect.height - visibleHeight) / 2, viewTop, viewBottom - visibleHeight)
   const minimumSideWidth = Math.max(aboveSpace, belowSpace) < height ? Math.min(tv ? 380 : 256, sideWidth) : sideWidth
   const sideArrow = clamp(targetRect.top + targetRect.height / 2 - verticalTop, 18, visibleHeight - 18)
+  if (protectedRect) {
+    // Try the entire protected group's actual free lanes, not just the
+    // spotlight's preferred side. Every returned pointed placement has
+    // a border-box capacity that excludes the complete group and playback.
+    const minimum = minimumDockHeight !== null && minimumDockHeight !== undefined &&
+      Number.isFinite(minimumDockHeight) && minimumDockHeight > 0 ? Math.ceil(minimumDockHeight) :
+        minimumDockHeight === null ? Math.max(64, Math.ceil(height)) : 64
+    const side = (placement: 'left' | 'right'): TourPosition | undefined => {
+      const space = placement === 'left' ? leftSpace : rightSpace
+      if (space < minimumSideWidth || safeHeight < minimum) return undefined
+      const available = Math.min(sideWidth, space)
+      const fitHeight = Math.min(safeHeight, Math.max(height, minimum))
+      const top = clamp(targetRect.top + (targetRect.height - fitHeight) / 2, viewTop, viewBottom - fitHeight)
+      return {
+        left: placement === 'left' ? exclusion.left - available - 16 : exclusion.right + 16,
+        top, arrowOffset: clamp(targetRect.top + targetRect.height / 2 - top, 18, fitHeight - 18), sideWidth: available,
+        maxHeight: viewBottom - top, placement,
+      }
+    }
+    const vertical = (placement: 'above' | 'below'): TourPosition | undefined => {
+      const space = placement === 'above' ? aboveSpace : belowSpace
+      if (space < minimum) return undefined
+      const maxHeight = Math.min(space, Math.max(height, minimum), safeHeight)
+      if (maxHeight < minimum) return undefined
+      const top = placement === 'above' ? exclusion.top - maxHeight - 14 : exclusion.bottom + 14
+      const left = clamp(targetRect.left + (targetRect.width - width) / 2, viewLeft, viewRight - width)
+      return { left, top, safeWidth: width, maxHeight,
+        arrowOffset: clamp(targetRect.left + targetRect.width / 2 - left, 18, width - 18), placement }
+    }
+    const preferredSide = targetRect.left < viewLeft + safeWidth * 0.42 ? side('right')
+      : targetRect.right > viewLeft + safeWidth * 0.58 ? side('left') : undefined
+    const preferredVertical = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace) ? 'below' : 'above'
+    const otherVertical = preferredVertical === 'below' ? 'above' : 'below'
+    const fullVertical = (preferredVertical === 'above' ? aboveSpace : belowSpace) >= height
+      ? vertical(preferredVertical) : undefined
+    const oppositeSide = targetRect.left < viewLeft + safeWidth * 0.42 ? side('left') : side('right') ?? side('left')
+    const admitted = preferredSide ?? fullVertical ?? oppositeSide ?? vertical(preferredVertical) ?? vertical(otherVertical)
+    if (admitted) return admitted
+    // No usable cleared lane: retain the existing explicitly detached
+    // fallback rather than claim an overlapping arrow points safely.
+    const maxHeight = Math.min(Math.max(112, minimum), safeHeight)
+    return { left: viewLeft, top: viewTop, safeWidth: width, maxHeight, arrowOffset: 0, placement: 'dock' }
+  }
   if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
     return { left: exclusion.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: safeHeight, placement: 'right' }
   } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {

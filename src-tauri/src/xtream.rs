@@ -272,6 +272,7 @@ pub struct Episode {
 }
 
 const VAULT_FILE: &str = ".credentials.vault";
+const MAX_VAULT_RECEIPT_BYTES: u64 = 16 * 1024 * 1024;
 const SALT_FILE: &str = ".credentials.salt";
 const VAULT_VERSION: u32 = 1;
 const VAULT_ITERATIONS: usize = 100_000;
@@ -337,25 +338,143 @@ fn vault_unavailable() -> IngestError {
     )
 }
 
-fn vault_salt(dir: &std::path::Path, allow_create: bool) -> Result<[u8; 32], IngestError> {
-    let salt_path = dir.join(SALT_FILE);
-    match fs::read(&salt_path) {
-        Ok(existing) => return existing.try_into().map_err(|_| vault_unavailable()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && allow_create => {}
-        Err(_) => return Err(vault_unavailable()),
+/// Read only a bounded, regular, non-symlink receipt from one opened file.
+/// A file growing after open cannot bypass the admitted byte limit.
+fn read_provider_bytes(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, IngestError> {
+    use std::io::Read;
+    let Some(file) =
+        sources::open_regular_receipt_file(path, limit).map_err(|_| vault_unavailable())?
+    else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| vault_unavailable())?;
+    if bytes.len() as u64 > limit {
+        return Err(vault_unavailable());
     }
-    // Only initialize a genuinely new vault; a missing salt beside an
-    // existing vault is corruption, not permission to replace its key.
-    match fs::symlink_metadata(dir.join(VAULT_FILE)) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err(vault_unavailable()),
-    }
-    let mut salt = [0u8; 32];
-    rand_bytes(&mut salt).map_err(|_| vault_unavailable())?;
-    sources::write_atomically(dir, SALT_FILE, &salt).map_err(|_| vault_unavailable())?;
-    Ok(salt)
+    Ok(Some(bytes))
 }
 
+/// A private, randomly named, exclusive stage. Never open, truncate or chmod
+/// a fixed temporary path; exact stage bytes are checked before publication.
+fn stage_provider_bytes(
+    dir: &std::path::Path,
+    prefix: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, IngestError> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let path = dir.join(format!(
+        ".{prefix}-{}.tmp",
+        hex_encode(&new_catalogue_binding()?)
+    ));
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000);
+    }
+    let mut file = options.open(&path).map_err(|_| vault_unavailable())?;
+    let prepared = (|| -> Result<(), IngestError> {
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| vault_unavailable())?;
+        let opened = file.metadata().map_err(|_| vault_unavailable())?;
+        if !opened.is_file() || opened.len() != bytes.len() as u64 {
+            return Err(vault_unavailable());
+        }
+        file.seek(SeekFrom::Start(0))
+            .map_err(|_| vault_unavailable())?;
+        let mut actual = Vec::new();
+        (&mut file)
+            .take(bytes.len() as u64 + 1)
+            .read_to_end(&mut actual)
+            .map_err(|_| vault_unavailable())?;
+        if actual.as_slice() != bytes {
+            return Err(vault_unavailable());
+        }
+        let named = fs::symlink_metadata(&path).map_err(|_| vault_unavailable())?;
+        if !named.is_file() || named.file_type().is_symlink() || named.len() != opened.len() {
+            return Err(vault_unavailable());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if opened.dev() != named.dev()
+                || opened.ino() != named.ino()
+                || opened.nlink() != 1
+                || named.nlink() != 1
+            {
+                return Err(vault_unavailable());
+            }
+        }
+        if read_provider_bytes(&path, bytes.len() as u64)?
+            .is_none_or(|read| read.as_slice() != bytes)
+        {
+            return Err(vault_unavailable());
+        }
+        Ok(())
+    })();
+    drop(file);
+    if prepared.is_err() {
+        let _ = fs::remove_file(&path);
+    }
+    prepared.map(|_| path)
+}
+
+fn no_legacy_provider_stage(dir: &std::path::Path, name: &str) -> Result<(), IngestError> {
+    match fs::symlink_metadata(dir.join(sources::temp_name(name))) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        // An old fixed-name stage is unowned recovery material, including
+        // a symlink. Never open or remove it implicitly.
+        _ => Err(vault_unavailable()),
+    }
+}
+
+fn vault_salt(dir: &std::path::Path, allow_create: bool) -> Result<[u8; 32], IngestError> {
+    let salt_path = dir.join(SALT_FILE);
+    if let Some(existing) = read_provider_bytes(&salt_path, 32)? {
+        return existing.try_into().map_err(|_| vault_unavailable());
+    }
+    if !allow_create {
+        return Err(vault_unavailable());
+    }
+    // Missing salt beside an existing vault is corruption, not permission
+    // to create a different authentication key. New publication is exclusive.
+    match fs::symlink_metadata(dir.join(VAULT_FILE)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err(vault_unavailable()),
+    }
+    no_legacy_provider_stage(dir, SALT_FILE)?;
+    fs::create_dir_all(dir).map_err(|_| vault_unavailable())?;
+    sources::private(dir, 0o700).map_err(|_| vault_unavailable())?;
+    let mut salt = [0u8; 32];
+    rand_bytes(&mut salt).map_err(|_| vault_unavailable())?;
+    let stage = stage_provider_bytes(dir, "xtream-salt", &salt)?;
+    let result = (|| {
+        fs::hard_link(&stage, &salt_path).map_err(|_| vault_unavailable())?;
+        sync_provider_dir(dir)?;
+        fs::remove_file(&stage).map_err(|_| vault_unavailable())?;
+        sync_provider_dir(dir)?;
+        if read_provider_bytes(&salt_path, 32)?
+            .is_none_or(|bytes| bytes.as_slice() != salt.as_slice())
+        {
+            return Err(vault_unavailable());
+        }
+        Ok(salt)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&stage);
+    }
+    result
+}
 fn derive_vault_key(dir: &std::path::Path, allow_create: bool) -> Result<[u8; 32], IngestError> {
     let machine_id = get_machine_identifier();
     let salt = vault_salt(dir, allow_create)?;
@@ -371,10 +490,11 @@ fn derive_vault_key(dir: &std::path::Path, allow_create: bool) -> Result<[u8; 32
     Ok(key)
 }
 
-fn save_credentials_vault(
+fn encrypt_credentials_vault(
     dir: &std::path::Path,
     creds_map: &HashMap<String, Credentials>,
-) -> Result<(), IngestError> {
+    allow_create: bool,
+) -> Result<Vec<u8>, IngestError> {
     let stored_map: HashMap<String, StoredCredentials> = creds_map
         .iter()
         .map(|(k, v)| {
@@ -393,7 +513,7 @@ fn save_credentials_vault(
     let plaintext = serde_json::to_vec(&stored_map)
         .map_err(|_| IngestError::new(ErrorCode::NotCatalogue, "Serialization error"))?;
 
-    let key = derive_vault_key(dir, true)?;
+    let key = derive_vault_key(dir, allow_create)?;
     let mut nonce = [0u8; NONCE_LEN];
     rand_bytes(&mut nonce)
         .map_err(|_| IngestError::new(ErrorCode::Network, "Cryptographic random failed"))?;
@@ -411,27 +531,115 @@ fn save_credentials_vault(
         ciphertext: hex_encode(&ciphertext),
     };
 
-    let record_bytes = serde_json::to_vec(&record)
+    let bytes = serde_json::to_vec(&record)
         .map_err(|_| IngestError::new(ErrorCode::NotCatalogue, "Serialization error"))?;
+    if bytes.len() as u64 > MAX_VAULT_RECEIPT_BYTES {
+        return Err(vault_unavailable());
+    }
+    Ok(bytes)
+}
 
-    sources::write_atomically(dir, VAULT_FILE, &record_bytes)
-        .map_err(|_| IngestError::new(ErrorCode::Network, "Could not write credentials vault."))
+fn save_credentials_vault(
+    dir: &std::path::Path,
+    creds_map: &HashMap<String, Credentials>,
+) -> Result<(), IngestError> {
+    // Refuse an unowned legacy stage before creating any key or envelope.
+    no_legacy_provider_stage(dir, VAULT_FILE)?;
+    let (_, expected) = read_credentials_vault_receipt(dir)?;
+    let bytes = encrypt_credentials_vault(dir, creds_map, true)?;
+    write_credentials_envelope(dir, &bytes, &expected, || Ok(()))
+}
+
+/// Publish exactly one admitted ciphertext envelope, retaining the previous
+/// bytes until a create-new stage has been synced and checked. The old and
+/// new envelope identities are authenticated, not plaintext password hashes.
+fn write_credentials_envelope(
+    dir: &std::path::Path,
+    bytes: &[u8],
+    expected: &VaultEnvelopeIdentity,
+    current: impl Fn() -> Result<(), IngestError>,
+) -> Result<(), IngestError> {
+    current()?;
+    no_legacy_provider_stage(dir, VAULT_FILE)?;
+    if read_credentials_vault_receipt(dir)?.1 != *expected {
+        return Err(vault_unavailable());
+    }
+    current()?;
+    let stage = stage_provider_bytes(dir, "xtream-vault", bytes)?;
+    let target = dir.join(VAULT_FILE);
+    let result = (|| {
+        current()?;
+        if read_provider_bytes(&stage, bytes.len() as u64)?
+            .is_none_or(|read| read.as_slice() != bytes)
+            || read_credentials_vault_receipt(dir)?.1 != *expected
+        {
+            return Err(vault_unavailable());
+        }
+        current()?;
+        match expected {
+            VaultEnvelopeIdentity::Absent => {
+                fs::hard_link(&stage, &target).map_err(|_| vault_unavailable())?;
+                sync_provider_dir(dir)?;
+                fs::remove_file(&stage).map_err(|_| vault_unavailable())?;
+            }
+            VaultEnvelopeIdentity::Encrypted { .. } => {
+                fs::rename(&stage, &target).map_err(|_| vault_unavailable())?;
+            }
+        }
+        current()?;
+        sync_provider_dir(dir)?;
+        current()?;
+        if read_credentials_vault_receipt(dir)?.1 != VaultEnvelopeIdentity::encrypted(bytes) {
+            return Err(vault_unavailable());
+        }
+        Ok(())
+    })();
+    if result.is_err() && current().is_ok() {
+        let _ = fs::remove_file(&stage);
+    }
+    result
+}
+
+/// Only authenticated encrypted envelope identities enter the journal.
+/// No plaintext credential digest, password-derived verifier or new key
+/// material is used to identify a genuinely absent vault.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum VaultEnvelopeIdentity {
+    Absent,
+    Encrypted { sha256: String },
+}
+impl VaultEnvelopeIdentity {
+    fn encrypted(bytes: &[u8]) -> Self {
+        Self::Encrypted {
+            sha256: hex_encode(&openssl::sha::sha256(bytes)),
+        }
+    }
+    fn valid(&self) -> bool {
+        match self {
+            Self::Absent => true,
+            Self::Encrypted { sha256 } => {
+                sha256.len() == 64
+                    && sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
+        }
+    }
 }
 
 fn load_credentials_vault(
     dir: &std::path::Path,
 ) -> Result<HashMap<String, Credentials>, IngestError> {
-    let vault_path = dir.join(VAULT_FILE);
-    let data = match fs::read(&vault_path) {
-        Ok(data) => data,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // A dangling symlink or inaccessible target is not a new vault.
-            return match fs::symlink_metadata(&vault_path) {
-                Err(meta) if meta.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
-                _ => Err(vault_unavailable()),
-            };
-        }
-        Err(_) => return Err(vault_unavailable()),
+    read_credentials_vault_receipt(dir).map(|(map, _)| map)
+}
+
+/// Parse, authenticate and fingerprint the same bounded opened ciphertext.
+fn read_credentials_vault_receipt(
+    dir: &std::path::Path,
+) -> Result<(HashMap<String, Credentials>, VaultEnvelopeIdentity), IngestError> {
+    let Some(data) = read_provider_bytes(&dir.join(VAULT_FILE), MAX_VAULT_RECEIPT_BYTES)? else {
+        return Ok((HashMap::new(), VaultEnvelopeIdentity::Absent));
     };
     let record: EncryptedVaultRecord =
         serde_json::from_slice(&data).map_err(|_| vault_unavailable())?;
@@ -472,7 +680,7 @@ fn load_credentials_vault(
             },
         );
     }
-    Ok(result)
+    Ok((result, VaultEnvelopeIdentity::encrypted(&data)))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -820,6 +1028,7 @@ impl SourceOwners {
 
 const PREPARED_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 const PROVIDER_INTENT: &str = "xtream-source-transaction-v1.json";
+const MAX_PROVIDER_INTENT_BYTES: u64 = 256 * 1024;
 static PREPARE_REQUESTS: Semaphore = Semaphore::const_new(2);
 
 struct PreparedProvider {
@@ -864,6 +1073,75 @@ struct ProviderIntent {
     new_binding: [u8; 16],
     new_cache_sha256: String,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderRemovalIntent {
+    version: u8,
+    source_id: String,
+    old: sources::SavedXtreamSource,
+    original_rows: Vec<sources::SavedXtreamSource>,
+    old_connected: bool,
+    old_binding: Option<[u8; 16]>,
+    previous_vault: VaultEnvelopeIdentity,
+    removed_vault: VaultEnvelopeIdentity,
+}
+impl ProviderRemovalIntent {
+    fn removed_rows(&self) -> Vec<sources::SavedXtreamSource> {
+        self.original_rows
+            .iter()
+            .filter(|row| row.id != self.source_id)
+            .cloned()
+            .collect()
+    }
+    fn valid(&self) -> bool {
+        let mut ids = HashSet::new();
+        self.version == 2
+            && valid_source_id(&self.source_id)
+            && self.old.id == self.source_id
+            && !self.original_rows.is_empty()
+            && self.original_rows.len() <= 100
+            && self
+                .original_rows
+                .iter()
+                .all(|row| valid_source_id(&row.id) && ids.insert(&row.id))
+            && self
+                .original_rows
+                .iter()
+                .find(|row| row.id == self.source_id)
+                == Some(&self.old)
+            && self.previous_vault.valid()
+            && self.removed_vault.valid()
+            && if self.old_connected {
+                matches!(
+                    &self.previous_vault,
+                    VaultEnvelopeIdentity::Encrypted { .. }
+                ) && matches!(&self.removed_vault, VaultEnvelopeIdentity::Encrypted { .. })
+                    && self.previous_vault != self.removed_vault
+            } else {
+                self.old_binding.is_none() && self.previous_vault == self.removed_vault
+            }
+    }
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ProviderJournal {
+    Setup(Box<ProviderIntent>),
+    Remove(Box<ProviderRemovalIntent>),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedProviderReceipt {
+    source_id: String,
+    cache_cleanup_pending: bool,
+}
+
+fn removal_refused() -> IngestError {
+    IngestError::new(
+        ErrorCode::Cancelled,
+        "Provider removal was not committed. Review Sources before trying again.",
+    )
+}
 fn setup_refused() -> IngestError {
     IngestError::new(ErrorCode::Cancelled,"Provider setup was not committed. The previous source is unchanged; validate the provider again.")
 }
@@ -884,7 +1162,7 @@ fn sync_provider_dir(dir: &std::path::Path) -> Result<(), IngestError> {
 }
 fn write_provider_intent(
     dir: &std::path::Path,
-    intent: &ProviderIntent,
+    intent: &impl Serialize,
 ) -> Result<(), IngestError> {
     use std::io::Write;
     let path = dir.join(PROVIDER_INTENT);
@@ -907,6 +1185,9 @@ fn write_provider_intent(
         let mut file = options.open(&temporary).map_err(|_| transaction_error())?;
         sources::private(&temporary, 0o600).map_err(|_| transaction_error())?;
         let bytes = serde_json::to_vec(intent).map_err(|_| transaction_error())?;
+        if bytes.len() as u64 > MAX_PROVIDER_INTENT_BYTES {
+            return Err(transaction_error());
+        }
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|_| transaction_error())?;
@@ -923,27 +1204,34 @@ fn write_provider_intent(
     }
     prepared
 }
-fn read_provider_intent(dir: &std::path::Path) -> Result<Option<ProviderIntent>, IngestError> {
-    let Some(file) = sources::open_regular_receipt_file(&dir.join(PROVIDER_INTENT), 64 * 1024)?
+fn read_provider_intent(dir: &std::path::Path) -> Result<Option<ProviderJournal>, IngestError> {
+    let Some(bytes) = read_provider_bytes(&dir.join(PROVIDER_INTENT), MAX_PROVIDER_INTENT_BYTES)
+        .map_err(|_| transaction_error())?
     else {
         return Ok(None);
     };
-    let journal: ProviderIntent = serde_json::from_reader(file).map_err(|_| transaction_error())?;
-    if journal.version != 1
-        || !valid_source_id(&journal.source_id)
-        || journal.new.id != journal.source_id
-        || journal
-            .old
-            .as_ref()
-            .is_some_and(|row| row.id != journal.source_id)
-        || journal.old_binding == Some(journal.new_binding)
-        || (!journal.old_connected && journal.old_binding.is_some())
-        || journal.new_cache_sha256.len() != 64
-        || !journal
-            .new_cache_sha256
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    let journal: ProviderJournal =
+        serde_json::from_slice(&bytes).map_err(|_| transaction_error())?;
+    let valid = match &journal {
+        ProviderJournal::Setup(journal) => {
+            journal.version == 1
+                && valid_source_id(&journal.source_id)
+                && journal.new.id == journal.source_id
+                && journal
+                    .old
+                    .as_ref()
+                    .is_none_or(|row| row.id == journal.source_id)
+                && journal.old_binding != Some(journal.new_binding)
+                && (journal.old_connected || journal.old_binding.is_none())
+                && journal.new_cache_sha256.len() == 64
+                && journal
+                    .new_cache_sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }
+        ProviderJournal::Remove(journal) => journal.valid(),
+    };
+    if !valid {
         return Err(transaction_error());
     }
     Ok(Some(journal))
@@ -1358,8 +1646,13 @@ impl Providers {
                 let mut candidate_map = owners.credentials.clone();
                 candidate_map.insert(source_id.to_owned(), candidate.clone());
                 if let Err(error) = save_credentials_vault(dir, &candidate_map) {
-                    if let Some(name) = bound_cache_name(source_id, &binding) {
-                        let _ = fs::remove_file(dir.join(name));
+                    // A checked envelope publication can fail after rename.
+                    // Retire an unconfirmed in-memory owner, retaining the new
+                    // cache unless the exact old vault remains authenticated.
+                    if self.verify_vault_matches(dir, &mut owners).is_ok() {
+                        if let Some(name) = bound_cache_name(source_id, &binding) {
+                            let _ = fs::remove_file(dir.join(name));
+                        }
                     }
                     return Err(error);
                 }
@@ -2295,10 +2588,84 @@ impl Providers {
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
         let run = (|| {
             self.ensure_directory_current()?;
-            let Some(intent) = read_provider_intent(dir)? else {
+            let Some(journal) = read_provider_intent(dir)? else {
                 return Ok(());
             };
             self.verify_vault_matches(dir, &mut owners)?;
+            let intent = match journal {
+                ProviderJournal::Setup(intent) => *intent,
+                ProviderJournal::Remove(intent) => {
+                    let intent = *intent;
+                    let (vault, identity) = read_credentials_vault_receipt(dir)?;
+                    if vault != owners.credentials {
+                        return Err(transaction_error());
+                    }
+                    let binding = owners
+                        .get(&intent.source_id)
+                        .and_then(|creds| creds.catalogue_binding);
+                    let connected = owners.contains_key(&intent.source_id);
+                    let current = store.xtream_rows()?;
+                    let removed_rows = intent.removed_rows();
+                    let current_removed = current == removed_rows;
+                    if !current_removed && current != intent.original_rows {
+                        return Err(transaction_error());
+                    }
+                    let old_vault = identity == intent.previous_vault;
+                    let new_vault = identity == intent.removed_vault;
+                    if !old_vault && !new_vault {
+                        return Err(transaction_error());
+                    }
+                    if old_vault
+                        && (connected != intent.old_connected || binding != intent.old_binding)
+                        || new_vault && (connected || binding.is_some())
+                    {
+                        return Err(transaction_error());
+                    }
+                    // For an already disconnected provider, the authenticated
+                    // vault is unchanged either way. Only an exact ordered
+                    // native row vector selects the committed or old state.
+                    let removed = if old_vault && new_vault {
+                        current_removed
+                    } else {
+                        new_vault
+                    };
+                    if current_removed != removed {
+                        store.xtream_removal_transaction(
+                            &intent.source_id,
+                            &intent.original_rows,
+                            current_removed,
+                            removed,
+                            || Ok(()),
+                        )?;
+                    }
+                    let wanted = if removed {
+                        &removed_rows
+                    } else {
+                        &intent.original_rows
+                    };
+                    if store.xtream_rows()?.as_slice() != wanted.as_slice() {
+                        return Err(transaction_error());
+                    }
+                    self.ensure_directory_current()?;
+                    if removed {
+                        owners.remove(&intent.source_id);
+                        self.retire_artwork(&intent.source_id);
+                        if !self.cleanup_removed_provider_cache(
+                            dir,
+                            &intent.source_id,
+                            intent.old_binding,
+                        ) {
+                            // Keep the exact same durable intent for a later
+                            // qualified restart. Never silently discard a
+                            // confirmed removal's cleanup obligation.
+                            store.mark_provider_cleanup_pending();
+                            return Err(transaction_error());
+                        }
+                    }
+                    clear_provider_intent(dir)?;
+                    return Ok(());
+                }
+            };
             let binding = owners
                 .get(&intent.source_id)
                 .and_then(|creds| creds.catalogue_binding);
@@ -2520,6 +2887,169 @@ impl Providers {
         Ok(CommittedProviderReceipt {
             source: row,
             catalogue,
+        })
+    }
+
+    fn cleanup_removed_provider_cache(
+        &self,
+        dir: &std::path::Path,
+        source_id: &str,
+        binding: Option<[u8; 16]>,
+    ) -> bool {
+        if self.ensure_directory_current().is_err() {
+            return false;
+        }
+        let mut paths = vec![dir.join(format!("xtream-{source_id}.json"))];
+        if let Some(name) = binding.and_then(|value| bound_cache_name(source_id, &value)) {
+            paths.push(dir.join(name));
+        }
+        let mut complete = true;
+        for path in paths {
+            if self.ensure_directory_current().is_err() {
+                return false;
+            }
+            match fs::remove_file(path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => complete = false,
+            }
+        }
+        complete && sync_provider_dir(dir).is_ok()
+    }
+
+    /// An exact saved provider removal is distinct from merely disconnecting
+    /// its credentials. Use the same single-row/vault journal as setup and
+    /// never acknowledge a provider still present in saved configuration.
+    pub fn remove_saved_source(
+        &self,
+        store: &sources::Store,
+        source_id: &str,
+        expected: &sources::SavedXtreamSource,
+    ) -> Result<RemovedProviderReceipt, IngestError> {
+        self.ensure_directory_current()?;
+        let dir = self.dir.as_ref().ok_or_else(transaction_error)?;
+        if !valid_source_id(source_id) || expected.id != source_id {
+            return Err(removal_refused());
+        }
+        let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
+        self.require_configured(source_id)?;
+        let original_rows = store.xtream_rows()?;
+        if original_rows.iter().find(|row| row.id == source_id) != Some(expected) {
+            return Err(removal_refused());
+        }
+        let (previous, previous_vault) = match read_credentials_vault_receipt(dir) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                self.invalidate_unknown_vault(&mut owners);
+                return Err(error);
+            }
+        };
+        if !owners.vault_known || previous != owners.credentials {
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(vault_unavailable());
+        }
+        if read_provider_intent(dir)?.is_some() {
+            return Err(transaction_error());
+        }
+        let old_connected = owners.contains_key(source_id);
+        let old_binding = owners
+            .get(source_id)
+            .and_then(|creds| creds.catalogue_binding);
+        let mut candidate = previous.clone();
+        candidate.remove(source_id);
+        // Prepare the exact encrypted bytes once, before journal admission.
+        // An already-disconnected source needs no new envelope or salt.
+        let prepared = if old_connected {
+            Some(encrypt_credentials_vault(dir, &candidate, false)?)
+        } else {
+            None
+        };
+        let removed_vault = prepared
+            .as_deref()
+            .map_or_else(|| previous_vault.clone(), VaultEnvelopeIdentity::encrypted);
+        let intent = ProviderRemovalIntent {
+            version: 2,
+            source_id: source_id.into(),
+            old: expected.clone(),
+            original_rows,
+            old_connected,
+            old_binding,
+            previous_vault,
+            removed_vault,
+        };
+        if !intent.valid() {
+            return Err(transaction_error());
+        }
+        let removed_rows = intent.removed_rows();
+        self.ensure_directory_current()?;
+        if write_provider_intent(dir, &intent).is_err() {
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        let verified = |wanted: &HashMap<String, Credentials>, identity: &VaultEnvelopeIdentity| {
+            self.ensure_directory_current().is_ok()
+                && read_credentials_vault_receipt(dir)
+                    .is_ok_and(|(actual, receipt)| actual == *wanted && receipt == *identity)
+        };
+        let result =
+            store.xtream_removal_transaction(source_id, &intent.original_rows, false, true, || {
+                if !verified(&previous, &intent.previous_vault) {
+                    return Err((transaction_error(), true));
+                }
+                let written = if let Some(bytes) = prepared.as_ref() {
+                    write_credentials_envelope(dir, bytes, &intent.previous_vault, || {
+                        self.ensure_directory_current()
+                    })
+                } else {
+                    Ok(())
+                };
+                if written.is_ok() && verified(&candidate, &intent.removed_vault) {
+                    return Ok(());
+                }
+                Err((
+                    transaction_error(),
+                    !verified(&previous, &intent.previous_vault),
+                ))
+            });
+        if result.is_err() {
+            let rolled_back = store
+                .xtream_rows()
+                .is_ok_and(|rows| rows == intent.original_rows)
+                && verified(&previous, &intent.previous_vault);
+            if rolled_back
+                && self.ensure_directory_current().is_ok()
+                && clear_provider_intent(dir).is_ok()
+            {
+                return Err(removal_refused());
+            }
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        if !store.xtream_rows().is_ok_and(|rows| rows == removed_rows)
+            || !verified(&candidate, &intent.removed_vault)
+        {
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        owners.remove(source_id);
+        self.retire_artwork(source_id);
+        let cache_cleanup_pending =
+            !self.cleanup_removed_provider_cache(dir, source_id, old_binding);
+        if cache_cleanup_pending {
+            // Durable identity and exact row removal are confirmed. Leave
+            // the journal and block additional edits until cleanup recovers.
+            store.mark_provider_cleanup_pending();
+        } else if self.ensure_directory_current().is_err() || clear_provider_intent(dir).is_err() {
+            store.mark_provider_recovery_required();
+            self.invalidate_unknown_vault(&mut owners);
+            return Err(transaction_error());
+        }
+        Ok(RemovedProviderReceipt {
+            source_id: source_id.into(),
+            cache_cleanup_pending,
         })
     }
 
@@ -3746,6 +4276,7 @@ impl Providers {
         serde_json::from_slice(&bytes).map_err(|_| provider_error())
     }
 
+    #[cfg(test)]
     pub fn disconnect(&self, source_id: &str) -> Result<(), IngestError> {
         self.require_configured(source_id)?;
         let mut owners = self.connected.lock().unwrap_or_else(|p| p.into_inner());
@@ -3758,7 +4289,10 @@ impl Providers {
                 self.verify_vault_matches(dir, &mut owners)?;
                 let mut candidate_map = owners.credentials.clone();
                 candidate_map.remove(source_id);
-                save_credentials_vault(dir, &candidate_map)?;
+                if let Err(error) = save_credentials_vault(dir, &candidate_map) {
+                    let _ = self.verify_vault_matches(dir, &mut owners);
+                    return Err(error);
+                }
             }
         }
         owners.remove(source_id);
@@ -5548,6 +6082,265 @@ pub(crate) mod tests {
             cold.load_cache(source).unwrap().movies[0].name,
             "Old account"
         );
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+    }
+
+    #[test]
+    fn exact_saved_provider_removal_refuses_changed_row_and_preserves_peer_after_restart() {
+        let folder = TempDir::new("remove-saved-provider");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-remove-a";
+        let peer = "xt-remove-b";
+        let a = stage_provider_fixture(&provider, &store, source, "fixture-a", "First");
+        let b = stage_provider_fixture(&provider, &store, peer, "fixture-b", "Peer");
+        let old = provider
+            .commit_prepared_source(&store, source, &a, "First", 1000.)
+            .unwrap()
+            .source;
+        let sibling = provider
+            .commit_prepared_source(&store, peer, &b, "Peer", 1100.)
+            .unwrap()
+            .source;
+        let mut stale = old.clone();
+        stale.name = "Another owner".into();
+        assert!(provider
+            .remove_saved_source(&store, source, &stale)
+            .is_err());
+        assert_eq!(store.xtream_row(source).unwrap(), Some(old.clone()));
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+        let receipt = provider.remove_saved_source(&store, source, &old).unwrap();
+        assert_eq!(receipt.source_id, source);
+        assert!(!receipt.cache_cleanup_pending);
+        assert!(store.xtream_row(source).unwrap().is_none());
+        assert_eq!(store.xtream_row(peer).unwrap(), Some(sibling.clone()));
+        assert!(provider.remove_saved_source(&store, source, &old).is_err());
+        drop(provider);
+        drop(store);
+        let cold = Providers::new(Some(folder.0.clone()));
+        let cold_store = sources::Store::new(Some(folder.0.clone()));
+        cold.recover_source_transaction(&cold_store).unwrap();
+        assert!(cold_store.xtream_row(source).unwrap().is_none());
+        assert_eq!(cold_store.xtream_row(peer).unwrap(), Some(sibling));
+        assert!(cold.load_cache(source).is_none());
+        assert_eq!(cold.load_cache(peer).unwrap().movies[0].name, "Peer");
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+    }
+
+    #[test]
+    fn removal_journal_recovers_exact_order_on_both_sides_of_vault_commit_and_refuses_third_envelope(
+    ) {
+        for mode in [
+            "old",
+            "new",
+            "third",
+            "third-peer",
+            "third-row",
+            "third-name",
+        ] {
+            let folder = TempDir::new("remove-provider-recovery");
+            let store = sources::Store::new(Some(folder.0.clone()));
+            let provider = Providers::new(Some(folder.0.clone()));
+            let source = "xt-remove-a";
+            let token = stage_provider_fixture(&provider, &store, source, "fixture-a", "First");
+            let old = provider
+                .commit_prepared_source(&store, source, &token, "First", 1000.)
+                .unwrap()
+                .source;
+            let token =
+                stage_provider_fixture(&provider, &store, "xt-remove-b", "fixture-b", "Peer");
+            let sibling = provider
+                .commit_prepared_source(&store, "xt-remove-b", &token, "Peer", 1100.)
+                .unwrap()
+                .source;
+            let original_rows = vec![old.clone(), sibling.clone()];
+            let (previous, previous_vault) = read_credentials_vault_receipt(folder.path()).unwrap();
+            let binding = previous.get(source).unwrap().catalogue_binding;
+            let mut candidate = previous.clone();
+            candidate.remove(source);
+            let prepared = encrypt_credentials_vault(folder.path(), &candidate, false).unwrap();
+            let intent = ProviderRemovalIntent {
+                version: 2,
+                source_id: source.into(),
+                old: old.clone(),
+                original_rows: original_rows.clone(),
+                old_connected: true,
+                old_binding: binding,
+                previous_vault,
+                removed_vault: VaultEnvelopeIdentity::encrypted(&prepared),
+            };
+            write_provider_intent(folder.path(), &intent).unwrap();
+            store
+                .xtream_removal_transaction(source, &original_rows, false, true, || Ok(()))
+                .unwrap();
+            if mode == "new" {
+                sources::write_atomically(folder.path(), VAULT_FILE, &prepared).unwrap();
+            } else if mode == "third" || mode == "third-peer" {
+                // Even an authenticated re-encryption of identical peer
+                // credentials is not the exact journal-admitted envelope.
+                // A changed unrelated peer is likewise never reconciled.
+                if mode == "third-peer" {
+                    candidate.get_mut("xt-remove-b").unwrap().password =
+                        "fixture-replaced-peer".into();
+                }
+                let third = encrypt_credentials_vault(folder.path(), &candidate, false).unwrap();
+                sources::write_atomically(folder.path(), VAULT_FILE, &third).unwrap();
+            } else if mode == "third-row" {
+                // An unrelated provider metadata write after the cut is not
+                // permission to restore the target into a guessed position.
+                let mut changed = sibling.clone();
+                changed.name = "Changed peer".into();
+                store
+                    .xtream_row_transaction(
+                        "xt-remove-b",
+                        Some(&sibling),
+                        Some(&changed),
+                        || Ok(()),
+                    )
+                    .unwrap();
+            } else if mode == "third-name" {
+                let (mut peers, _) = add_recovery_sentinels(&store, &folder);
+                peers.sources[0].name = old.name.clone();
+                store.save_owned_with_receipt(peers, true).unwrap();
+            }
+            drop(provider);
+            drop(store);
+            let cold = Providers::new(Some(folder.0.clone()));
+            let cold_store = sources::Store::new(Some(folder.0.clone()));
+            if mode.starts_with("third") {
+                let before = recovery_snapshot(folder.path());
+                assert!(cold.recover_source_transaction(&cold_store).is_err());
+                assert_eq!(recovery_snapshot(folder.path()), before);
+                assert!(folder.0.join(PROVIDER_INTENT).exists());
+            } else {
+                cold.recover_source_transaction(&cold_store).unwrap();
+                if mode == "new" {
+                    assert_eq!(cold_store.xtream_rows().unwrap(), vec![sibling]);
+                    assert!(cold.load_cache(source).is_none());
+                } else {
+                    assert_eq!(cold_store.xtream_rows().unwrap(), original_rows);
+                    assert_eq!(cold.load_cache(source).unwrap().movies[0].name, "First");
+                }
+                assert_eq!(
+                    cold.load_cache("xt-remove-b").unwrap().movies[0].name,
+                    "Peer"
+                );
+                assert!(!folder.0.join(PROVIDER_INTENT).exists());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removal_refuses_legacy_vault_temp_link_and_linked_salt_without_touching_foreign_bytes() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let folder = TempDir::new("remove-provider-foreign-link");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-remove-a";
+        let token = stage_provider_fixture(&provider, &store, source, "fixture", "First");
+        let old = provider
+            .commit_prepared_source(&store, source, &token, "First", 1000.)
+            .unwrap()
+            .source;
+        let victim = folder.0.join("authored-foreign-file");
+        fs::write(&victim, b"unrelated fixture bytes").unwrap();
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o640)).unwrap();
+        let before_mode = fs::metadata(&victim).unwrap().permissions().mode();
+        let old_vault = fs::read(folder.0.join(VAULT_FILE)).unwrap();
+        let legacy = folder.0.join(sources::temp_name(VAULT_FILE));
+        symlink(&victim, &legacy).unwrap();
+        assert!(provider.remove_saved_source(&store, source, &old).is_err());
+        assert_eq!(store.xtream_rows().unwrap(), vec![old.clone()]);
+        assert_eq!(fs::read(folder.0.join(VAULT_FILE)).unwrap(), old_vault);
+        assert_eq!(fs::read(&victim).unwrap(), b"unrelated fixture bytes");
+        assert_eq!(
+            fs::metadata(&victim).unwrap().permissions().mode(),
+            before_mode
+        );
+        assert!(fs::symlink_metadata(&legacy)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!folder.0.join(PROVIDER_INTENT).exists());
+        fs::remove_file(legacy).unwrap();
+        let salt = folder.0.join(SALT_FILE);
+        let saved_salt = fs::read(&salt).unwrap();
+        fs::remove_file(&salt).unwrap();
+        fs::write(&victim, &saved_salt).unwrap();
+        symlink(&victim, &salt).unwrap();
+        let before = fs::read(&victim).unwrap();
+        assert!(provider.remove_saved_source(&store, source, &old).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), before);
+        assert_eq!(
+            fs::metadata(&victim).unwrap().permissions().mode(),
+            before_mode
+        );
+        assert!(fs::symlink_metadata(&salt)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read(folder.0.join(VAULT_FILE)).unwrap(), old_vault);
+        assert_eq!(store.xtream_rows().unwrap(), vec![old]);
+    }
+
+    #[test]
+    fn removal_of_disconnected_saved_provider_never_creates_a_vault_or_salt() {
+        let folder = TempDir::new("remove-disconnected-provider");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-remove-disconnected";
+        let token = stage_provider_fixture(&provider, &store, source, "fixture", "Disconnected");
+        let old = provider
+            .commit_prepared_source(&store, source, &token, "Disconnected", 1000.)
+            .unwrap()
+            .source;
+        // Author an exact disconnected historical row with no vault or salt.
+        drop(provider);
+        fs::remove_file(folder.0.join(VAULT_FILE)).unwrap();
+        fs::remove_file(folder.0.join(SALT_FILE)).unwrap();
+        let cold = Providers::new(Some(folder.0.clone()));
+        let receipt = cold.remove_saved_source(&store, source, &old).unwrap();
+        assert!(!receipt.cache_cleanup_pending);
+        assert!(store.xtream_rows().unwrap().is_empty());
+        assert!(!folder.0.join(VAULT_FILE).exists());
+        assert!(!folder.0.join(SALT_FILE).exists());
+    }
+
+    #[test]
+    fn removal_retains_cleanup_intent_until_exact_cold_retry() {
+        let folder = TempDir::new("remove-provider-cleanup");
+        let store = sources::Store::new(Some(folder.0.clone()));
+        let provider = Providers::new(Some(folder.0.clone()));
+        let source = "xt-remove-a";
+        let token = stage_provider_fixture(&provider, &store, source, "fixture", "First");
+        let old = provider
+            .commit_prepared_source(&store, source, &token, "First", 1000.)
+            .unwrap()
+            .source;
+        // Ordinary remove_file refuses a directory on every supported OS.
+        // No external file access, permissions manipulation or mock cleanup.
+        let obstruction = folder.0.join(format!("xtream-{source}.json"));
+        fs::create_dir(&obstruction).unwrap();
+        let receipt = provider.remove_saved_source(&store, source, &old).unwrap();
+        assert!(receipt.cache_cleanup_pending);
+        assert!(store.provider_cleanup_pending());
+        assert!(folder.0.join(PROVIDER_INTENT).exists());
+        drop(provider);
+        drop(store);
+        let blocked = Providers::new(Some(folder.0.clone()));
+        let blocked_store = sources::Store::new(Some(folder.0.clone()));
+        assert!(blocked.recover_source_transaction(&blocked_store).is_err());
+        assert!(blocked_store.provider_cleanup_pending());
+        assert!(folder.0.join(PROVIDER_INTENT).exists());
+        drop(blocked);
+        drop(blocked_store);
+        fs::remove_dir(&obstruction).unwrap();
+        let cold = Providers::new(Some(folder.0.clone()));
+        let cold_store = sources::Store::new(Some(folder.0.clone()));
+        cold.recover_source_transaction(&cold_store).unwrap();
+        assert!(cold_store.xtream_rows().unwrap().is_empty());
+        assert!(!cold_store.provider_cleanup_pending());
         assert!(!folder.0.join(PROVIDER_INTENT).exists());
     }
 

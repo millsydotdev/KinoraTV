@@ -111,7 +111,7 @@ type PendingAudioSeek = {
   owner: AttachedAudio
   decoderSrc: string
   target: number
-  kind: 'manual' | 'resume'
+  kind: 'manual' | 'resume' | 'repeat'
   progressId: string | null
   resumeKey: string | null
   timer: number | null
@@ -197,6 +197,9 @@ export function AudioPlayerBar({
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const sourceReadyRef = useRef<AttachedAudio | null>(null)
   const pendingAudioSeekRef = useRef<PendingAudioSeek | null>(null)
+  const seekAdmissionRef = useRef(0)
+  const endOccurrenceRef = useRef(0)
+  const playOccurrenceRef = useRef(0)
   const [seekNotice, setSeekNotice] = useState<string | null>(null)
   const retireAudioSeek = useCallback(() => {
     const pending = pendingAudioSeekRef.current
@@ -365,6 +368,10 @@ export function AudioPlayerBar({
   const acknowledgedQueueReplay = useRef(queuedMusicReplay)
   const playIntentRef = useRef(isPlaying)
   playIntentRef.current = isPlaying
+  useLayoutEffect(() => {
+    playOccurrenceRef.current += 1
+    return () => { playOccurrenceRef.current += 1 }
+  }, [isPlaying, profileId, track?.id, track?.streamUrl, queuedMusicReplay])
   const volumeRef = useRef(volume)
   volumeRef.current = sleepTimerRemaining && sleepTimerRemaining <= 60 && sleepTimerRemaining > 0
     ? volume * Math.max(0, sleepTimerRemaining / 60)
@@ -372,6 +379,7 @@ export function AudioPlayerBar({
   const togglePlayRef = useRef(onTogglePlay)
   togglePlayRef.current = onTogglePlay
   const handleTogglePlay = () => {
+    playOccurrenceRef.current += 1
     if (!isPlaying && !sourceReadyRef.current && !loading) setRetryAttempt((attempt) => attempt + 1)
     onTogglePlay()
   }
@@ -380,6 +388,7 @@ export function AudioPlayerBar({
 
   const clearPlaybackIntent = useCallback(() => {
     if (!playIntentRef.current) return
+    playOccurrenceRef.current += 1
     playIntentRef.current = false
     togglePlayRef.current()
   }, [])
@@ -429,26 +438,37 @@ export function AudioPlayerBar({
     }
     return true
   }
-  const requestAudioSeek = (element: HTMLAudioElement, position: number, kind: 'manual' | 'resume' = 'manual') => {
+  const requestAudioSeek = (element: HTMLAudioElement, position: number, kind: PendingAudioSeek['kind'] = 'manual', stillAdmitted: () => boolean = () => true, onAdmitted?: (generation: number) => void) => {
+    const admission = seekAdmissionRef.current
+    const initialPending = pendingAudioSeekRef.current
     const owner = Number.isFinite(position) ? readCompactSeekOwner(element, position) : null
     if (!owner || !track || activeVideoRef.current || !decoderAddress(element)) return false
-    if (quarantineChangedDecoder(element)) return false
+    const current = () => stillAdmitted() && seekAdmissionRef.current === admission &&
+      pendingAudioSeekRef.current === initialPending && sourceReadyRef.current === owner &&
+      audioRef.current === element && !activeVideoRef.current
+    if (!current() || quarantineChangedDecoder(element) || !current()) return false
     const previous = pendingFor(element)
-    if (pendingAudioSeekRef.current && !previous) return false
+    if (!current() || (pendingAudioSeekRef.current && !previous)) return false
     const key = podcastResumeKey ?? audiobookResumeKey
     // A decoder already at the requested current position needs no invented seek.
-    if (!previous && !element.seeking && Math.abs(element.currentTime - position) < 0.001) {
+    if (kind !== 'repeat' && !previous && !element.seeking && Math.abs(element.currentTime - position) < 0.001) {
+      if (!current()) return false
+      seekAdmissionRef.current += 1
       if (key) resumedTrackIdRef.current = key
       setSeekNotice(null)
       return true
     }
+    const decoderSrc = decoderAddress(element)
+    if (!decoderSrc || !current()) return false
+    seekAdmissionRef.current += 1
     retireAudioSeek()
     const request: PendingAudioSeek = {
-      owner, decoderSrc: decoderAddress(element), target: position, kind,
+      owner, decoderSrc, target: position, kind,
       progressId: key ? progressTrackId(track) : null, resumeKey: key,
       timer: null, expired: false, decoderChanged: false, observation: null,
     }
     pendingAudioSeekRef.current = request
+    onAdmitted?.(seekAdmissionRef.current)
     const expire = () => {
       if (pendingAudioSeekRef.current !== request) return
       if (quarantineChangedDecoder(element)) return
@@ -483,16 +503,24 @@ export function AudioPlayerBar({
     if (quarantineChangedDecoder(el)) return
     const request = pendingFor(el)
     if (!event.nativeEvent.isTrusted || !request || activeVideoRef.current ||
-        el.seeking || el.error || el.ended || !Number.isFinite(el.currentTime) ||
-        !readCompactSeekOwner(el, request.target) || !readCompactSeekOwner(el, el.currentTime) ||
-        Math.abs(el.currentTime - request.target) > AUDIO_SEEK_TOLERANCE) return
+        el.seeking || el.error || el.ended) return
     const observed = el.currentTime
+    if (!Number.isFinite(observed) || Math.abs(observed - request.target) > AUDIO_SEEK_TOLERANCE ||
+        readCompactSeekOwner(el, request.target) !== request.owner ||
+        readCompactSeekOwner(el, observed) !== request.owner) return
+    // Native range/position reads can invalidate a request or synchronously
+    // deliver a newer seek. Never retire or save that successor on behalf of
+    // this older acknowledgement, even on the same physical audio element.
+    if (el.seeking || el.error || el.ended || el.currentTime !== observed ||
+        activeVideoRef.current || pendingFor(el) !== request ||
+        pendingAudioSeekRef.current !== request || sourceReadyRef.current !== request.owner ||
+        audioRef.current !== el) return
     retireAudioSeek()
     if (request.resumeKey) resumedTrackIdRef.current = request.resumeKey
     setCurrentTime(observed)
     setSeekNotice(null)
     // Restoring an existing checkpoint does not itself write another checkpoint.
-    if (request.progressId && request.kind === 'manual') {
+    if (request.progressId && (request.kind === 'manual' || request.kind === 'repeat')) {
       lastProgressSaveRef.current = Date.now()
       saveEpisodePlaybackProgress(request.progressId, Math.round(observed * 1000), false, request.owner.profileId)
     }
@@ -530,7 +558,8 @@ export function AudioPlayerBar({
         ready.profileId !== profileId || ready.id !== track?.id || ready.streamUrl !== track?.streamUrl ||
         track?.mediaType === 'radio' || activeVideoRef.current || element.error ||
         !Number.isFinite(element.duration) || element.duration <= 0) return null
-    return ready
+    return sourceReadyRef.current === ready && audioRef.current === element && !activeVideoRef.current
+      ? ready : null
   }
 
   const readCompactSeekOwner = (element: HTMLAudioElement, target?: number) => {
@@ -543,7 +572,10 @@ export function AudioPlayerBar({
         const first = Math.max(0, ranges.start(i))
         const last = Math.min(element.duration, ranges.end(i))
         if (Number.isFinite(first) && Number.isFinite(last) && last > first &&
-            (target === undefined || (first <= target && target <= last))) return ready
+            (target === undefined || (first <= target && target <= last))) {
+          return activeSeekOwner(element) === ready && sourceReadyRef.current === ready &&
+            audioRef.current === element && !activeVideoRef.current ? ready : null
+        }
       }
     } catch {
       // An invalid or disappearing range is not a usable seek target.
@@ -1838,45 +1870,73 @@ export function AudioPlayerBar({
             restorePodcastPosition(event.currentTarget)
           }}
           onEnded={(event) => {
-            if (!isCurrentAudioSource(event.currentTarget) || !event.currentTarget.ended) return
-            if (activeVideoRef.current || quarantineChangedDecoder(event.currentTarget)) return
-            const seekWasPending = Boolean(pendingAudioSeekRef.current)
+            const el = event.currentTarget
+            const owner = sourceReadyRef.current
+            const seekGeneration = seekAdmissionRef.current
+            const playGeneration = playOccurrenceRef.current
+            const previousEndOccurrence = endOccurrenceRef.current
+            const initialPending = pendingAudioSeekRef.current
+            const source = decoderAddress(el)
+            // Repeated native ended notifications while our exact restart is
+            // waiting for seeked are not a new playback completion. In
+            // particular they must not retire its pending play rejection.
+            if (initialPending?.kind === 'repeat' && !initialPending.expired && !initialPending.decoderChanged &&
+                initialPending.owner === owner && initialPending.owner.element === el &&
+                initialPending.decoderSrc === source && pendingAudioSeekRef.current === initialPending &&
+                sourceReadyRef.current === owner && audioRef.current === el) return
+            if (endOccurrenceRef.current !== previousEndOccurrence ||
+                seekAdmissionRef.current !== seekGeneration || playOccurrenceRef.current !== playGeneration ||
+                sourceReadyRef.current !== owner || pendingAudioSeekRef.current !== initialPending) return
+            const endOccurrence = ++endOccurrenceRef.current
+            const current = (generation = seekGeneration) => {
+              // Read the native source first: getters can synchronously retire
+              // this event or admit a newer seek/play on the very same element.
+              const sameSource = decoderAddress(el) === source
+              return sameSource && !!source && !!owner && isCurrentAudioSource(el) &&
+                sourceReadyRef.current === owner && audioRef.current === el &&
+                !activeVideoRef.current && playOccurrenceRef.current === playGeneration &&
+                endOccurrenceRef.current === endOccurrence && seekAdmissionRef.current === generation
+            }
+            if (!owner || !el.ended || !current() || quarantineChangedDecoder(el) ||
+                !current() || pendingAudioSeekRef.current !== initialPending) return
+            const seekWasPending = Boolean(initialPending)
             if (!seekWasPending) setSeekNotice(null)
             startedAudioRef.current = null
             setConfirmedAudio(null)
-            if (!seekWasPending && playIntentRef.current && repeatMode === 'one' && audioRef.current) {
-              audioRef.current.currentTime = 0
-              setCurrentTime(0)
-              if ((track.mediaType === 'podcast' && !track.podcastPreview) || track.mediaType === 'audiobook') {
-                saveEpisodePlaybackProgress(progressTrackId(track), 0, false, profileId)
-              }
-              void audioRef.current.play().catch(() => {})
-              return
-            }
-            // A lone Music item is the whole repeat-all set. Reuse only this decoder
-            // and only if its current finite seekable range still includes the beginning.
-            const el = event.currentTarget
-            if (!seekWasPending && playIntentRef.current && repeatMode === 'all' && queue.length === 0 && track.mediaType === 'music') {
-              const owner = readCompactSeekOwner(el, 0)
-              if (owner) {
-                try {
-                  el.currentTime = 0
-                  setCurrentTime(0)
+            const shouldRepeat = repeatMode === 'one' ||
+              (repeatMode === 'all' && queue.length === 0 && track.mediaType === 'music')
+            let finalGeneration = seekGeneration
+            if (!seekWasPending && playIntentRef.current && shouldRepeat) {
+              const stillEnded = () => el.ended && current() && !pendingAudioSeekRef.current && playIntentRef.current
+              const rangeOwner = readCompactSeekOwner(el, 0)
+              if (!stillEnded()) return
+              if (rangeOwner === owner) {
+                let admittedGeneration: number | undefined
+                const accepted = requestAudioSeek(el, 0, 'repeat', stillEnded, (generation) => { admittedGeneration = generation })
+                // The setter may synchronously admit a successor or retire the
+                // source. An old end cannot subsequently complete that owner.
+                finalGeneration = admittedGeneration ?? seekGeneration
+                if (!current(finalGeneration)) return
+                if (accepted) {
+                  if (admittedGeneration === undefined || !current(finalGeneration)) return
                   setPlaybackPhase('connecting')
-                  void el.play().catch(() => {
-                    if (sourceReadyRef.current === owner && el.paused) {
+                  const failRepeat = () => {
+                    if (el.paused && current(finalGeneration) && playIntentRef.current) {
                       handlePlayFailure('Kinora could not repeat this track.')
                     }
-                  })
+                  }
+                  try { void el.play().catch(failRepeat) } catch { failRepeat() }
                   return
-                } catch {
-                  // A lost seek range falls through to the usual end behaviour.
                 }
               }
             }
+            if (!el.ended || !current(finalGeneration)) return
             if ((track.mediaType === 'podcast' && !track.podcastPreview) || track.mediaType === 'audiobook') {
-              if (!seekWasPending) saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
+              if (!seekWasPending && !pendingAudioSeekRef.current && el.ended && current(finalGeneration)) {
+                saveEpisodePlaybackProgress(progressTrackId(track), 0, true, profileId)
+              }
             }
+            if (!el.ended || !current(finalGeneration)) return
             if (playIntentRef.current && queue.length > 0 && onPlayNext) {
               onPlayNext()
             } else {

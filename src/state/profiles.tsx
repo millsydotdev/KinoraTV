@@ -8,6 +8,7 @@ import { ProfileRegistryPodcastBootstrap } from '../components/ProfileRegistryPo
 import { PROFILES_KEY, ACTIVE_PROFILE_KEY, readStoredProfileRegistry, sameProfileRegistryReceipt, initializeProfileRegistry, writeProfileRegistry, type ProfileRegistryRead } from './profileRegistry'
 import { clearTraktTokens } from '../lib/trakt'
 import {createProfilePin,decodeStoredPinHash,verifyProfilePin} from '../lib/profilePin'
+import { hasDuplicateJsonKeys } from '../lib/bookParser'
 import { clearPodcastProfile } from './podcastSubscriptions'
 import {
   isValidPinFormat,
@@ -119,7 +120,7 @@ function readParentalPin(): ParentalPinState {
   try {
     const slots=readParentalSlots()
     if(slots.secureRaw!==null){
-      let hash:ReturnType<typeof decodeStoredPinHash>=null;try{hash=decodeStoredPinHash(JSON.parse(slots.secureRaw))}catch{/* Preserve the exact unreadable bytes. */}
+      let hash:ReturnType<typeof decodeStoredPinHash>=null;try{const parsed:unknown=JSON.parse(slots.secureRaw);if(!hasDuplicateJsonKeys(slots.secureRaw))hash=decodeStoredPinHash(parsed)}catch{/* Preserve the exact unreadable bytes. */}
       return {...slots,hash,invalid:hash===null}
     }
     const legacy=slots.legacyRaw

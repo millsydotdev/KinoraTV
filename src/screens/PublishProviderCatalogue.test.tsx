@@ -64,7 +64,7 @@ it.each(['filter', 'clear'])('publishes the truthful provider snapshot: %s', asy
       await act(async () => host.querySelector('button')!.click())
       expect(last()).toEqual(['xt-published-a:101'])
       await act(async () => host.querySelectorAll('button')[1]!.click())
-      expect(native.disconnect).toHaveBeenCalledWith('xt-published-a')
+      expect(native.disconnect).not.toHaveBeenCalled() // Browser-only session hide is not a native removal.
       expect(last()).toEqual([])
     }
   } finally {

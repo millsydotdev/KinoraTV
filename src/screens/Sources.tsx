@@ -96,6 +96,7 @@ export function Sources() {
   const now = useNow()
   const store = useStore()
   const toast = useToast()
+  const captureRemovalOwner = useProfileFeedbackOwner()
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('tab')
   const localFoldersFocus = params.get('section') === 'local-folders'
@@ -128,9 +129,21 @@ export function Sources() {
   const inFlightRemove = useRef(false)
   const removeIdRef = useRef(removeId)
   removeIdRef.current = removeId
-  const [sourceRemoveFailure, setSourceRemoveFailure] = useState<{ id: string; message: string } | null>(null)
+  const [sourceRemoveFailure, setSourceRemoveFailure] = useState<{ id: string; message: string; retired?:boolean } | null>(null)
+  const [providerRemovalConfirmation,setProviderRemovalConfirmation]=useState<{
+    id:string;name:string;profileCurrent:()=>boolean;sourceCurrent:()=>boolean
+  }|null>(null)
+  useLayoutEffect(()=>{
+    if(providerRemovalConfirmation&&!providerRemovalConfirmation.profileCurrent()){
+      setProviderRemovalConfirmation(null)
+      setRemoveId(current=>current===providerRemovalConfirmation.id?null:current)
+      setSourceRemoveFailure(null)
+    }
+  })
   const closeRemove = () => {
+    if(inFlightRemove.current)return
     setRemoveId(null)
+    setProviderRemovalConfirmation(null)
     setSourceRemoveFailure(null)
   }
   const [streamCheckerOpen, setStreamCheckerOpen] = useState(false)
@@ -150,7 +163,7 @@ export function Sources() {
   const toRemove = store.sources.find((s) => s.id === removeId)
   const playlistToRemove = store.playlists.find((s) => s.id === removeId)
   const guideToRemove = store.guides.find((g) => g.id === removeId)
-  const xtreamToRemove = store.xtreamSources.find((s) => s.id === removeId)
+  const xtreamToRemove = providerRemovalConfirmation?.id===removeId?providerRemovalConfirmation:null
   const refresh = (s: Source) => {
     store.queueRefresh(s.id)
     toast(`${s.name} is a sample source; nothing is fetched for it.`)
@@ -196,7 +209,35 @@ export function Sources() {
       })
       return
     } else if (xtreamToRemove) {
-      void store.removeXtreamSource(xtreamToRemove.id).then(() => toast(`Removed ${xtreamToRemove.name}`)).catch(() => toast('Kinora could not disconnect this provider.'))
+      if(inFlightRemove.current)return
+      const target=xtreamToRemove
+      const ownerCurrent=target.profileCurrent
+      if(!ownerCurrent())return
+      if(!target.sourceCurrent()){
+        setSourceRemoveFailure({id:target.id,retired:true,message:'This provider changed after confirmation opened. Keep it, then reopen the current provider before removing it.'})
+        return
+      }
+      inFlightRemove.current=true
+      setRemovingSource(true)
+      setSourceRemoveFailure(null)
+      const failed=()=>setSourceRemoveFailure({id:target.id,message:'Could not confirm provider removal. Review the current provider and try again.'})
+      void store.removeXtreamSource(target.id,()=>ownerCurrent()&&target.sourceCurrent()&&removeIdRef.current===target.id).then(result=>{
+        if(!ownerCurrent()||removeIdRef.current!==target.id){setRemoveId(current=>current===target.id?null:current);return}
+        if(result==='failed'){failed();return}
+        if(result==='uncertain'||result==='cleanup-pending'){
+          setSourceRemoveFailure({id:target.id,message:result==='cleanup-pending'
+            ?'Provider removal was saved, but cache cleanup remains pending. Restart Kinora to finish recovery.'
+            :'Provider removal could not be verified. Restart Kinora before retrying.'});return
+        }
+        if(result==='saved')toast(`Removed ${target.name}`)
+        else toast(`Hidden ${target.name} for this browser session. Saved provider configuration was not changed.`)
+        setRemoveId(current=>current===target.id?null:current)
+        setProviderRemovalConfirmation(current=>current===target?null:current)
+      },()=>{if(ownerCurrent()&&removeIdRef.current===target.id)failed()}).finally(()=>{
+        inFlightRemove.current=false
+        setRemovingSource(false)
+      })
+      return
     } else if (toRemove) {
       store.removeSource(toRemove.id)
       toast(`Removed ${toRemove.name}`)
@@ -514,7 +555,14 @@ export function Sources() {
         <Dialog open={!!detail || !!playlistDetail || !!guideDetail || !!xtreamDetail} onClose={() => setDetailId(null)} title={playlistDetail?.name ?? guideDetail?.name ?? xtreamDetail?.name ?? detail?.name ?? ''} variant="sheet">
           {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { setDetailId(null); setRemoveId(playlistDetail.id) }} />}
           {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { setDetailId(null); setRemoveId(guideDetail.id) }} />}
-          {xtreamDetail && <XtreamDetail key={xtreamDetail.id} source={xtreamDetail} onRemove={() => { setDetailId(null); setRemoveId(xtreamDetail.id) }} />}
+          {xtreamDetail && <XtreamDetail key={xtreamDetail.id} source={xtreamDetail} onRemove={() => {
+            const profileCurrent=captureRemovalOwner()
+            const sourceCurrent=store.captureXtreamRemovalOwner(xtreamDetail.id)
+            if(!profileCurrent()||!sourceCurrent){toast('This provider changed. Review the current provider before removing it.');return}
+            setProviderRemovalConfirmation({id:xtreamDetail.id,name:xtreamDetail.name,profileCurrent,sourceCurrent})
+            setSourceRemoveFailure(null)
+            setDetailId(null);setRemoveId(xtreamDetail.id)
+          }} />}
           {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => { setDetailId(null); setRemoveId(detail.id) }} />}
         </Dialog>
 
@@ -524,8 +572,8 @@ export function Sources() {
           title="Remove this source?"
           footer={<>
             <button type="button" className="btn btn-secondary" disabled={removingSource} onClick={closeRemove}>Keep it</button>
-            <button type="button" className="btn btn-danger" aria-disabled={removingSource || undefined} onClick={remove}>
-              {removingSource ? 'Removing…' : sourceRemoveFailure?.id === removeId ? 'Retry removal' : 'Remove source'}
+            <button type="button" className="btn btn-danger" disabled={sourceRemoveFailure?.id===removeId&&sourceRemoveFailure?.retired===true} aria-disabled={removingSource || undefined} onClick={remove}>
+              {removingSource ? 'Removing…' : sourceRemoveFailure?.id === removeId ? sourceRemoveFailure?.retired?'Reopen provider to remove':'Retry removal' : 'Remove source'}
             </button>
           </>}
         >
@@ -537,7 +585,7 @@ export function Sources() {
           {guideToRemove && <p className="muted">{guideToRemove.name} {inNativeShell()
             ? 'will be removed from Sources, including its hand matches. Kinora can then clear its cached listings. Your channels, favourites and history are not affected.'
             : 'will be hidden for this browser session. Saved listings and Library items will not change.'}</p>}
-          {xtreamToRemove && <p className="muted">{xtreamToRemove.name} and its imported movies and series will be removed. Your M3U playlists and XMLTV guides are not affected.</p>}
+          {xtreamToRemove && <p className="muted">{xtreamToRemove.name} {inNativeShell()?'and its imported movies and series will be removed.':'will be hidden for this browser session; saved provider configuration will not change.'} Your M3U playlists and XMLTV guides are not affected.</p>}
           {toRemove && <p className="muted">{toRemove.name} will be removed{toRemove.streams ? `, along with the ${toRemove.streams.total} streams it lists` : ''}. Channels other sources provide are not affected.</p>}
         </Dialog>
 
