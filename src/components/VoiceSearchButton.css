@@ -5,14 +5,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
 
 .voice-search-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: var(--radius-sm, 6px);
   border: 1px solid transparent;
@@ -55,6 +56,10 @@
   gap: 4px;
   font-size: 12px;
   animation: fadeIn 0.15s ease;
+}
+
+.voice-hud .btn-small {
+  min-block-size: 44px;
 }
 
 .voice-hud-title {

@@ -1,10 +1,12 @@
 import { type TitleClassificationDisplay } from '../lib/titleClassification'
 import { playCopyOutcomeSound } from '../lib/soundEffects'
-import { useEffect, useLayoutEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useRef, useSyncExternalStore, useCallback } from 'react'
+import { useProfiles } from '../state/profiles'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { TitleClassificationBadge } from './AgeRatingBadge'
-import { writeClipboardText } from '../lib/clipboard'
+import { writeClipboardText, getClipboardHostFlight, subscribeClipboardHost, tryAcquireClipboardHost, releaseClipboardHost, type ClipboardHostLease } from '../lib/clipboard'
 import './ShareModal.css'
 
 export interface ShareItem {
@@ -65,24 +67,40 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [copiedReceipt, setCopiedReceipt] = useState<{ kind: 'imdb' | 'kinora' | 'app'; url: string } | null>(null)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
-  const [pending, setPending] = useState<'copy' | 'share' | null>(null)
-  const operation = useRef<symbol | null>(null)
+  const flight = useSyncExternalStore(subscribeClipboardHost, getClipboardHostFlight, () => null)
+  const operation = useRef<{ token: symbol; ownerCurrent: () => boolean; viewKey: string; format: 'web' | 'app' } | null>(null)
+  const captureOwner = useProfileFeedbackOwner()
+  const profile = useProfiles()
+  const profileEpoch = profile.getProfileOwnershipSnapshot()?.epoch ?? null
   const generation = useRef(0)
   const [linkFormat, setLinkFormat] = useState<'web' | 'app'>('web')
 
+  const focusTicket = useRef(Symbol('share-focus-owner'))
   const hasDialog = open && item !== null
-  const ownerKey = item ? JSON.stringify([item.kind, item.title, item.deepLinkPath, item.imdbId, item.tmdbId]) : ''
+  const ownerKey = item ? JSON.stringify([item.kind, item.title, buildKinoraDeepLink(item.deepLinkPath).webUrl, item.imdbId, item.tmdbId]) : ''
+  useLayoutEffect(() => { focusTicket.current = Symbol('share-focus-owner') }, [ownerKey, profile.activeProfile.id, profile.activeProfile.createdAt, profileEpoch])
   useLayoutEffect(() => {
     generation.current += 1
+    operation.current = null
     setLinkFormat('web')
     setCopiedReceipt(null)
     setFeedback(null)
-    return () => { generation.current += 1 }
-  }, [hasDialog, ownerKey])
+    return () => { generation.current += 1; operation.current = null }
+  }, [hasDialog, ownerKey, profile.activeProfile.id, profile.activeProfile.createdAt, profileEpoch])
 
+  const requestClose = useCallback(() => {
+    // Retire feedback synchronously even if a parent has not yet committed
+    // the close; the actual host flight still owns its serialization slot.
+    generation.current += 1
+    operation.current = null
+    setCopiedReceipt(null)
+    setFeedback(null)
+    onClose()
+  }, [onClose])
   const changeFormat = (format: 'web' | 'app') => {
     if (format === linkFormat) return
     generation.current += 1
+    operation.current = null
     setLinkFormat(format)
     setCopiedReceipt(null)
     setFeedback(null)
@@ -92,14 +110,22 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
     const dialog = dialogRef.current
     if (!hasDialog || !dialog) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const ticket = focusTicket.current
+    const focusOwnerCurrent = captureOwner()
     if (!dialog.open) dialog.showModal()
     return () => {
+      const before = document.activeElement
       if (dialog.open) dialog.close()
-      if (opener?.isConnected && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
+      const validReturn = ticket === focusTicket.current && focusOwnerCurrent() && opener?.isConnected
+      if (validReturn && opener && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
         opener.focus({ preventScroll: true })
+      } else if (!validReturn && opener && before !== opener && document.activeElement === opener) {
+        // Native dialog.close can itself restore its originally focused
+        // element. Do not retain that stale restoration after owner ABA.
+        opener.blur()
       }
     }
-  }, [hasDialog])
+  }, [hasDialog, captureOwner])
 
   useEffect(() => {
     if (!hasDialog) return
@@ -109,7 +135,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        requestClose()
         return
       }
       if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return
@@ -127,7 +153,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [hasDialog, onClose])
+  }, [hasDialog, requestClose])
 
   useEffect(() => {
     if (!copiedReceipt) return
@@ -145,22 +171,36 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
   const copiedSelected = copiedReceipt?.kind === selectedKind && copiedReceipt.url === activeKinoraUrl
   const copiedImdb = copiedReceipt?.kind === 'imdb' && copiedReceipt.url === imdbUrl
 
+  const pending = flight?.kind ?? null
+  const pendingHere = !!flight && operation.current?.token === flight.token && operation.current.viewKey === ownerKey &&
+    operation.current.format === linkFormat && operation.current.ownerCurrent()
   const startOperation = (kind: 'copy' | 'share') => {
-    if (operation.current) return null
-    const token = Symbol(kind)
-    operation.current = token
-    setPending(kind)
+    // Read the live slot, not a render snapshot: two dialog instances or
+    // reentrant host callbacks cannot admit a second call.
+    if (getClipboardHostFlight() || !dialogRef.current?.open) return null
+    const ownerCurrent = captureOwner()
+    if (!ownerCurrent()) return null
+    const epoch = generation.current
+    const dialog = dialogRef.current
+    const lease = tryAcquireClipboardHost(kind)
+    if (!lease) return null
+    const token = lease.token
+    if (!ownerCurrent() || generation.current !== epoch || !dialog?.open || dialog !== dialogRef.current) {
+      releaseClipboardHost(lease)
+      return null
+    }
+    const attempt = { token, lease, epoch, dialog, ownerCurrent }
+    operation.current = {token, ownerCurrent, viewKey: ownerKey, format: linkFormat}
     setCopiedReceipt(null)
     setFeedback(null)
-    return { token, epoch: generation.current, dialog: dialogRef.current }
+    return attempt
   }
-  const isCurrent = (attempt: { epoch: number; dialog: HTMLDialogElement | null }) =>
-    attempt.epoch === generation.current && !!attempt.dialog?.open && attempt.dialog === dialogRef.current
-  const finishOperation = (token: symbol) => {
-    if (operation.current === token) {
-      operation.current = null
-      setPending(null)
-    }
+  const isCurrent = (attempt: { token: symbol; epoch: number; dialog: HTMLDialogElement | null; ownerCurrent: () => boolean }) =>
+    attempt.token === operation.current?.token && getClipboardHostFlight()?.token === attempt.token &&
+    attempt.epoch === generation.current && !!attempt.dialog?.open && attempt.dialog === dialogRef.current && attempt.ownerCurrent()
+  const finishOperation = (lease: ClipboardHostLease) => {
+    if (operation.current?.token === lease.token) operation.current = null
+    releaseClipboardHost(lease)
   }
 
   const copy = async (url: string, kind: 'imdb' | 'kinora' | 'app', event: React.MouseEvent<HTMLButtonElement>) => {
@@ -169,7 +209,8 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
     const trusted = event.nativeEvent.isTrusted
     const control = event.currentTarget
     try {
-      const copied = await writeClipboardText(url)
+      if (!isCurrent(attempt)) return
+      const copied = await writeClipboardText(url,attempt.lease)
       if (!isCurrent(attempt)) return
       if (trusted && attempt.dialog?.contains(control)) playCopyOutcomeSound(copied)
       if (!copied) {
@@ -179,7 +220,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
       setCopiedReceipt({ kind, url })
       setFeedback({ error: false, text: kind === 'imdb' ? 'IMDb link copied.' : kind === 'kinora' ? 'Web link copied.' : 'App link copied.' })
     } finally {
-      finishOperation(attempt.token)
+      finishOperation(attempt.lease)
     }
   }
 
@@ -195,6 +236,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
         if (isCurrent(attempt)) setFeedback({ error: true, text: 'System sharing is unavailable for this link format. Copy Link instead.' })
         return
       }
+      if (!isCurrent(attempt)) return
       await navigator.share(payload)
       if (isCurrent(attempt)) setFeedback({ error: false, text: 'Link handed to system sharing.' })
     } catch (error) {
@@ -202,7 +244,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
         setFeedback({ error: true, text: 'Could not share the selected link. Copy it instead.' })
       }
     } finally {
-      finishOperation(attempt.token)
+      finishOperation(attempt.lease)
     }
   }
 
@@ -210,9 +252,9 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
     <dialog
       ref={dialogRef}
       className="share-modal-dialog"
-      onClose={onClose}
+      onClose={requestClose}
       onClick={(e) => {
-        if (e.target === dialogRef.current) onClose()
+        if (e.target === dialogRef.current) requestClose()
       }}
       aria-label={`Share ${item.title}`}
     >
@@ -225,7 +267,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
           <button
             type="button"
             className="share-modal-close-btn"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close share dialog"
           >
             <Icon name="x" size={18} />
@@ -370,7 +412,7 @@ export function ShareModal({ open, onClose, item }: ShareModalProps) {
 
         {item.linkNote && <p className="share-operation-note">{item.linkNote}</p>}
         {feedback && <p className="share-operation-note" role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-        {pending && <p className="share-operation-note" role="status">{pending === 'share' ? 'Opening system sharing…' : 'Copy operation in progress…'}</p>}
+        {pending && <p className="share-operation-note" role="status">{pendingHere ? (pending === 'share' ? 'Opening system sharing…' : 'Copy operation in progress…') : 'A previous share or copy operation is still in progress. Wait for it to finish before trying again.'}</p>}
         {!canNativeShare && <p className="share-operation-note">System sharing is unavailable in this environment. Copy the link instead.</p>}
 
         {/* Native System Share */}

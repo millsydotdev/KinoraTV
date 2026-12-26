@@ -13,6 +13,7 @@
  */
 
 import { APP_VERSION } from '../native'
+import { musicCatalogueId, readMusicLibraryPages, type MediaServerMusicTrack } from './musicCatalogue'
 import { mediaServerFetch, readPlexVideoLibraryPages, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
@@ -196,6 +197,13 @@ export class PlexAdapter {
         chapters: isSeries ? undefined : extractPlexChaptersAndMarkers(it),
       }
     })
+  }
+
+  /** Explicit music-track metadata query, never a video title or stream URL. */
+  async getMusicTracks(libraryId:string,serverId:string,isCurrent:()=>boolean):Promise<readonly MediaServerMusicTrack[]>{
+    if(!musicCatalogueId(libraryId)||!musicCatalogueId(serverId))throw Error('Invalid music catalogue source identity.')
+    const url=`${this.baseUrl}/library/sections/${encodeURIComponent(libraryId)}/all?type=10`
+    return readMusicLibraryPages(url,this.headers(),'plex',serverId,libraryId,isCurrent)
   }
 
   /**

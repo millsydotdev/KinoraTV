@@ -22,7 +22,7 @@ export function useTrackedProviderRefresh(sourceId: string) {
     try {
       const receipt = await store.refreshXtreamSource(sourceId, () => {
         task = startTask('Refresh provider catalogue', 'Waiting for the provider catalogue receipt…', undefined, 'profile', 'provider-refresh')
-      })
+      }, feedbackIsCurrent)
       if (receipt.sourceId !== sourceId || !validXtreamPublication(receipt.publication) || !Number.isSafeInteger(receipt.revision)) {
         throw new IngestError('internal', 'Current provider publication unavailable.')
       }
@@ -37,7 +37,10 @@ export function useTrackedProviderRefresh(sourceId: string) {
         if (feedbackIsCurrent()) toast(code === 'busy' ? 'That provider is already being updated or Sources is busy.' : 'This provider cannot be refreshed right now. Review it in Sources.')
         return
       }
-      if (code === 'cancelled') {
+      if (code === 'busy' && error instanceof IngestError && error.message === 'Provider refresh was not submitted because its originating owner changed.') {
+        unconfirmTask(task, error.message)
+        if (feedbackIsCurrent()) toast(error.message)
+      } else if (code === 'cancelled') {
         cancelTask(task)
         if (feedbackIsCurrent()) toast('Provider refresh cancelled.')
       } else if (code !== null && refusedCodes.has(code)) {

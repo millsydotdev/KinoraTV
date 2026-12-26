@@ -1538,9 +1538,11 @@ function DevicesStep({
           <div className="set-text">
             <strong>Voice search &amp; microphone</strong>
             <span className="faint">
-              {isNative || hasSpeechApi
-                ? 'Voice is optional. Review supported options in Settings. Kinora only listens when you explicitly start it.'
-                : 'Speech recognition is unavailable in this browser runtime. Typed search and on-screen keyboard are always available.'}
+              {isNative
+                ? 'Native microphone support is checked in Voice settings. Setup has not verified a microphone or enabled recognition. Typed search and the device keyboard remain available.'
+                : hasSpeechApi
+                  ? 'This browser exposes a speech recognition API, but microphone permission and recognition are not verified. Each capture requires opt-in and separate consent because your browser may use an external recognition service.'
+                  : 'Speech recognition is unavailable in this browser runtime. Typed search and on-screen keyboard are always available.'}
             </span>
             <span className="faint">Amazon Alexa and other external voice assistants are not connected or configured by this setup. Voice search here does not link an assistant account.</span>
           </div>

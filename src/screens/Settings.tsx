@@ -253,7 +253,7 @@ export const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Notifications', section: 'notifications', rowId: 'set-notifications', keywords: 'upcoming programme alerts notification reminder recording episode toast', defaultValue: defaultPrefs.reminderAlerts ? 'On' : 'Off', description: 'Show on-screen alerts before scheduled programmes begin.' },
   { label: 'Background task detail', section: 'notifications', rowId: 'set-task-feedback-detail', keywords: 'feedback operation progress status essential detailed technical notification', description: 'Choose how much detail to show in Background Tasks.', defaultValue: defaultPrefs.taskFeedbackDetail },
   { label: 'Input mode and shortcuts', section: 'shortcuts', rowId: 'set-input-profile', keywords: 'remote gamepad controller xbox playstation switch firestick keyboard shortcut keybind voice microphone', description: 'Choose the button labels shown in the on-screen hint bar.' },
-  { label: 'Household profiles and parental PIN', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'pin parental lockout lock children kids profile avatar switch', description: 'Manage household members, Kids profiles and parental protection.', dependency: 'Protected profile changes may require the parental PIN.' },
+  { label: 'Add household profile', section: 'profiles', rowId: 'set-add-household-profile', keywords: 'household family members new create independent user children kids profile avatar watchlist ratings', description: 'Create an independent household profile with a separate watchlist and ratings. Search does not create it.' },
   { label: 'Enable Gamepad & Controller Input', section: 'shortcuts', rowId: 'input-gamepad-toggle', keywords: 'enable gamepad controller input xbox playstation switch bluetooth usb navigation', defaultValue: 'On', description: 'Allow a connected controller to navigate Kinora and control playback.' },
   { label: 'Swap Confirm & Back Buttons', section: 'shortcuts', rowId: 'input-swap-toggle', keywords: 'swap confirm back buttons east south nintendo a b playstation cross circle controller', defaultValue: 'Off', dependency: 'Applies to gamepad buttons when controller input is enabled.' },
   { label: 'Backspace Acts as Remote Back', section: 'shortcuts', rowId: 'input-backspace-toggle', keywords: 'backspace remote back firestick airmouse mce keyboard', defaultValue: 'On', dependency: 'Ignored while typing into a text box.' },
@@ -2992,7 +2992,7 @@ function ProfilesSection() {
       <Group title="Parental controls & PIN protection">
         <Row
           title="Parental Lock PIN"
-          hint={parentalPin ? 'A 4-digit PIN is active. It is required to switch away from Kids profiles or access mature titles.' : 'No PIN configured. Anyone can switch profiles or access all content freely.'}
+          hint={parentalPin ? 'Household PIN protection is configured for switching from a Kids profile to an adult profile. Individual profile PINs and Kids content restrictions are separate.' : 'No household PIN configured. Individual profile PINs and Kids content restrictions still apply.'}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {parentalPin ? (
@@ -3282,7 +3282,7 @@ function DataSection() {
   const toast = useToast()
   const [confirm, setConfirm] = useState<null | {
     title: string; body: string; action: string
-    run: () => void | boolean | Promise<void>
+    run: () => void | boolean | 'saved' | 'refused' | 'uncertain' | Promise<void>
     preferenceResetProfileId?: string
   }>(null)
   const [preferenceResetError, setPreferenceResetError] = useState('')
@@ -3860,7 +3860,10 @@ function DataSection() {
           title="AI & Voice Services"
           hint="Capability-scoped natural command engine and opt-in push-to-talk voice controls. Microphone hardware remains inactive unless you explicitly turn it on and press Push-to-Talk."
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '480px', width: '100%' }}>
+          <div data-voice-interaction={voiceControl.isListening||voiceControl.browserCaptureConsent||voiceControl.capturedCommand?'active':undefined} onKeyDown={e=>{
+            if(e.key!=='Escape'||(!voiceControl.isListening&&!voiceControl.browserCaptureConsent&&!voiceControl.capturedCommand))return
+            e.preventDefault();e.stopPropagation();voiceControl.stopPushToTalk();document.getElementById('settings-ai-command')?.focus()
+          }} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '480px', width: '100%' }}>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <input
                 type="text"
@@ -3891,40 +3894,61 @@ function DataSection() {
               >
                 Execute
               </button>
-              {voiceControl.config.microphoneEnabled && (
+              {(voiceControl.isSpeechSupported&&voiceControl.config.microphoneEnabled||voiceControl.isListening||voiceControl.browserCaptureConsent||voiceControl.capturedCommand) && (
                 <button
                   type="button"
                   className={`btn btn-small ${voiceControl.isListening ? 'btn-primary' : 'btn-ghost'}`}
                   onClick={() => {
-                    if (voiceControl.isListening) {
+                    if (voiceControl.isListening||voiceControl.browserCaptureConsent||voiceControl.capturedCommand) {
                       voiceControl.stopPushToTalk()
                     } else {
                       void voiceControl.startPushToTalk()
                     }
                   }}
                   aria-pressed={voiceControl.isListening}
+                  aria-busy={voiceControl.isListening}
+                  aria-expanded={!!voiceControl.browserCaptureConsent||!!voiceControl.capturedCommand}
                 >
-                  {voiceControl.isListening ? 'Listening...' : 'Push-to-Talk'}
+                  {voiceControl.isListening ? 'Cancel voice input' : voiceControl.browserCaptureConsent||voiceControl.capturedCommand?'Cancel voice review':'Push-to-Talk'}
                 </button>
               )}
             </div>
+            {voiceControl.browserCaptureConsent&&<div role="group" aria-label="Browser command recognition consent">
+              <p>Browser speech recognition may send microphone audio to your platform recognition service. Choose whether to allow this capture only, or type your command instead.</p>
+              <button type="button" className="btn btn-secondary btn-small" onClick={()=>{
+                const approval=voiceControl.browserCaptureConsent;if(approval)void voiceControl.startPushToTalk(approval)
+              }}>Use browser recognition</button>
+              <button type="button" className="btn btn-secondary btn-small" onClick={()=>{voiceControl.stopPushToTalk();document.getElementById('settings-ai-command')?.focus()}}>Use typed command instead</button>
+            </div>}
+            {voiceControl.isListening&&<p role="status">Voice input requested. Waiting for capture or recognition; microphone activity is not yet confirmed.</p>}
+            {voiceControl.capturedCommand&&<div role="group" aria-label="Review captured Kinora command">
+              <p>Recognised command. Review before executing locally:</p>
+              <p>{voiceControl.capturedCommand.text}</p>
+              <button type="button" className="btn btn-secondary btn-small" onClick={()=>{
+                const captured=voiceControl.capturedCommand
+                if(captured)void voiceControl.confirmCapturedCommand(captured.token).then(res=>{
+                  if(res&&voiceControl.isCurrentResult(res))toast(res.message)
+                })
+              }}>Run captured command</button>
+              <button type="button" className="btn btn-secondary btn-small" onClick={()=>{voiceControl.stopPushToTalk();document.getElementById('settings-ai-command')?.focus()}}>Cancel captured command</button>
+            </div>}
             <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '0.8125rem' }}>
               <label id="settings-ai-microphone" className="settings-checkbox-target"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  cursor: voiceControl.isSpeechSupported ? 'pointer' : 'not-allowed',
-                  opacity: voiceControl.isSpeechSupported ? 1 : 0.65,
+                  cursor: voiceControl.isSpeechSupported||voiceControl.config.microphoneEnabled ? 'pointer' : 'not-allowed',
+                  opacity: voiceControl.isSpeechSupported||voiceControl.config.microphoneEnabled ? 1 : 0.65,
                 }}
               >
                 <input
                   type="checkbox"
-                  disabled={!voiceControl.isSpeechSupported}
-                  checked={voiceControl.isSpeechSupported && voiceControl.config.microphoneEnabled}
+                  disabled={!voiceControl.isSpeechSupported&&!voiceControl.config.microphoneEnabled}
+                  checked={voiceControl.config.microphoneEnabled}
                   onChange={(e) => {
                     voiceControl.updateConfig({ microphoneEnabled: e.target.checked })
-                    if(voiceControl.getSaveStatus()==='saved')toast(e.target.checked ? 'Push-to-talk microphone enabled (manual trigger only)' : 'Microphone access disabled')
+                    if(voiceControl.getSaveStatus()==='saved')toast(e.target.checked ? 'Kinora microphone opt-in enabled (manual trigger only; OS permission separate)' : 'Kinora microphone opt-in disabled')
                   }}
                 />
                 <span>Opt-in Push-to-Talk Mic</span>
@@ -3940,11 +3964,12 @@ function DataSection() {
             </div>
             {voiceControl.isOfflineSpeechSupported ? (
               <div style={{ fontSize: '0.75rem', color: 'var(--text-2)', lineHeight: 1.45 }}>
-                Offline English speech recognition is ready. Kinora captures up to five seconds only after you press Push-to-Talk; audio stays in memory and is not sent over the network.
+                Offline English recognition assets and audio socket are available. Microphone permission, input and actual recognition are not verified yet. Kinora requests up to five seconds only after you press Push-to-Talk; the local recognizer keeps audio in memory and does not send it over the network.
               </div>
             ) : !voiceControl.isSpeechSupported && (
               <div style={{ fontSize: '0.75rem', color: 'var(--text-2)', lineHeight: 1.45 }}>
-                Speech recognition is unavailable in this runtime. Microphone capture stays disabled. Typed natural-language commands above still work locally.
+                {voiceControl.speechSupportNotice??(voiceControl.speechMode==='checking'?'Microphone support is being checked. No microphone capture is active.':'Speech recognition is unavailable in this runtime. Microphone capture stays disabled. Typed natural-language commands above still work locally.')}
+                {voiceControl.config.microphoneEnabled&&' Your saved opt-in is inactive here; you can still revoke it above.'}
               </div>
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -3968,18 +3993,18 @@ function DataSection() {
               {' '}Kinora does not send command text to an external AI provider. Any previously saved endpoint and model are retained but not used.
             </p>
             {voiceControl.lastResult && (
-              <div style={{ fontSize: '0.75rem', color: voiceControl.lastResult.success ? 'var(--text-2)' : 'var(--red, #e55)' }}>
+              <div role="status" style={{ fontSize: '0.75rem', color: voiceControl.lastResult.success ? 'var(--text-2)' : 'var(--red, #e55)' }}>
                 Last result: {voiceControl.lastResult.message}
               </div>
             )}
             {voiceControl.saveStatus==='not-saved' && <p role="alert">AI preferences were not confirmed. Microphone, spoken replies and external provider are disabled for this session. Previous saved settings may return after restart.</p>}
             {voiceControl.lastError && (
-              <div style={{ fontSize: '0.75rem', color: 'var(--red, #e55)' }}>
+              <div role="alert" style={{ fontSize: '0.75rem', color: 'var(--red, #e55)' }}>
                 {voiceControl.lastError}
               </div>
             )}
             <div style={{ fontSize: '0.75rem', color: 'var(--text-3)' }}>
-              Speech input: {voiceControl.providerName} ({voiceControl.isListening ? 'Microphone active' : 'Hardware idle'})
+              Speech input: {voiceControl.providerName} ({voiceControl.isListening ? 'Capture pending' : 'No active request'})
             </div>
           </div>
         </Row>
@@ -4315,8 +4340,10 @@ function DataSection() {
                 return
               }
               const result = await confirm?.run()
-              if (resetProfileId !== undefined && result === false) {
-                setPreferenceResetError('Could not reset settings. Your preferences are unchanged. Check storage and try again.')
+              if (resetProfileId !== undefined && result !== 'saved') {
+                setPreferenceResetError(result === 'uncertain'
+                  ? 'Could not confirm the reset. Check saved preferences before trying again.'
+                  : 'Could not reset settings. Your preferences are unchanged by this reset. Check storage and try again.')
                 return
               }
               toast('Done')

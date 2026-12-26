@@ -6,6 +6,7 @@ export { isTauri }
 import packageInfo from '../../package.json'
 import type { ProgrammeArtworkOrigin } from '../data/types'
 import { normalizeReleaseVersion, releasePrerelease } from './strictVersion'
+import { canonicalDownloadRequestShape } from './downloadAdmission'
 import { validXtreamPublication } from './xtreamPlaybackRef'
 import { exactCatchupReceipt, validCatchupOwner, type CatchupSelection, type CatchupOwnerReceipt, type CatchupOwnerProof } from './xtreamCatchupIdentity'
 export { ownedXtreamStreamUrl } from './xtreamPlaybackRef'
@@ -925,10 +926,11 @@ export function parseOwnedStalkerSourceReceipt(raw: unknown, expectedOwner: stri
   return {source,catalogue:{ownerId:expectedOwner,publication:cat.publication,name:cat.name,genres,channels,vod}}
 }
 
-async function invokeOwnedStalkerSource(command:'stalker_add_saved'|'stalker_reconnect_legacy'|'stalker_refresh_saved', ownerId:string, operationId:string, lease:SavedSourceWriteLease, params:Record<string,string>):Promise<OwnedStalkerSourceReceipt>{
+async function invokeOwnedStalkerSource(command:'stalker_add_saved'|'stalker_reconnect_legacy'|'stalker_refresh_saved', ownerId:string, operationId:string, lease:SavedSourceWriteLease, params:Record<string,string>, admission:()=>boolean=()=>true):Promise<OwnedStalkerSourceReceipt>{
   if (!isTauri() || !stalkerOwnerId(ownerId) || sourceWriteLease!==lease || !/^stalker-[a-z0-9-]{1,64}$/.test(operationId)) throw stalkerInvalid()
   await lease.ready
   if (sourceWriteLease!==lease) throw stalkerInvalid()
+  if(!admission()||sourceWriteLease!==lease)throw new IngestError('busy','Stalker refresh was not submitted because its originating owner changed.')
   try {
     const raw=await invoke(command,{ownerId,operationId,...params})
     if (sourceWriteLease!==lease) throw stalkerInvalid()
@@ -941,8 +943,8 @@ export function addOwnedStalkerSource(ownerId:string,portalUrl:string,mac:string
 export function reconnectLegacyStalkerSource(ownerId:string,mac:string,operationId:string,lease:SavedSourceWriteLease) {
   return invokeOwnedStalkerSource('stalker_reconnect_legacy',ownerId,operationId,lease,{mac})
 }
-export function refreshOwnedStalkerSource(ownerId:string,operationId:string,lease:SavedSourceWriteLease) {
-  return invokeOwnedStalkerSource('stalker_refresh_saved',ownerId,operationId,lease,{})
+export function refreshOwnedStalkerSource(ownerId:string,operationId:string,lease:SavedSourceWriteLease,admission?:()=>boolean) {
+  return invokeOwnedStalkerSource('stalker_refresh_saved',ownerId,operationId,lease,{},admission)
 }
 export async function getOwnedStalkerStatus(ownerId:string):Promise<OwnedStalkerStatus> {
   if (!isTauri() || !stalkerOwnerId(ownerId)) throw stalkerInvalid()
@@ -1009,6 +1011,17 @@ export async function getStalkerEpg(_channelId:string):Promise<StalkerEpgProgram
 export async function disconnectStalker():Promise<void>{}
 export async function isStalkerConnected():Promise<boolean>{return false}
 
+// Raw action evidence is deliberately stricter than legacy inventory parsing.
+function checkedDownloadAction(raw: unknown, expectedId?: string, expectedUrl?: string, expectedShape?: {kind:string;extension:string}): DownloadItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const row = raw as Record<string, unknown>
+  if (typeof row.id !== 'string' || !row.id.trim() || (expectedId !== undefined && row.id !== expectedId)) return null
+  if (expectedUrl !== undefined && row.url !== expectedUrl) return null
+  if(expectedShape&&(row.kind!==expectedShape.kind||row.extension!==expectedShape.extension))return null
+  if (typeof row.status !== 'string' || !['queued','downloading','paused','completed','failed','cancelled'].includes(row.status)) return null
+  return parseDownloadItem(raw)
+}
+
 export async function startDownload(
   url: string,
   title: string,
@@ -1017,9 +1030,11 @@ export async function startDownload(
   artworkUrl?: string | null,
 ): Promise<DownloadItem | null> {
   if (!isTauri()) return null
+  let shape:ReturnType<typeof canonicalDownloadRequestShape>
+  try{shape=canonicalDownloadRequestShape(kind,extension)}catch{throw new IngestError('unsupported-stream','Invalid download file extension.')}
   try {
-    const raw = await invoke('start_download', { url, title, kind, extension, artworkUrl: artworkUrl ?? null })
-    return raw ? parseDownloadItem(raw) : null
+    const raw = await invoke('start_download', { url, title, ...shape, artworkUrl: artworkUrl ?? null })
+    return checkedDownloadAction(raw, undefined, url,shape)
   } catch (e) {
     throw toIngestError(e, 'Kinora could not start this download.')
   }
@@ -1029,7 +1044,7 @@ export async function pauseDownload(id: string): Promise<DownloadItem | null> {
   if (!isTauri()) return null
   try {
     const raw = await invoke('pause_download', { id })
-    return raw ? parseDownloadItem(raw) : null
+    return checkedDownloadAction(raw, id)
   } catch (e) {
     throw toIngestError(e, 'Kinora could not pause this download.')
   }
@@ -1039,7 +1054,7 @@ export async function resumeDownload(id: string): Promise<DownloadItem | null> {
   if (!isTauri()) return null
   try {
     const raw = await invoke('resume_download', { id })
-    return raw ? parseDownloadItem(raw) : null
+    return checkedDownloadAction(raw, id)
   } catch (e) {
     throw toIngestError(e, 'Kinora could not resume this download.')
   }
@@ -1068,7 +1083,16 @@ export async function getDownloads(strict = false): Promise<DownloadItem[]> {
   try {
     const raw = await invoke('get_downloads')
     if (!Array.isArray(raw)) throw new Error('Download list was not confirmed.')
-    return raw.map(parseDownloadItem)
+    if (!strict) return raw.map(parseDownloadItem)
+    const rows: DownloadItem[] = []
+    const ids = new Set<string>()
+    for (const value of raw) {
+      const row = checkedDownloadAction(value)
+      if (!row || ids.has(row.id)) throw new Error('Download list was not confirmed.')
+      ids.add(row.id)
+      rows.push(row)
+    }
+    return rows
   } catch {
     if (strict) throw new Error('Could not read downloads.')
     return []
@@ -2630,12 +2654,17 @@ export async function fetchGuide(id: string, url: string, operationId?: string, 
   return guideCall('fetch_guide', { id, url, ...(operationId ? { operationId } : {}), ...(savedOwnerAddedAt === undefined ? {} : { savedOwnerAddedAt }) })
 }
 
+/** Renderer-only refusal: the selected file was never submitted to the native guide importer. */
+export class GuideFileAdmissionRetired extends Error {}
+
 /** Sends the bytes of a guide file the user picked (plain or gzip) to Rust; no path is shared. */
-export async function readGuideFile(id: string, file: File, savedOwnerAddedAt?: number): Promise<GuideSummary | null> {
+export async function readGuideFile(id: string, file: File, savedOwnerAddedAt?: number, current:()=>boolean=()=>true): Promise<GuideSummary | null> {
   if (!isTauri()) return null
   if (savedOwnerAddedAt !== undefined && !isTime(savedOwnerAddedAt)) throw new IngestError('storage', 'Select the current saved guide again.')
   if (file.size > MAX_GUIDE_BYTES) throw new IngestError('too-large', 'That file is larger than the 64 MB guide limit.')
-  return guideCall('import_guide_file', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-guide-id': id, ...(savedOwnerAddedAt === undefined ? {} : { 'x-guide-owner-added-at': String(savedOwnerAddedAt) }) } })
+  const body=new Uint8Array(await file.arrayBuffer())
+  if(!current())throw new GuideFileAdmissionRetired()
+  return guideCall('import_guide_file', body, { headers: { 'x-guide-id': id, ...(savedOwnerAddedAt === undefined ? {} : { 'x-guide-owner-added-at': String(savedOwnerAddedAt) }) } })
 }
 
 /** What Rust holds for a guide (from this session or its cache); `null` when nothing is held or outside the shell. */

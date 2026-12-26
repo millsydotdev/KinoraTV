@@ -76,6 +76,7 @@ export function BookReaderModal({
   const readerSurfaceRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const tocButtonRef = useRef<HTMLButtonElement>(null)
   const localFileGeneration = useRef(0)
   const chapterRefs = useRef<(HTMLElement | null)[]>([])
   const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number; exactParagraph?: boolean } | null>(null)
@@ -444,6 +445,8 @@ export function BookReaderModal({
     }
     setBookmarks(updated)
     setReaderStatus(progressEdition === null ? 'Session bookmark removed.' : 'Bookmark removed.')
+    // The focused removal control disappears. Keep focus within the open Reader.
+    tocButtonRef.current?.focus({ preventScroll: true })
   }
 
   const goToSection = (index: number) => {
@@ -454,6 +457,9 @@ export function BookReaderModal({
   }
 
   const goToSearchResult = (chapterIndex: number, paragraphIndex: number) => {
+    // The selected button is about to unmount. Return keyboard ownership to
+    // the reading region without changing the chosen scroll destination.
+    contentRef.current?.focus({ preventScroll: true })
     setShowToc(false)
     if (chapterIndex === currentPage) {
       setParagraphIndex(paragraphIndex)
@@ -583,6 +589,7 @@ export function BookReaderModal({
             <>
               <button
                 type="button"
+                ref={tocButtonRef}
                 className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`} data-tour="reader-contents"
                 onClick={() => setShowToc((v) => !v)}
                 aria-expanded={showToc}
@@ -607,6 +614,7 @@ export function BookReaderModal({
           {isPdfMode && (
             <button
               type="button"
+              ref={tocButtonRef}
               className={`book-reader-tool-btn ${showToc ? 'is-active' : ''}`} data-tour="reader-contents"
               onClick={() => setShowToc((v) => !v)}
               aria-expanded={showToc}
@@ -669,7 +677,7 @@ export function BookReaderModal({
         <section className="book-reader-settings-bar" aria-label="Reader appearance settings">
           <div className="book-setting-group">
             <span className="book-setting-label">Theme:</span>
-            <div className="book-theme-options" role="radiogroup" aria-label="Reading theme">
+            <div className="book-theme-options" role="group" aria-label="Reading theme">
               {(['dark', 'sepia', 'black', 'light'] as ReaderTheme[]).map((t) => (
                 <button
                   key={t}
@@ -679,12 +687,13 @@ export function BookReaderModal({
                   onClick={() => setTheme(t)}
                   title={`${t} theme`}
                   aria-label={`${t} theme`}
+                  aria-pressed={theme === t}
                 />
               ))}
             </div>
           </div>
 
-          <div className="book-setting-group">
+          <div className="book-setting-group" role="group" aria-label="Reading font">
             <span className="book-setting-label">Font:</span>
             {(['serif', 'sans', 'mono'] as ReaderFont[]).map((f) => (
               <button
@@ -693,6 +702,7 @@ export function BookReaderModal({
                 className={`book-reader-tool-btn ${fontFamily === f ? 'is-active' : ''}`}
                 disabled={!readerAppearance.available}
                 onClick={() => setFontFamily(f)}
+                aria-pressed={fontFamily === f}
               >
                 {f.charAt(0).toUpperCase() + f.slice(1)}
               </button>
@@ -710,7 +720,7 @@ export function BookReaderModal({
             </button>
           </div>
 
-          <div className="book-setting-group">
+          <div className="book-setting-group" role="group" aria-label="Reading line spacing">
             <span className="book-setting-label">Spacing:</span>
             {[
               { label: 'Compact', val: 1.5 },
@@ -723,6 +733,7 @@ export function BookReaderModal({
                 className={`book-reader-tool-btn ${lineHeight === opt.val ? 'is-active' : ''}`}
                 disabled={!readerAppearance.available}
                 onClick={() => setLineHeight(opt.val)}
+                aria-pressed={lineHeight === opt.val}
               >
                 {opt.label}
               </button>
@@ -796,8 +807,13 @@ export function BookReaderModal({
                     type="button"
                     className="book-reader-tool-btn"
                     onClick={() => {
-                      if (pageOnly) goToSection(bm.chapterIndex)
-                      else goToSearchResult(bm.chapterIndex, bm.paragraphIndex ?? 0)
+                      if (pageOnly) {
+                        const readingSurface = isPdfMode
+                          ? contentRef.current?.querySelector<HTMLCanvasElement>('.pdf-reader-page-canvas')
+                          : contentRef.current
+                        readingSurface?.focus({ preventScroll: true })
+                        goToSection(bm.chapterIndex)
+                      } else goToSearchResult(bm.chapterIndex, bm.paragraphIndex ?? 0)
                       setShowToc(false)
                     }}
                   >

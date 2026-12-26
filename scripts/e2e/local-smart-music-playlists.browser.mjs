@@ -10,6 +10,7 @@ import path from 'node:path'
 const origin=new URL(process.env.KINORA_E2E_ORIGIN)
 assert.equal(origin.hostname,'127.0.0.1')
 assert.equal(origin.protocol,'http:')
+assert.match(origin.origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 assert.equal(origin.href,origin.origin+'/')
 const ui='http://tauri.localhost'
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
@@ -24,8 +25,10 @@ assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 const delta=hash(git('diff','--binary','HEAD','--','src','src-tauri/src','index.html','package.json'))
 assert.equal(delta,process.env.KINORA_REVIEWED_DIFF_SHA??hash(''))
 const product={
- 'src/screens/MusicScreen.tsx':baseline?'b9a92da50c3136a92ed07cc2bdfbdefe0ac0570eed02d1b40175926e4feda508':'917960ee0297d2096aa41416e6e073a8fd5c6ca475d9dfcb9390815801332716',
+ 'src/screens/MusicScreen.tsx':baseline?'b9a92da50c3136a92ed07cc2bdfbdefe0ac0570eed02d1b40175926e4feda508':'c19241f828f25f4a639df75a1a79ee2adf8ac3d930c6ba7aa830264bc7b0981d',
  ...baseline?{}:{
+  'src/lib/localMusicPlaylists.ts':'696162987df4b66f19a264ef01c218ef75ab7511c136f6e00355b9470b067512',
+  'src/screens/LocalMusicPlaylists.tsx':'4e61b9cb1c7f34e6e07ba10ae315130f21de1879216d3fff8c0619f7aa9ab42c',
   'src/lib/localSmartMusicPlaylists.ts':'33e2823e76af1a188ee8cb797b79e0608286c0bad4d4ef5acd93f6a1441f935a',
   'src/screens/LocalSmartMusicPlaylists.tsx':'3b4d1a052992a20549c037f1a7a97b6bb06440d6b71326efb728ccedbccc2ac5',
  },
@@ -40,7 +43,8 @@ const req=createRequire(process.env.PW_REQUIRE)
 const {chromium}=req('playwright-core')
 const mod=process.env.KINORA_CHROMIUM?null:req('@sparticuz/chromium')
 const bin=mod?.default??mod
-const browser=await chromium.launch({headless:true,executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath(),args:bin?.args.filter(a=>a!=='--single-process')})
+if(!baseline)assert.ok(process.env.KINORA_CHROMIUM,'Qualified sandbox-capable Chromium is required for current real manual and smart acceptance')
+const browser=await chromium.launch({headless:true,chromiumSandbox:!baseline,executablePath:process.env.KINORA_CHROMIUM??await bin.executablePath(),args:bin?.args.filter(a=>a!=='--single-process')})
 const owner={id:'default',name:'Authored Smart Owner'}
 const guest={id:'profile-guest243',name:'Authored Smart Guest'}
 const rootkey='kinora.local_music_smart_playlists.v1.'
@@ -92,7 +96,16 @@ try{
      requests.push({id:asset.track.id,start,end,size:body.length,sha:hash(body)})
      return route.fulfill({status:m?206:200,headers,body})
     }
-    if(u.origin===ui)return route.fulfill({response:await route.fetch({url:origin.origin+u.pathname+u.search})})
+    if(u.origin===ui){
+     if(request.method()!=='GET'&&request.method()!=='HEAD'){denied.push({origin:u.origin,resource:'non-static method'});return route.abort()}
+     const target=new URL(origin.origin+u.pathname+u.search)
+     assert.equal(target.origin,origin.origin)
+     const response=await route.fetch({url:target.href,maxRedirects:0})
+     if(response.url()!==target.href||(response.status()>=300&&response.status()<400)||response.headers().location){
+      denied.push({origin:u.origin,resource:'local redirect refused'});return route.abort()
+     }
+     return route.fulfill({response})
+    }
     if(u.protocol==='data:'||u.href.startsWith('blob:'+ui+'/'))return route.continue()
     denied.push({origin:u.origin,resource:request.resourceType()})
     return route.abort()
@@ -184,13 +197,13 @@ try{
     await button('Profile: '+to.name,p).waitFor()
     await p.waitForFunction(id=>localStorage.getItem('kinora.active_profile.v1')===id,to.id)
    }
-   const decode=async track=>{
-    await p.waitForFunction(({src,duration})=>{
+   const decode=async (track,requestStart=0,eventStart=0)=>{
+    await p.waitForFunction(({src,duration,eventStart})=>{
      const a=document.querySelector('aside.audio-player-bar audio')
      return a?.currentSrc===src&&!a.paused&&a.currentTime>.35&&Math.abs(a.duration-duration)<.05&&
-       a.webkitAudioDecodedByteCount>0&&window.smart243.events.some(e=>e.src===src&&e.trusted&&e.type==='playing')
-    },{src:sourceFor(track),duration:track.durationSecs},{timeout:16000})
-    const request=requests.find(r=>r.id===track.id&&r.size>44)
+       a.webkitAudioDecodedByteCount>0&&window.smart243.events.slice(eventStart).some(e=>e.src===src&&e.trusted&&e.type==='playing')
+    },{src:sourceFor(track),duration:track.durationSecs,eventStart},{timeout:16000})
+    const request=requests.slice(requestStart).find(r=>r.id===track.id&&r.size>44)
     assert.ok(request)
     assert.equal(request.sha,hash(media.get(sourceFor(track)).body.subarray(request.start,request.end+1)))
     return p.evaluate(()=>{const a=document.querySelector('aside.audio-player-bar audio');return{seconds:a.currentTime,bytes:a.webkitAudioDecodedByteCount,duration:a.duration}})
@@ -340,8 +353,71 @@ try{
    assert.deepEqual(await p.evaluate(()=>window.smart243.foreignCalls),[])
    assert.deepEqual(errors,[])
    assert.deepEqual(denied.filter(x=>x.resource!=='image'),[])
+   // The prior smart acceptance remains complete and unchanged. Now test the
+   // separate manual playlist authority on the same authored decoder fixtures.
+   await navigate()
+   const manualMode=panel.getByRole('button',{name:'Playlists',exact:true})
+   await hit(manualMode)
+   const manualSelect=panel.getByLabel('Your local playlists',{exact:true})
+   await manualSelect.press('ArrowDown')
+   if(await manualSelect.inputValue()!=='lp_authored243')await manualSelect.press('Enter')
+   assert.equal(await manualSelect.inputValue(),'lp_authored243')
+   await panel.getByRole('heading',{name:'Keep existing manual list',exact:true}).waitFor()
+   const manualButton=name=>panel.getByRole('button',{name,exact:true})
+   const nameField=panel.getByLabel('Playlist name',{exact:true})
+   const replaced=JSON.stringify([{id:'lp_authored243',name:'Peer replacement',trackIds:[second.id,first.id,'la_missing243']}])
+   const requestsBeforeManual=requests.length
+   const eventsBeforeManual=await p.evaluate(()=>window.smart243.events.length)
+   const queueBeforeManual=await p.evaluate(()=>localStorage.getItem('kinora.audio_queue.v1'))
+   // Authored peer storage replacement only; never inject an application
+   // command, call the playback callback, or manufacture a decoder receipt.
+   await p.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:keys.manual,raw:replaced})
+   await hit(manualButton('Play playlist'))
+   await panel.getByRole('alert').filter({hasText:'Saved playlists changed. Reload them before editing or playing.'}).waitFor()
+   assert.equal(await p.evaluate(()=>localStorage.getItem('kinora.audio_queue.v1')),queueBeforeManual)
+   assert.equal(await p.evaluate(()=>window.smart243.events.length),eventsBeforeManual)
+   assert.equal(requests.length,requestsBeforeManual)
+   assert.equal((await snapshot()).manual,replaced)
+   assert.ok(await manualButton('Play playlist').isDisabled())
+   await shot('manual-stale-play-refused')
+   await hit(manualButton('Reload saved playlists'))
+   await panel.getByRole('heading',{name:'Peer replacement',exact:true}).waitFor()
+   await panel.getByText(/1 unavailable\. Playback skips them/).waitFor()
+   await nameField.fill('Stale rename')
+   await p.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:keys.manual,raw:manual})
+   await hit(manualButton('Save name'))
+   await panel.getByRole('alert').filter({hasText:'Saved playlists changed. Reload them before editing or playing.'}).waitFor()
+   assert.equal((await snapshot()).manual,manual)
+   assert.equal(await p.evaluate(()=>localStorage.getItem('kinora.audio_queue.v1')),queueBeforeManual)
+   await p.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:keys.manual,raw:replaced})
+   await hit(manualButton('Reload saved playlists'))
+   await panel.getByRole('heading',{name:'Peer replacement',exact:true}).waitFor()
+   await p.evaluate(()=>{window.smart243.refuseCatalogue=true})
+   await hit(manualButton('Refresh music catalogue'))
+   await panel.getByText('Local music availability could not be verified. Refresh the catalogue before playing or adding tracks.',{exact:true}).waitFor()
+   assert.ok(await manualButton('Play playlist').isDisabled())
+   assert.equal(requests.length,requestsBeforeManual)
+   await p.evaluate(()=>{window.smart243.refuseCatalogue=false})
+   await hit(manualButton('Refresh music catalogue'))
+   await p.waitForFunction(()=>[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Play playlist'&&!e.disabled))
+   const remainder=JSON.parse(queueBeforeManual||'[]').map(t=>t.id).filter(id=>id!==first.id&&id!==second.id)
+   await hit(manualButton('Play playlist'))
+   const manualSecondDecode=await decode(second,requestsBeforeManual,eventsBeforeManual)
+   await p.waitForFunction(({src,start})=>window.smart243.events.slice(start).some(e=>e.trusted&&e.type==='playing'&&e.src===src),{src:sourceFor(second),start:eventsBeforeManual})
+   assert.ok(requests.slice(requestsBeforeManual).some(row=>row.id===second.id&&row.size>44))
+   await waitQueue([first.id,...remainder])
+   await shot('manual-reloaded-exact-order')
+   const manualFirstDecode=await decode(first,requestsBeforeManual,eventsBeforeManual)
+   await p.waitForFunction(({src,start})=>window.smart243.events.slice(start).some(e=>e.trusted&&e.type==='playing'&&e.src===src),{src:sourceFor(first),start:eventsBeforeManual})
+   assert.ok(requests.slice(requestsBeforeManual).some(row=>row.id===first.id&&row.size>44))
+   await waitQueue(remainder)
+   assert.deepEqual(await snapshot(),{...final,manual:replaced})
+   assert.deepEqual(await p.evaluate(()=>window.smart243.foreignCalls),[])
+   assert.deepEqual(errors,[])
+   assert.deepEqual(denied.filter(x=>x.resource!=='image'),[])
    observations.push({width,refusalAndRetry:true,reload:true,noMatchAndUnknownBlocked:true,guestIsolated:true,guestProfilePurged:true,
-    exactOwnerListDeleted:true,manualAndVideoIntact:true,firstDecode,secondDecode,deniedImages:denied.length,requests})
+    exactOwnerListDeleted:true,manualAndVideoIntact:true,firstDecode,secondDecode,
+    manualStalePlayAndEditRefused:true,manualUnknownCatalogueBlocked:true,manualReloadedExactOrder:true,manualSecondDecode,manualFirstDecode,deniedImages:denied.length,requests})
   }finally{await ctx.close()}
  }
 }finally{await browser.close()}

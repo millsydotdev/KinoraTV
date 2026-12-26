@@ -88,3 +88,22 @@ export function mediaServerDownloadNotice(permission?: 'allowed' | 'denied'): st
   if (permission === 'allowed') return 'The last provider catalogue reported download availability, but secure media-server downloads are not supported in Kinora yet.'
   return 'This media server has not confirmed download permission. Playback is still available.'
 }
+
+/** Another equivalent native admission is already in progress. This is not a
+ * failed transfer, an accepted request or an automatic retry.
+ */
+export class DownloadAdmissionBusyError extends Error {
+  constructor(){
+    super('An equivalent download request is still being submitted. Wait for it to finish and check Downloads before retrying.')
+    this.name='DownloadAdmissionBusyError'
+  }
+}
+
+/** Exact request presentation sent to the native direct-file queue. */
+export function canonicalDownloadRequestShape(kind:string,extension:string){
+  const cleaned=asciiLower(extension.trim().replace(/^\.+/,''))||'mp4'
+  // Match the actual native ASCII-alphanumeric limit. In particular a dot
+  // followed by whitespace is invalid, not a second normalization opportunity.
+  if(!/^[A-Za-z0-9]{1,16}$/.test(cleaned))throw new Error('Invalid download file extension.')
+  return {kind:kind.trim(),extension:cleaned}
+}

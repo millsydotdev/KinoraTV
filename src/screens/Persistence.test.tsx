@@ -164,7 +164,7 @@ describe('restoring saved sources at start', () => {
     native.fetchPlaylist.mockReturnValue(refresh.promise)
     await mount('/sources')
     expect(native.fetchPlaylist).toHaveBeenCalledTimes(1)
-    expect(native.fetchPlaylist).toHaveBeenCalledWith(SOURCE_URL)
+    expect(native.fetchPlaylist).toHaveBeenCalledWith(SOURCE_URL,expect.stringMatching(/^playlist-[a-z0-9-]{1,64}$/))
     expect(native.readPlaylistFile).not.toHaveBeenCalled()
     expect(text()).toContain('Importing…') // the URL source is refreshing
     expect(text()).toContain('Saved · 1 channel') // the file source shows its saved list

@@ -512,6 +512,34 @@ describe('DownloadsModal', () => {
     expect(controls.getAttribute('aria-label')).toBe('Pause Interstellar')
   })
 
+  it.each([null, 'wrong-id', 'contradictory-status'])('withholds resume confirmation on an uncorrelated action receipt (%s) even if the list later reports queued', async (receipt) => {
+    const paused=mockItems[2]!
+    const queued={...paused,status:'queued' as const}
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([paused]).mockResolvedValueOnce([queued])
+    vi.mocked(nativeModule.resumeDownload).mockResolvedValueOnce(receipt===null?null:receipt==='contradictory-status'?{...queued,status:'paused'}:{...queued,id:receipt})
+    await act(async()=>root.render(<BackgroundTaskProvider><DownloadsModal open={true} onClose={vi.fn()}/><BackgroundTaskTrigger/></BackgroundTaskProvider>))
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Resume download"]')!.click())
+    expect(nativeModule.resumeDownload).toHaveBeenCalledWith(paused.id)
+    expect(host.textContent).toContain('Resume could not be confirmed. Check the download’s current status before trying again.')
+    await act(async()=>host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+    expect(host.querySelector('.ds-task-pop')?.textContent).toContain('Resume download')
+    expect(host.querySelector('.ds-task-pop')?.textContent).not.toContain('Done')
+  })
+
+  it('withholds pause confirmation when the exact direct action reports completion but the current list reports paused', async()=>{
+    const running=mockItems[0]!
+    const paused={...running,status:'paused' as const}
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([running]).mockResolvedValueOnce([paused])
+    vi.mocked(nativeModule.pauseDownload).mockResolvedValueOnce({...running,status:'completed'})
+    await act(async()=>root.render(<BackgroundTaskProvider><DownloadsModal open={true} onClose={vi.fn()}/><BackgroundTaskTrigger/></BackgroundTaskProvider>))
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Pause download"]')!.click())
+    expect(nativeModule.pauseDownload).toHaveBeenCalledWith(running.id)
+    expect(host.textContent).toContain('Pause could not be confirmed. Check the download’s current status before trying again.')
+    await act(async()=>host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+    expect(host.querySelector('.ds-task-pop')?.textContent).toContain('Pause download')
+    expect(host.querySelector('.ds-task-pop')?.textContent).not.toContain('Done')
+  })
+
   it('triggers pause and resume operations', async () => {
     await act(async () => {
       root.render(<DownloadsModal open={true} onClose={vi.fn()} />)

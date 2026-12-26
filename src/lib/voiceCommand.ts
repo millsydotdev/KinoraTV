@@ -7,7 +7,10 @@
 
 import { dispatchKinoraCommand } from './commands'
 
-export type VoiceState = 'idle' | 'listening' | 'processing' | 'unsupported' | 'error'
+export type VoiceState = 'idle' | 'starting' | 'listening' | 'processing' | 'unsupported' | 'error'
+export const BROWSER_VOICE_START_TIMEOUT_MS=10_000
+export const BROWSER_VOICE_TERMINAL_TIMEOUT_MS=20_000
+export const BROWSER_VOICE_STOP_TIMEOUT_MS=5_000
 
 export type VoiceAction =
   | { type: 'tune_channel'; query: string; channelNumber?: number }
@@ -195,114 +198,98 @@ export function executeVoiceAction(
   }
 }
 
-/** Controller managing speech recognition lifecycle and callbacks. */
+/** Controller owning one actual browser recognition, pending/terminal budget and final transcript. */
 export class VoiceRecognitionController {
   private recognition: any = null
   private state: VoiceState = 'idle'
   private listeners = new Set<(state: VoiceState, transcript: string) => void>()
   private lastTranscript = ''
   private finalTranscript = ''
+  private timer:ReturnType<typeof setTimeout>|null=null
 
-  constructor(lang = 'en-US') {
-    if (typeof window === 'undefined') {
-      this.state = 'unsupported'
-      return
-    }
-    const w = window as any
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition
-    if (!SpeechRec) {
-      this.state = 'unsupported'
-      return
-    }
-
-    try {
-      this.recognition = new SpeechRec()
-      this.recognition.lang = lang
-      this.recognition.continuous = false
-      this.recognition.interimResults = true
-
-      this.recognition.onstart = () => {
-        this.state = 'listening'
+  constructor(lang='en-US'){
+    if(typeof window==='undefined'){this.state='unsupported';return}
+    const w=window as any
+    const SpeechRec=w.SpeechRecognition||w.webkitSpeechRecognition
+    if(!SpeechRec){this.state='unsupported';return}
+    try{
+      const rec=new SpeechRec()
+      this.recognition=rec
+      rec.lang=lang;rec.continuous=false;rec.interimResults=true
+      rec.onstart=()=>{
+        if(this.recognition!==rec||this.state!=='starting')return
+        this.state='listening'
+        this.arm(rec,BROWSER_VOICE_TERMINAL_TIMEOUT_MS)
         this.notify()
       }
-
-      this.recognition.onresult = (event: any) => {
-        let interim = ''
-        let final = ''
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const item = event.results[i]
-          if (item.isFinal) {
-            final += item[0].transcript
-          } else {
-            interim += item[0].transcript
-          }
+      rec.onresult=(event:any)=>{
+        if(this.recognition!==rec||(this.state!=='listening'&&this.state!=='processing'))return
+        let interim='',final=''
+        for(let i=event.resultIndex;i<event.results.length;i++){
+          const item=event.results[i]
+          if(item.isFinal)final+=item[0].transcript
+          else interim+=item[0].transcript
         }
         if(final)this.finalTranscript+=final
         this.lastTranscript=this.finalTranscript+interim
         this.notify()
       }
-
-      this.recognition.onerror = () => {
-        this.state = 'error'
+      rec.onerror=()=>{if(this.recognition===rec)this.fail(rec)}
+      rec.onend=()=>{
+        if(this.recognition!==rec)return
+        // The browser may end before it ever started. Neither that case nor
+        // an interim fragment is a terminal recognised command.
+        if(this.state==='starting'){this.fail(rec);return}
+        if(this.state!=='listening'&&this.state!=='processing')return
+        this.detach(rec,false)
+        this.state='idle';this.lastTranscript=this.finalTranscript
         this.notify()
       }
-
-      this.recognition.onend = () => {
-        if (this.state !== 'listening') return
-        this.state = 'idle'
-        this.lastTranscript=this.finalTranscript
-        this.notify()
-      }
-    } catch {
-      this.state = 'unsupported'
-    }
+    }catch{this.recognition=null;this.state='unsupported'}
   }
-
-  public getState(): VoiceState {
-    return this.state
+  public getState():VoiceState{return this.state}
+  public getTranscript():string{return this.lastTranscript}
+  public subscribe(cb:(state:VoiceState,transcript:string)=>void):()=>void{
+    this.listeners.add(cb);return ()=>this.listeners.delete(cb)
   }
-
-  public getTranscript(): string {
-    return this.lastTranscript
+  private notify(){for(const listener of this.listeners)listener(this.state,this.lastTranscript)}
+  private clearTimer(){if(this.timer!==null)clearTimeout(this.timer);this.timer=null}
+  private arm(rec:any,ms:number){this.clearTimer();this.timer=setTimeout(()=>{if(this.recognition===rec)this.fail(rec)},ms)}
+  private detach(rec:any,abort:boolean){
+    if(this.recognition!==rec)return
+    this.clearTimer();this.recognition=null
+    rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
+    if(abort){try{if(typeof rec.abort==='function')rec.abort();else rec.stop()}catch{/* Already stopped */}}
   }
-
-  public subscribe(cb: (state: VoiceState, transcript: string) => void): () => void {
-    this.listeners.add(cb)
-    return () => this.listeners.delete(cb)
+  private fail(rec:any){
+    this.detach(rec,true)
+    this.state='error';this.lastTranscript='';this.finalTranscript=''
+    this.notify()
   }
-
-  private notify() {
-    for (const listener of this.listeners) {
-      listener(this.state, this.lastTranscript)
-    }
-  }
-
-  public start(): boolean {
-    if (!this.recognition || this.state === 'listening') return false
-    this.lastTranscript = '';this.finalTranscript=''
-    try {
-      this.recognition.start()
-      return true
-    } catch {
-      this.state = 'error'
-      this.notify()
-      return false
-    }
-  }
-
-  /** Revocation must detach callbacks before stopping, including a pending start. */
-  public cancel():void {
+  public start():boolean{
     const rec=this.recognition
-    this.recognition=null;this.state='idle';this.lastTranscript='';this.finalTranscript=''
-    if(rec){
-      rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
-      try{if(typeof rec.abort==='function')rec.abort();else rec.stop()}catch{/* Already stopped */}
-    }
+    if(!rec||this.state!=='idle')return false
+    this.lastTranscript='';this.finalTranscript='';this.state='starting'
+    this.arm(rec,BROWSER_VOICE_START_TIMEOUT_MS)
+    this.notify()
+    // A subscriber can retire a pending owner synchronously before start.
+    if(this.recognition!==rec||this.state!=='starting')return false
+    try{rec.start();return true}catch{if(this.recognition===rec)this.fail(rec);return false}
   }
-  public stop():void {
-    if(!this.recognition||this.state!=='listening'){this.cancel();this.notify();return}
-    // Wait for the actual terminal event; an interim fragment is not a final
-    // user command. Consent revocation uses cancel(), not this finish path.
-    try{this.recognition.stop()}catch{this.cancel();this.notify()}
+  /** Revocation detaches the actual callbacks before requesting stop. */
+  public cancel():void{
+    const rec=this.recognition
+    if(rec)this.detach(rec,true)
+    else this.clearTimer()
+    this.state='idle';this.lastTranscript='';this.finalTranscript=''
+  }
+  public stop():void{
+    const rec=this.recognition
+    if(!rec||this.state!=='listening'){this.cancel();this.notify();return}
+    // Stop is a request to finish, not a final transcript. Keep one bounded
+    // terminal window; abort if it never arrives.
+    this.state='processing';this.arm(rec,BROWSER_VOICE_STOP_TIMEOUT_MS);this.notify()
+    if(this.recognition!==rec||this.state!=='processing')return
+    try{rec.stop()}catch{if(this.recognition===rec)this.fail(rec)}
   }
 }

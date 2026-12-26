@@ -1,5 +1,5 @@
 import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
@@ -441,10 +441,10 @@ export function Sources() {
                   <button
                     type="button"
                     className="btn btn-danger btn-small sources-cancel-refresh-btn"
-                    onClick={store.cancelRefreshAll}
+                    onClick={()=>{store.cancelRefreshAll();toast('Stopped the refresh batch. A request already submitted may still finish.')}}
                   >
                     <Icon name="close" size={14} />
-                    <span>Cancel</span>
+                    <span>Stop waiting</span>
                   </button>
                 ) : (
                   <button
@@ -623,7 +623,13 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const connTokenRef = useRef(0)
   const [testingConn, setTestingConn] = useState(false)
   const [connResult, setConnResult] = useState<ConnectionTestResult | null>(null)
-  const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask, unconfirmTask, cancelTask } = useBackgroundTasks()
+  const view=useMemo(()=>Symbol('playlist-refresh-view'),[s.id,s.addedAt,s.origin,s.url,s.label])
+  const activeView=useRef<symbol|null>(null)
+  useLayoutEffect(()=>{activeView.current=view;return()=>{if(activeView.current===view)activeView.current=null}},[view])
+  const latestSource=useRef(s);latestSource.current=s
+  const [cancelRequestedOp,setCancelRequestedOp]=useState<number|null>(null)
+  const cancelFlight=useRef<number|null>(null)
   const isStalkerSource=s.label==='Stalker Portal'
   const [stalkerStatus,setStalkerStatus]=useState<OwnedStalkerStatus|null>(null)
   const busy = s.status === 'importing'
@@ -637,28 +643,55 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
   const groups = channelGroups(s.channels).length
   const isFile = s.origin === 'file'
   const cancelled = s.error === 'Refresh cancelled'
+  const retired = s.error === 'Refresh update stopped'
+  const cancellationPending=busy&&cancelRequestedOp===s.op
   const availability = !busy && !isFile && s.status === 'saved' ? unavailableReason(s) : null
 
   const handleRefreshPlaylist = async () => {
-    const feedbackIsCurrent = captureFeedbackOwner()
+    const profileCurrent=captureFeedbackOwner()
+    const feedbackIsCurrent=()=>activeView.current===view&&profileCurrent()
     if (!feedbackIsCurrent()) return
     let taskId: string | undefined
     try {
       const result = await store.refreshPlaylist(s, () => {
         const id = startTask(`Refreshing ${s.name}`, 'Downloading playlist…', undefined, 'profile', 'playlist-refresh')
         taskId = id
-        // Store owns the operation while this view can unmount or change profile.
-        return () => cancelTask(id)
-      })
+        // Retirement of this observation is not native cancellation.
+        return () => unconfirmTask(id,'Playlist update outcome was not applied to its retired source. Cancellation was not confirmed.')
+      },feedbackIsCurrent)
       if (!taskId) {
-        if (!result.ok && !result.superseded && feedbackIsCurrent()) toast(result.error)
+        if (!result.ok && feedbackIsCurrent()) toast(result.error)
       } else if (result.ok) completeTask(taskId, undefined, result.warningCount)
-      else if (result.superseded) cancelTask(taskId)
+      else if (result.cancelled) {
+        cancelTask(taskId)
+        if(feedbackIsCurrent()){refreshButton.current?.focus();toast(`Cancelled refresh for ${s.name}`)}
+      }else if(result.ignored)unconfirmTask(taskId,'Playlist refresh was not submitted. Check the current source before retrying.')
+      else if (result.superseded) unconfirmTask(taskId,'Playlist update outcome was not applied to its retired source. Cancellation was not confirmed.')
       else failTask(taskId, result.error)
     } catch {
-      if (taskId) failTask(taskId, 'Playlist refresh failed.')
-      else if (feedbackIsCurrent()) toast('Playlist refresh failed.')
+      if (taskId) unconfirmTask(taskId,'Playlist refresh outcome could not be confirmed. Check the source before retrying.')
+      else if (feedbackIsCurrent()) toast('Playlist refresh could not be submitted.')
     }
+  }
+
+  const handleCancelRefresh=async()=>{
+    const owner=captureFeedbackOwner()
+    const current=()=>activeView.current===view&&owner()
+    const op=s.op
+    if(!current()||cancellationPending||cancelFlight.current===op)return
+    cancelFlight.current=op
+    setCancelRequestedOp(op)
+    const outcome=isStalkerSource?(await store.cancelStalkerRefresh(s.id,op,current)?'requested':'unavailable'):await store.cancelRefreshPlaylist(s.id,op,current)
+    if(outcome!=='requested'&&cancelFlight.current===op){cancelFlight.current=null;setCancelRequestedOp(value=>value===op?null:value)}
+    if(!current())return
+    if(outcome==='retired'){
+      setCancelRequestedOp(null);refreshButton.current?.focus()
+      toast('Stopped waiting for this playlist update. A submitted request may still finish; its result will not be applied.')
+      return
+    }
+    if(latestSource.current.op!==op||latestSource.current.status!=='importing')return
+    if(outcome==='requested')toast('Cancellation requested. Waiting for the refresh result.')
+    else{setCancelRequestedOp(null);toast('Cancellation could not be confirmed. The refresh may still be running.')}
   }
 
   const handleTestConnection = async () => {
@@ -696,16 +729,17 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
         <div>
           <p className="playlist-detail-type">{isStalkerSource ? 'Stalker / MAG portal' : isFile ? 'M3U playlist file' : 'M3U playlist from an address'}</p>
           <div className="playlist-detail-status" role="status" aria-atomic="true">
-            <span className={`pill pill-${cancelled ? 'pending' : statusTone(s)}`}>
-              {cancelled ? 'Refresh cancelled' : busy && !isFile ? 'Refreshing…' : statusText(s)}
+            <span className={`pill pill-${cancelled||retired||cancellationPending ? 'pending' : statusTone(s)}`}>
+              {cancelled ? 'Refresh cancelled' : retired ? 'Refresh update stopped' : cancellationPending ? 'Cancellation requested…' : busy && !isFile ? 'Refreshing…' : statusText(s)}
             </span>
-            {cancelled && s.lastSuccess && <span>The last imported channels are unchanged.</span>}
+            {(cancelled||retired) && s.lastSuccess && <span>The last imported channels are unchanged.</span>}
+            {retired&&<span>An already submitted request may still finish; its result will not be applied.</span>}
             {availability && <span>{availability}</span>}
           </div>
         </div>
       </div>
 
-      {s.status === 'failed' && s.error && !cancelled && (
+      {s.status === 'failed' && s.error && !cancelled && !retired && (
         <>
           <p className="playlist-detail-error field-error" role="alert">
             {s.error}{s.lastSuccess ? (s.channels.some(c => c.broadcastRole === 'radio' || c.broadcastRole === 'unknown') ? ' The entries from the last successful import are still shown.' : ' The channels from the last successful import are still shown.') : ''}
@@ -765,19 +799,11 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
-                  onClick={() => {
-                    if(isStalkerSource){
-                      void store.cancelStalkerRefresh(s.id,s.op).then(cancelled=>{
-                        if(cancelled){refreshButton.current?.focus();toast(`Cancelled refresh for ${s.name}`)}
-                      })
-                      return
-                    }
-                    if (!store.cancelRefreshPlaylist(s.id, s.op)) return
-                    refreshButton.current?.focus()
-                    toast(`Cancelled refresh for ${s.name}`)
-                  }}
+                  onClick={()=>void handleCancelRefresh()}
+                  disabled={cancellationPending}
+                  aria-busy={cancellationPending}
                 >
-                  <Icon name="close" size={16} />Cancel
+                  <Icon name="close" size={16} />{cancellationPending?'Waiting for confirmation…':inNativeShell()?'Cancel':'Stop waiting'}
                 </button>
               )}
               {isStalkerSource ? (stalkerStatus?.status==='reconnect-required' &&
@@ -932,6 +958,11 @@ const MISSING_REASON = {
 export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemove: () => void }) {
   const now = useNow()
   const store = useStore()
+  const toast=useToast()
+  const captureOwner=useProfileFeedbackOwner()
+  const view=useMemo(()=>Symbol('guide-refresh-view'),[g.id,g.addedAt,g.origin,g.url])
+  const activeView=useRef<symbol|null>(null)
+  useLayoutEffect(()=>{activeView.current=view;return()=>{if(activeView.current===view)activeView.current=null}},[view])
   const fileInput = useRef<HTMLInputElement>(null)
   const [picking, setPicking] = useState<string | null>(null)
   const [missingFilter, setMissingFilter] = useState('')
@@ -983,16 +1014,25 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
     return [`${c?.id ?? m.channel}:${m.xmltvId}`, { m, c }] as const
   })).values()]
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
-  const { startTask, completeTask, failTask, cancelTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const handleRefreshGuide = async (file?: File) => {
-    const taskId = startTask(`Updating ${g.name}`, file ? 'Reading XMLTV guide file…' : 'Fetching XMLTV guide…', undefined, 'profile', file ? 'guide-reimport' : 'guide-refresh')
+    const ownerCurrent=captureOwner()
+    const current=()=>activeView.current===view&&ownerCurrent()
+    if(!current())return
+    let taskId:string|undefined
+    const onAdmitted=()=>{taskId=startTask(`Updating ${g.name}`,file?'Reading XMLTV guide file…':'Fetching XMLTV guide…',undefined,'profile',file?'guide-reimport':'guide-refresh')}
     try {
-      const result = file ? await store.reimportGuide(g.id, file) : await store.refreshGuide(g)
-      if (result.kind === 'applied') completeTask(taskId, undefined, result.warningCount)
-      else if (result.kind === 'failed') failTask(taskId, result.error)
-      else cancelTask(taskId)
+      const result=file?await store.reimportGuide(g.id,file,onAdmitted,current):await store.refreshGuide(g,onAdmitted,current)
+      if(!taskId){
+        if(current())toast('Guide update was not submitted. An update may already be running or the saved guide may be unavailable.')
+        return
+      }
+      if(result.kind==='applied')completeTask(taskId,undefined,result.warningCount)
+      else if(result.kind==='failed')failTask(taskId,result.error)
+      else unconfirmTask(taskId,result.kind==='ignored'?'Guide update was not submitted. Check the current guide before retrying.':'Guide update outcome was not applied to its retired source. Check the current guide; cancellation was not confirmed.')
     } catch {
-      failTask(taskId, 'Guide update failed.')
+      if(taskId)unconfirmTask(taskId,'Guide update outcome could not be confirmed. Check the current guide before retrying.')
+      else if(current())toast('Guide update could not be submitted.')
     }
   }
   return (

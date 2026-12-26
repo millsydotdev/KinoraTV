@@ -1617,6 +1617,24 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').completedSteps).toContain('devices')
   })
 
+  it('does not treat a browser speech constructor as microphone permission during actual device setup',async()=>{
+    const prior=Object.getOwnPropertyDescriptor(window,'SpeechRecognition')
+    const constructed=vi.fn()
+    native.inNativeShell.mockReturnValue(false)
+    Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:class{constructor(){constructed()}}})
+    localStorage.setItem('kinora.onboarding.v2',JSON.stringify({
+      version:2,status:'in_progress',path:'advanced',step:'devices',interests:[],startedAt:1,updatedAt:1,completedAt:null,legacyConfigured:false,
+    }))
+    try{
+      await mount('/setup')
+      expect(text()).toContain('This browser exposes a speech recognition API, but microphone permission and recognition are not verified.')
+      expect(text()).toContain('Each capture requires opt-in and separate consent')
+      expect(constructed).not.toHaveBeenCalled()
+    }finally{
+      if(prior)Object.defineProperty(window,'SpeechRecognition',prior);else Reflect.deleteProperty(window,'SpeechRecognition')
+    }
+  })
+
   it('preserves the desktop layout and blocks reviewing a refused device mode', async () => {
     localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: 'desktop', layoutMode: 'compact', desktopLayoutMode: 'compact', keepHistory: false }))
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({

@@ -4,7 +4,7 @@
 // `channel@feed` id that matches nothing exactly is tried by its channel part) or
 // by a match the user picked by hand. Display names are never used to match.
 import type { Channel, Programme } from '../data/types'
-import { IngestError, type GuideAnswer, type GuideQuery, type GuideSummary, type SavedGuide, type SavedMapping } from '../lib/native'
+import { GuideFileAdmissionRetired, IngestError, type GuideAnswer, type GuideQuery, type GuideSummary, type SavedGuide, type SavedMapping } from '../lib/native'
 
 const GUIDE_DESKTOP_ONLY = 'Importing XMLTV guides needs the Kinora desktop app. This browser preview cannot fetch or read XMLTV guides.'
 
@@ -117,6 +117,7 @@ export async function runGuideImport(
   now: () => number = Date.now,
   isCurrent: () => boolean = () => true,
   appliedFileLabel?: string,
+  priorStatus?: GuideSource['status'],
 ): Promise<GuideImportOutcome> {
   if (!isCurrent()) return { kind: 'superseded' }
   update((l) => l.map((g) => (g.id === id ? { ...g, status: 'importing', op } : g)))
@@ -126,6 +127,11 @@ export async function runGuideImport(
     const summary = await load()
     result = summary ? { summary } : { error: GUIDE_DESKTOP_ONLY }
   } catch (cause) {
+    if(cause instanceof GuideFileAdmissionRetired){
+      if(!isCurrent())return {kind:'superseded'}
+      update(l=>l.map(g=>g.id===id&&g.op===op?{...g,status:priorStatus??'saved'}:g))
+      return {kind:'ignored'}
+    }
     result = { error: guideMessage(cause) }
   }
   if (!isCurrent()) return { kind: 'superseded' }

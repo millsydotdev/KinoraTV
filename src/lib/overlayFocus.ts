@@ -1,6 +1,7 @@
 const overlaySelector = [
   'dialog[open]', '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
   '#header-search-dropdown', '.modal-backdrop', '.ds-command-backdrop',
+  '[data-voice-interaction="active"]',
   '.ds-notif-drawer', '.ds-task-center.is-open', '.header-profile-dropdown', '.ds-drawer-panel', '.ds-bottom-sheet',
   '.player-drawer.is-open', '.epg-drawer.is-open', '.qcd-drawer.is-open',
   '.home-side-hub:not(.is-collapsed)',

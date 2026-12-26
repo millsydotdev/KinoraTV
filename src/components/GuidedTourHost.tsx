@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { getGuidedTour, GUIDED_TOURS, HELP_ARTICLES, isGuidedTourTerminal, loadGuidedTourProgress, saveGuidedTourProgress, type GuidedTour, type GuidedTourTerminal } from '../lib/onboardingLearning'
 import { useStore } from '../state/store'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placePackedTourDock, placeTourCallout, placeTourOverview, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, tourModalAllows, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import { RestoreTourDemonstration } from './RestoreTourDemonstration'
 import './GuidedTourHost.css'
@@ -33,6 +34,7 @@ const writeTourProgress: typeof saveGuidedTourProgress = (...args) => {
 
 export function GuidedTourHost() {
   const store = useStore()
+  const captureProfileOwner = useProfileFeedbackOwner()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [tourId, setTourId] = useState<string | null>(null)
@@ -53,6 +55,7 @@ export function GuidedTourHost() {
   const targetRef = useRef<HTMLElement | null>(null)
   const refreshTargetRef = useRef<(() => void) | null>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
+  const restoreFocusOwnerRef = useRef<(() => boolean) | null>(null)
   const pendingRouteRef = useRef<string | null>(null)
   const savedTour = useMemo(() => tourId && tourId !== LAB_PREVIEW_ID ? getGuidedTour(tourId, tourInterests) : undefined, [tourId, tourInterests])
   const tour = tourId === LAB_PREVIEW_ID
@@ -115,6 +118,7 @@ export function GuidedTourHost() {
       sessionGeneration.current += 1
       pendingRouteRef.current = null
       restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      restoreFocusOwnerRef.current = captureProfileOwner()
       setOwnerProfileId(profileId)
       setTourInterests(interests)
       setTourContext(context)
@@ -128,7 +132,7 @@ export function GuidedTourHost() {
     }
     window.addEventListener('kinora:start-tour', start)
     return () => window.removeEventListener('kinora:start-tour', start)
-  }, [store.activeProfile.id, store.setupDone])
+  }, [store.activeProfile.id, store.setupDone, captureProfileOwner])
 
   useEffect(() => {
     if (!labPreview || pathname !== LAB_PREVIEW_ROUTE) return
@@ -137,6 +141,7 @@ export function GuidedTourHost() {
       sessionGeneration.current += 1
       pendingRouteRef.current = null
       restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      restoreFocusOwnerRef.current = captureProfileOwner()
       setOwnerProfileId(store.activeProfile.id)
       setTourContext(undefined)
       setReplayOf(undefined)
@@ -145,13 +150,14 @@ export function GuidedTourHost() {
     }
     window.addEventListener(LAB_PREVIEW_EVENT, start)
     return () => window.removeEventListener(LAB_PREVIEW_EVENT, start)
-  }, [pathname, store.activeProfile.id, tourId])
+  }, [pathname, store.activeProfile.id, tourId, captureProfileOwner])
 
   useLayoutEffect(() => {
     if (tourId !== LAB_PREVIEW_ID || pathname === LAB_PREVIEW_ROUTE) return
     sessionGeneration.current += 1
     pendingRouteRef.current = null
     restoreFocusRef.current = null
+    restoreFocusOwnerRef.current = null
     setTourId(null)
     setTarget(null)
   }, [tourId, pathname])
@@ -178,9 +184,9 @@ export function GuidedTourHost() {
       const frame = requestAnimationFrame(() => {
         if (getTopOverlay()) return
         const heading = calloutRef.current?.querySelector<HTMLElement>('h2')
-        if (!heading || heading.closest('[inert]')) return
+        if (!heading || heading.closest('[inert]') || !tourModalAllows(heading)) return
         heading.focus({ preventScroll: true })
-        if (hasCinematicStage) {
+        if (hasCinematicStage && heading.isConnected && tourModalAllows(heading)) {
           heading.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         }
       })
@@ -211,10 +217,10 @@ export function GuidedTourHost() {
       setTarget(element)
       setTargetResolved(true)
       if (changed) {
-        revealTourTarget(element, reduceMotion())
+        if (tourModalAllows(element)) revealTourTarget(element, reduceMotion())
         cancelAnimationFrame(focusFrame)
         focusFrame = requestAnimationFrame(() => {
-          if (targetRef.current === element && visibleTourRect(element)) {
+          if (targetRef.current === element && tourModalAllows(element) && visibleTourRect(element)) {
             // Spotlighting a text field is not consent to open a touch keyboard.
             const opensKeyboard = element.matches('textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="url"], input[type="tel"], input[type="number"]')
             if (!(opensKeyboard && window.matchMedia('(pointer: coarse)').matches)) {
@@ -246,7 +252,7 @@ export function GuidedTourHost() {
       const measured=readTourViewport()
       setViewport(measured)
       if (targetRef.current) {
-        if (reveal) revealTourTarget(targetRef.current, reduceMotion())
+        if (reveal && tourModalAllows(targetRef.current)) revealTourTarget(targetRef.current, reduceMotion())
         const rect = visibleTourRect(targetRef.current,measured)
         setTargetRect((previous) => previous === rect || (rect && sameRect(previous, rect)) ? previous : rect)
       }
@@ -254,16 +260,14 @@ export function GuidedTourHost() {
     }
     const resize = () => measure(true)
     const scroll = () => measure()
-    const drawerSettled = (event: TransitionEvent) => {
-      if (event.propertyName === 'visibility' || event.propertyName === 'display' ||
-          (event.propertyName === 'transform' && event.target instanceof HTMLElement && event.target.matches('.sidebar[role="dialog"]'))) {
-        // Resolve again after an actual drawer transform or deferred CSS
-        // visibility/display transition, rather than polling.
-        scheduleFindTarget()
-      }
+    const coveringSurfaceSettled = (event: Event) => {
+      if (!(event.target instanceof Element) || event.target.closest('.guided-tour-callout, [data-tour-spotlight]')) return
+      // Animation/transition completion or cancellation can retire a covering
+      // layer without any DOM mutation. Coalesce to one frame, never poll.
+      scheduleFindTarget()
     }
-    document.addEventListener('transitionend', drawerSettled)
-    readerSurface?.closest('dialog')?.addEventListener('animationend', scheduleFindTarget)
+    const motionEvents = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel'] as const
+    for (const event of motionEvents) document.addEventListener(event, coveringSurfaceSettled, true)
     const visual = window.visualViewport
     visual?.addEventListener('resize', resize)
     visual?.addEventListener('scroll', scroll)
@@ -274,8 +278,7 @@ export function GuidedTourHost() {
       cancelAnimationFrame(frame)
       cancelAnimationFrame(focusFrame)
       observer.disconnect()
-      document.removeEventListener('transitionend', drawerSettled)
-      readerSurface?.closest('dialog')?.removeEventListener('animationend', scheduleFindTarget)
+      for (const event of motionEvents) document.removeEventListener(event, coveringSurfaceSettled, true)
       visual?.removeEventListener('resize', resize)
       visual?.removeEventListener('scroll', scroll)
       window.removeEventListener('resize', resize)
@@ -322,6 +325,7 @@ export function GuidedTourHost() {
   useEffect(() => {
     if (!target || !currentStep) return
     const activate = () => {
+      if (targetRef.current !== target || !visibleTourRect(target)) return
       if (currentStep.interaction === 'navigate' && currentStep.nextRoute) pendingRouteRef.current = currentStep.nextRoute
       requestAnimationFrame(() => refreshTargetRef.current?.())
       if (currentStep.interaction === 'activate') {
@@ -418,7 +422,7 @@ export function GuidedTourHost() {
       pause()
     }
     const onDirectional = (event: Event) => {
-      if (event.defaultPrevented || readerSurface?.isConnected || !calloutRef.current || getTopOverlay()) return
+      if (event.defaultPrevented || readerSurface?.isConnected || !calloutRef.current || !tourModalAllows(calloutRef.current) || getTopOverlay()) return
       const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
       if (source !== 'remote' && source !== 'gamepad' && store.prefs.viewMode !== 'tv' && store.prefs.layoutMode !== 'tv') return
       if (action === 'back') {
@@ -431,7 +435,7 @@ export function GuidedTourHost() {
       const active = document.activeElement
       const callout = calloutRef.current
       const target = targetRef.current
-      if (action === 'select' && active instanceof HTMLElement && callout.contains(active)) {
+      if (action === 'select' && active instanceof HTMLElement && callout.contains(active) && tourModalAllows(active)) {
         if (source !== 'keyboard') {
           event.preventDefault()
           active.click()
@@ -443,8 +447,9 @@ export function GuidedTourHost() {
       // Ribbon links remain a real directional navigation surface, even when
       // one is highlighted as the guided target.
       if (active?.closest('.home-quick-jump-track')) return
-      const actions = getFocusableCandidates(callout)
-      const choices = target && target.tabIndex >= 0 && target.isConnected ? [target, ...actions] : actions
+      const actions = getFocusableCandidates(callout).filter(tourModalAllows)
+      const reachableTarget = target && target.tabIndex >= 0 && visibleTourRect(target) ? target : null
+      const choices = reachableTarget ? [reachableTarget, ...actions] : actions
       if (!choices.length) return
       const from = active instanceof HTMLElement && choices.includes(active) ? active : null
       const direction: NavDirection = action
@@ -454,9 +459,12 @@ export function GuidedTourHost() {
         .sort((left, right) => (left.score ?? Infinity) - (right.score ?? Infinity))[0]
       const next = directional ? directional.candidate : from === target || !from ? actions[0] : null
       event.preventDefault()
-      if (next) {
+      if (next && tourModalAllows(next) && (next !== target || visibleTourRect(next))) {
         next.focus({ preventScroll: true })
-        next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        // Focus can synchronously open another modal or retire the target.
+        if (next.isConnected && tourModalAllows(next) && (next !== target || visibleTourRect(next))) {
+          next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -485,15 +493,23 @@ export function GuidedTourHost() {
   }, [ownerProfileId, replayOf, store.activeProfile.id, tourContext, tourId, tourStep])
 
   const close = () => {
-    sessionGeneration.current += 1
+    const generation = ++sessionGeneration.current
+    const opener = restoreFocusRef.current
+    const openedOwner = restoreFocusOwnerRef.current
+    const closingOwner = captureProfileOwner()
+    restoreFocusRef.current = null
+    restoreFocusOwnerRef.current = null
     pendingRouteRef.current = null
     if (tourId && tourId !== LAB_PREVIEW_ID) window.dispatchEvent(new CustomEvent('kinora:guided-tour-progress-changed', { detail: { profileId: ownerProfileId } }))
     setTourId(null)
     setTarget(null)
     requestAnimationFrame(() => {
-      if (restoreFocusRef.current?.isConnected) restoreFocusRef.current.focus()
-      else document.getElementById('main')?.focus()
-      restoreFocusRef.current = null
+      if (generation !== sessionGeneration.current || ownerProfileId !== store.activeProfile.id ||
+          !openedOwner?.() || !closingOwner() || generation !== sessionGeneration.current) return
+      const target = opener?.isConnected ? opener : document.getElementById('main')
+      if (target?.isConnected && !target.closest('[inert], [hidden], [aria-hidden="true"]') && tourModalAllows(target)) {
+        target.focus({ preventScroll: true })
+      }
     })
   }
   const pause = () => {
@@ -531,7 +547,7 @@ export function GuidedTourHost() {
   const targetObscured = Boolean(targetResolved && target && !targetRect && !inlineSlot)
   const readerFind = target?.dataset.tour === 'reader-find'
   const readerGuide = readerSurface
-    ? targetObscured ? 'The reader control is outside the visible area. Scroll or dismiss the keyboard to reveal it, or close the reader when ready to continue.' : readerFind
+    ? targetObscured ? 'The reader control is outside the visible area or covered by another surface. Scroll, close the covering surface, or dismiss the keyboard to reveal it, or close the reader when ready to continue.' : readerFind
       ? 'Type in the highlighted field to find text. Close the reader when you are ready to continue the Books tour.'
       : target
         ? 'Use the highlighted control to open navigation for this book. Close the reader when you are ready to continue the Books tour.'
@@ -561,7 +577,7 @@ export function GuidedTourHost() {
           <span style={{ width: `${((tourStep + 1) / tour.steps.length) * 100}%` }} />
         </div>
         <h2 id="guided-tour-title" tabIndex={currentStep.presentation === 'overview' || hasCinematicStage ? -1 : undefined}>{readerSurface ? 'Find your place in the reader' : currentStep.title}</h2>
-        <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetObscured ? 'This control is outside the visible area. Scroll or dismiss the keyboard to reveal it, skip this step, or end the tour.' : targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
+        <p className="guided-tour-description" aria-live="polite">{readerGuide ?? (targetObscured ? 'This control is outside the visible area or covered by another surface. Scroll, close the covering surface, or dismiss the keyboard to reveal it. You can also skip this step or end the tour.' : targetResolved && !target ? currentStep.fallbackDescription ?? 'This control is unavailable in the current layout. Use Next to continue, Skip this step to move on, or End tour to leave.' : currentStep.description)}</p>
         {target && !targetObscured && !readerSurface && <p className="guided-tour-cue">{currentStep.interaction === 'activate' ? 'Choose the highlighted control to perform this action.' : currentStep.interaction === 'navigate' ? 'Choose the highlighted control to open the next area, or skip this step.' : currentStep.interaction === 'explore' ? 'Try the highlighted control, then use Next when you are ready.' : 'Take a look around this area, then continue when you are ready.'}</p>}
         {!readerSurface && target && !targetObscured && currentStep.demonstration === 'restore-review' && <RestoreTourDemonstration key={currentStep.id} />}
         {!readerSurface && <div className="guided-tour-actions">

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readClipboardText, writeClipboardText } from './clipboard'
+import { readClipboardText, writeClipboardText, tryAcquireClipboardHost, releaseClipboardHost, getClipboardHostFlight } from './clipboard'
 
 describe('clipboard helpers', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -17,6 +17,29 @@ describe('clipboard helpers', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     expect(await writeClipboardText('share link')).toBe(true)
     expect(writeText).toHaveBeenCalledWith('share link')
+  })
+
+  it('uses an exact host lease, rejects concurrent/repeated writes and refuses early release', async()=>{
+    let settle!:()=>void
+    const writeText=vi.fn(()=>new Promise<void>(resolve=>{settle=resolve}))
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}})
+    const owner=tryAcquireClipboardHost('copy')!
+    try{
+      const result=writeClipboardText('first',owner)
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('first')
+      releaseClipboardHost(owner)
+      expect(getClipboardHostFlight()).toBe(owner)
+      expect(tryAcquireClipboardHost('share')).toBeNull()
+      await expect(writeClipboardText('second')).resolves.toBe(false)
+      await expect(writeClipboardText('repeat',owner)).resolves.toBe(false)
+      expect(writeText).toHaveBeenCalledTimes(1)
+      settle();await expect(result).resolves.toBe(true)
+      await expect(writeClipboardText('repeat after settle',owner)).resolves.toBe(false)
+    }finally{settle?.();releaseClipboardHost(owner)}
+    expect(getClipboardHostFlight()).toBeNull()
+    const share=tryAcquireClipboardHost('share')!
+    expect(share).not.toBeNull()
+    try{await expect(writeClipboardText('third')).resolves.toBe(false)}finally{releaseClipboardHost(share)}
   })
 
   it('returns null for unavailable read access and the copied text when available', async () => {

@@ -13,6 +13,7 @@
  */
 
 import { APP_VERSION } from '../native'
+import { musicCatalogueId, readMusicLibraryPages, type MediaServerMusicTrack } from './musicCatalogue'
 import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPages } from './transport'
 import {
   extractTicksChapters,
@@ -266,6 +267,14 @@ export class JellyfinAdapter {
         chapters: isSeries ? undefined : extractTicksChapters(it),
       }
     })
+  }
+
+  /** Explicit music-track metadata query, never a video title or stream URL. */
+  async getMusicTracks(libraryId:string,serverId:string,isCurrent:()=>boolean):Promise<readonly MediaServerMusicTrack[]>{
+    if(!musicCatalogueId(libraryId)||!musicCatalogueId(serverId)||!this.userId)throw Error('Invalid music catalogue source identity.')
+    const query=new URLSearchParams({UserId:this.userId,ParentId:libraryId,IncludeItemTypes:'Audio',Recursive:'true',SortBy:'SortName',SortOrder:'Ascending',EnableImages:'false',EnableUserData:'false'})
+    const url=`${this.baseUrl}/Items?${query}`
+    return readMusicLibraryPages(url,this.headers(),'jellyfin',serverId,libraryId,isCurrent)
   }
 
   /**

@@ -64,6 +64,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const copied = clipboardStatus === 'copied'
   const copyFailed = clipboardStatus === 'denied'
   const copyPending = clipboardStatus === 'pending'
+  const copyBlocked = clipboardStatus === 'blocked'
   const closeModal = () => { retireCopy(); onClose() }
 
 
@@ -346,12 +347,12 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                           type="button"
                           className="btn btn-ghost btn-small"
                           onClick={handleCopyUrl}
-                          disabled={!copyAvailable || copyPending || checkingStatus || loading}
+                          disabled={!copyAvailable || copyPending || copyBlocked || checkingStatus || loading}
                           aria-busy={copyPending}
                           title="Copy URL"
                         >
                           <Icon name={copied ? 'checkCircle' : 'copy'} size={14} />
-                          {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy'}
+                          {copyBlocked ? 'Clipboard busy (wait)' : copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy'}
                         </button>
                       </div>
                       {copyFailed && <span role="status">Clipboard access unavailable</span>}

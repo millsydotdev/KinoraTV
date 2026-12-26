@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from './Icon'
 
 export interface PdfCanvasViewerProps {
@@ -23,6 +23,12 @@ interface PdfOutlineEntry {
   depth: number
 }
 
+type PdfTextChunk = { items: Array<{ str?: string; hasEOL?: boolean }> }
+type PageTextResult = { status: 'loading' | 'ready' | 'empty' | 'truncated' | 'unavailable'; text?: string }
+type PageTextReceipt = PageTextResult & { bytes: Uint8Array; key: string }
+const MAX_PAGE_TEXT_CHARS = 128 * 1024
+const MAX_PAGE_TEXT_ITEMS = 20_000
+
 interface PdfDocumentLike {
   numPages: number
   getOutline: () => Promise<PdfOutlineNode[] | null>
@@ -30,14 +36,14 @@ interface PdfDocumentLike {
   getPageIndex: (reference: { num: number; gen: number }) => Promise<number>
   getPage: (pageNumber: number) => Promise<{
     getViewport: (opts: { scale: number; rotation?: number }) => { width: number; height: number }
-    getTextContent: () => Promise<{ items: Array<{ str?: string }> }>
+    getTextContent: () => Promise<PdfTextChunk>
+    streamTextContent: () => ReadableStream<PdfTextChunk>
     render: (opts: {
       canvasContext: CanvasRenderingContext2D
       viewport: { width: number; height: number }
       transform?: number[]
     }) => { promise: Promise<void>; cancel?: () => void }
   }>
-  destroy?: () => Promise<void> | void
 }
 
 // Read only same-document destinations. OPDS/web links and PDF actions are never followed here.
@@ -92,13 +98,18 @@ export function PdfCanvasViewer({
 }: PdfCanvasViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const outlineId = useId()
+  const pageTextId = useId()
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const renderAuthority = useRef<object | null>(null)
   const docRef = useRef<PdfDocumentLike | null>(null)
   const searchGeneration = useRef(0)
   const pageIndexRef = useRef(pageIndex)
   const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage + 1))
   const [pageInput, setPageInput] = useState(String(Math.max(1, initialPage + 1)))
   const [numPages, setNumPages] = useState(0)
+  const [documentGeneration, setDocumentGeneration] = useState(0)
+  const [completedRender, setCompletedRender] = useState<{ bytes: Uint8Array; key: string } | null>(null)
+  const [pageText, setPageText] = useState<PageTextReceipt | null>(null)
   const [scale, setScale] = useState(1.25)
   const [fitWidth, setFitWidth] = useState(false)
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0)
@@ -140,8 +151,26 @@ export function PdfCanvasViewer({
   // Load PDF document lazily when bytes change
   useEffect(() => {
     let cancelled = false
+    let loadingTask: { destroy: () => Promise<void> } | null = null
+    const destroyTask = () => {
+      const task = loadingTask
+      loadingTask = null
+      if (task) void task.destroy().catch(() => { /* retired worker cannot publish */ })
+    }
     searchGeneration.current++
     setLoading(true)
+    setRendering(false)
+    setCompletedRender(null)
+    setNumPages(0)
+    setPageNumber(1)
+    setPageInput('1')
+    setRenderedWidth(0)
+    const canvas = canvasRef.current
+    if (canvas) {
+      // Discard pixels belonging to a replaced or failed document.
+      canvas.width = 0
+      canvas.height = 0
+    }
     setError(null)
     setOutline([])
     setShowOutline(false)
@@ -166,21 +195,20 @@ export function PdfCanvasViewer({
         const copy = new Uint8Array(bytes.byteLength)
         copy.set(bytes)
 
-        const loadingTask = pdfjs.getDocument({
+        const task = pdfjs.getDocument({
           data: copy,
           useSystemFonts: true,
         })
-        const doc = (await loadingTask.promise) as unknown as PdfDocumentLike
-        if (cancelled) {
-          void doc.destroy?.()
-          return
-        }
+        loadingTask = task
+        const doc = (await task.promise) as unknown as PdfDocumentLike
+        if (cancelled) return
 
         docRef.current = doc
         const admittedPage = onDocumentReady ? onDocumentReady(doc.numPages) : (pageIndexRef.current ?? initialPage)
         const clamped = Math.max(1, Math.min(admittedPage + 1, doc.numPages))
         setNumPages(doc.numPages)
         setPageNumber(clamped)
+        setDocumentGeneration((generation) => generation + 1)
         // With explicit document admission, page progress is confirmed only
         // after successful canvas rendering, not merely after opening bytes.
         if (!onDocumentReady) onPageChange?.(clamped - 1, doc.numPages)
@@ -192,6 +220,8 @@ export function PdfCanvasViewer({
         })
       } catch (err) {
         if (cancelled) return
+        docRef.current = null
+        destroyTask()
         setLoading(false)
         setError(err instanceof Error ? err.message : 'Unable to render this PDF document.')
       }
@@ -202,11 +232,10 @@ export function PdfCanvasViewer({
     return () => {
       cancelled = true
       searchGeneration.current++
-      const doc = docRef.current
       docRef.current = null
-      if (doc) {
-        void doc.destroy?.()
-      }
+      // The loading task owns both its pending setup and any admitted document.
+      // Do not wait for a retired decode to resolve before tearing down its worker.
+      destroyTask()
     }
   }, [bytes])
 
@@ -259,21 +288,98 @@ export function PdfCanvasViewer({
     setSearchStatus(`${matchingPages.length} matching pages. Match ${next + 1} of ${matchingPages.length}, page ${page}.`)
   }
 
+  // A completed raster belongs to this exact admitted document and view.
+  // Equal page counts after a byte replacement are not decoder identity.
+  const renderKey = JSON.stringify([documentGeneration, pageNumber, numPages, scale, fitWidth, rotation, containerWidth])
+  const rasterCurrent = completedRender?.bytes === bytes && completedRender.key === renderKey
+  // A text alternative is only available for the exact current completed visual page.
+  const pageTextCurrent = rasterCurrent && !loading && !rendering && !error &&
+    pageText?.bytes === bytes && pageText.key === renderKey ? pageText : null
+  const pageTextStatus = error ? 'Page text unavailable while this page cannot be rendered.'
+    : !pageTextCurrent || pageTextCurrent.status === 'loading' ? 'Preparing embedded text for the current page…'
+    : pageTextCurrent.status === 'empty' ? 'No embedded text was found on this page. It may be image-only; OCR is not available.'
+    : pageTextCurrent.status === 'unavailable' ? 'Could not extract embedded text for this page.'
+    : pageTextCurrent.status === 'truncated' ? 'Only a bounded portion of the embedded text could be extracted. This is not the complete page.'
+    : 'Embedded text is available. Reading order and formatting may differ from the PDF.'
+
+  // Retire current presentation before paint, including page/zoom/layout
+  // changes. Keep the stable focusable canvas, but never its previous pixels.
+  useLayoutEffect(() => {
+    const authority = {}
+    renderAuthority.current = authority
+    setCompletedRender(null)
+    setPageText(null)
+    const canvas = canvasRef.current
+    if (canvas) canvas.width = canvas.width
+    return () => { if (renderAuthority.current === authority) renderAuthority.current = null }
+  }, [bytes, renderKey])
+
   // Render active page onto canvas
   useEffect(() => {
     const doc = docRef.current
     const canvas = canvasRef.current
-    if (!doc || !canvas || numPages === 0 || pageNumber < 1 || pageNumber > numPages) return
+    const authority = renderAuthority.current
+    if (!doc || !canvas || !authority || numPages === 0 || pageNumber < 1 || pageNumber > numPages) return
 
     let cancelled = false
+    const current = () => !cancelled && renderAuthority.current === authority && docRef.current === doc && canvasRef.current === canvas
     let activeTask: { promise: Promise<void>; cancel?: () => void } | null = null
+    let textReader: ReadableStreamDefaultReader<PdfTextChunk> | null = null
+    const extractPageText = async (page: Awaited<ReturnType<PdfDocumentLike['getPage']>>) => {
+      if (!current()) return
+      setPageText({ bytes, key: renderKey, status: 'loading' })
+      try {
+        // PDF.js streams the actual page's embedded text. Do not expose raw
+        // annotations, links, markup, or text from earlier/later pages.
+        const reader = page.streamTextContent().getReader()
+        textReader = reader
+        const parts: string[] = []
+        let chars = 0, items = 0, truncated = false
+        try {
+          while (current()) {
+            const { done, value } = await reader.read()
+            if (!current()) return
+            if (done) break
+            for (const item of value.items) {
+              if (++items > MAX_PAGE_TEXT_ITEMS) { truncated = true; break }
+              if (typeof item.str !== 'string') continue
+              const separator = item.hasEOL ? '\n' : ' '
+              const remaining = MAX_PAGE_TEXT_CHARS - chars
+              // Count before allocating concatenation. A bounded partial result
+              // must never be presented as the complete extracted page.
+              if (item.str.length + separator.length > remaining) {
+                if (remaining > 0) parts.push(item.str.slice(0, remaining))
+                truncated = true
+                break
+              }
+              parts.push(item.str, separator)
+              chars += item.str.length + separator.length
+            }
+            if (truncated) {
+              void reader.cancel().catch(() => {})
+              break
+            }
+          }
+          if (!current()) return
+          const text = parts.join('').trim()
+          setPageText({ bytes, key: renderKey, status: truncated ? 'truncated' : text ? 'ready' : 'empty', text })
+        } finally {
+          if (textReader === reader) textReader = null
+          reader.releaseLock()
+        }
+      } catch {
+        // Missing embedded text is not a failed canvas; refuse stale extracts
+        // and report a decoder error separately from visual rendering.
+        if (current()) setPageText({ bytes, key: renderKey, status: 'unavailable' })
+      }
+    }
     setRendering(true)
     setError(null)
 
     const renderPage = async () => {
       try {
         const page = await doc.getPage(pageNumber)
-        if (cancelled) return
+        if (!current()) return
         const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
         let activeScale = scale
         if (fitWidth && containerWidth > 64) {
@@ -283,19 +389,25 @@ export function PdfCanvasViewer({
           }
         }
         const viewport = page.getViewport({ scale: activeScale, rotation })
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          setError('Canvas 2D rendering context is unavailable.')
-          setRendering(false)
-          return
+        // Local file byte limits do not bound decoded page dimensions. Refuse
+        // excessive raster allocation (private staging plus visible bitmap)
+        // before allocating either canvas; a smaller zoom remains available.
+        const pixelsWide = Math.floor(viewport.width * dpr)
+        const pixelsHigh = Math.floor(viewport.height * dpr)
+        const maxRasterSide = 8192
+        const maxRasterPixels = 16 * 1024 * 1024
+        if (!Number.isSafeInteger(pixelsWide) || !Number.isSafeInteger(pixelsHigh) ||
+          pixelsWide < 1 || pixelsHigh < 1 || pixelsWide > maxRasterSide || pixelsHigh > maxRasterSide ||
+          pixelsWide > Math.floor(maxRasterPixels / pixelsHigh)) {
+          throw new Error('This PDF page exceeds the safe raster size at the current zoom. Reduce zoom or use Fit width.')
         }
-
-        canvas.width = Math.max(1, Math.floor(viewport.width * dpr))
-        canvas.height = Math.max(1, Math.floor(viewport.height * dpr))
-        const displayWidth = Math.max(1, Math.floor(viewport.width))
-        setRenderedWidth(displayWidth)
-        canvas.style.width = String(displayWidth) + 'px'
-        canvas.style.height = `${Math.floor(viewport.height)}px`
+        // PDF.js may still finish drawing after retirement/cancel. Its render
+        // task receives only a detached, private canvas, never the live one.
+        const staging = document.createElement('canvas')
+        staging.width = pixelsWide
+        staging.height = pixelsHigh
+        const ctx = staging.getContext('2d')
+        if (!ctx) throw new Error('Canvas 2D rendering context is unavailable.')
 
         activeTask = page.render({
           canvasContext: ctx,
@@ -303,12 +415,25 @@ export function PdfCanvasViewer({
           transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
         })
         await activeTask.promise
-        if (!cancelled) {
+        if (current()) {
+          // Only this exact admitted render can copy to the visible canvas.
+          // All operations are synchronous from the final check through copy.
+          const visible = canvas.getContext('2d')
+          if (!visible) throw new Error('Canvas 2D rendering context is unavailable.')
+          canvas.width = staging.width
+          canvas.height = staging.height
+          visible.drawImage(staging, 0, 0)
+          const displayWidth = Math.max(1, Math.floor(viewport.width))
+          setRenderedWidth(displayWidth)
+          canvas.style.width = String(displayWidth) + 'px'
+          canvas.style.height = `${Math.floor(viewport.height)}px`
+          setCompletedRender({ bytes, key: renderKey })
           setRendering(false)
           onPageChange?.(pageNumber - 1, numPages)
+          void extractPageText(page)
         }
       } catch (err) {
-        if (cancelled) return
+        if (!current()) return
         const name = err instanceof Error ? err.name : ''
         if (name === 'RenderingCancelledException') return
         setRendering(false)
@@ -320,13 +445,16 @@ export function PdfCanvasViewer({
 
     return () => {
       cancelled = true
+      const reader = textReader
+      textReader = null
+      if (reader) void reader.cancel().catch(() => {})
       try {
         activeTask?.cancel?.()
       } catch {
         // Safe ignore
       }
     }
-  }, [pageNumber, numPages, scale, fitWidth, rotation, containerWidth])
+  }, [bytes, renderKey, pageNumber, numPages, scale, fitWidth, rotation, containerWidth])
 
   // Keyboard page navigation
   useEffect(() => {
@@ -383,7 +511,7 @@ export function PdfCanvasViewer({
             data-testid="pdf-page-indicator"
             style={{ fontSize: '0.85rem', fontWeight: 600, minWidth: '104px', textAlign: 'center' }}
           >
-            {numPages > 0 ? `Page ${pageNumber} of ${numPages}` : 'Loading PDF...'}
+            {numPages > 0 ? `Page ${pageNumber} of ${numPages}` : loading ? 'Loading PDF...' : 'PDF unavailable'}
           </span>
           {numPages > 1 && (
             <form
@@ -554,8 +682,10 @@ export function PdfCanvasViewer({
           ref={canvasRef}
           className="pdf-reader-page-canvas"
           tabIndex={0}
-          aria-label={`PDF page ${pageNumber} of ${title}`}
-          data-rendered={(!loading && !rendering && numPages > 0 && !error) ? 'true' : 'false'}
+          aria-label={error && numPages === 0 ? 'PDF page unavailable' : `PDF page ${pageNumber} of ${title}`}
+          aria-busy={!rasterCurrent && !error}
+          aria-details={pageTextId}
+          data-rendered={(rasterCurrent && !loading && !rendering && numPages > 0 && !error) ? 'true' : 'false'}
           style={{
             background: '#ffffff',
             borderRadius: '6px',
@@ -563,11 +693,22 @@ export function PdfCanvasViewer({
             flex: '0 0 auto',
             marginInline: 'auto',
             height: 'auto',
-            opacity: rendering ? 0.75 : 1,
+            opacity: rasterCurrent ? 1 : 0.75,
             transition: 'opacity 0.12s ease',
           }}
         />
       </div>
+      <section id={pageTextId} aria-label="PDF page text" style={{ width: '100%', minWidth: 0 }}>
+        <span aria-live="polite" style={{ display: 'block', fontSize: '0.85rem' }}>{pageTextStatus}</span>
+        <details>
+          <summary className="book-reader-tool-btn">Read extracted page text</summary>
+          {pageTextCurrent?.text && (
+            <p data-testid="pdf-page-text" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginBlock: '12px' }}>
+              {pageTextCurrent.text}
+            </p>
+          )}
+        </details>
+      </section>
     </div>
   )
 }

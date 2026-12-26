@@ -554,17 +554,25 @@ describe('PodcastFeedModal', () => {
     let settle!:(item:unknown)=>void
     startNativeDownload.mockReturnValueOnce(new Promise(resolve=>{settle=resolve}))
     await act(async()=>root.render(<PodcastFeedModal isOpen onClose={()=>{}} podcast={podcast}/>))
-    await act(async()=>mount.querySelector<HTMLButtonElement>('[aria-label="Download Held episode"]')?.click())
+    const heldButton=()=>mount.querySelector<HTMLButtonElement>('[aria-label="Download Held episode"]')!
+    await act(async()=>{heldButton().click();heldButton().click()})
     expect(startNativeDownload).toHaveBeenCalledTimes(1)
+    expect(heldButton().disabled).toBe(true)
+    expect(heldButton().getAttribute('aria-busy')).toBe('true')
+    expect(mount.textContent).toContain('Requesting download…')
     // An A→B→A profile transaction may batch into the original displayed ID;
     // the monotonic authority epoch, not just its ID, must retire the action.
     store.ownerEpoch+=2
     await act(async()=>root.render(<PodcastFeedModal isOpen onClose={()=>{}} podcast={podcast}/>))
+    await vi.waitFor(()=>expect(heldButton()).not.toBeNull())
+    await act(async()=>heldButton().click())
+    expect(startNativeDownload).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith('An equivalent download request is still being submitted. Wait for it to finish and check Downloads before retrying.')
     await act(async()=>settle({id:'dl-0123456789ab',status:'queued',url:audioUrl,kind:'audio',extension:'wav'}))
-    expect(toast).not.toHaveBeenCalledWith('Downloading episode: Held episode',expect.anything())
+    expect(toast).not.toHaveBeenCalledWith('Download queued: Held episode',expect.anything())
     startNativeDownload.mockResolvedValueOnce({id:'dl-0123456789ac',status:'queued',url:audioUrl,kind:'audio',extension:'wav'})
     await act(async()=>mount.querySelector<HTMLButtonElement>('[aria-label="Download Held episode"]')?.click())
-    const action=toast.mock.calls.find(call=>call[0]==='Downloading episode: Held episode')?.[1]
+    const action=toast.mock.calls.find(call=>call[0]==='Download queued: Held episode')?.[1]
     expect(action?.label).toBe('View Downloads')
     const open=vi.fn()
     window.addEventListener('kinora:open-downloads',open)
@@ -574,6 +582,23 @@ describe('PodcastFeedModal', () => {
       action.run()
       expect(open).not.toHaveBeenCalled()
     }finally{window.removeEventListener('kinora:open-downloads',open)}
+  })
+
+  it('shows a confirmed completed download distinctly from requested or contradictory native status',async()=>{
+    const audioUrl='https://audio.example.test/known.wav',title='Exact audio'
+    const episode={id:'exact-download',podcastId:'exact-feed',guid:'exact-guid',title,description:'',publishedDate:'',duration:'',audioUrl,mimeType:'audio/wav'}
+    fetchPodcastFeed.mockResolvedValue({podcast:{id:'exact-feed',feedUrl:podcast.url,title:'Exact feed',description:'',categories:[],episodesCount:1},episodes:[episode]})
+    await act(async()=>root.render(<PodcastFeedModal isOpen onClose={()=>{}} podcast={podcast}/>))
+    const button=()=>mount.querySelector<HTMLButtonElement>('[aria-label="Download Exact audio"]')!
+    await vi.waitFor(()=>expect(button()).not.toBeNull())
+    startNativeDownload.mockResolvedValueOnce({id:'dl-complete',status:'completed',url:audioUrl,kind:'audio',extension:'wav'})
+      .mockResolvedValueOnce({id:'dl-contradictory',status:'queued',url:audioUrl,kind:'video',extension:'wav'})
+    await act(async()=>button().click())
+    expect(toast).toHaveBeenCalledWith('Download complete: Exact audio',expect.objectContaining({label:'View Downloads'}))
+    toast.mockClear()
+    await act(async()=>button().click())
+    expect(toast).toHaveBeenCalledExactlyOnceWith('Could not confirm this episode download request. Check Downloads before retrying.')
+    expect(button().disabled).toBe(false)
   })
 
   it('can preview twice without durable progress, and enables progress and queue only after Subscribe',async()=>{

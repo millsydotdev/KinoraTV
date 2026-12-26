@@ -1,4 +1,5 @@
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
+import { DownloadAdmissionBusyError } from '../lib/downloadAdmission'
 /**
  * OPDS Catalogue Browser Modal for Kinora.
  *
@@ -13,6 +14,8 @@ import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { Art } from './ui'
 import { useToast } from './Toast'
+import { useProfiles } from '../state/profiles'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import {
   fetchOpdsCatalogue,
   buildOpdsSearchUrl,
@@ -43,6 +46,9 @@ export interface OpdsCatalogModalProps {
 export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCatalogId, onCatalogConnected, onOpenBook, onDownloadStarted, manageSourcesLink }: OpdsCatalogModalProps) {
   const startDownload = useTrackedDownloadAdmission()
   const toast = useToast()
+  const profiles=useProfiles()
+  const captureFeedbackOwner=useProfileFeedbackOwner()
+  const profileEpoch=profiles.getProfileOwnershipSnapshot()?.epoch??null
   const [catalogs,setCatalogs] = useState<OpdsCatalogConfig[]>(() => getOpdsCatalogs())
   const openRef=useRef(open)
   openRef.current=open
@@ -67,14 +73,21 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
   const [searchQuery, setSearchQuery] = useState('')
   const [acquiringHref, setAcquiringHref] = useState<string | null>(null)
   const [acquisitionError, setAcquisitionError] = useState<{ message: string; retry: () => void } | null>(null)
-  const acquisitionInFlightRef = useRef(false)
+  const acquisitionInFlightRef = useRef<symbol|null>(null)
+  const retireAcquisition=()=>{acquisitionInFlightRef.current=null;setAcquiringHref(null);setAcquisitionError(null)}
+  useLayoutEffect(()=>{
+    retireAcquisition()
+    return ()=>{acquisitionInFlightRef.current=null}
+  },[open,profiles.activeProfile.id,profiles.activeProfile.createdAt,profileEpoch])
   const feedRequestGenerationRef = useRef(0)
+  const requestClose=()=>{openRef.current=false;feedRequestGenerationRef.current++;retireAcquisition();onClose()}
   const failedHistoryActionRef = useRef<'push' | 'pop' | 'keep'>('keep')
   const failedCatalogIdRef = useRef<string | undefined>(undefined)
   const failedEditionSourceRef = useRef<OwnedEditionSource | undefined>(undefined)
 
   const loadFeed = async (url: string, historyAction: 'push' | 'pop' | 'keep' = 'push', catalogId?: string, scopeOverride?: OwnedEditionSource): Promise<boolean> => {
     const generation = ++feedRequestGenerationRef.current
+    retireAcquisition()
     const scope = scopeOverride ?? (catalogId ? scopeFor(url,catalogId) : editionSource)
     const current=()=>openRef.current&&generation===feedRequestGenerationRef.current&&scopeCurrent(scope)
     if(!current()){
@@ -155,7 +168,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
         }catch{return false}
       }
       if(!scopeCurrent(scope)||(storageEvent&&(!includesExact(storageEvent.oldValue)||!includesExact(storageEvent.newValue)))){
-        feedRequestGenerationRef.current++;setFeedResult(null);setHistory([]);setFailedUrl(null);setAcquisitionError(null);setIsLoading(false)
+        feedRequestGenerationRef.current++;retireAcquisition();setFeedResult(null);setHistory([]);setFailedUrl(null);setIsLoading(false)
         setFeedLoadError('This catalogue is no longer configured. Open its current entry in Sources.')
       }
     }
@@ -188,14 +201,17 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
   }
 
   const handleAcquisitionClick = async (entry: OpdsEntry, href: string, type?: string) => {
-    if (acquisitionInFlightRef.current||!openRef.current||isLoading||!scopeCurrent(editionSource)) return
+    const profileCurrent=captureFeedbackOwner()
+    if (acquisitionInFlightRef.current||!openRef.current||isLoading||!scopeCurrent(editionSource)||!profileCurrent()) return
     const acquiredScope=editionSource
     const acquiredGeneration=feedRequestGenerationRef.current
-    const currentAcquisition=()=>openRef.current&&acquiredGeneration===feedRequestGenerationRef.current&&scopeCurrent(acquiredScope)
+    const viewCurrent=()=>profileCurrent()&&openRef.current&&acquiredGeneration===feedRequestGenerationRef.current&&scopeCurrent(acquiredScope)
+    const request=Symbol('opds-acquisition')
+    const currentAcquisition=()=>viewCurrent()&&acquisitionInFlightRef.current===request
     const matchingLinks = entry.acquisitionLinks.filter(link => link.href === href && link.type === type)
     const refusal = matchingLinks.length !== 1 ? 'The catalogue did not identify a unique direct acquisition.' : opdsAcquisitionNotice(matchingLinks[0]!)
     if (refusal) { toast(refusal); return }
-    acquisitionInFlightRef.current = true
+    acquisitionInFlightRef.current = request
     setAcquiringHref(href)
     setAcquisitionError(null)
     try {
@@ -203,7 +219,7 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
       const isHtml = format === 'html'
       const isPlain = format === 'txt'
       const isMarkdown = type?.toLowerCase().includes('text/markdown') || (href.split('?')[0]?.toLowerCase().endsWith('.md') ?? false)
-      const retryDownload = { label: 'Retry', run: () => { void handleAcquisitionClick(entry, href, type) } }
+      const retryDownload = { label: 'Retry', run: () => { if(viewCurrent())void handleAcquisitionClick(entry, href, type) } }
 
       if (format === 'other') {
         toast('Kinora Reader does not support this format yet.')
@@ -216,9 +232,10 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
           const { book, file } = await readOpdsTextEdition(editionSource, entry, href, isHtml ? 'html' : isMarkdown ? 'md' : 'txt')
           if(!currentAcquisition())return
           onOpenBook(book, file, acquiredScope.label)
-          onClose()
+          if(currentAcquisition())requestClose()
           return
         } catch (error) {
+          if(!currentAcquisition())return
           requestNotice = opdsRequestNotice(error, 'this edition')
         }
       }
@@ -240,20 +257,25 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
       if (inNativeShell()) {
         const ext = format === 'pdf' ? 'pdf' : 'epub'
         try {
-          const downloaded = await startDownload('provider-file', href, entry.title, 'book', ext, entry.coverUrl ?? null)
+          const downloaded = await startDownload('provider-file', href, entry.title, 'book', ext, entry.coverUrl ?? null,currentAcquisition)
+          if(!currentAcquisition())return
           if (downloaded) {
-            if(!currentAcquisition())return
             onDownloadStarted?.(entry, downloaded)
-            toast(`Download started: ${entry.title}`, {
+            if(!currentAcquisition())return
+            const status=downloaded.status==='queued'?'Download queued':downloaded.status==='downloading'?'Download in progress':'Download complete'
+            toast(`${status}: ${entry.title}`, {
               label: 'View Downloads',
-              run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+              run: () => { if(viewCurrent())window.dispatchEvent(new CustomEvent('kinora:open-downloads')) },
             })
             return
           }
-          toast(`Could not start download for ${entry.title}.`, retryDownload)
+          toast(`Could not confirm download for ${entry.title}. Check Downloads before retrying.`, retryDownload)
           return
-        } catch (err) {
-          if(currentAcquisition())toast(err instanceof Error ? err.message : `Could not download ${entry.title}.`, retryDownload)
+        } catch(error) {
+          if(currentAcquisition()){
+            if(error instanceof DownloadAdmissionBusyError)toast(error.message)
+            else toast(`Could not confirm download for ${entry.title}. Check Downloads before retrying.`, retryDownload)
+          }
           return
         }
       }
@@ -267,22 +289,24 @@ export function OpdsCatalogModal({ open, onClose, initialCatalogUrl, initialCata
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
-      toast(`Starting download for ${entry.title}`)
+      if(currentAcquisition())toast(`Download requested for ${entry.title}. Check your browser for the result.`)
     } finally {
-      acquisitionInFlightRef.current = false
-      setAcquiringHref(null)
+      if(acquisitionInFlightRef.current===request){
+        acquisitionInFlightRef.current=null
+        if(viewCurrent())setAcquiringHref(null)
+      }
     }
   }
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       title={feedResult?.title || 'OPDS Book Catalogue'}
       wide
       footer={
         <div className="opds-modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" onClick={requestClose}>
             Close
           </button>
         </div>

@@ -43,6 +43,7 @@ export function SyncPlayModal({
   const copied = clipboardStatus === 'copied'
   const copyFailed = clipboardStatus === 'denied'
   const copyPending = clipboardStatus === 'pending'
+  const copyBlocked = clipboardStatus === 'blocked'
   const roomIdRef = useRef(room?.id)
   const closeModal = () => { retireCopy(); onClose() }
 
@@ -145,12 +146,12 @@ export function SyncPlayModal({
                     type="button"
                     className="syncplay-action-btn"
                     onClick={handleCopyCode}
-                    disabled={!copyAvailable || copyPending}
+                    disabled={!copyAvailable || copyPending || copyBlocked}
                     aria-busy={copyPending}
                     style={{ padding: '6px 12px', fontSize: '0.8125rem' }}
                   >
                     <Icon name={copied ? 'check' : 'layers'} size={14} />
-                    {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
+                    {copyBlocked ? 'Clipboard busy (wait)' : copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
                   </button>
                   {copyFailed && <span role="status">Clipboard access unavailable</span>}
                   {!copyAvailable && <span role="status">Copy unavailable until the active profile is confirmed.</span>}

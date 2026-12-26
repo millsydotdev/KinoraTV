@@ -5,10 +5,14 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GuidedTourHost } from './GuidedTourHost'
 import { StoreProvider } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let root: Root
+let ownerApi: ReturnType<typeof useProfiles>
+function ProfileProbe() { ownerApi = useProfiles(); return null }
 function CurrentPath() { return <output>{useLocation().pathname}</output> }
 function TourPages({ cinematic = true }: { cinematic?: boolean }) {
   const path = useLocation().pathname
@@ -47,21 +51,38 @@ async function click(label: string) {
   await settle()
 }
 
-beforeEach(() => localStorage.clear())
+const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+const geometryFixtureHitTest = (x: number, y: number) =>
+  [...document.querySelectorAll<HTMLElement>('[data-tour], [data-tour] button')].filter(element => {
+    const rect = element.getBoundingClientRect()
+    return rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
+  })
+
+beforeEach(() => {
+  localStorage.clear()
+  // happy-dom fixture owns the authored rectangles; actual Chromium
+  // reachability and stacking are exercised by tour-measured-179.
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: geometryFixtureHitTest })
+})
 afterEach(async () => {
   await act(async () => root.unmount())
   document.body.replaceChildren()
+  if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
+  else Reflect.deleteProperty(document, 'elementsFromPoint')
 })
 
 describe('guided tour', () => {
-  async function mountAt(path: string, cinematic = true) {
+  async function mountAt(path: string, cinematic = true, withProfiles = false) {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
+    const content = <>
+      <Routes><Route path="*" element={<><CurrentPath /><TourPages cinematic={cinematic} /></>} /></Routes>
+      <StoreProvider><GuidedTourHost /></StoreProvider>
+    </>
     await act(async () => root.render(
       <MemoryRouter initialEntries={[path]}>
-        <Routes><Route path="*" element={<><CurrentPath /><TourPages cinematic={cinematic} /></>} /></Routes>
-        <StoreProvider><GuidedTourHost /></StoreProvider>
+        {withProfiles ? <ProfileProvider><ProfileProbe />{content}</ProfileProvider> : content}
       </MemoryRouter>,
     ))
     await settle()
@@ -142,6 +163,70 @@ describe('guided tour', () => {
       if(original)Object.defineProperty(window,'visualViewport',original)
       else Reflect.deleteProperty(window,'visualViewport')
     }
+  })
+
+  it('withdraws a covered target without changing its rectangle, progress or covering control focus', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/settings/appearance')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    const target = document.querySelector<HTMLElement>('[data-tour="appearance-product-preset"]')!
+    const rect = target.getBoundingClientRect()
+    const before = localStorage.getItem('kinora.guided_tour.v2.default.appearance')
+    expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull()
+    const covering = document.createElement('button')
+    covering.textContent = 'Covering control'
+    await act(async () => {
+      Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [covering, target] })
+      document.body.append(covering)
+      covering.focus()
+    })
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-tour-spotlight]')).toBeNull()
+      expect(document.querySelector('.guided-tour-cue')).toBeNull()
+      expect(document.querySelector('.guided-tour-callout')?.getAttribute('data-target-obscured')).toBe('true')
+    })
+    expect(target.getBoundingClientRect()).toEqual(rect)
+    expect(document.activeElement).toBe(covering)
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.appearance')).toBe(before)
+    await act(async () => {
+      Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: geometryFixtureHitTest })
+      covering.remove()
+    })
+    await vi.waitFor(() => expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull())
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.appearance')).toBe(before)
+    expect(document.activeElement).not.toBe(target)
+  })
+
+  it('keeps a still-active modal authoritative even with a higher nonmodal sibling and viewport resize', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/settings/appearance')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    const target = document.querySelector<HTMLElement>('[data-tour="appearance-product-preset"]')!
+    const before = localStorage.getItem('kinora.guided_tour.v2.default.appearance')
+    const modal = document.createElement('section')
+    modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true')
+    modal.style.zIndex = '100'
+    const modalRect = new DOMRect(5, 5, 30, 30)
+    Object.defineProperty(modal, 'getClientRects', { configurable: true, value: () => [modalRect] })
+    Object.defineProperty(modal, 'getBoundingClientRect', { configurable: true, value: () => modalRect })
+    const focus = document.createElement('button'); modal.append(focus)
+    const menu = document.createElement('section')
+    menu.setAttribute('role', 'menu'); menu.style.zIndex = '10000'
+    await act(async () => { document.body.append(modal, menu); focus.focus() })
+    await vi.waitFor(() => expect(document.querySelector('[data-tour-spotlight]')).toBeNull())
+    const offscreen = new DOMRect(40, window.innerHeight + 200, 140, 44)
+    Object.defineProperty(target, 'getBoundingClientRect', { configurable: true, value: () => offscreen })
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(target, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    await act(async () => window.dispatchEvent(new Event('resize')))
+    await settle()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(focus)
+    expect(document.querySelector('.guided-tour-cue')).toBeNull()
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.appearance')).toBe(before)
+    await act(async () => { menu.remove(); modal.remove() })
   })
 
   it('removes a CSS-hidden target despite unchanged geometry and re-resolves it after style or class restoration',async()=>{
@@ -266,6 +351,115 @@ describe('guided tour', () => {
     expect(progress()).toBe('4')
     await click('Finish tour')
     expect(localStorage.getItem('kinora.guided_tour.v2.default.getting-started')).toContain('"status":"completed"')
+  })
+
+  it('restores focus for the same admitted profile but refuses a held close frame after an actual profile switch', async () => {
+    seedProfileRegistryFixture('profile-peer')
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help', true, true)
+    const opener = document.createElement('button')
+    const peerFocus = document.createElement('button')
+    document.body.append(opener, peerFocus)
+    const start = async () => {
+      opener.focus()
+      await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+      await settle()
+      expect(document.querySelector('.guided-tour-callout')).not.toBeNull()
+    }
+    await start()
+    await click('Pause tour')
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    await start()
+    const pause = [...document.querySelectorAll<HTMLButtonElement>('.guided-tour-callout button')].find(b => b.textContent === 'Pause tour')!
+    const frames: FrameRequestCallback[] = []
+    const hold = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => {
+      frames.push(fn); return 10000 + frames.length
+    })
+    try {
+      await act(async () => pause.click())
+      expect(frames.length).toBeGreaterThan(0)
+      expect(document.querySelector('.guided-tour-callout')).toBeNull()
+    } finally { hold.mockRestore() }
+    const oldOwner = ownerApi.getProfileOwnershipSnapshot()!
+    await act(async () => {
+      ownerApi.switchProfile('profile-peer')
+      expect(ownerApi.getProfileOwnershipSnapshot()).toEqual({ profileId: 'profile-peer', epoch: oldOwner.epoch + 1 })
+      peerFocus.focus()
+    })
+    expect(opener.isConnected).toBe(true)
+    await act(async () => { frames.forEach(fn => fn(performance.now())) })
+    expect(document.activeElement).toBe(peerFocus)
+  })
+
+  it('does not restore a connected old opener behind a newly admitted modal after close', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/help')
+    const opener = document.createElement('button'); document.body.append(opener); opener.focus()
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'appearance' } })))
+    await settle()
+    const pause = [...document.querySelectorAll<HTMLButtonElement>('.guided-tour-callout button')].find(b => b.textContent === 'Pause tour')!
+    const modal = document.createElement('section'); modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true')
+    const rect = new DOMRect(5, 5, 100, 100)
+    Object.defineProperty(modal, 'getClientRects', { configurable: true, value: () => [rect] })
+    const focus = document.createElement('button'); modal.append(focus)
+    await act(async () => { pause.click(); document.body.append(modal); focus.focus() })
+    await settle()
+    expect(document.querySelector('.guided-tour-callout')).toBeNull()
+    expect(opener.isConnected).toBe(true)
+    expect(document.activeElement).toBe(focus)
+    expect(localStorage.getItem('kinora.guided_tour.v2.default.appearance')).toContain('"status":"paused"')
+  })
+
+  it('refuses covered mapped directional focus and activation, then admits the same reachable target after retirement', async () => {
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({ version: 2, status: 'completed' }))
+    await mountAt('/live')
+    await act(async () => window.dispatchEvent(new CustomEvent('kinora:start-tour', { detail: { tourId: 'live-tv' } })))
+    await settle()
+    await click('Next')
+    const target = document.querySelector<HTMLElement>('[data-tour="live-channel"]')!
+    const callout = document.querySelector<HTMLElement>('.guided-tour-callout')!
+    const controls = [...callout.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    const active = controls[0]
+    if (!active) throw new Error("Expected the mounted tour action control")
+    const targetRect = new DOMRect(420, 80, 80, 44)
+    Object.defineProperty(target, 'getBoundingClientRect', { configurable: true, value: () => targetRect })
+    Object.defineProperty(target, 'getClientRects', { configurable: true, value: () => [targetRect] })
+    controls.forEach((control, i) => {
+      const rect = new DOMRect(i === 0 ? 80 : 10, 80, 40, 44)
+      Object.defineProperty(control, 'getBoundingClientRect', { configurable: true, value: () => rect })
+    })
+    const scrollTarget = vi.fn()
+    Object.defineProperty(target, 'scrollIntoView', { configurable: true, value: scrollTarget })
+    const cover = document.createElement('div')
+    const key = 'kinora.guided_tour.v2.default.live-tv'
+    const before = localStorage.getItem(key)
+    await act(async () => {
+      document.body.append(cover)
+      Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [cover, target] })
+      active.focus()
+    })
+    await vi.waitFor(() => expect(document.querySelector('[data-tour-spotlight]')).toBeNull())
+    const right = () => window.dispatchEvent(new CustomEvent('kinora:input-action', {
+      detail: { action: 'right', source: 'remote' }, cancelable: true,
+    }))
+    await act(async () => { right(); target.click() })
+    await settle()
+    expect(document.activeElement).toBe(active)
+    expect(scrollTarget).not.toHaveBeenCalled()
+    expect(localStorage.getItem(key)).toBe(before)
+    expect(document.querySelector('.guided-tour-callout')).toBe(callout)
+    await act(async () => {
+      Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: geometryFixtureHitTest })
+      cover.remove()
+    })
+    await vi.waitFor(() => expect(document.querySelector('[data-tour-spotlight]')).not.toBeNull())
+    await act(async () => { right() })
+    expect(document.activeElement).toBe(target)
+    expect(scrollTarget).toHaveBeenCalledOnce()
+    await act(async () => target.click())
+    await settle()
+    expect(document.querySelector('.guided-tour-callout')).toBeNull()
+    expect(localStorage.getItem(key)).toContain('"status":"completed"')
   })
 
   it('ends after the user activates the highlighted channel', async () => {

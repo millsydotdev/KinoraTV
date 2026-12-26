@@ -38,6 +38,10 @@ const statuses = new Set<TaskReceiptStatus>(['running', 'completed', 'failed', '
 export function taskReceiptKey(receipt: Pick<TaskReceipt, 'id' | 'profileId'>): string {
   return PREFIX + receipt.id + '.' + receipt.profileId
 }
+/** Match only the requested profile's storage namespace, not private payloads. */
+export function isTaskReceiptStorageKey(key: string | null, profileId: string): boolean {
+  return typeof key === 'string' && profileValid(profileId) && key.startsWith(PREFIX) && key.endsWith('.' + profileId)
+}
 export function parseTaskReceipt(raw: string, profileId: string, profileCreatedAt: number): TaskReceipt | null {
   if (!profileValid(profileId) || raw.length > 800) return null
   try {
@@ -57,52 +61,64 @@ export function parseTaskReceipt(raw: string, profileId: string, profileCreatedA
 type ReceiptStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'>
 export type LoadedTaskReceipts = { rows: { receipt: TaskReceipt; raw: string }[]; unavailable: boolean }
 export function readTaskReceipts(storage: ReceiptStorage, profileId: string, createdAt: number): LoadedTaskReceipts {
-  if (!profileValid(profileId)) return { rows: [], unavailable: true }
+  if (!profileValid(profileId) || !timeValid(createdAt)) return { rows: [], unavailable: true }
   try {
     const rows: LoadedTaskReceipts['rows'] = []
     const keys = new Set<string>()
+    const observed = new Map<string, string>()
     const length = storage.length
     for (let i = 0; i < length; i++) {
       const key = storage.key(i)
       if (!key || keys.has(key)) return { rows: [], unavailable: true }
       keys.add(key)
-      if (!key.startsWith(PREFIX) || !key.endsWith('.' + profileId)) continue
+      if (!isTaskReceiptStorageKey(key, profileId)) continue
       const raw = storage.getItem(key)
-      if (raw === null) return { rows: [], unavailable: true }
-      const receipt = parseTaskReceipt(raw, profileId, createdAt)
+      if (raw === null || raw.length > 800) return { rows: [], unavailable: true }
+      // Validate the complete stored receipt under its own recorded incarnation.
+      // An older valid profile with the same ID is not this owner's history;
+      // leave it untouched and never expose it or count it against this owner.
+      const parsed = JSON.parse(raw) as Record<string, unknown> | null
+      if (!parsed || !timeValid(parsed.profileCreatedAt)) return { rows: [], unavailable: true }
+      const receipt = parseTaskReceipt(raw, profileId, parsed.profileCreatedAt)
       if (!receipt || taskReceiptKey(receipt) !== key) return { rows: [], unavailable: true }
+      observed.set(key, raw)
+      if (receipt.profileCreatedAt !== createdAt) continue
       rows.push({ receipt, raw })
       if (rows.length > LIMIT) return { rows: [], unavailable: true }
     }
-    if (storage.length !== length) return { rows: [], unavailable: true }
+    // A same-length replacement is still a changed observed receipt. This
+    // readback detects observed interference, not a cross-window transaction.
+    if (storage.length !== length || [...observed].some(([key, raw]) => storage.getItem(key) !== raw)) return { rows: [], unavailable: true }
+    for (let i = 0; i < length; i++) if (!keys.delete(storage.key(i) ?? '')) return { rows: [], unavailable: true }
+    if (keys.size > 0 || storage.length !== length || [...observed].some(([key, raw]) => storage.getItem(key) !== raw) || storage.length !== length) return { rows: [], unavailable: true }
     return { rows: rows.sort((a, b) => b.receipt.startedAt - a.receipt.startedAt || a.receipt.id.localeCompare(b.receipt.id)), unavailable: false }
   } catch { return { rows: [], unavailable: true } }
 }
 /** Compare one exact row; do not overwrite another window's receipt, or silently clear history. */
-export function writeTaskReceipt(storage: ReceiptStorage, receipt: TaskReceipt, expectedRaw: string | null): string | null {
+export function writeTaskReceipt(storage: ReceiptStorage, receipt: TaskReceipt, expectedRaw: string | null, ownerCurrent:()=>boolean=()=>true): string | null {
   const raw = JSON.stringify(receipt)
   const verified = parseTaskReceipt(raw, receipt.profileId, receipt.profileCreatedAt)
   if (!verified || JSON.stringify(verified) !== raw) return null
   const key = taskReceiptKey(verified)
   try {
-    if (storage.getItem(key) !== expectedRaw) return null
+    if (!ownerCurrent() || storage.getItem(key) !== expectedRaw || !ownerCurrent()) return null
     if (expectedRaw === null) {
       const current = readTaskReceipts(storage, receipt.profileId, receipt.profileCreatedAt)
       if (current.unavailable || current.rows.length >= LIMIT) return null
     }
     // Enumeration above may have yielded to an external storage change. Recheck
     // the exact row immediately before writing (still not a cross-window CAS).
-    if (storage.getItem(key) !== expectedRaw) return null
+    if (!ownerCurrent() || storage.getItem(key) !== expectedRaw || !ownerCurrent()) return null
     storage.setItem(key, raw)
-    return storage.getItem(key) === raw ? raw : null
+    return storage.getItem(key) === raw && ownerCurrent() ? raw : null
   } catch { return null }
 }
-export function removeTaskReceipt(storage: ReceiptStorage, receipt: TaskReceipt, expectedRaw: string): boolean {
+export function removeTaskReceipt(storage: ReceiptStorage, receipt: TaskReceipt, expectedRaw: string, ownerCurrent:()=>boolean=()=>true): boolean {
   const key = taskReceiptKey(receipt)
   try {
-    if (storage.getItem(key) !== expectedRaw) return false
+    if (!ownerCurrent() || storage.getItem(key) !== expectedRaw || !ownerCurrent()) return false
     storage.removeItem(key)
-    return storage.getItem(key) === null
+    return storage.getItem(key) === null && ownerCurrent()
   } catch { return false }
 }
 export function receiptRecovery(kind: TaskReceiptKind): string {

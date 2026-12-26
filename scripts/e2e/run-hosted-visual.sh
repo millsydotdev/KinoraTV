@@ -40,7 +40,7 @@ if [[ "$ready" == 1 ]]; then
       KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
       timeout 120 "$VISUAL_NODE" scripts/e2e/task-feedback-083.browser.mjs || status=1
   done
-  for width in 1440 390 844; do
+  for width in 1440 320 390 844; do
     mkdir -p "$KINORA_VISUAL_EVIDENCE/reader-258/$width"
     KINORA_ORIGIN=http://127.0.0.1:4213/ KINORA_258_WIDTH="$width" \
       KINORA_E2E_EVIDENCE_DIR="$KINORA_VISUAL_EVIDENCE/reader-258/$width" \

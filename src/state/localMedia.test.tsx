@@ -87,6 +87,122 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     host.remove()
   })
 
+  it('retains actual saved folders but admits an initial scan only for the exact current owner and settles the real result',async()=>{
+    let captured!:ReturnType<typeof useLocalMedia>
+    function Consumer(){captured=useLocalMedia();return null}
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    const saved:import('../lib/native').LocalLibrary[]=[]
+    mocks.getLocalLibraries.mockImplementation(async()=>[...saved])
+    mocks.saveLocalLibrary.mockReset().mockImplementation(async(library:import('../lib/native').LocalLibrary)=>{saved.push(library);return library})
+    mocks.scanLocalLibrary.mockReset()
+    let current=false
+    const dispatched=vi.fn(),declined=vi.fn(),settled=vi.fn()
+    const makeReceipt=()=>({dispatched,declined,settled})
+    const begin=vi.fn(makeReceipt)
+    try{
+      await act(async()=>root.render(<LocalMediaProvider><Consumer/></LocalMediaProvider>))
+      await act(async()=>{expect(await captured.addLibrary('Not admitted','movies','/fixture/no',{current:()=>current,beginInitialScan:begin})).toBeNull()})
+      expect(mocks.saveLocalLibrary).not.toHaveBeenCalled()
+      current=true
+      mocks.saveLocalLibrary.mockImplementationOnce(async(library:import('../lib/native').LocalLibrary)=>{saved.push(library);current=false;return library})
+      await act(async()=>{expect(await captured.addLibrary('Saved but retired','movies','/fixture/one',{current:()=>current,beginInitialScan:begin})).toEqual(saved[0])})
+      expect(begin).not.toHaveBeenCalled();expect(mocks.scanLocalLibrary).not.toHaveBeenCalled()
+      expect(captured.libraries.map(l=>l.id)).toContain(saved[0]!.id)
+      current=true
+      begin.mockImplementationOnce(()=>{current=false;return makeReceipt()})
+      await act(async()=>{expect(await captured.addLibrary('Retired in receipt','movies','/fixture/two',{current:()=>current,beginInitialScan:begin})).toEqual(saved[1])})
+      expect(declined).toHaveBeenCalledOnce();expect(dispatched).not.toHaveBeenCalled();expect(settled).not.toHaveBeenCalled()
+      expect(mocks.scanLocalLibrary).not.toHaveBeenCalled()
+      current=true
+      let finish!:(value:import('../lib/native').LocalScanResult)=>void
+      mocks.scanLocalLibrary.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+      await act(async()=>{expect(await captured.addLibrary('Actual initial scan','movies','/fixture/three',{current:()=>current,beginInitialScan:begin})).toEqual(saved[2])})
+      const id=saved[2]!.id
+      expect(mocks.scanLocalLibrary).toHaveBeenCalledExactlyOnceWith(id)
+      expect(dispatched).toHaveBeenCalledOnce()
+      expect(captured.scanning[id]).toBe(true);expect(settled).not.toHaveBeenCalled()
+      const result={libraryId:id,itemsIndexed:2,itemsRemoved:0,errors:[],durationMs:20}
+      await act(async()=>finish(result))
+      expect(settled).toHaveBeenCalledExactlyOnceWith(result)
+      expect(captured.scanReceipts?.[id]).toEqual(result);expect(captured.scanning[id]).toBe(false)
+      expect(captured.libraries.map(l=>l.id).sort()).toEqual(saved.map(l=>l.id).sort())
+    }finally{await act(async()=>root.unmount());host.remove()}
+  })
+
+  it('does not clear a fresh manual scan during a declined initial reload, and refuses contradictory partial receipts',async()=>{
+    let captured!:ReturnType<typeof useLocalMedia>
+    function Consumer(){captured=useLocalMedia();return null}
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    const saved:import('../lib/native').LocalLibrary[]=[]
+    mocks.getLocalLibraries.mockImplementation(async()=>[...saved])
+    mocks.saveLocalLibrary.mockReset().mockImplementation(async(library:import('../lib/native').LocalLibrary)=>{saved.push(library);return library})
+    mocks.scanLocalLibrary.mockReset()
+    let current=true
+    const dispatched=vi.fn(),declined=vi.fn(),settled=vi.fn()
+    const empty={movies:[],series:[],totalMediaBytes:0}
+    let reload!:(value:typeof empty)=>void,finish!:(value:import('../lib/native').LocalScanResult)=>void
+    try{
+      await act(async()=>root.render(<LocalMediaProvider><Consumer/></LocalMediaProvider>))
+      mocks.getLocalMediaCatalogue.mockImplementationOnce(()=>new Promise(resolve=>{reload=resolve}))
+      await act(async()=>{await captured.addLibrary('Declined initial','movies','/fixture/declined',{
+        current:()=>current,beginInitialScan:()=>{current=false;return {dispatched,declined,settled}},
+      })})
+      expect(declined).toHaveBeenCalledOnce();expect(dispatched).not.toHaveBeenCalled()
+      expect(mocks.scanLocalLibrary).not.toHaveBeenCalled()
+      const id=saved[0]!.id
+      mocks.scanLocalLibrary.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+      let manual!:Promise<import('../lib/native').LocalScanResult|null>
+      await act(async()=>{manual=captured.scanLibrary(id)})
+      expect(captured.scanning[id]).toBe(true)
+      await act(async()=>reload(empty))
+      expect(captured.scanning[id]).toBe(true)
+      const contradictory={libraryId:id,itemsIndexed:1,itemsRemoved:0,errors:['Authored partial contradiction'],durationMs:20}
+      await act(async()=>{finish(contradictory);expect(await manual).toBeNull()})
+      expect(captured.scanning[id]).toBe(false);expect(captured.scanReceipts?.[id]).toBeNull()
+      current=true
+      mocks.scanLocalLibrary.mockImplementationOnce((libraryId:string)=>Promise.resolve({...contradictory,libraryId}))
+      await act(async()=>{await captured.addLibrary('Actual initial malformed','movies','/fixture/malformed',{current:()=>current,beginInitialScan:()=>({dispatched,declined,settled})})})
+      expect(dispatched).toHaveBeenCalledOnce()
+      expect(settled).toHaveBeenCalledExactlyOnceWith(null)
+      expect(captured.scanReceipts?.[saved[1]!.id]).toBeNull()
+      expect(captured.scanning[saved[1]!.id]).toBe(false)
+    }finally{await act(async()=>root.unmount());host.remove()}
+  })
+
+  it('retires only the removed folder scan publication, not the actual held native operation',async()=>{
+    const library={id:'removed-folder',name:'Authored folder',mediaType:'movies' as const,folders:['/fixture/removed'],lastScannedAt:null,autoScan:true,scanIntervalHours:6}
+    let captured!:ReturnType<typeof useLocalMedia>
+    function Consumer(){captured=useLocalMedia();return null}
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+    mocks.getLocalLibraries.mockResolvedValue([library])
+    mocks.scanLocalLibrary.mockReset()
+    const result={libraryId:library.id,itemsIndexed:1,itemsRemoved:0,errors:[],durationMs:20}
+    let finish!:(value:typeof result)=>void
+    try{
+      await act(async()=>root.render(<LocalMediaProvider><Consumer/></LocalMediaProvider>))
+      await act(async()=>{expect(await captured.scanLibrary(library.id,()=>false)).toBeNull()})
+      expect(mocks.scanLocalLibrary).not.toHaveBeenCalled()
+      mocks.scanLocalLibrary.mockResolvedValueOnce(result).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+      await act(async()=>{expect(await captured.scanLibrary(library.id,()=>true)).toEqual(result)})
+      expect(captured.lastScanResult).toEqual(result);expect(captured.scanReceipts?.[library.id]).toEqual(result)
+      let pending!:Promise<import('../lib/native').LocalScanResult|null>
+      await act(async()=>{pending=captured.scanLibrary(library.id,()=>true)})
+      expect(captured.scanning[library.id]).toBe(true)
+      mocks.deleteLocalLibrary.mockResolvedValueOnce(true)
+      mocks.getLocalLibraries.mockResolvedValue([])
+      await act(async()=>expect(await captured.removeLibrary(library.id)).toBe(true))
+      expect(captured.libraries).toEqual([]);expect(captured.lastScanResult).toBeNull()
+      expect(captured.scanReceipts?.[library.id]).toBeUndefined()
+      // The already submitted device call really settles, but cannot
+      // republish the deleted folder or its scan receipt in the UI.
+      await act(async()=>{finish(result);expect(await pending).toEqual(result)})
+      expect(captured.libraries).toEqual([]);expect(captured.lastScanResult).toBeNull()
+      expect(captured.scanReceipts?.[library.id]).toBeUndefined()
+      expect(captured.scanning[library.id]).toBeUndefined()
+      expect(mocks.scanLocalLibrary).toHaveBeenCalledTimes(2)
+    }finally{await act(async()=>root.unmount());host.remove()}
+  })
+
   it('unlistens when asynchronous listener registration finishes after unmount', async () => {
     let finishListen: ((fn: () => void) => void) | null = null
     const unlisten = vi.fn()

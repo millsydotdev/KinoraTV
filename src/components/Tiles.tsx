@@ -1,7 +1,7 @@
 import { findStalkerVodItem, getStalkerRevision, subscribeStalkerRevision } from '../lib/stalker'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Channel, Programme } from '../data/types'
 import { clock } from '../lib/time'
@@ -15,7 +15,7 @@ import { StoreContext, useStore } from '../state/store'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useToast } from './Toast'
 import { useSavedMembershipAction } from './useSavedMembershipAction'
-import { writeClipboardText } from '../lib/clipboard'
+import { useMenuClipboardAction } from '../lib/useMenuClipboardAction'
 import { ContextMenu, type ContextMenuItem } from './design-system/ContextMenu'
 import { CollectionDialog } from './CollectionDialog'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
@@ -36,6 +36,8 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string, 
   const membership = useSavedMembershipAction()
   const navigate = useNavigate()
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null)
+  const location = useLocation()
+  const clipboard=useMenuClipboardAction(JSON.stringify([location.key,to,title,itemRef]),menuPos!==null)
   const closeMenu = useCallback(() => setMenuPos(null), [])
   const [collectOpen, setCollectOpen] = useState(false)
   const [diagOpen, setDiagOpen] = useState(false)
@@ -250,22 +252,20 @@ export function useCardContextMenu(to: string, title: string, itemRef?: string, 
     if (auxiliaryItems.length) auxiliaryItems.push('separator')
     auxiliaryItems.push({
       id: 'copy-link',
-      label: 'Copy Link',
+      label: clipboard.busy ? 'Clipboard busy (wait)' : 'Copy Link',
+      disabled:clipboard.busy,
       icon: 'link',
       run: () => {
-        void writeClipboardText(`${window.location.origin}${to}`).then((copied) => {
-          toast(copied ? `Copied link to ${title}` : 'Could not access clipboard')
-        })
+        void clipboard.copy(`${window.location.origin}${to}`,()=>toast('Copy in progress…'),copied=>toast(copied ? `Copied link to ${title}` : 'Could not access clipboard'))
       },
     })
     auxiliaryItems.push({
       id: 'copy',
-      label: 'Copy Title',
+      label: clipboard.busy ? 'Clipboard busy (wait)' : 'Copy Title',
+      disabled:clipboard.busy,
       icon: 'edit',
       run: () => {
-        void writeClipboardText(title).then((copied) => {
-          toast(copied ? `Copied “${title}”` : 'Could not access clipboard')
-        })
+        void clipboard.copy(title,()=>toast('Copy in progress…'),copied=>toast(copied ? `Copied “${title}”` : 'Could not access clipboard'))
       },
     })
     auxiliaryItems.push({

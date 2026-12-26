@@ -250,6 +250,142 @@ it('restores generic owned receipts, keeps an unconfirmed stored-running record,
   }
 })
 
+it('recovers unreadable history through a checked user recheck, and admits new external receipts only for the current profile incarnation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const saved = new Map<string,string>()
+  for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i)!;if(key.startsWith('kinora.'))saved.set(key,localStorage.getItem(key)!)}
+  for(const key of saved.keys())localStorage.removeItem(key)
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+    {id:'owned',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+    {id:'guest',name:'Guest',avatarColor:'#2580cb',avatarIcon:'user',isKids:false,createdAt:2},
+  ]))
+  localStorage.setItem('kinora.active_profile.v1','owned')
+  const seed=(id:string,profileId:string,profileCreatedAt:number,kind:string,status:string)=>({
+    id,profileId,profileCreatedAt,kind,status,startedAt:100,...(status==='running'?{}:{completedAt:101}),
+  })
+  const prior=seed('task-100-prior','owned',0,'download-delete','completed')
+  const current=seed('task-101-current','owned',1,'local-scan','completed')
+  const broken=seed('task-102-broken','owned',1,'recording-stop','broken')
+  const external=seed('task-103-external','owned',1,'guide-refresh','running')
+  const guest=seed('task-104-guest','guest',2,'recording-schedule','completed')
+  const key=(receipt:ReturnType<typeof seed>)=>'kinora.task_receipt.v1.'+receipt.id+'.'+receipt.profileId
+  for(const receipt of [prior,current,broken,guest])localStorage.setItem(key(receipt),JSON.stringify(receipt))
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let api!:ReturnType<typeof useBackgroundTasks>,switchProfile!:(id:string)=>void
+  function Fixture(){api=useBackgroundTasks();switchProfile=useProfiles().switchProfile;return <BackgroundTaskTrigger/>}
+  const button=(text:string)=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()===text)!
+  const pop=()=>host.querySelector('.ds-task-pop')?.textContent??''
+  try{
+    await act(async()=>root.render(<ProfileProvider><BackgroundTaskProvider><Fixture/></BackgroundTaskProvider></ProfileProvider>))
+    expect(api.historyUnavailable).toBe(true)
+    expect(api.tasks).toHaveLength(0)
+    await act(async()=>host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+    expect(pop()).toContain('Some task history could not be read or cleared')
+    expect(pop()).not.toContain('No background tasks')
+    await act(async()=>button('Recheck saved history').click())
+    expect(api.historyUnavailable).toBe(true)
+    expect(localStorage.getItem(key(broken))).toBe(JSON.stringify(broken))
+    expect(pop()).not.toContain('No background tasks')
+    // The test fixture repairs its own malformed record outside the task
+    // provider. Recheck is read-only and must not invent a new operation.
+    localStorage.removeItem(key(broken))
+    await act(async()=>button('Recheck saved history').click())
+    expect(api.historyUnavailable).toBe(false)
+    expect(api.tasks.map(t=>[t.id,t.status,t.restored])).toEqual([[current.id,'completed',true]])
+    expect(pop()).toContain('Local folder scan')
+    expect(pop()).not.toContain('Delete download')
+    expect(pop()).not.toContain('Schedule recording')
+    expect(localStorage.getItem(key(prior))).toBe(JSON.stringify(prior))
+    expect(localStorage.getItem(key(current))).toBe(JSON.stringify(current))
+    expect(document.activeElement).toBe(host.querySelector('.ds-task-btn'))
+    localStorage.setItem(key(broken),JSON.stringify(broken))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(broken)})))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'unconfirmed',historyUnverified:true,receiptSaved:false})
+    expect(pop()).not.toContain('Done')
+    localStorage.removeItem(key(broken))
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'completed',receiptSaved:true,historyUnverified:false})
+    // Load an actual other-profile row, then inject a duplicate task ID in
+    // this profile. Global checked-read refusal must retire prior Done too.
+    await act(async()=>switchProfile('guest'))
+    expect(api.tasks.map(t=>t.id)).toEqual([guest.id])
+    await act(async()=>switchProfile('owned'))
+    const collision={...guest,profileId:'owned',profileCreatedAt:1}
+    localStorage.setItem(key(collision),JSON.stringify(collision))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(collision)})))
+    expect(api.historyUnavailable).toBe(true)
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'unconfirmed',historyUnverified:true,receiptSaved:false})
+    localStorage.removeItem(key(collision))
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'completed',historyUnverified:false,receiptSaved:true})
+    const oldApi=api
+    localStorage.setItem(key(external),JSON.stringify(external))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(external),newValue:JSON.stringify(external)})))
+    expect(api.tasks.map(t=>[t.id,t.status,t.pendingReceipt])).toContainEqual([external.id,'unconfirmed',true])
+    expect(api.activeTasks).toHaveLength(0)
+    expect(localStorage.getItem(key(external))).toBe(JSON.stringify(external))
+    const replaced={...current,status:'failed'}
+    localStorage.setItem(key(current),JSON.stringify(replaced))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(current),newValue:JSON.stringify(replaced)})))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'unconfirmed',receiptSaved:false,pendingReceipt:true})
+    expect(pop()).not.toContain('Done')
+    // A later unreadable inventory followed by the old identical bytes
+    // cannot remove the already-observed dispute without deliberate recheck.
+    localStorage.setItem(key(broken),JSON.stringify(broken))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(broken)})))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'unconfirmed',receiptDisputed:true,historyUnverified:true})
+    localStorage.removeItem(key(broken))
+    localStorage.setItem(key(current),JSON.stringify(current))
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'unconfirmed',receiptDisputed:true,historyUnverified:false,receiptSaved:false,pendingReceipt:true})
+    localStorage.setItem(key(current),JSON.stringify(replaced))
+    await act(async()=>expect(api.recheckPendingReceipt(current.id)).toBe(true))
+    expect(api.tasks.find(t=>t.id===current.id)).toMatchObject({status:'failed',receiptSaved:true,pendingReceipt:false,restored:true})
+    const realRemove=localStorage.removeItem.bind(localStorage)
+    const clearDenied=vi.spyOn(localStorage,'removeItem').mockImplementation(k=>{if(k===key(current))throw Error('fixture refusal');realRemove(k)})
+    try{await act(async()=>expect(api.clearCompleted()).toBe(false));expect(api.historyUnavailable).toBe(true)}finally{clearDenied.mockRestore()}
+    localStorage.removeItem(key(current))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(current),newValue:null})))
+    expect(api.tasks.map(t=>t.id)).toEqual([external.id])
+    expect(api.historyUnavailable).toBe(false)
+
+    let localId=''
+    await act(async()=>{localId=api.startTask('Local authoritative result','Reading…',undefined,'profile','local-scan');api.completeTask(localId,'Only this session confirmed success')})
+    const localKey='kinora.task_receipt.v1.'+localId+'.owned'
+    localStorage.setItem(key(broken),JSON.stringify(broken))
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:key(broken)})))
+    expect(api.tasks.find(t=>t.id===localId)).toMatchObject({status:'completed',result:'Only this session confirmed success',historyUnverified:true})
+    localStorage.removeItem(key(broken))
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===localId)).toMatchObject({status:'completed',historyUnverified:false})
+    const localRaw=JSON.parse(localStorage.getItem(localKey)!)
+    const peerResult=JSON.stringify({...localRaw,status:'failed'})
+    localStorage.setItem(localKey,peerResult)
+    await act(async()=>window.dispatchEvent(new StorageEvent('storage',{key:localKey,newValue:peerResult})))
+    expect(api.tasks.find(t=>t.id===localId)).toMatchObject({status:'completed',result:'Only this session confirmed success',receiptSaved:false,pendingReceipt:false})
+    await act(async()=>expect(api.clearCompleted()).toBe(true))
+    expect(localStorage.getItem(localKey)).toBe(peerResult)
+    expect(api.tasks.find(t=>t.id===localId)).toMatchObject({status:'failed',restored:true,receiptSaved:true})
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===localId)).toMatchObject({status:'failed',restored:true,receiptSaved:true})
+    await act(async()=>expect(api.clearCompleted()).toBe(true))
+    expect(localStorage.getItem(localKey)).toBeNull()
+    await act(async()=>switchProfile('guest'))
+    expect(oldApi.recheckTaskHistory()).toBe(false)
+    expect(api.tasks.map(t=>t.id)).toEqual([guest.id])
+    await act(async()=>switchProfile('owned'))
+    expect(oldApi.recheckTaskHistory()).toBe(false)
+    expect(api.tasks.map(t=>t.id)).toEqual([external.id])
+    expect(localStorage.getItem(key(prior))).toBe(JSON.stringify(prior))
+  }finally{
+    await act(async()=>root.unmount());host.remove()
+    const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)!)
+    for(const k of keys)if(k.startsWith('kinora.'))localStorage.removeItem(k)
+    for(const [k,v] of saved)localStorage.setItem(k,v)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('retires private A-B-A requests and stale callbacks even when the initial write was refused', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const saved = new Map<string, string>()
@@ -326,17 +462,88 @@ it('retires private A-B-A requests and stale callbacks even when the initial wri
     await act(async () => expect(api.recheckPendingReceipt(savedId)).toBe(true))
     expect(api.tasks[0]?.status).toBe('completed')
     expect(api.tasks[0]?.pendingReceipt).toBe(false)
-    // Registry authority is revoked while the same visible profile id is still rendered.
+    // Registry authority is revoked while the same visible profile id is
+    // still rendered. ProfileProvider then unmounts the task consumer rather
+    // than rendering it with a new array. Its previously captured context
+    // snapshot is not a new owner or a live view.
+    const escapedApi=api
+    const exactSaved=localStorage.getItem(rowKey)
+    const beforeKeys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)!).filter(k=>k.startsWith('kinora.task_receipt.v1.')).sort()
     localStorage.setItem('kinora.active_profile.v1', 'not-a-profile')
     await act(async () => window.dispatchEvent(new StorageEvent('storage', {key:'kinora.active_profile.v1'})))
+    expect(host.querySelector('#profile-registry-title')?.textContent).toBe('Household profiles unavailable')
     expect(host.querySelector('.ds-task-item')).toBeNull()
-    expect(api.tasks).toHaveLength(0)
+    expect(host.querySelector('.ds-task-btn')).toBeNull()
+    expect(escapedApi.recheckTaskHistory()).toBe(false)
+    expect(escapedApi.clearCompleted()).toBe(false)
+    await act(async()=>{
+      escapedApi.startTask('Unadmitted private task','Waiting',undefined,'profile','local-scan')
+      escapedApi.completeTask(savedId,'Unadmitted late result')
+    })
+    expect(localStorage.getItem(rowKey)).toBe(exactSaved)
+    expect(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)!).filter(k=>k.startsWith('kinora.task_receipt.v1.')).sort()).toEqual(beforeKeys)
+    expect(host.textContent).not.toContain('Unadmitted private task')
   } finally {
     await act(async () => root.unmount())
     host.remove()
     const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
     for (const key of keys) if (key.startsWith('kinora.')) localStorage.removeItem(key)
     for (const [key, value] of saved) localStorage.setItem(key, value)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('does not mutate exact task receipt storage when its read retires the same visible owner', async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const saved=new Map<string,string>()
+  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i)!;if(k.startsWith('kinora.'))saved.set(k,localStorage.getItem(k)!)}
+  for(const k of saved.keys())localStorage.removeItem(k)
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+    {id:'owned',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+    {id:'guest',name:'Guest',avatarColor:'#2580cb',avatarIcon:'user',isKids:false,createdAt:2},
+  ]))
+  localStorage.setItem('kinora.active_profile.v1','owned')
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let api!:ReturnType<typeof useBackgroundTasks>,switchProfile!:(id:string)=>void
+  function Fixture(){api=useBackgroundTasks();switchProfile=useProfiles().switchProfile;return <BackgroundTaskTrigger/>}
+  const prefix='kinora.task_receipt.v1.'
+  const key=(id:string)=>prefix+id+'.owned'
+  async function duringRead(match:(k:string)=>boolean,action:()=>void){
+    const original=localStorage.getItem.bind(localStorage);let hit=false
+    const spy=vi.spyOn(localStorage,'getItem').mockImplementation(k=>{
+      const raw=original(k)
+      if(!hit&&match(k)){hit=true;switchProfile('guest');switchProfile('owned')}
+      return raw
+    })
+    try{await act(async()=>action());expect(hit).toBe(true)}finally{spy.mockRestore()}
+  }
+  try{
+    await act(async()=>root.render(<ProfileProvider><BackgroundTaskProvider><Fixture/></BackgroundTaskProvider></ProfileProvider>))
+    let stale=''
+    await duringRead(k=>k.startsWith(prefix),()=>{stale=api.startTask('retired start','Loading',undefined,'profile','local-scan')})
+    expect(localStorage.getItem(key(stale))).toBeNull()
+    expect(api.tasks.some(t=>t.id===stale)).toBe(false)
+    let id=''
+    await act(async()=>{id=api.startTask('actual local scan','Loading',undefined,'profile','local-scan')})
+    const running=localStorage.getItem(key(id))!
+    expect(JSON.parse(running).status).toBe('running')
+    await duringRead(k=>k===key(id),()=>api.completeTask(id,'retired result'))
+    expect(localStorage.getItem(key(id))).toBe(running)
+    expect(JSON.stringify(api.tasks)).not.toContain('retired result')
+    await act(async()=>expect(api.recheckTaskHistory()).toBe(true))
+    expect(api.tasks.find(t=>t.id===id)).toMatchObject({status:'unconfirmed',pendingReceipt:true})
+    await duringRead(k=>k===key(id),()=>expect(api.forgetPendingReceipt(id)).toBe(false))
+    expect(localStorage.getItem(key(id))).toBe(running)
+    let done=''
+    await act(async()=>{done=api.startTask('actual current result','Loading',undefined,'profile','local-scan');api.completeTask(done,'confirmed')})
+    const completed=localStorage.getItem(key(done))!
+    expect(JSON.parse(completed).status).toBe('completed')
+    await duringRead(k=>k===key(done),()=>expect(api.clearCompleted()).toBe(false))
+    expect(localStorage.getItem(key(done))).toBe(completed)
+  }finally{
+    await act(async()=>root.unmount());host.remove()
+    for(const k of Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)!))if(k.startsWith('kinora.'))localStorage.removeItem(k)
+    for(const [k,v] of saved)localStorage.setItem(k,v)
     vi.unstubAllGlobals()
   }
 })

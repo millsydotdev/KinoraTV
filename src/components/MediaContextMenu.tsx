@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useToast } from './Toast'
 import { useSavedMembershipAction } from './useSavedMembershipAction'
 import { useStore } from '../state/store'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
 import { ContextMenu, type ContextMenuItem } from './design-system/ContextMenu'
-import { writeClipboardText } from '../lib/clipboard'
+import { useMenuClipboardAction } from '../lib/useMenuClipboardAction'
 
 export interface MediaContextMenuProps {
   isOpen: boolean
@@ -50,6 +50,8 @@ export function MediaContextMenu({
   const toast = useToast()
   const membership = useSavedMembershipAction()
   const navigate = useNavigate()
+  const location = useLocation()
+  const clipboard=useMenuClipboardAction(JSON.stringify([location.key,itemRef,title,kind,playUrl,detailUrl,resourceActions?.copyAddress]),isOpen)
   const [diagOpen, setDiagOpen] = useState(false)
   const inWatchlist = store.library.watchlist.includes(itemRef)
   const isFavourite = store.library.favourites.includes(itemRef)
@@ -141,13 +143,14 @@ export function MediaContextMenu({
   }
   items.push('separator', {
     id: 'copy-link',
-    label: kind === 'resource' ? resourceActions?.copyAddress ? 'Copy Source Address' : 'Copy Source ID' : 'Copy Link',
+    label: clipboard.busy ? 'Clipboard busy (wait)' : kind === 'resource' ? resourceActions?.copyAddress ? 'Copy Source Address' : 'Copy Source ID' : 'Copy Link',
+    disabled: clipboard.busy,
     icon: 'link',
     run: () => {
       const link = kind === 'resource' ? resourceActions?.copyAddress ?? itemRef
         : detailUrl ? `${window.location.origin}${detailUrl}` : playUrl ? `${window.location.origin}${playUrl}` : itemRef
       const label = kind === 'resource' ? resourceActions?.copyAddress ? 'Source address' : 'Source ID' : 'Link'
-      void writeClipboardText(link).then((copied) => toast(copied ? `${label} copied to clipboard` : 'Could not access clipboard'))
+      void clipboard.copy(link,()=>toast('Copy in progress…'),copied=>toast(copied ? `${label} copied to clipboard` : 'Could not access clipboard'))
     },
   })
   // Generic title artwork diagnostics use title matching/overrides. A discovery

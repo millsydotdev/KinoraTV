@@ -266,8 +266,9 @@ export const fail = (list: PlaylistSource[], id: string, op: number, message: st
 
 export const removeSource = (list: PlaylistSource[], id: string) => list.filter((s) => s.id !== id)
 
-export const playlistImportSuperseded = { ok: false, superseded: true, error: 'Playlist refresh was cancelled or replaced.' } as const
-export type PlaylistImportOutcome = { ok: true; warningCount?: number } | { ok: false; error: string; superseded?: true }
+export const playlistImportSuperseded = { ok: false, superseded: true, error: 'Playlist refresh outcome belongs to a retired source.' } as const
+export const playlistImportIgnored = {ok:false,ignored:true,error:'Playlist refresh was not submitted.'} as const
+export type PlaylistImportOutcome = { ok: true; warningCount?: number } | { ok: false; error: string; superseded?: true;ignored?:true;cancelled?:true }
 export type PlaylistImportObserver = () => (() => void)
 type PlaylistImportOwner = { op: number; onRetire?: () => void }
 
@@ -326,6 +327,10 @@ export async function runImport(
     report = await load()
   } catch (e) {
     if (!isCurrent()) return playlistImportSuperseded
+    if(e instanceof IngestError&&e.code==='cancelled'){
+      update(list=>list.map(row=>row.id===id&&row.op===op?{...row,status:row.lastSuccess?'parsed':'failed',error:'Refresh cancelled'}:row))
+      return {ok:false,error:'Refresh cancelled',cancelled:true}
+    }
     const error = userMessage(e)
     update((l) => fail(l, id, op, error))
     return { ok: false, error }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import {
-  loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
+  loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, GuideFileAdmissionRetired, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
 } from './native'
@@ -16,6 +16,54 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
+})
+
+it('requires the actual native start-download status rather than normalizing a missing action receipt to queued', async () => {
+  const { startDownload, getDownloads } = await import('./native')
+  shell.inside=true
+  const url='https://fixture.example/authored.mp4'
+  const base={id:'native-fixture-1',url,title:'Authored fixture',kind:'movie',extension:'mp4'}
+  for(const raw of [null,{},[],{...base,status:'queued',kind:undefined},{...base,status:'queued',extension:undefined},{...base,status:'queued',kind:'audio'},{...base,status:'queued',extension:'m4a'},base,{...base,status:undefined},{...base,status:null},{...base,status:0},{...base,status:''},{...base,status:'unknown'}]){
+    shell.invoke.mockResolvedValueOnce(raw)
+    await expect(startDownload(url,'Authored fixture','movie','mp4')).resolves.toBeNull()
+  }
+  for(const status of ['queued','downloading','completed','failed','cancelled','paused'] as const){
+    shell.invoke.mockResolvedValueOnce({...base,status})
+    await expect(startDownload(url,'Authored fixture','movie','mp4')).resolves.toMatchObject({id:base.id,url,status})
+  }
+  expect(shell.invoke.mock.calls.every(([name,args])=>name==='start_download'&&args.url===url&&args.artworkUrl===null)).toBe(true)
+  const beforeInvalid=shell.invoke.mock.calls.length
+  for(const malformed of ['. mp4','mp 4','foo/bar','a'.repeat(17)])await expect(startDownload(url,'Authored fixture','movie',malformed)).rejects.toMatchObject({code:'unsupported-stream',message:'Invalid download file extension.'})
+  expect(shell.invoke.mock.calls).toHaveLength(beforeInvalid)
+  shell.invoke.mockResolvedValueOnce({...base,status:'queued'})
+  await expect(startDownload(url,'Authored fixture',' movie ','.MP4')).resolves.toMatchObject({id:base.id,url,kind:'movie',extension:'mp4',status:'queued'})
+  expect(shell.invoke).toHaveBeenLastCalledWith('start_download',{url,title:'Authored fixture',kind:'movie',extension:'mp4',artworkUrl:null})
+  // Previously persisted inventory is still normalized for reading, not an
+  // acknowledgement that any new operation started.
+  shell.invoke.mockResolvedValueOnce([base])
+  await expect(getDownloads()).resolves.toMatchObject([{id:base.id,url,status:'queued'}])
+})
+
+it('requires unique exact raw action inventory and correlated pause/resume receipts', async()=>{
+  const {getDownloads,pauseDownload,resumeDownload,startDownload}=await import('./native')
+  shell.inside=true
+  const row={id:'owned-transfer',url:'https://fixture.example/authored.mp4',status:'queued'}
+  for(const malformed of [[{...row,status:undefined}],[{...row,status:'unknown'}],[{...row,id:''}],[row,row],[null]]){
+    shell.invoke.mockResolvedValueOnce(malformed)
+    await expect(getDownloads(true)).rejects.toThrow('Could not read downloads.')
+  }
+  shell.invoke.mockResolvedValueOnce([row])
+  await expect(getDownloads(true)).resolves.toMatchObject([row])
+  for(const action of [pauseDownload,resumeDownload]){
+    for(const raw of [{...row,id:'other'},{...row,status:undefined},{...row,id:''}]){
+      shell.invoke.mockResolvedValueOnce(raw)
+      await expect(action(row.id)).resolves.toBeNull()
+    }
+    shell.invoke.mockResolvedValueOnce({...row,status:'paused'})
+    await expect(action(row.id)).resolves.toMatchObject({...row,status:'paused'})
+  }
+  shell.invoke.mockResolvedValueOnce({...row,url:'https://fixture.example/other.mp4'})
+  await expect(startDownload(row.url,'Fixture','movie','mp4')).resolves.toBeNull()
 })
 
 it('validates exact native person receipt, sha256 and opaque request only',async()=>{
@@ -747,6 +795,29 @@ describe('exact persisted Stalker native bridge', () => {
     await expect(refreshOwnedStalkerSource(owner,'stalker-refresh',lease)).rejects.toThrow()
     expect(shell.invoke).not.toHaveBeenCalled()
   })
+  it('does not submit a Stalker refresh whose exact caller retired during the actual ordered source lease',async()=>{
+    shell.inside=true
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    shell.invoke.mockReturnValueOnce(held)
+    const saving=saveSources({sources:[],guides:[],mappings:[]})
+    await vi.waitFor(()=>expect(shell.invoke).toHaveBeenCalledTimes(1))
+    const lease=acquireSavedSourceWriteLease()!
+    let epoch=1
+    const admitted=epoch
+    try{
+      const stale=refreshOwnedStalkerSource(owner,'stalker-held-owner',lease,()=>epoch===admitted)
+      expect(shell.invoke.mock.calls.every(([command])=>command!=='stalker_refresh_saved')).toBe(true)
+      epoch+=2
+      release()
+      await saving
+      await expect(stale).rejects.toMatchObject({code:'busy',message:'Stalker refresh was not submitted because its originating owner changed.'})
+      expect(shell.invoke.mock.calls.every(([command])=>command!=='stalker_refresh_saved')).toBe(true)
+      shell.invoke.mockResolvedValueOnce(receipt(owner,2))
+      await expect(refreshOwnedStalkerSource(owner,'stalker-fresh-owner',lease,()=>epoch===3)).resolves.toMatchObject({source:{id:owner}})
+      expect(shell.invoke).toHaveBeenLastCalledWith('stalker_refresh_saved',{ownerId:owner,operationId:'stalker-fresh-owner'})
+    }finally{release();lease.release()}
+  })
   it('dispatches exact current typed live/VOD/catch-up, never falls back to a legacy saved portal',async()=>{
     shell.inside=true
     const opened={url:`kstream://localhost/${'0123456789abcdef'.repeat(2)}`,session:3}
@@ -1046,6 +1117,25 @@ describe('guide boundary', () => {
     shell.invoke.mockResolvedValueOnce(undefined)
     await removeGuide('gd-a',publication)
     expect(shell.invoke).toHaveBeenLastCalledWith('remove_guide',{id:'gd-a',publication})
+  })
+
+  it('does not submit held file bytes across an owner retirement and admits a fresh saved owner', async () => {
+    shell.inside=true
+    const file=new File(['<tv/>'],'owned.xml')
+    let release!:(value:ArrayBuffer)=>void
+    file.arrayBuffer=()=>new Promise(resolve=>{release=resolve})
+    let epoch=1
+    const admittedEpoch=epoch
+    const held=readGuideFile('gd-a',file,1000,()=>epoch===admittedEpoch)
+    expect(shell.invoke).not.toHaveBeenCalled()
+    epoch+=2 // Same visible owner has returned, but this admission is retired.
+    release(new Uint8Array([1,2]).buffer)
+    await expect(held).rejects.toBeInstanceOf(GuideFileAdmissionRetired)
+    expect(shell.invoke).not.toHaveBeenCalled()
+    shell.invoke.mockResolvedValueOnce(summary)
+    const fresh=new File(['<tv/>'],'fresh.xml')
+    await expect(readGuideFile('gd-a',fresh,1000,()=>epoch===3)).resolves.toEqual(summary)
+    expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('import_guide_file',expect.any(Uint8Array),{headers:{'x-guide-id':'gd-a','x-guide-owner-added-at':'1000'}})
   })
 
   it('refuses oversized guide files before reading them', async () => {

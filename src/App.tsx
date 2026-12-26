@@ -2,6 +2,7 @@ import { cataloguePublisherLabel, catalogueTrackPublisherLabel } from './data/ca
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { ToastProvider } from './components/Toast'
+import { ProfilePreferenceFeedback } from './components/ProfilePreferenceFeedback'
 import { NotificationProvider } from './components/Notifications'
 import { BackgroundTaskProvider } from './components/BackgroundTaskCenter'
 import { NavMenuContext, PageHeader } from './components/PageHeader'
@@ -1212,6 +1213,7 @@ export function App() {
                 <NotificationProvider>
                   <BackgroundTaskProvider>
                     <ToastProvider>
+                      <ProfilePreferenceFeedback />
                       <UpdaterProvider>
                         <Shell />
                       </UpdaterProvider>

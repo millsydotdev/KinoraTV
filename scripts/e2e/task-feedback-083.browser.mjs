@@ -19,7 +19,7 @@ assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
 assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
 const version=JSON.parse(await readFile('package.json','utf8')).version
 const sha=x=>createHash('sha256').update(x).digest('hex')
-const srcs=['src/components/BackgroundTaskCenter.tsx','src/components/BackgroundTaskCenter.css','src/lib/taskReceipts.ts','src/lib/useProfileFeedbackOwner.ts','src/screens/LocalMediaTab.tsx','src/state/localMedia.tsx','src/state/profiles.tsx','src/lib/native.ts','src/state/store.tsx','src/lib/useCheckedClipboardWrite.ts','src/components/RemoteControlModal.tsx','src/components/VirtualKeyboard.tsx','src/screens/Settings.tsx','scripts/e2e/task-feedback-083.browser.mjs']
+const srcs=['src/components/BackgroundTaskCenter.tsx','src/components/BackgroundTaskCenter.css','src/lib/taskReceipts.ts','src/lib/useProfileFeedbackOwner.ts','src/screens/LocalMediaTab.tsx','src/state/localMedia.tsx','src/state/profiles.tsx','src/lib/native.ts','src/state/store.tsx','src/lib/useCheckedClipboardWrite.ts','src/components/RemoteControlModal.tsx','src/components/VirtualKeyboard.tsx','src/components/ShareModal.tsx','src/components/Tiles.tsx','src/components/MediaContextMenu.tsx','src/lib/clipboard.ts','src/lib/useMenuClipboardAction.ts','src/components/TitleActions.tsx','src/screens/AudiobookFeedShelf.tsx','src/screens/useAudiobookOfflineDownloads.ts','src/lib/audiobookOffline.ts','src/components/useTrackedDownloadAdmission.ts','src/lib/downloadAdmission.ts','src/screens/Settings.tsx','scripts/e2e/task-feedback-083.browser.mjs']
 const actualSource=Object.fromEntries(await Promise.all(srcs.map(async p=>[p,sha(await readFile(p))])))
 const source=Object.fromEntries(srcs.map(p=>[p,git(['rev-parse',head+':'+p])]))
 for(const p of srcs) assert.equal(actualSource[p],sha(execFileSync('git',['show',head+':'+p])),'Working source differs from reviewed commit: '+p)
@@ -109,7 +109,7 @@ try{
     // profile switching, rendered actions and control events remain real.
     window.isTauri=true
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
-    const seen=window.__098={pending:new Map(),calls:[],resolutions:[],refuse:false,refusals:[],clearRefusals:[],refuseClear:false,unexpected:[],loads:0,remote:{running:true,port:5198,localIp:'127.0.0.1',pairingPin:'7492',serverUrl:'https://127.0.0.1:5198',tlsFingerprint:'AA'.repeat(32),connectedClients:0,mode:'server',trustedDevicesCount:0}}
+    const seen=window.__098={libraries:[library],saveCalls:[],pendingSave:null,pending:new Map(),calls:[],resolutions:[],refuse:false,refusals:[],clearRefusals:[],refuseClear:false,unexpected:[],loads:0,remote:{running:true,port:5198,localIp:'127.0.0.1',pairingPin:'7492',serverUrl:'https://127.0.0.1:5198',tlsFingerprint:'AA'.repeat(32),connectedClients:0,mode:'server',trustedDevicesCount:0}}
     const originalRemove=Storage.prototype.removeItem
     Storage.prototype.removeItem=function(key){
       if(this===localStorage&&seen.refuseClear&&key.startsWith('kinora.task_receipt.v1.')){seen.clearRefusals.push(key);throw new DOMException('Authored history removal refusal','QuotaExceededError')}
@@ -128,7 +128,7 @@ try{
      if(!done||!['refused','accepted'].includes(outcome))throw Error('Unexpected author-owned scan settlement')
      seen.pending.delete(n);seen.resolutions.push({n,outcome})
      if(outcome==='refused')done.reject(new Error(sentinel))
-     else done.resolve({libraryId:library.id,itemsIndexed:0,itemsRemoved:0,errors:[],durationMs:33})
+     else done.resolve({libraryId:done.libraryId,itemsIndexed:0,itemsRemoved:0,errors:[],durationMs:33})
     }
     window.__TAURI_INTERNALS__={
      metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -140,17 +140,29 @@ try{
        case 'get_remote_server_status':return seen.remote
        case 'get_trusted_devices':case 'get_audit_log':return []
        case 'read_saved_sources_receipt':case 'load_sources':return {sources:[],guides:[],mappings:[],xtreamSources:[]}
-       case 'get_backup_local_libraries':case 'get_local_libraries':return [library]
+       case 'get_backup_local_libraries':case 'get_local_libraries':return seen.libraries.slice()
        case 'get_local_media_catalogue':seen.loads++;return {movies:[],series:[],music:[],totalMediaBytes:0}
        case 'get_storage_volumes_info':return {volumes:[],totalDiskBytes:0,availableDiskBytes:0,usedDiskBytes:0,percentUsed:0,mediaIndexedBytes:0,mediaItemCount:0}
        case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return []
        case 'scan_local_library': {
-        if(args?.libraryId!==library.id){seen.unexpected.push(cmd+' invalid id');throw Error('Only one authored folder is authorized')}
+        if(!seen.libraries.some(row=>row.id===args?.libraryId)){seen.unexpected.push(cmd+' invalid id');throw Error('Only an exact authored folder is authorized')}
         const n=seen.calls.length+1
         seen.calls.push({n,libraryId:args.libraryId,actor:localStorage.getItem('kinora.active_profile.v1')})
-        return await new Promise((resolve,reject)=>seen.pending.set(n,{resolve,reject}))
+        return await new Promise((resolve,reject)=>seen.pending.set(n,{resolve,reject,libraryId:args.libraryId}))
        }
-       case 'save_sources':case 'connect_xtream':case 'connect_stalker':case 'open_stream':case 'open_local_media_stream':case 'start_download':case 'save_local_library':case 'delete_local_library':case 'start_remote_server':case 'stop_remote_server':case 'revoke_trusted_device':
+       case 'save_local_library':{
+        const row=args?.library,paths={'Initial Scan Fixture':'/fixture-owned-task098/initial','Retired Connect Fixture':'/fixture-owned-task098/retired'}
+        if(!row||typeof row.id!=='string'||!row.id||row.mediaType!=='movies'||!Array.isArray(row.folders)||row.folders.length!==1||
+           row.folders[0]!==paths[row.name]||seen.libraries.some(item=>item.id===row.id||item.name===row.name)){
+          seen.unexpected.push(cmd+' invalid authored owner');throw Error('Only exact authored folder connections are authorized')
+        }
+        seen.saveCalls.push({id:row.id,name:row.name,actor:localStorage.getItem('kinora.active_profile.v1')})
+        if(row.name==='Retired Connect Fixture')return await new Promise(resolve=>{
+          seen.pendingSave={row,resolve:()=>{seen.libraries.push(row);resolve(row);seen.pendingSave=null}}
+        })
+        seen.libraries.push(row);return row
+       }
+       case 'save_sources':case 'connect_xtream':case 'connect_stalker':case 'open_stream':case 'open_local_media_stream':case 'start_download':case 'delete_local_library':case 'start_remote_server':case 'stop_remote_server':case 'revoke_trusted_device':
         seen.unexpected.push(cmd);throw Error('No playback, download or path mutation in this fixture')
        case 'plugin:event|listen':return 1
        default:return null
@@ -280,6 +292,145 @@ try{
  assert.equal((await facts()).receipts.length,0)
  await log('11-cold-history-cleared')
 
+ // Same-origin peer document, not a second simulated native operation.
+ // Real Chromium storage events exercise other-window history admission.
+ const retiredReceipt={id:'task-100-prior-profile',profileId:'default',profileCreatedAt:0,kind:'download-delete',status:'completed',startedAt:100,completedAt:101}
+ const currentReceipt={id:'task-101-current-profile',profileId:'default',profileCreatedAt:1,kind:'local-scan',status:'completed',startedAt:100,completedAt:101}
+ const brokenReceipt={id:'task-102-unreadable',profileId:'default',profileCreatedAt:1,kind:'recording-stop',status:'broken',startedAt:100,completedAt:101}
+ const peerRunning={id:'task-103-peer-running',profileId:'default',profileCreatedAt:1,kind:'guide-refresh',status:'running',startedAt:103}
+ const receiptSlot=r=>'kinora.task_receipt.v1.'+r.id+'.'+r.profileId
+ await page.evaluate(({slot,receipt})=>localStorage.setItem(slot,JSON.stringify(receipt)),{slot:receiptSlot(retiredReceipt),receipt:retiredReceipt})
+ await page.reload({waitUntil:'domcontentloaded'});await scan().waitFor()
+ assert.equal(await trigger.count(),0,'Valid retired incarnation does not expose tasks or poison current history')
+ assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(retiredReceipt)),JSON.stringify(retiredReceipt))
+ const peerUrl=origin+'/__task_history_peer_083'
+ await ctx.route(peerUrl,route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><title>Authored task storage peer</title>'}))
+ const peer=await ctx.newPage()
+ peer.on('pageerror',error=>errors.push(error.message))
+ try{
+  await peer.goto(peerUrl,{waitUntil:'domcontentloaded'})
+  const callsBeforeHistory=(await facts()).calls
+  await peer.evaluate(rows=>{for(const [slot,row] of rows)localStorage.setItem(slot,JSON.stringify(row))},[[receiptSlot(currentReceipt),currentReceipt],[receiptSlot(brokenReceipt),brokenReceipt]])
+  await page.bringToFront()
+  await show()
+  await drawer.getByText('Some task history could not be read or cleared. Check storage before trying again.',{exact:true}).waitFor()
+  assert.equal(await drawer.getByText('No background tasks.',{exact:true}).count(),0)
+  assert.equal(await rows().count(),0)
+  await hit(button('Recheck saved history',drawer))
+  await drawer.getByText('Some task history could not be read or cleared. Check storage before trying again.',{exact:true}).waitFor()
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(brokenReceipt)),JSON.stringify(brokenReceipt))
+  await log('11a-unreadable-history-not-fake-empty')
+  // Repair this authored corruption in the same document: no cross-window
+  // storage event can auto-refresh the view before the real Retry button.
+  await page.evaluate(k=>localStorage.removeItem(k),receiptSlot(brokenReceipt))
+  await hit(button('Recheck saved history',drawer))
+  await rows().getByText('Local folder scan',{exact:true}).waitFor()
+  assert.equal(await rows().count(),1)
+  assert.equal(await rows().getByText('Done',{exact:true}).count(),1)
+  assert.equal(await drawer.getByText('Some task history could not be read or cleared. Check storage before trying again.',{exact:true}).count(),0)
+  assert.equal(await rows().getByText('Delete download',{exact:true}).count(),0)
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(retiredReceipt)),JSON.stringify(retiredReceipt))
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(currentReceipt)),JSON.stringify(currentReceipt))
+  await log('11b-current-history-checked-recovery')
+  await peer.evaluate(({slot,receipt})=>localStorage.setItem(slot,JSON.stringify(receipt)),{slot:receiptSlot(peerRunning),receipt:peerRunning})
+  const foreignRunning=rows().filter({has:page.getByText('Update programme guide',{exact:true})})
+  await status(foreignRunning,'Not confirmed').waitFor()
+  assert.equal(await foreignRunning.getByRole('progressbar').count(),0)
+  assert.equal(await trigger.getAttribute('aria-label'),'Background tasks, 0 running')
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(peerRunning)),JSON.stringify(peerRunning))
+  assert.deepEqual((await facts()).calls,callsBeforeHistory)
+  await log('11c-real-peer-running-is-unconfirmed')
+  const changedReceipt={...currentReceipt,status:'failed'}
+  await peer.evaluate(({slot,receipt})=>localStorage.setItem(slot,JSON.stringify(receipt)),{slot:receiptSlot(currentReceipt),receipt:changedReceipt})
+  const changedRow=rows().filter({has:page.getByText('Local folder scan',{exact:true})})
+  await status(changedRow,'Not confirmed').waitFor()
+  assert.equal(await status(changedRow,'Done').count(),0)
+  await changedRow.getByText('Saved receipt changed. Check it before trusting the outcome.',{exact:true}).waitFor()
+  await hit(button('Check saved receipt',changedRow))
+  await status(changedRow,'Failed').waitFor()
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(currentReceipt)),JSON.stringify(changedReceipt))
+  await log('11d-peer-replacement-explicit-recheck')
+  await peer.evaluate(k=>localStorage.removeItem(k),receiptSlot(currentReceipt))
+  await changedRow.waitFor({state:'detached'})
+  assert.equal(await rows().count(),1)
+  assert.deepEqual((await facts()).calls,callsBeforeHistory)
+  await log('11e-peer-deletion-removes-only-history')
+
+  // Admit one real local scan, then replace only its stored receipt from
+  // the peer. The actual session outcome cannot be rewritten by history.
+  const nextScan=callsBeforeHistory.length+1
+  await start(nextScan);await finish(nextScan,'accepted')
+  const localOutcome=rows().filter({has:page.getByText(privateName,{exact:true})})
+  await status(localOutcome,'Done').waitFor()
+  const localPair=(await facts()).receipts.find(([,row])=>row.kind==='local-scan'&&row.profileCreatedAt===1&&row.status==='completed')
+  assert.ok(localPair)
+  const localReplacement={...localPair[1],status:'failed'}
+  await peer.evaluate(({slot,receipt})=>localStorage.setItem(slot,JSON.stringify(receipt)),{slot:localPair[0],receipt:localReplacement})
+  await localOutcome.getByText('This outcome is session only. Task history could not be saved.',{exact:true}).waitFor()
+  await status(localOutcome,'Done').waitFor()
+  assert.equal(await localOutcome.getByText('0 indexed, 0 removed',{exact:true}).count(),1)
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),localPair[0]),JSON.stringify(localReplacement))
+  await log('11f-peer-replacement-cannot-change-local-outcome')
+  await hit(button('Clear finished',drawer));await show()
+  const savedPeer=rows().filter({has:page.getByText('Local folder scan',{exact:true})})
+  await status(savedPeer,'Failed').waitFor()
+  assert.equal(await rows().getByText(privateName,{exact:true}).count(),0)
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),localPair[0]),JSON.stringify(localReplacement))
+  await log('11g-clear-session-only-retains-real-peer-receipt')
+  // Clear/forget only through actual controls. Old incarnation remains
+  // byte-identical until the fixture boundary removes its own test seed.
+  await hit(button('Clear finished',drawer));await show()
+  assert.equal(await rows().count(),1)
+  await hit(button('Forget receipt',drawer));await hit(button('Confirm forget receipt',drawer))
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(retiredReceipt)),JSON.stringify(retiredReceipt))
+  assert.equal((await facts()).calls.length,callsBeforeHistory.length+1)
+  await page.evaluate(k=>localStorage.removeItem(k),receiptSlot(retiredReceipt))
+  assert.equal((await facts()).receipts.length,0)
+ }finally{await peer.close();await ctx.unroute(peerUrl)}
+
+ // Real Connect & Scan UI, real task receipt on the exact authored native
+ // save/initial-scan boundary. The fixture does not access actual disk paths.
+ await close()
+ const addDialog=page.getByRole('dialog',{name:'Connect Local Media Folder',exact:true})
+ const connect=async(name,folder)=>{
+  await hit(button('Connect Folder'));await addDialog.waitFor()
+  await addDialog.getByLabel('Library Name',{exact:true}).fill(name)
+  await addDialog.getByLabel('Media Folder Path',{exact:true}).fill(folder)
+  await hit(button('Connect & Scan',addDialog))
+ }
+ const newInitialScan=(await facts()).calls.length+1
+ await connect('Initial Scan Fixture','/fixture-owned-task098/initial')
+ await waitPending(newInitialScan);await addDialog.waitFor({state:'hidden'});await show()
+ const initialTask=rows().filter({has:page.getByText('Scanning Initial Scan Fixture',{exact:true})})
+ await status(initialTask,'Active').waitFor()
+ const initialSave=await page.evaluate(()=>window.__098.saveCalls.find(row=>row.name==='Initial Scan Fixture'))
+ assert.ok(initialSave?.id&&initialSave.actor==='default')
+ assert.equal((await facts()).calls.find(row=>row.n===newInitialScan)?.libraryId,initialSave.id)
+ const pendingInitial=(await facts()).receipts.filter(([,row])=>row.kind==='local-scan'&&row.status==='running')
+ assert.equal(pendingInitial.length,1)
+ await log('11h-actual-connect-initial-scan-pending-receipt')
+ await finish(newInitialScan,'accepted')
+ await status(initialTask,'Done').waitFor()
+ await initialTask.getByText('0 indexed, 0 removed',{exact:true}).waitFor()
+ const finishedInitial=(await facts()).receipts.find(([slot])=>slot===pendingInitial[0][0])
+ assert.equal(finishedInitial?.[1].status,'completed')
+ await log('11i-actual-initial-scan-confirmed-receipt')
+ await hit(button('Clear finished',drawer));await close()
+
+ const scansBeforeRetired=(await facts()).calls.length
+ await connect('Retired Connect Fixture','/fixture-owned-task098/retired')
+ await page.waitForFunction(()=>window.__098.pendingSave!==null)
+ await addDialog.getByRole('button',{name:'Connecting...',exact:true}).waitFor()
+ // An ordinary keyboard close retires the old form; real profile switches
+ // complete A→B→A before the already-admitted native save settles.
+ await page.keyboard.press('Escape');await addDialog.waitFor({state:'hidden'})
+ await switchProfile(owner,guest,guestId);await switchProfile(guest,owner,'default')
+ await page.evaluate(()=>window.__098.pendingSave.resolve())
+ await page.getByRole('heading',{name:'Retired Connect Fixture',exact:true}).waitFor()
+ assert.equal((await facts()).calls.length,scansBeforeRetired)
+ assert.equal((await facts()).receipts.length,0)
+ assert.equal(await page.getByText('Added library "Retired Connect Fixture". Initial scan requested; follow progress in Background tasks.',{exact:true}).count(),0)
+ await log('11j-retired-connect-saved-device-folder-no-new-scan')
  // Actual clipboard permission and readback, driven by the real Connected Devices Hub.
  // The device status is an authored native-shaped fixture, not a live LAN server.
  await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin})
@@ -388,6 +539,190 @@ try{
  assert.equal(await page.evaluate(()=>new URLSearchParams(location.search).get('q')),'orbit cinema')
  phases.push({label:'17-empty-real-clipboard-no-query-mutation'})
  await shot('17-empty-real-clipboard-no-query-mutation')
+ // Genuine title detail/share interaction on a fresh authored sample profile.
+ // The two held calls wrap the browser's existing clipboard method and perform
+ // the real write only on deliberate settlement; no simulated clipboard result.
+ await ctx.close()
+ ctx=await browser.newContext({viewport:{width,height:touch?844:900},deviceScaleFactor:1,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+ await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin+'/'))return r.continue();foreign.push(u.origin);return r.abort()})
+ await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+ await ctx.addInitScript(({version})=>{
+  if(location.hostname!=='127.0.0.1'||localStorage.length!==0)return
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored title share profile',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+  localStorage.setItem('kinora.active_profile.v1','default')
+  localStorage.setItem('kinora.version.v1',version)
+  localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:'desktop',demoMode:true,soundFeedback:false,refreshSchedule:'manual'}))
+  localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:['films'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+  localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+ },{version})
+ page=await ctx.newPage();page.setDefaultTimeout(12000)
+ page.on('pageerror',e=>errors.push(e.message))
+ await page.goto(origin+'/movies/velvet-hour',{waitUntil:'domcontentloaded'})
+ await page.getByRole('heading',{name:'The Velvet Hour',exact:true}).waitFor()
+ const shareOpener=button('Share The Velvet Hour')
+ const shareDialog=page.getByRole('dialog',{name:'Share The Velvet Hour',exact:true})
+ const shareCopy=()=>button('Copy Link',shareDialog)
+ const shareAddress=()=>shareDialog.getByRole('textbox',{name:'Kinora share URL',exact:true}).inputValue()
+ const priorShare=shareDialog.getByText('A previous share or copy operation is still in progress. Wait for it to finish before trying again.',{exact:true})
+ const holdActualShare=()=>page.evaluate(()=>{
+  const clipboard=navigator.clipboard,original=clipboard.writeText.bind(clipboard)
+  const descriptor=Object.getOwnPropertyDescriptor(clipboard,'writeText')
+  const held={calls:[],pending:null,restore:()=>{if(descriptor)Object.defineProperty(clipboard,'writeText',descriptor);else delete clipboard.writeText}}
+  window.__083ShareHost=held
+  Object.defineProperty(clipboard,'writeText',{configurable:true,value:text=>new Promise((resolve,reject)=>{
+   held.calls.push(text)
+   if(held.pending){reject(new Error('Concurrent authored clipboard dispatch'));return}
+   held.pending={text,settle:async()=>{try{await original(text);resolve()}catch(error){reject(error);throw error}finally{held.pending=null}}}
+  })})
+ })
+ const settleActualShare=()=>page.evaluate(()=>{const host=window.__083ShareHost;if(!host?.pending)throw Error('No held actual title share');return host.pending.settle()})
+ const restoreActualShare=()=>page.evaluate(()=>{const host=window.__083ShareHost;if(host?.pending)throw Error('An actual clipboard operation is still pending');host?.restore();delete window.__083ShareHost})
+ await hit(shareOpener);await shareDialog.waitFor()
+ const webShare=await shareAddress();assert.equal(webShare,'https://kinora.tv/movies/velvet-hour')
+ await seedActual('083 authored title share sentinel');await holdActualShare()
+ await hit(shareCopy())
+ await shareDialog.getByText('Copy operation in progress…',{exact:true}).waitFor()
+ await hit(button('App (kinora://)',shareDialog))
+ assert.equal(await shareAddress(),'kinora://movies/velvet-hour')
+ await priorShare.waitFor();assert.equal(await shareCopy().isDisabled(),true)
+ assert.deepEqual(await page.evaluate(()=>window.__083ShareHost.calls),[webShare])
+ assert.equal(await readActual(),'083 authored title share sentinel')
+ await shot('18-share-format-retired-host-still-pending')
+ await settleActualShare();await priorShare.waitFor({state:'hidden'})
+ assert.equal(await shareCopy().isEnabled(),true)
+ assert.equal(await readActual(),webShare)
+ assert.equal(await shareDialog.getByRole('button',{name:'Copied!',exact:true}).count(),0)
+ assert.equal(await shareDialog.getByText('Web link copied.',{exact:true}).count(),0)
+ await restoreActualShare()
+ // Actual new request after the old write settled: no stale clipboard race.
+ await hit(shareCopy());await shareDialog.getByText('App link copied.',{exact:true}).waitFor()
+ assert.equal(await readActual(),'kinora://movies/velvet-hour')
+ phases.push({label:'18-share-format-serialization',retiredActualWrite:webShare,currentActualReadback:await readActual(),boundary:'real browser clipboard; controlled host delay only'})
+ await shot('19-share-fresh-app-link-actual-readback')
+ await hit(button('Web (https)',shareDialog));await holdActualShare()
+ await hit(shareCopy());await shareDialog.getByText('Copy operation in progress…',{exact:true}).waitFor()
+ await hit(button('Close share dialog',shareDialog));await shareDialog.waitFor({state:'hidden'})
+ // The same actual document exposes another clipboard surface. A real
+ // related-title card must not dispatch while the closed share owns the host.
+ const relatedCard=page.locator('.detail-more a.card-poster[href="/movies/ash-and-ivory"]')
+ const moreActions=page.locator('[data-menu-item-id="more-actions"]')
+ const relatedMenu=page.getByRole('menu',{name:'More actions submenu',exact:true})
+ const openRelatedMenu=async()=>{
+  await relatedCard.scrollIntoViewIfNeeded();await relatedCard.waitFor()
+  assert.equal(await relatedCard.count(),1)
+  if(touch){
+   const cdp=await ctx.newCDPSession(page),box=await relatedCard.boundingBox();assert.ok(box)
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]})
+   try{await moreActions.waitFor()}finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach()}
+  }else await relatedCard.click({button:'right'})
+  await moreActions.waitFor();await hit(moreActions);await relatedMenu.waitFor()
+ }
+ await openRelatedMenu()
+ const blockedCardActions=relatedMenu.getByRole('menuitem',{name:'Clipboard busy (wait)',exact:true})
+ assert.equal(await blockedCardActions.count(),2)
+ assert.equal(await blockedCardActions.nth(0).isDisabled(),true)
+ assert.equal(await blockedCardActions.nth(1).isDisabled(),true)
+ assert.deepEqual(await page.evaluate(()=>window.__083ShareHost.calls),[webShare])
+ await shot('20a-card-menu-other-host-flight-blocks')
+ await page.keyboard.press('Escape');if(await moreActions.isVisible())await page.keyboard.press('Escape')
+ await moreActions.waitFor({state:'hidden'})
+ await hit(shareOpener);await shareDialog.waitFor()
+ await priorShare.waitFor();assert.equal(await shareCopy().isDisabled(),true)
+ assert.deepEqual(await page.evaluate(()=>window.__083ShareHost.calls),[webShare])
+ await shot('20-share-reopen-prior-host-pending')
+ await settleActualShare();await priorShare.waitFor({state:'hidden'})
+ assert.equal(await shareCopy().isEnabled(),true)
+ assert.equal(await shareDialog.getByText('Web link copied.',{exact:true}).count(),0)
+ assert.equal(await readActual(),webShare)
+ await restoreActualShare()
+ await hit(shareCopy());await shareDialog.getByText('Web link copied.',{exact:true}).waitFor()
+ assert.equal(await readActual(),webShare)
+ phases.push({label:'19-share-close-reopen-serialization',actual:await readActual(),boundary:'real browser clipboard; controlled host delay only'})
+ await shot('21-share-reopened-fresh-actual-readback')
+ await hit(button('Close share dialog',shareDialog));await shareDialog.waitFor({state:'hidden'})
+ await openRelatedMenu()
+ const freshCardCopy=relatedMenu.getByRole('menuitem',{name:'Copy Title',exact:true})
+ assert.equal(await freshCardCopy.isEnabled(),true)
+ assert.equal((await freshCardCopy.textContent()).trim(),'Copy Title')
+ await hit(freshCardCopy)
+ await page.getByText('Copied “Ash & Ivory”',{exact:true}).waitFor()
+ assert.equal(await readActual(),'Ash & Ivory')
+ phases.push({label:'20-cross-surface-actual-host-serialization',actual:await readActual(),boundary:'real title card context menu and ShareModal, actual clipboard; controlled previous delay'})
+ await shot('22-card-fresh-actual-clipboard-readback')
+ // Actual authored audiobook shelf action with held native admission. The
+ // native-shaped fixture retains the old accepted transfer independently;
+ // the product must never adopt it after the book selection lifetime retires.
+ await ctx.close()
+ ctx=await browser.newContext({viewport:{width,height:touch?844:900},deviceScaleFactor:1,hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
+ await ctx.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin+'/'))return r.continue();foreign.push(u.origin);return r.abort()})
+ const authoredBook={id:'ab-'+'a'.repeat(64),title:'Authored Harbour Book',feedUrl:'https://fixture.example/book.xml',chapters:[
+  {id:'ab-'+'b'.repeat(64),title:'Authored chapter',url:'https://fixture.example/chapter.mp3'},
+ ]}
+ await ctx.addInitScript(({version,book})=>{
+  if(location.hostname!=='127.0.0.1'||localStorage.length!==0)return
+  localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored audiobook owner',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+  localStorage.setItem('kinora.active_profile.v1','default')
+  localStorage.setItem('kinora.version.v1',version)
+  localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:'desktop',demoMode:false,soundFeedback:false,refreshSchedule:'manual'}))
+  localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:['audiobooks'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+  localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+  localStorage.setItem('kinora.feed_audiobooks.v1.default',JSON.stringify([book]))
+  window.isTauri=true;window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
+  const fixture=window.__083Book={calls:[],items:[],held:null,unexpected:[]}
+  const make=id=>({id,url:book.chapters[0].url,title:book.title,kind:'audio',extension:'mp3',artworkUrl:null,status:'queued',downloadedBytes:0,totalBytes:0,speedBps:0,etaSeconds:null,errorMessage:null,filePath:null,createdAt:1,completedAt:null})
+  window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},transformCallback(){return 1},unregisterCallback(){},convertFileSrc:v=>v,
+   async invoke(cmd,args={}){
+    switch(cmd){
+     case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0',commitHash:'12345678'}
+     case 'get_platform_mode':return{mode:'standalone',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
+     case 'read_saved_sources_receipt':case 'load_sources':return{sources:[],guides:[],mappings:[],xtreamSources:[]}
+     case 'get_backup_local_libraries':case 'get_local_libraries':case 'get_trusted_devices':case 'dvr_get_recordings':case 'get_audit_log':return[]
+     case 'get_local_media_catalogue':return{movies:[],series:[],music:[],totalMediaBytes:0}
+     case 'get_downloads':return fixture.items.slice()
+     case 'start_download':{
+      if(args.url!==book.chapters[0].url||args.kind!=='audio'||args.extension!=='mp3'||localStorage.getItem('kinora.active_profile.v1')!=='default'||fixture.calls.length>=2){
+       fixture.unexpected.push('unexpected chapter admission');throw new Error('Unowned authored chapter admission')
+      }
+      fixture.calls.push({kind:args.kind,extension:args.extension})
+      if(fixture.calls.length===1)return new Promise(resolve=>{fixture.held=()=>{const item=make('authored-retired-transfer');fixture.items.push(item);fixture.held=null;resolve(item)}})
+      const item=make('authored-current-transfer');fixture.items.push(item);return item
+     }
+     case 'plugin:event|listen':return 1
+     case 'open_stream':case 'open_local_media_stream':case 'delete_download':case 'cancel_download':case 'save_sources':
+      fixture.unexpected.push(cmd);throw new Error('Unexpected native-shaped mutation')
+     default:return null
+    }
+   }
+  }
+ },{version,book:authoredBook})
+ page=await ctx.newPage();page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message))
+ await page.goto(origin+'/audiobooks?book='+authoredBook.id,{waitUntil:'domcontentloaded'})
+ const shelf=page.getByRole('region',{name:'Audiobook shelf',exact:true})
+ await shelf.getByRole('heading',{name:authoredBook.title,exact:true}).waitFor()
+ const bookSelect=shelf.getByLabel('Your audiobooks',{exact:true})
+ const saveChapter=()=>button('Save Authored chapter offline',shelf)
+ await hit(saveChapter());await page.waitForFunction(()=>window.__083Book.held!==null)
+ assert.equal(await saveChapter().getAttribute('aria-disabled'),'true')
+ await bookSelect.selectOption('');await shelf.getByRole('heading',{name:authoredBook.title,exact:true}).waitFor({state:'hidden'})
+ await bookSelect.selectOption(authoredBook.id);await shelf.getByRole('heading',{name:authoredBook.title,exact:true}).waitFor()
+ await hit(saveChapter())
+ await shelf.getByText('An equivalent download request is still being submitted. Wait for it to finish and check Downloads before retrying.',{exact:true}).waitFor()
+ assert.equal(await page.evaluate(()=>window.__083Book.calls.length),1)
+ const links=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('kinora.audiobook_offline_ids.v1.default')??'{}'))
+ assert.deepEqual(await links(),{})
+ await page.evaluate(()=>window.__083Book.held())
+ await page.waitForFunction(()=>window.__083Book.held===null)
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ assert.deepEqual(await links(),{})
+ assert.equal(await shelf.getByText('Chapter download queued. Follow its progress in Downloads.',{exact:true}).count(),0)
+ await shot('23-audiobook-retired-actual-admission-unlinked')
+ await hit(saveChapter())
+ await shelf.getByText('Chapter download queued. Follow its progress in Downloads.',{exact:true}).waitFor()
+ assert.deepEqual(await links(),{[authoredBook.chapters[0].id]:'authored-current-transfer'})
+ const bookFacts=await page.evaluate(()=>({calls:window.__083Book.calls,ids:window.__083Book.items.map(item=>item.id),unexpected:window.__083Book.unexpected}))
+ assert.deepEqual(bookFacts,{calls:[{kind:'audio',extension:'mp3'},{kind:'audio',extension:'mp3'}],ids:['authored-retired-transfer','authored-current-transfer'],unexpected:[]})
+ phases.push({label:'21-audiobook-retired-native-admission-no-binding-and-fresh-action',fixture:'authored native-shaped admission; actual shelf controls and binding bytes',...bookFacts})
+ await shot('24-audiobook-fresh-confirmed-binding')
  assert.deepEqual(errors,[])
  assert.deepEqual(foreign,[])
 }catch(err){report.failure=err instanceof Error?err.message:String(err);try{const bytes=await page.screenshot({animations:'disabled'});const file=width+'-failure.png';await writeFile(path.join(out,file),bytes);report.shots.push({file,sha256:sha(bytes),failure:true})}catch{};throw err}

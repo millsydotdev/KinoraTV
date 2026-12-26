@@ -16,9 +16,36 @@ export function playlistName(value: string) {
   return value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_PLAYLIST_NAME)
 }
 
+export type LocalMusicPlaylistSnapshot={raw:string|null;lists:LocalMusicPlaylist[]}
+export type LocalMusicPlaylistSave={status:'saved';snapshot:LocalMusicPlaylistSnapshot}|{status:'stale'|'storage'|'unconfirmed'|'retired'}
+export function readLocalMusicPlaylistSnapshot(storage:Pick<Storage,'getItem'>,profileId:string):LocalMusicPlaylistSnapshot{
+  const raw=storage.getItem(localMusicPlaylistStorageKey(profileId))
+  return {raw,lists:raw===null?[]:parseLocalMusicPlaylists(JSON.parse(raw))}
+}
 export function readLocalMusicPlaylists(storage: Pick<Storage, 'getItem'>, profileId: string): LocalMusicPlaylist[] {
-  const raw = storage.getItem(localMusicPlaylistStorageKey(profileId))
-  return raw === null ? [] : parseLocalMusicPlaylists(JSON.parse(raw))
+  return readLocalMusicPlaylistSnapshot(storage,profileId).lists
+}
+
+/** Checked renderer write, not a cross-window CAS. Never rolls back foreign bytes. */
+export function saveLocalMusicPlaylistSnapshot(storage:Pick<Storage,'getItem'|'setItem'>,profileId:string,expected:LocalMusicPlaylistSnapshot,lists:LocalMusicPlaylist[],current:()=>boolean,prewrite:()=>boolean=()=>true):LocalMusicPlaylistSave{
+  const key=localMusicPlaylistStorageKey(profileId)
+  let attempted=false
+  try{
+    if(!current())return {status:'retired'}
+    const canonical=parseLocalMusicPlaylists(lists)
+    const raw=JSON.stringify(canonical)
+    if(storage.getItem(key)!==expected.raw)return {status:'stale'}
+    if(!current())return {status:'retired'}
+    if(storage.getItem(key)!==expected.raw)return {status:'stale'}
+    if(!current()||!prewrite())return {status:'retired'}
+    attempted=true
+    storage.setItem(key,raw)
+    if(storage.getItem(key)!==raw)return {status:'unconfirmed'}
+    if(!current())return {status:'retired'}
+    if(storage.getItem(key)!==raw)return {status:'unconfirmed'}
+    if(!current())return {status:'retired'}
+    return {status:'saved',snapshot:{raw,lists:canonical}}
+  }catch{return {status:attempted?'unconfirmed':'storage'}}
 }
 
 export function parseLocalMusicPlaylists(data: unknown): LocalMusicPlaylist[] {

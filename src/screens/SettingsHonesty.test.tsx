@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { ProfilePreferenceFeedback } from '../components/ProfilePreferenceFeedback'
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
@@ -15,6 +16,8 @@ import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
 import { UPDATE_PENDING_VERSION_KEY } from '../lib/updaterState'
+import { handleRemoteBack } from '../lib/remoteNav'
+import { getTopOverlay } from '../lib/overlayFocus'
 import { AI_VOICE_CONFIG_STORAGE_KEY, DEFAULT_AI_VOICE_CONFIG, useVoiceAndAgentOwner, voiceAndAgentManager } from '../lib/voiceAndAgent'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
@@ -375,6 +378,67 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       expect(document.body.textContent).not.toContain('Saved sources and local records erased')
     }finally{finish()}
   },20_000)
+  it('refuses an ordinary subtitle-language change without publishing it, then saves the exact retry', async () => {
+    const key = 'kinora.prefs.v2'
+    const peer = key + '.sibling'
+    const initial = { ...defaultPrefs, subtitleLanguage: 'English', audioLanguage: 'Welsh' }
+    const raw = JSON.stringify(initial)
+    const sibling = JSON.stringify({ ...initial, subtitleLanguage: 'French' })
+    localStorage.setItem(key, raw)
+    localStorage.setItem(peer, sibling)
+    const render = async () => {
+      await act(async () => root!.render(
+        <MemoryRouter initialEntries={['/settings/subtitles']}>
+          <ProfileProvider><StoreProvider><LocalMediaProvider>
+            <ToastProvider><ProfilePreferenceFeedback />
+              <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+            </ToastProvider>
+          </LocalMediaProvider></StoreProvider></ProfileProvider>
+        </MemoryRouter>
+      ))
+      await settle()
+    }
+    await render()
+    const language = () => document.querySelector<HTMLSelectElement>('#sub-lang')!
+    const write = localStorage.setItem.bind(localStorage)
+    let deny = true
+    let attempts = 0
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
+      if (target === key && JSON.parse(value).subtitleLanguage === 'Spanish') {
+        attempts++
+        if (deny) throw new Error('Authored preference storage refusal')
+      }
+      write(target, value)
+    })
+    const choose = async () => {
+      await act(async () => {
+        language().value = 'Spanish'
+        language().dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await settle()
+    }
+    try {
+      expect(language().value).toBe('English')
+      await choose()
+      expect(document.body.textContent).toContain('Could not save this preference')
+      expect(language().value).toBe('English')
+      expect(localStorage.getItem(key)).toBe(raw)
+      expect(localStorage.getItem(peer)).toBe(sibling)
+      expect(attempts).toBe(1)
+      deny = false
+      await choose()
+      expect(language().value).toBe('Spanish')
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual(sanitizePrefs({ ...initial, subtitleLanguage: 'Spanish' }))
+      expect(localStorage.getItem(peer)).toBe(sibling)
+      expect(attempts).toBe(2)
+      await act(async () => { root!.unmount() })
+      root = createRoot(host!)
+      await render()
+      expect(language().value).toBe('Spanish')
+      expect(localStorage.getItem(peer)).toBe(sibling)
+    } finally { spy.mockRestore() }
+  })
+
   it('keeps ordinary preference reset open on storage failure and only acknowledges a saved retry', async () => {
     const key = 'kinora.prefs.v2'
     const peer = key + '.sibling'
@@ -1814,6 +1878,39 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.getElementById('set-local-folders')).not.toBeNull()
   }, 20_000)
 
+  it('finds the configured household PIN without changing PIN slots or the active profile', async () => {
+    // Authored legacy PIN, never emitted in assertion diagnostics. Merely
+    // opening Settings/search must not migrate it or alter the secure slot.
+    localStorage.setItem('kinora.parental_pin.v1', '8306')
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/appearance']}>
+          <ToastProvider><ProfileProvider><StoreProvider>
+            <SettingsLocationProbe />
+            <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+          </StoreProvider></ProfileProvider></ToastProvider>
+        </MemoryRouter>
+      )
+    })
+    await settle()
+    const input=document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
+    expect(input).not.toBeNull()
+    const keys=['kinora.parental_pin.v1','kinora.parental_pin_secure.v1','kinora.active_profile.v1','kinora.profiles.v1']
+    const before=keys.map(key=>localStorage.getItem(key))
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    expect([...document.querySelectorAll('.settings-search-result')].map(result=>result.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
+    await act(async()=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})))
+    await settle()
+    const target=document.getElementById('set-parental-lock-pin')
+    expect(document.activeElement).toBe(target)
+    expect(target?.textContent).toContain('Household PIN protection is configured for switching from a Kids profile to an adult profile.')
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    expect(keys.every((key,index)=>localStorage.getItem(key)===before[index])).toBe(true)
+  })
+
   it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
     await act(async () => {
       root!.render(
@@ -1835,23 +1932,45 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Media')
     const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
     expect(input).not.toBeNull()
+    const protectedKeys=['kinora.profiles.v1','kinora.active_profile.v1','kinora.prefs.v2','kinora.parental_pin.v1','kinora.parental_pin_secure.v1']
+    const ownerBefore=protectedKeys.map(key=>localStorage.getItem(key))
+    const assertUnchanged=()=>expect(protectedKeys.every((key,index)=>localStorage.getItem(key)===ownerBefore[index])).toBe(true)
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
       input!.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
-    const result = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
-      .find((button) => button.textContent?.includes('Household profiles and parental PIN'))
+    const results = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+    expect(results.map(button=>button.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
+    const result=results[0]
     expect(result?.textContent).toContain('User Profile')
     expect(result?.tabIndex).toBe(-1)
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
     expect(input!.getAttribute('aria-activedescendant')).toBe(result?.id)
-
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
     await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-parental-lock-pin')
+    expect(document.activeElement).toBe(document.getElementById('set-parental-lock-pin'))
+    expect(document.getElementById('set-parental-lock-pin')?.textContent).toContain('Individual profile PINs and Kids content restrictions still apply.')
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    assertUnchanged()
 
+    // Creating a household member is a different action and must not appear
+    // as a PIN shortcut or open either dialog by merely searching.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'add household profile')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const addResult=document.querySelector<HTMLButtonElement>('.settings-search-result')
+    expect(addResult?.getAttribute('aria-label')).toBe('Add household profile')
+    expect(addResult?.getAttribute('aria-description')).not.toMatch(/parental|PIN/i)
+    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await settle()
     expect(document.getElementById('set-add-household-profile')).not.toBeNull()
+    expect(document.activeElement).toBe(document.getElementById('set-add-household-profile'))
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    assertUnchanged()
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
@@ -2027,6 +2146,96 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       expect(problems).toEqual([])
     },
   )
+
+  it('requires per-capture browser permission and explicit review of a terminal local voice command in actual Settings',async()=>{
+    const previousSpeech=Object.getOwnPropertyDescriptor(window,'SpeechRecognition')
+    const previousDevices=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+    let rec:Recognition|null=null
+    const start=vi.fn(),stop=vi.fn()
+    class Recognition {
+      onstart:(()=>void)|null=null
+      onresult:((event:{resultIndex:number;results:Array<{isFinal:boolean;0:{transcript:string}}>})=>void)|null=null
+      onend:(()=>void)|null=null
+      onerror:(()=>void)|null=null
+      start=()=>{start();this.onstart?.()}
+      stop=vi.fn()
+      abort=vi.fn()
+      constructor(){rec=this}
+    }
+    const permission=vi.fn().mockRejectedValueOnce(new Error('authored deny')).mockResolvedValue({getTracks:()=>[{stop}]})
+    Object.defineProperty(window,'SpeechRecognition',{configurable:true,value:Recognition})
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:permission}})
+    localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY,JSON.stringify({...DEFAULT_AI_VOICE_CONFIG,microphoneEnabled:true}))
+    const process=vi.spyOn(voiceAndAgentManager,'processNaturalCommand')
+    const click=async(label:string)=>{
+      const target=[...document.querySelectorAll<HTMLButtonElement>('#set-ai-voice-services button')].find(b=>b.textContent?.trim()===label)
+      expect(target,label).toBeTruthy();await act(async()=>target!.click());await settle()
+    }
+    try{
+      await renderSettingsLocalMediaFlow('/settings/data',true)
+      await click('Push-to-Talk')
+      expect(document.querySelector('[aria-label="Browser command recognition consent"]')?.textContent).toContain('may send microphone audio')
+      expect(permission).not.toHaveBeenCalled();expect(start).not.toHaveBeenCalled()
+      expect(getTopOverlay()?.getAttribute('data-voice-interaction')).toBe('active')
+      await act(async()=>expect(handleRemoteBack()).toBe(true))
+      expect(document.querySelector('[aria-label="Browser command recognition consent"]')).toBeNull()
+      expect(document.activeElement).toBe(document.getElementById('settings-ai-command'))
+      expect(permission).not.toHaveBeenCalled()
+      await click('Push-to-Talk')
+      await click('Use typed command instead')
+      expect(document.activeElement).toBe(document.getElementById('settings-ai-command'))
+      expect(permission).not.toHaveBeenCalled()
+      await click('Push-to-Talk');await click('Use browser recognition')
+      expect(permission).toHaveBeenCalledOnce();expect(start).not.toHaveBeenCalled()
+      expect(document.querySelector('#set-ai-voice-services [role="alert"]')?.textContent).toContain('Microphone permission was denied')
+      await click('Push-to-Talk')
+      expect(permission).toHaveBeenCalledOnce()
+      await click('Use browser recognition')
+      expect(permission).toHaveBeenCalledTimes(2);expect(stop).toHaveBeenCalledOnce();expect(start).toHaveBeenCalledOnce()
+      expect(document.querySelector('#set-ai-voice-services')?.textContent).not.toContain('Microphone active')
+      const actual=rec as Recognition|null
+      expect(actual).toBeTruthy()
+      await act(async()=>actual!.onresult?.({resultIndex:0,results:[{isFinal:false,0:{transcript:'pause'}}]}))
+      expect(process).not.toHaveBeenCalled()
+      await act(async()=>actual!.onresult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'pause'}}]}))
+      expect(process).not.toHaveBeenCalled()
+      expect(document.querySelector('[aria-label="Review captured Kinora command"]')).toBeNull()
+      await act(async()=>actual!.onend?.())
+      expect(document.querySelector('[aria-label="Review captured Kinora command"]')?.textContent).toContain('pause')
+      expect(process).not.toHaveBeenCalled()
+      await click('Run captured command')
+      expect(process).toHaveBeenCalledOnce()
+      expect(process.mock.calls[0]?.[0]).toBe('pause')
+      expect(document.querySelector('[aria-label="Review captured Kinora command"]')).toBeNull()
+      expect(document.querySelector('#set-ai-voice-services')?.textContent).toContain('Last result:')
+    }finally{
+      process.mockRestore()
+      if(previousSpeech)Object.defineProperty(window,'SpeechRecognition',previousSpeech)
+      else Reflect.deleteProperty(window,'SpeechRecognition')
+      if(previousDevices)Object.defineProperty(navigator,'mediaDevices',previousDevices)
+      else Reflect.deleteProperty(navigator,'mediaDevices')
+    }
+  })
+
+  it('lets the actual Settings control revoke a saved microphone opt-in while platform capture is unavailable',async()=>{
+    const raw=JSON.stringify({...DEFAULT_AI_VOICE_CONFIG,microphoneEnabled:true})
+    localStorage.setItem(AI_VOICE_CONFIG_STORAGE_KEY,raw)
+    const support=vi.spyOn(voiceAndAgentManager,'isSpeechHardwareSupported').mockReturnValue(false)
+    const reason=vi.spyOn(voiceAndAgentManager,'getSpeechSupportNotice').mockReturnValue('Kinora microphone recognition is unavailable in this Android build. Use typed search or commands.')
+    try{
+      await renderSettingsLocalMediaFlow('/settings/data',true)
+      const input=document.querySelector<HTMLInputElement>('#settings-ai-microphone input')!
+      expect(input.checked).toBe(true);expect(input.disabled).toBe(false)
+      expect(document.querySelector('#set-ai-voice-services')?.textContent).toContain('Your saved opt-in is inactive here; you can still revoke it above.')
+      expect([...document.querySelectorAll<HTMLButtonElement>('#set-ai-voice-services button')].some(b=>b.textContent?.trim()==='Push-to-Talk')).toBe(false)
+      await act(async()=>input.click());await settle()
+      const revoked=document.querySelector<HTMLInputElement>('#settings-ai-microphone input')!
+      expect(revoked.checked).toBe(false);expect(revoked.disabled).toBe(true)
+      expect(voiceAndAgentManager.getConfig().microphoneEnabled).toBe(false)
+      expect(JSON.parse(localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)!).microphoneEnabled).toBe(false)
+      expect(document.querySelector('#settings-ai-command')).toBeTruthy()
+    }finally{support.mockRestore();reason.mockRestore()}
+  })
 
   it('finds the unavailable external AI endpoint at its real provider owner even with saved configuration', async () => {
     const stored = {...DEFAULT_AI_VOICE_CONFIG,providerKind:'openai-compatible',providerEndpoint:'https://example.invalid/v1',providerModel:'fixture-model'}

@@ -1230,6 +1230,7 @@ export function Search() {
           )}
           {isVoiceSearchEnabled && (
             <VoiceSearchButton
+              onTypedFallback={() => input.current?.focus({ preventScroll: true })}
               onSearchQuery={(query) => {
                 setShowSuggestions(false)
                 setParams({ q: query })

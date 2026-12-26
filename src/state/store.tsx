@@ -36,7 +36,7 @@ import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '.
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
-import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
+import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, playlistImportIgnored, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary, type AudioTrackState } from './mediaLibrary'
@@ -487,6 +487,8 @@ export function loadProfileLibrary(profileId = 'default'): ProfileLibraryRead {
   catch { return {status:'unavailable',profileId} }
 }
 
+export type PreferenceWriteResult = 'saved' | 'refused' | 'uncertain'
+
 function loadProfilePrefs(profileId: string, initialDemo: boolean): Prefs {
   const key = profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`
   try {
@@ -680,20 +682,55 @@ function useStoreValue(
     setPrefsState({ profileId, value: loadProfilePrefs(profileId, initialDemo) })
   }, [profileId, initialDemo])
 
-  const setPrefs = useCallback((updater: Prefs | ((prev: Prefs) => Prefs)) => {
-    if (!canPublishProfileRestore()) return
-    setPrefsState((state) => {
-      if (!canPublishProfileRestore()) return state
-      const prev = state.profileId === profileId ? state.value : loadProfilePrefs(profileId, initialDemo)
-      const next = typeof updater === 'function' ? updater(prev) : updater
-      const clean = sanitizePrefs(next)
-      try {
-        const key = profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`
-        localStorage.setItem(key, JSON.stringify(clean))
-      } catch {}
-      return { profileId, value: clean }
-    })
+  type PreferenceWriteIssue = { id: number; result: 'refused' | 'uncertain'; owner: typeof renderedWriteOwner }
+  const preferenceIssueSequence = useRef(0)
+  const preferenceIssueRef = useRef<PreferenceWriteIssue | null>(null)
+  const [preferenceIssue, setPreferenceIssue] = useState<PreferenceWriteIssue | null>(null)
+  const claimPreferenceWriteIssue = useCallback((id: number): 'refused' | 'uncertain' | null => {
+    const issue = preferenceIssueRef.current
+    if (issue?.id !== id || issue.owner !== renderedWriteOwner || !canPublishProfileRestore()) return null
+    preferenceIssueRef.current = null
+    setPreferenceIssue(current => current?.id === id ? null : current)
+    return issue.result
+  }, [renderedWriteOwner, canPublishProfileRestore])
+  // Do not write from a React state updater: it can be deferred or repeated.
+  // Admit the latest durable current-owner bytes, then use the same checked
+  // write/readback and conditional rollback as portable preference restores.
+  // Back-to-back changes therefore merge the preceding confirmed write.
+  const writeCheckedProfilePrefs = useCallback((
+    updater: Prefs | ((previous: Prefs) => Prefs), lease?: ProfileRestoreLease,
+  ): PreferenceWriteResult => {
+    const ownerCurrent = () => canPublishProfileRestore(lease)
+    if (!ownerCurrent()) return 'refused'
+    const key = profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`
+    try {
+      const raw = localStorage.getItem(key)
+      const stored = raw === null ? { ...defaultPrefs, demoMode: initialDemo } : JSON.parse(raw)
+      if (!stored || typeof stored !== 'object' || Array.isArray(stored) || !ownerCurrent()) return 'refused'
+      const previous = sanitizePrefs(stored)
+      const next = sanitizePrefs(typeof updater === 'function' ? updater(previous) : updater)
+      if (!ownerCurrent()) return 'refused'
+      const result = writePortableBackupSections(localStorage, [[key, next]], {
+        expected: new Map([[key, raw]]), ownerCurrent,
+      })
+      if (result === 'rollback-incomplete') return 'uncertain'
+      if (result !== 'saved') return 'refused'
+      if (!ownerCurrent()) return 'uncertain'
+      setPrefsState({ profileId, value: next })
+      return 'saved'
+    } catch {
+      return 'refused'
+    }
   }, [profileId, initialDemo, canPublishProfileRestore])
+  const setPrefs = useCallback((updater: Prefs | ((previous: Prefs) => Prefs)): boolean => {
+    const result = writeCheckedProfilePrefs(updater)
+    if (result !== 'saved' && canPublishProfileRestore()) {
+      const issue: PreferenceWriteIssue = { id: ++preferenceIssueSequence.current, owner: renderedWriteOwner, result }
+      preferenceIssueRef.current = issue
+      setPreferenceIssue(issue)
+    }
+    return result === 'saved'
+  }, [writeCheckedProfilePrefs, canPublishProfileRestore, renderedWriteOwner])
   const readSetupForOwner = useCallback(():OnboardingRecord => {
     if (typeof localStorage === 'undefined') return { ...emptyOnboardingRecord(), persistence: 'session_only' }
     // Reading a missing checkpoint initializes it. Never call that helper on
@@ -856,6 +893,7 @@ function useStoreValue(
   const sourceRestoreGate = useRef(false)
   const [sourceWriteEpoch,setSourceWriteEpoch]=useState(0)
   const stalkerRefreshOps=useRef(new Map<string,{op:number;operationId:string}>())
+  const playlistRefreshOps=useRef(new Map<string,{op:number;operationId:string;requested:boolean}>())
   const sourceRestoreNativeLease = useRef<SavedSourceWriteLease | null>(null)
   const [sourceRestartRequired, setSourceRestartRequired] = useState<string | null>(null)
   const sourceWrites = useRef(new Set<Promise<void>>())
@@ -871,18 +909,24 @@ function useStoreValue(
   }
   const runOwnedPlaylistImport = useCallback(async (
     id: string,
-    load: (isCurrent: () => boolean) => Promise<PlaylistReport | null>,
+    load: (isCurrent: () => boolean,operationId?:string) => Promise<PlaylistReport | null>,
     observe?: PlaylistImportObserver,
+    options?:{current?:()=>boolean;nativeCancelable?:boolean},
   ): Promise<PlaylistImportOutcome> => {
-    if(sourceRestoreGate.current)return playlistImportSuperseded
+    if(sourceRestoreGate.current||(options?.current&&!options.current()))return playlistImportIgnored
     const op = ++lastOp.current
     const owner = playlistImportOwners.current.claim(id, op, observe)
-    if (!owner) return playlistImportSuperseded
+    if (!owner) return playlistImportIgnored
     const isCurrent = () => playlistImportOwners.current.isCurrent(id, owner)
+    const operationId=options?.nativeCancelable&&inNativeShell()?`playlist-${typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():Date.now().toString(36)+'-'+op.toString(36)+'-'+Math.random().toString(36).slice(2,10)}`:undefined
     try {
-      const result = await runImport(setPlaylists, id, op, () => load(isCurrent), Date.now, isCurrent)
+      if(!isCurrent())return playlistImportSuperseded
+      if(options?.current&&!options.current())return playlistImportIgnored
+      if(operationId)playlistRefreshOps.current.set(id,{op,operationId,requested:false})
+      const result = await runImport(setPlaylists, id, op, () => load(isCurrent,operationId), Date.now, isCurrent)
       return isCurrent() ? result : playlistImportSuperseded
     } finally {
+      if(playlistRefreshOps.current.get(id)?.op===op)playlistRefreshOps.current.delete(id)
       playlistImportOwners.current.finish(id, owner)
     }
   }, [])
@@ -943,18 +987,23 @@ function useStoreValue(
   const guideImportOwners = useRef(new Map<string, { op: number; running: boolean }>(initialGuides.map((g) => [g.id, { op: 0, running: false }])))
   const runOwnedGuideImport = useCallback(async (
     id: string,
-    load: () => Promise<GuideSummary | null>,
+    load: (current:()=>boolean) => Promise<GuideSummary | null>,
     onlyUntouched = false,
     appliedFileLabel?: string,
+    admission?:{current:()=>boolean;onAdmitted:()=>void;priorStatus?:GuideSource['status']},
   ): Promise<GuideImportOutcome> => {
-    if(sourceRestoreGate.current)return {kind:'ignored'}
+    if(sourceRestoreGate.current||(admission&&!admission.current()))return {kind:'ignored'}
     const previous = guideImportOwners.current.get(id)
     if (!previous || previous.running || (onlyUntouched && previous.op !== 0)) return { kind: 'ignored' }
     const owner = { op: ++lastOp.current, running: true }
     guideImportOwners.current.set(id, owner)
     const isCurrent = () => guideImportOwners.current.get(id) === owner
     try {
-      return await runGuideImport(setGuides, id, owner.op, load, Date.now, isCurrent, appliedFileLabel)
+      admission?.onAdmitted()
+      if(!isCurrent())return {kind:'superseded'}
+      if(admission&&!admission.current())return {kind:'ignored'}
+      const current=()=>!sourceRestoreGate.current&&isCurrent()&&(!admission||admission.current())&&!sourceRestoreGate.current&&isCurrent()
+      return await runGuideImport(setGuides,id,owner.op,()=>load(current),Date.now,isCurrent,appliedFileLabel,admission?.priorStatus)
     } finally {
       if (isCurrent()) guideImportOwners.current.set(id, { op: owner.op, running: false })
     }
@@ -1089,7 +1138,7 @@ function useStoreValue(
 
   type StalkerMutation = {kind:'add';ownerId:string;portalUrl:string;mac:string;name:string} |
     {kind:'legacy';ownerId:string;mac:string} | {kind:'refresh';ownerId:string}
-  const runStalkerMutation=useCallback(async (mutation:StalkerMutation,operationId:string):Promise<OwnedStalkerSourceReceipt>=>{
+  const runStalkerMutation=useCallback(async (mutation:StalkerMutation,operationId:string,admission?:()=>boolean):Promise<OwnedStalkerSourceReceipt>=>{
     if(!inNativeShell()||!canSave.current||sourceRestoreGate.current||pendingSourceRemoval.current||pendingSetupPlaylistSave.current)
       throw new Error('Saved sources are busy or unavailable. Reload Sources before retrying.')
     const lease=acquireSavedSourceWriteLease()
@@ -1099,14 +1148,15 @@ function useStoreValue(
     let nativeInvoked=false
     try {
       await Promise.all([lease.ready,...sourceWrites.current])
+      if(admission&&!admission())throw new IngestError('busy','Stalker refresh was not submitted because its originating owner changed.')
       // Native durable commit itself owns source metadata+credential. Do not
       // use generic playlist add or localStorage credential persistence.
-      nativeInvoked=true
+      nativeInvoked=mutation.kind!=='refresh'
       const receipt=mutation.kind==='add'
         ? await addOwnedStalkerSource(mutation.ownerId,mutation.portalUrl,mutation.mac,mutation.name,operationId,lease)
         : mutation.kind==='legacy'
           ? await reconnectLegacyStalkerSource(mutation.ownerId,mutation.mac,operationId,lease)
-          : await refreshOwnedStalkerSource(mutation.ownerId,operationId,lease)
+          : await refreshOwnedStalkerSource(mutation.ownerId,operationId,lease,()=>{if(admission&&!admission())return false;nativeInvoked=true;return true})
       const status=await getOwnedStalkerStatus(mutation.ownerId)
       if(status.status!=='ready'||status.publication!==receipt.catalogue.publication)throw new Error('Stalker source publication changed; reload Sources.')
       const report=ownedStalkerReport(receipt)
@@ -1165,24 +1215,30 @@ function useStoreValue(
       }
     }
   },[])
-  const refreshStalker=useCallback(async (id:string,observe?:PlaylistImportObserver):Promise<PlaylistImportOutcome>=>{
-    if(sourceRestoreGate.current||stalkerRefreshOps.current.has(id))return playlistImportSuperseded
+  const refreshStalker=useCallback(async (id:string,observe?:PlaylistImportObserver,admission?:()=>boolean):Promise<PlaylistImportOutcome>=>{
+    if(sourceRestoreGate.current||stalkerRefreshOps.current.has(id)||(admission&&!admission()))return playlistImportIgnored
     const op=++lastOp.current
     const operationId=`stalker-refresh-${Date.now().toString(36)}-${op.toString(36)}`
     stalkerRefreshOps.current.set(id,{op,operationId})
-    let onRetire:(()=>void)|undefined
-    try{onRetire=observe?.()}catch(error){stalkerRefreshOps.current.delete(id);throw error}
+    try{observe?.()}catch(error){stalkerRefreshOps.current.delete(id);throw error}
+    if(admission&&!admission()){stalkerRefreshOps.current.delete(id);return playlistImportIgnored}
+    const previous=playlistAuthority.current.find(row=>row.id===id)
     setPlaylists(rows=>rows.map(row=>row.id===id?{...row,status:'importing',op,lastAttempt:Date.now(),error:null}:row))
     try{
       const status=await getOwnedStalkerStatus(id)
       if(status.status==='reconnect-required')throw new Error('Reconnect this exact saved Stalker source using its registered MAC address.')
-      await runStalkerMutation({kind:'refresh',ownerId:id},operationId)
+      if(admission&&!admission())throw new IngestError('busy','Stalker refresh was not submitted because its originating owner changed.')
+      await runStalkerMutation({kind:'refresh',ownerId:id},operationId,admission)
       return {ok:true}
     }catch(error){
+      if(error instanceof IngestError&&error.code==='busy'&&error.message==='Stalker refresh was not submitted because its originating owner changed.'){
+        if(previous)setPlaylists(rows=>rows.map(row=>row.id===id&&row.op===op?{...row,status:previous.status,op:previous.op,lastAttempt:previous.lastAttempt,error:previous.error}:row))
+        return playlistImportIgnored
+      }
       const cancelled=Boolean(error&&typeof error==='object'&&'code'in error&&error.code==='cancelled')
       const message=cancelled?'Refresh cancelled':error instanceof Error?error.message:'Stalker refresh failed.'
       setPlaylists(rows=>rows.map(row=>row.id===id&&row.op===op?{...row,status:cancelled&&row.lastSuccess?'parsed':'failed',error:message}:row))
-      if(cancelled){onRetire?.();return playlistImportSuperseded}
+      if(cancelled)return {ok:false,error:message,cancelled:true}
       return {ok:false,error:message}
     }finally{
       if(stalkerRefreshOps.current.get(id)?.op===op)stalkerRefreshOps.current.delete(id)
@@ -1197,10 +1253,10 @@ function useStoreValue(
     if(isKidsMode||!canWriteProfileOwner()||!playlistAuthority.current.some(row=>row.id===ownerId&&row.label==='Stalker Portal'))return Promise.reject(new Error('Select the exact saved Stalker source to reconnect.'))
     return runStalkerMutation({kind:'legacy',ownerId,mac},operationId)
   },[isKidsMode,canWriteProfileOwner,runStalkerMutation])
-  const cancelStalkerRefresh=useCallback(async(id:string,op:number)=>{
+  const cancelStalkerRefresh=useCallback(async(id:string,op:number,callerCurrent:()=>boolean=()=>true)=>{
     const current=stalkerRefreshOps.current.get(id)
-    return current?.op===op?cancelSetupFetch(current.operationId):false
-  },[])
+    return callerCurrent()&&current?.op===op&&canWriteProfileOwner()&&callerCurrent()&&stalkerRefreshOps.current.get(id)===current?cancelSetupFetch(current.operationId):false
+  },[canWriteProfileOwner])
 
   useEffect(()=>{
     retainOwnedStalkerSources(playlists.filter(row=>row.label==='Stalker Portal'&&row.stalkerPublication!==undefined&&row.stalkerPublication===currentOwnedStalkerPublication(row.id)).map(row=>row.id))
@@ -1362,7 +1418,7 @@ function useStoreValue(
           if (!live) return
           await Promise.all(
             urlSources.slice(i, i + 3).map((s) =>
-              runOwnedPlaylistImport(s.id, () => fetchPlaylist(s.url!)),
+              runOwnedPlaylistImport(s.id, (_current,operationId) => operationId?fetchPlaylist(s.url!,operationId):fetchPlaylist(s.url!),undefined,{nativeCancelable:true}),
             ),
           )
         }
@@ -2603,19 +2659,33 @@ function useStoreValue(
         setGuides((l) => includePlaylistsInGuides(l, [id]))
         return id
       },
-      refreshPlaylist: (source: PlaylistSource, observe?: PlaylistImportObserver): Promise<PlaylistImportOutcome> => {
+      refreshPlaylist: (source: PlaylistSource, observe?: PlaylistImportObserver, callerCurrent:()=>boolean=()=>true): Promise<PlaylistImportOutcome> => {
         if (!source.url) return Promise.resolve({ ok: false, error: 'This playlist has no address to refresh.' })
-        if (source.label === 'Stalker Portal') return refreshStalker(source.id,observe)
-        return runOwnedPlaylistImport(source.id, () => fetchPlaylist(source.url ?? ''), observe)
+        const sourceCurrent=()=>playlistAuthority.current.some(row=>row.id===source.id&&row.addedAt===source.addedAt&&row.url===source.url&&row.label===source.label)
+        const current=()=>callerCurrent()&&canWriteProfileOwner()&&sourceCurrent()&&callerCurrent()&&canWriteProfileOwner()&&sourceCurrent()&&callerCurrent()
+        if(!current())return Promise.resolve(playlistImportIgnored)
+        if (source.label === 'Stalker Portal') return refreshStalker(source.id,observe,current)
+        return runOwnedPlaylistImport(source.id, (_current,operationId) => operationId?fetchPlaylist(source.url??'',operationId):fetchPlaylist(source.url??''), observe,{current,nativeCancelable:true})
       },
-      cancelRefreshPlaylist: (id: string, op: number) => {
+      cancelRefreshPlaylist: async (id: string, op: number, callerCurrent:()=>boolean=()=>true):Promise<'requested'|'retired'|'unavailable'> => {
+        if(!callerCurrent()||!canWriteProfileOwner()||!callerCurrent()||!playlistAuthority.current.some(row=>row.id===id&&row.op===op&&row.status==='importing'))return 'unavailable'
+        const request=playlistRefreshOps.current.get(id)
+        if(request?.op===op){
+          if(request.requested)return 'requested'
+          request.requested=true
+          const accepted=await cancelSetupFetch(request.operationId)
+          if(!accepted&&playlistRefreshOps.current.get(id)===request)request.requested=false
+          // Acknowledging this intent is not the original IPC's Cancelled
+          // receipt. Keep its owner active and await the typed terminal.
+          return accepted?'requested':'unavailable'
+        }
         const retiredOp = playlistImportOwners.current.cancel(id, op)
-        if (retiredOp === null) return false
+        if (retiredOp === null) return 'unavailable'
         const nextOp = ++lastOp.current
         setPlaylists((l) => l.map((s) => s.id === id && s.op === retiredOp
-          ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh cancelled' }
+          ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh update stopped' }
           : s))
-        return true
+        return 'retired'
       },
       reimportPlaylist: (id: string, file: File) => runOwnedPlaylistImport(id, () => {
         setPlaylists((l) => l.map((s) => (s.id === id ? { ...s, label: fileLabel(file.name) } : s)))
@@ -2631,7 +2701,7 @@ function useStoreValue(
         return queueSourceRemoval({ kind: 'playlist', id, actorId: profileId })
       },
     }
-  }, [playlists, profileId, queueSourceRemoval, runOwnedPlaylistImport,refreshStalker])
+  }, [playlists, profileId, queueSourceRemoval, runOwnedPlaylistImport,refreshStalker,canWriteProfileOwner])
 
   // The acknowledgement (or explicitly session-only browser removal) applies
   // to the latest live lists, including unrelated edits made during the save.
@@ -2786,8 +2856,8 @@ function useStoreValue(
           }
         }
       },
-      refreshXtreamSource: async (sourceId: string, onAdmitted?: () => void): Promise<XtreamRefreshReceipt> => {
-        if (sourceRestoreGate.current || !canWriteProfileOwner()) throw new IngestError('busy', 'Saved sources are busy or unavailable.')
+      refreshXtreamSource: async (sourceId: string, onAdmitted?: () => void, callerCurrent:()=>boolean=()=>true): Promise<XtreamRefreshReceipt> => {
+        if (sourceRestoreGate.current || !callerCurrent() || !canWriteProfileOwner()) throw new IngestError('busy', 'Saved sources are busy or unavailable.')
         const owner = xtreamDetailOwners.current.get(sourceId)
         if (!owner) throw new IngestError('blocked', 'That provider is no longer available.')
         if (!beginXtreamMutation(sourceId)) throw new IngestError('busy', 'That provider is already being updated.')
@@ -2795,6 +2865,13 @@ function useStoreValue(
           // A receipt is created only after the shared per-source writer has
           // admitted this operation. A second window/view cannot join it.
           onAdmitted?.()
+          // The receipt observer and live registry reads can synchronously
+          // retire the initiating profile or source. The shared writer is
+          // not authority for a new IPC after that retirement.
+          const exactOwner=()=>!sourceRestoreGate.current&&xtreamDetailOwners.current.get(sourceId)===owner&&canWriteProfileOwner()
+          if (!callerCurrent() || !exactOwner() || !callerCurrent() || !exactOwner() || !callerCurrent()) {
+            throw new IngestError('busy', 'Provider refresh was not submitted because its originating owner changed.')
+          }
           const catalogue = await refreshXtream(sourceId)
           if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new IngestError('internal', 'The provider changed before its refresh completed.')
           if (!catalogue || !validXtreamPublication(catalogue.playbackPublication)) throw new IngestError('internal', 'Current provider publication unavailable.')
@@ -2895,13 +2972,16 @@ function useStoreValue(
     return {
       // New guides are admitted only through the checked Add Source receipt.
       /** Ignored while the guide is already updating, so refreshes never pile up. */
-      refreshGuide: (g: GuideSource): Promise<GuideImportOutcome> => {
-        const url = g.url
-        return !url ? Promise.resolve({ kind: 'ignored' }) : runOwnedGuideImport(g.id, () => fetchGuide(g.id, url, undefined, g.addedAt))
+      refreshGuide: (g: GuideSource, onAdmitted?:()=>void, callerCurrent:()=>boolean=()=>true): Promise<GuideImportOutcome> => {
+        const owner=guides.find(row=>row.id===g.id&&row.addedAt===g.addedAt&&row.origin===g.origin&&row.url===g.url)
+        const current=()=>callerCurrent()&&canWriteProfileOwner()&&callerCurrent()&&canWriteProfileOwner()&&callerCurrent()
+        const url=owner?.url
+        return !url||!current() ? Promise.resolve({kind:'ignored'}) : runOwnedGuideImport(g.id, () => fetchGuide(g.id,url,undefined,g.addedAt),false,undefined,{current,onAdmitted:()=>onAdmitted?.()})
       },
-      reimportGuide: (id: string, file: File) => {
+      reimportGuide: (id: string, file: File, onAdmitted?:()=>void, callerCurrent:()=>boolean=()=>true) => {
         const owner=guides.find(guide=>guide.id===id&&guide.origin==='file')
-        return owner ? runOwnedGuideImport(id, () => readGuideFile(id, file, owner.addedAt), false, fileLabel(file.name)) : Promise.resolve({kind:'ignored'} as GuideImportOutcome)
+        const current=()=>callerCurrent()&&canWriteProfileOwner()&&callerCurrent()&&canWriteProfileOwner()&&callerCurrent()
+        return owner&&current() ? runOwnedGuideImport(id, admitted=>readGuideFile(id,file,owner.addedAt,admitted),false,fileLabel(file.name),{current,onAdmitted:()=>onAdmitted?.(),priorStatus:owner.status}) : Promise.resolve({kind:'ignored'} as GuideImportOutcome)
       },
       removeGuide: (id: string): Promise<SourceRemovalResult> => {
         if(sourceRestoreGate.current)return Promise.resolve('failed')
@@ -2931,7 +3011,7 @@ function useStoreValue(
         setMappings((l) => l.filter((m) => !members.includes(m.channel)))
       },
     }
-  }, [findChannel, guides, queueSourceRemoval, runOwnedGuideImport])
+  }, [findChannel, guides, queueSourceRemoval, runOwnedGuideImport,canWriteProfileOwner])
 
   // The same eligibility owns both the bulk operation and its visible status. File
   // imports, sample data and disabled/unconnected providers are not refreshed here.
@@ -2965,13 +3045,9 @@ function useStoreValue(
       refreshTimerRef.current = 0
     }
     refreshGeneration.current++
-    const cancelledOp = ++lastOp.current
-    playlistImportOwners.current.cancelAll()
-    for (const [id, owner] of guideImportOwners.current) {
-      if (owner.running) guideImportOwners.current.set(id, { op: cancelledOp, running: false })
-    }
-    setPlaylists((l) => l.map((s) => s.status === 'importing' ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: cancelledOp, error: 'Refresh cancelled' } : s))
-    setGuides((l) => l.map((g) => g.status === 'importing' ? { ...g, status: g.lastSuccess ? 'ready' : 'failed', op: cancelledOp, error: 'Refresh cancelled' } : g))
+    // Stop the batch from admitting further requests. Its already admitted
+    // request (and unrelated independent source operations) may still finish;
+    // this is not a native cancellation or permission to erase their results.
     setIsRefreshingAll(false)
     isRefreshingRef.current = false
   }, [])
@@ -2990,7 +3066,7 @@ function useStoreValue(
         if (!isCurrent()) break
         try {
           const result = await playlistActions.refreshPlaylist(p)
-          if (result.ok || !result.superseded) {
+          if (result.ok || (!result.superseded&&!result.ignored)) {
             anyAttempt = true
             if (!result.ok) anyErrors = true
           }
@@ -3088,18 +3164,8 @@ function useStoreValue(
 
   const setViewMode = useCallback((mode?: Prefs['viewMode']) => setPrefs((current) => prefsForViewMode(current, mode)), [setPrefs])
 
-  const persistCheckedProfilePrefs = useCallback((value: Prefs,lease?:ProfileRestoreLease) => {
-    if(!canPublishProfileRestore(lease))return false
-    const next = sanitizePrefs(value)
-    try {
-      localStorage.setItem(profileId === 'default' ? 'kinora.prefs.v2' : `kinora.prefs.v2.${profileId}`, JSON.stringify(next))
-    } catch {
-      return false
-    }
-    // The active profile's value is already accepted; do not write it a second time.
-    setPrefsState({ profileId, value: next })
-    return true
-  }, [profileId,canPublishProfileRestore])
+  const persistCheckedProfilePrefs = useCallback((value: Prefs | ((previous: Prefs) => Prefs), lease?: ProfileRestoreLease) =>
+    writeCheckedProfilePrefs(value, lease) === 'saved', [writeCheckedProfilePrefs])
 
   const actions = useMemo(() => ({
     toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') =>
@@ -3412,9 +3478,9 @@ function useStoreValue(
       collectionWriteSnapshot.current = null
       return true
     },
-    importPrefs: (p: Partial<Prefs>,lease?:ProfileRestoreLease) => persistCheckedProfilePrefs({ ...prefs, ...p },lease),
-    resetProfilePrefs: () => persistCheckedProfilePrefs(defaultPrefs),
-    enableSampleModeChecked: () => persistCheckedProfilePrefs({ ...prefs, demoMode: true }),
+    importPrefs: (p: Partial<Prefs>,lease?:ProfileRestoreLease) => persistCheckedProfilePrefs(previous => ({ ...previous, ...p }),lease),
+    resetProfilePrefs: () => writeCheckedProfilePrefs(defaultPrefs),
+    enableSampleModeChecked: () => persistCheckedProfilePrefs(previous => ({ ...previous, demoMode: true })),
     importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: unknown; subtitleAppearance?: unknown }) => {
       const preferenceWriteLease=sections.userPreferences?reserveProfilePreferenceMutation():null
       if(sections.userPreferences&&!preferenceWriteLease)return 'rolled-back' as const
@@ -3509,7 +3575,7 @@ function useStoreValue(
     removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
     queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
     resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
+  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -3751,6 +3817,8 @@ function useStoreValue(
 
   return {
     library: effectiveLibrary, libraryAccess, realLibraryAccess:realReceipt.status, retryLibraryAccess, readOwnedLibraryForBackup, readRealLibraryForBackup, readOwnedLibraryForRestore, prefs, setPref, setViewMode, sources: demoActive ? src.sources : [], ...actions,
+    preferenceWriteIssue: preferenceIssue?.owner === renderedWriteOwner ? preferenceIssue.id : null,
+    claimPreferenceWriteIssue,
     canWritePlayerCalibration: canPublishProfileRestore,
     // A restart-required state must render immediately, independent of memoized mutation actions.
     sourceRestartRequired,

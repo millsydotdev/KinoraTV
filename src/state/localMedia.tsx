@@ -18,6 +18,15 @@ import {
 
 type CatalogueStatus = 'checking' | 'ready' | 'unavailable'
 
+export interface LocalLibraryAddAdmission {
+  /** Exact originating form/profile authority, checked before each IPC admission. */
+  current: () => boolean
+  beginInitialScan: (library: LocalLibrary) => {
+    dispatched: () => void
+    declined: () => void
+    settled: (result: LocalScanResult | null) => void
+  } | null
+}
 export interface LocalMediaState {
   libraries: LocalLibrary[]
   catalogue: LocalMediaCatalogue
@@ -35,9 +44,9 @@ export interface LocalMediaState {
   lastScanResult: LocalScanResult | null
   scanReceipts?: Record<string,LocalScanResult|null>
   loading: boolean
-  addLibrary: (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string) => Promise<LocalLibrary | null>
+  addLibrary: (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string, admission?: LocalLibraryAddAdmission) => Promise<LocalLibrary | null>
   removeLibrary: (id: string) => Promise<boolean>
-  scanLibrary: (id: string) => Promise<LocalScanResult | null>
+  scanLibrary: (id: string, ownerCurrent?:()=>boolean) => Promise<LocalScanResult | null>
   scanAllLibraries: () => Promise<void>
   checkForChanges: () => Promise<LocalScanResult[]>
   chooseFolder: (defaultPath?: string) => Promise<LocalMediaFolderPickerResult>
@@ -67,9 +76,23 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
   const [scanReceipts,setScanReceipts]=useState<Record<string,LocalScanResult|null>>({})
-  const recordScan=(id:string,result:LocalScanResult|null):LocalScanResult|null=>{
-    const checked=result&&result.libraryId===id&&Number.isSafeInteger(result.itemsIndexed)&&result.itemsIndexed>=0&&Number.isSafeInteger(result.itemsRemoved)&&result.itemsRemoved>=0&&Array.isArray(result.errors)&&result.errors.every(error=>typeof error==='string')?result:null
-    if(mounted.current){setScanReceipts(prev=>({...prev,[id]:checked}));setLastScanResult(checked)}
+  const scanTokens=useRef(new Map<string,Set<symbol>>())
+  const latestScanToken=useRef(new Map<string,symbol>())
+  const beginScan=(id:string)=>{
+    const token=Symbol('local-scan');const tokens=scanTokens.current.get(id)??new Set<symbol>()
+    tokens.add(token);scanTokens.current.set(id,tokens);latestScanToken.current.set(id,token)
+    if(mounted.current)setScanning(prev=>({...prev,[id]:true}))
+    return token
+  }
+  const endScan=(id:string,token:symbol)=>{
+    const tokens=scanTokens.current.get(id)
+    if(!tokens?.delete(token))return
+    if(tokens.size===0){scanTokens.current.delete(id);if(mounted.current)setScanning(prev=>({...prev,[id]:false}))}
+  }
+  const recordScan=(id:string,token:symbol,result:LocalScanResult|null):LocalScanResult|null=>{
+    const checked=result&&result.libraryId===id&&Number.isSafeInteger(result.itemsIndexed)&&result.itemsIndexed>=0&&Number.isSafeInteger(result.itemsRemoved)&&result.itemsRemoved>=0&&Array.isArray(result.errors)&&result.errors.every(error=>typeof error==='string')&&
+      (result.errors.length===0||(result.itemsIndexed===0&&result.itemsRemoved===0))?result:null
+    if(mounted.current&&latestScanToken.current.get(id)===token){setScanReceipts(prev=>({...prev,[id]:checked}));setLastScanResult(checked)}
     return checked
   }
   const [loading, setLoading] = useState(true)
@@ -216,7 +239,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   }, [reloadAll])
 
   const addLibrary = useCallback(
-    async (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string): Promise<LocalLibrary | null> => {
+    async (name: string, mediaType: LocalLibrary['mediaType'], folderPath: string, admission?: LocalLibraryAddAdmission): Promise<LocalLibrary | null> => {
       const newLib: LocalLibrary = {
         id: `lib_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         name,
@@ -228,25 +251,52 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       }
       let saved: LocalLibrary
       try {
+        if (!mounted.current || (admission && !admission.current())) return null
         saved = await saveLocalLibrary(newLib)
       } catch {
         return null
       }
       if(saved?.id===newLib.id&&saved.mediaType===mediaType&&saved.name===name&&Array.isArray(saved.folders)&&saved.folders.length===1&&typeof saved.folders[0]==='string'&&saved.folders[0].trim()) {
-        setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
-        libraryGeneration.current++
-        // Initial scan is the same owned operation as manual Scan Now.
-        setScanning(prev=>({...prev,[newLib.id]:true}))
+        // The device folder was actually saved; do not roll it back if the
+        // originating profile or form retired while its native save ran.
+        if(mounted.current){
+          setLibraries((prev) => [...prev.filter((l) => l.id !== newLib.id), saved])
+          libraryGeneration.current++
+        }
+        if(!mounted.current || (admission && !admission.current())) {
+          if(mounted.current)void refreshLibraries()
+          return saved
+        }
+        let receipt:ReturnType<LocalLibraryAddAdmission['beginInitialScan']>|undefined
+        try{receipt=admission?.beginInitialScan(saved)}catch{void refreshLibraries();return saved}
+        if(admission&&!receipt){void refreshLibraries();return saved}
+        // Initial scan is a distinct actual host request. The task receipt
+        // admission can itself reenter profile authority; recheck after it.
         beginCatalogueMutation()
-        void scanLocalLibrary(newLib.id).then(res=>recordScan(newLib.id,res)).catch(()=>recordScan(newLib.id,null)).finally(async()=>{
-          await endCatalogueMutation();if(mounted.current)setScanning(prev=>({...prev,[newLib.id]:false}))
-        })
+        void (async()=>{
+          let dispatched=false
+          let token:symbol|null=null
+          let checked:LocalScanResult|null=null
+          try{
+            if(!mounted.current||(admission&&!admission.current()))return
+            const pending=scanLocalLibrary(newLib.id)
+            dispatched=true
+            token=beginScan(newLib.id)
+            try{receipt?.dispatched()}catch{/* Feedback must not detach the actual scan. */}
+            checked=recordScan(newLib.id,token,await pending)
+          }catch{if(dispatched&&token)checked=recordScan(newLib.id,token,null)}
+          finally{
+            try{if(dispatched)receipt?.settled(checked);else receipt?.declined()}
+            catch{/* Actual device index receipt is still retained separately. */}
+            finally{await endCatalogueMutation();if(token)endScan(newLib.id,token)}
+          }
+        })()
         return saved
       }
       await reloadAll()
       return null
     },
-    [beginCatalogueMutation, endCatalogueMutation,reloadAll],
+    [beginCatalogueMutation, endCatalogueMutation,reloadAll,refreshLibraries],
   )
 
   const removeLibrary = useCallback(async (id: string): Promise<boolean> => {
@@ -255,7 +305,11 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
       const ok = await deleteLocalLibrary(id)
       if (!ok) return false
       setLibraries((prev) => prev.filter((l) => l.id !== id))
+      latestScanToken.current.delete(id)
+      scanTokens.current.delete(id)
+      setScanning(prev=>{const next={...prev};delete next[id];return next})
       setScanReceipts(prev=>{const next={...prev};delete next[id];return next})
+      setLastScanResult(prev=>prev?.libraryId===id?null:prev)
       setCatalogueStatus('checking')
       setCatalogue((prev) => ({
         ...prev,
@@ -269,16 +323,18 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   }, [beginCatalogueMutation, endCatalogueMutation])
 
   const scanLibrary = useCallback(
-    async (id: string): Promise<LocalScanResult | null> => {
-      setScanning((prev) => ({ ...prev, [id]: true }))
+    async (id: string, ownerCurrent?:()=>boolean): Promise<LocalScanResult | null> => {
+      if(!mounted.current||(ownerCurrent&&!ownerCurrent()))return null
+      const token=beginScan(id)
       beginCatalogueMutation()
       try {
+        if(!mounted.current||(ownerCurrent&&!ownerCurrent()))return null
         const res = await scanLocalLibrary(id)
-        return recordScan(id,res)
-      } catch {recordScan(id,null);return null}
+        return recordScan(id,token,res)
+      } catch(error){recordScan(id,token,null);throw error}
       finally {
         await endCatalogueMutation()
-        setScanning((prev) => ({ ...prev, [id]: false }))
+        endScan(id,token)
       }
     },
     [beginCatalogueMutation, endCatalogueMutation],
@@ -286,7 +342,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
 
   const scanAllLibraries = useCallback(async () => {
     for (const lib of libraries) {
-      await scanLibrary(lib.id)
+      try{await scanLibrary(lib.id)}catch{/* A refused scan must not prevent checking the remaining folders. */}
     }
   }, [libraries, scanLibrary])
 

@@ -1,6 +1,6 @@
 import { formatStorageBytes as formatBytes } from '../lib/storageBytes'
 import { nextOnboardingWorkflowStep } from '../lib/onboardingWorkflow'
-import { useEffect, useRef, useState, useId } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useId } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLocalMedia } from '../state/localMedia'
 import { Icon } from '../components/Icon'
@@ -64,7 +64,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   const indexSummary=localIndexPresentation(catalogue,catalogueStatus,librariesStatus,catalogueHasReceipt)
   const toast = useToast()
   const captureFeedbackOwner = useProfileFeedbackOwner()
-  const { startTask, completeTask, failTask } = useBackgroundTasks()
+  const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [addType, setAddType] = useState<LocalLibrary['mediaType']>('movies')
   const [addName, setAddName] = useState('')
@@ -72,6 +72,17 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   const [adding, setAdding] = useState(false)
   const [pickerPending, setPickerPending] = useState(false)
   const [pickerNotice, setPickerNotice] = useState('')
+  const addOperation=useRef<symbol|null>(null)
+  const profileEpoch=profileAuthority.getProfileOwnershipSnapshot()?.epoch??null
+  const addViewOwner=JSON.stringify([profileAuthority.activeProfile.id,profileAuthority.activeProfile.createdAt,profileEpoch,location.pathname,manageFolders])
+  const addView=useRef(addViewOwner)
+  useLayoutEffect(()=>{
+    if(addView.current===addViewOwner)return
+    addView.current=addViewOwner
+    addOperation.current=null
+    pickerPathVersion.current++
+    setAdding(false);setAddModalOpen(false);setAddName('');setAddPath('');setPickerNotice('')
+  },[addViewOwner])
   const musicCounts = new Map<string, number>()
   const videoCounts=new Map<string,number>()
   for(const item of [...catalogue.movies,...catalogue.series])videoCounts.set(item.libraryId,(videoCounts.get(item.libraryId)??0)+1)
@@ -88,7 +99,7 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
 
   useEffect(() => {
     mountedRef.current = true
-    return () => { mountedRef.current = false; pickerPathVersion.current++ }
+    return () => { mountedRef.current = false; addOperation.current=null; pickerPathVersion.current++ }
   }, [])
 
   useEffect(() => {
@@ -132,6 +143,8 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
   }
 
   const closeFolderForm = () => {
+    addOperation.current=null
+    setAdding(false)
     pickerPathVersion.current++
     setPickerNotice('')
     setAddModalOpen(false)
@@ -139,12 +152,14 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
 
   const handleBrowseFolder = async () => {
     if (!canAccessFolders || pickerRunning.current || adding) return
+    const ownerCurrent=captureFeedbackOwner()
+    if(!ownerCurrent()||profileAuthority.activeProfile.id!==store.activeProfile.id)return
     pickerRunning.current = true
     setPickerNotice('')
     setPickerPending(true)
     const version = pickerPathVersion.current
     const profile = activeProfileIdRef.current
-    const isCurrent = () => mountedRef.current && version === pickerPathVersion.current && profile === activeProfileIdRef.current
+    const isCurrent = () => mountedRef.current && ownerCurrent() && version === pickerPathVersion.current && profile === activeProfileIdRef.current
     try {
       const result = await chooseFolder(addPath || undefined)
       if (!isCurrent()) return
@@ -165,28 +180,58 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canAccessFolders) return
+    if (!canAccessFolders || !addModalOpen || addOperation.current) return
+    const ownerCurrent=captureFeedbackOwner()
+    if(!ownerCurrent()||profileAuthority.activeProfile.id!==store.activeProfile.id)return
     if (!addPath.trim()) {
       toast('Please provide a valid folder path.')
       return
     }
     const finalName = addName.trim() || (addType === 'movies' ? 'Movies' : addType === 'tv' ? 'TV Shows' : 'Music')
     const requestProfileId = store.activeProfile.id
+    const token=Symbol('local-library-add')
+    addOperation.current=token
+    const current=()=>mountedRef.current&&addOperation.current===token&&addView.current===addViewOwner&&ownerCurrent()
+    let scanDispatched=false
     pickerPathVersion.current++
     setAdding(true)
     try {
-      const created = await addLibrary(finalName, addType, addPath.trim())
+      const created = await addLibrary(finalName, addType, addPath.trim(), {
+        current,
+        beginInitialScan: library=>{
+          if(!current())return null
+          const taskId=startTask(`Scanning ${library.name}`, 'Indexing local media files', undefined, 'profile', 'local-scan')
+          return {
+            dispatched:()=>{scanDispatched=true},
+            declined:()=>unconfirmTask(taskId,'Initial scan was not submitted. Use Scan Now in Local folders if needed.'),
+            settled:result=>{
+              if(result&&result.errors.length===0)completeTask(taskId,`${result.itemsIndexed} indexed, ${result.itemsRemoved} removed`)
+              else if(result)failTask(taskId,'Initial scan incomplete. Previously indexed media was kept.')
+              else unconfirmTask(taskId,'Kinora received no confirmed initial scan result. Check Local folders before retrying.')
+            },
+          }
+        },
+      })
+      if(!current())return
       if (created) {
-        if (activeProfileIdRef.current === requestProfileId && mountedRef.current) completeOnboardingStep(requestProfileId)
-        toast(`Added library "${finalName}". Scanning started.`)
+        completeOnboardingStep(requestProfileId)
+        if(!current())return
+        toast(scanDispatched ? `Added library "${finalName}". Initial scan requested; follow progress in Background tasks.`
+          : `Added library "${finalName}". Initial scan was not submitted. Use Scan Now when ready.`)
+        if(!current())return
         closeFolderForm()
         setAddName('')
         setAddPath('')
       } else {
         toast('Failed to save library. Ensure the folder is accessible and does not overlap another library for the same media family.')
       }
+    } catch {
+      if(current())toast('The folder connection could not be confirmed. Check Local folders before retrying.')
     } finally {
-      setAdding(false)
+      if(addOperation.current===token&&current()){
+        addOperation.current=null
+        setAdding(false)
+      }
     }
   }
 
@@ -194,10 +239,15 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
     if (!canAccessFolders) return
     const feedbackIsCurrent = captureFeedbackOwner()
     if (!feedbackIsCurrent()) return
-    toast(`Scanning "${lib.name}"...`)
     const taskId = startTask(`Scanning ${lib.name}`, 'Indexing local media files', undefined, 'profile', 'local-scan')
+    if(!feedbackIsCurrent()){
+      unconfirmTask(taskId,'Scan was not submitted because the originating profile changed.')
+      return
+    }
     try {
-      const res = await scanLibrary(lib.id)
+      const pending=scanLibrary(lib.id,feedbackIsCurrent)
+      if(feedbackIsCurrent())toast(`Scan requested for "${lib.name}".`)
+      const res = await pending
       if (res && res.errors.length > 0) {
         const note = lib.mediaType === 'music'
           ? 'Music scan incomplete. Previously indexed tracks were kept.'
@@ -208,8 +258,8 @@ export function LocalMediaTab({ manageFolders = false }: { manageFolders?: boole
         completeTask(taskId, `${res.itemsIndexed} indexed, ${res.itemsRemoved} removed`)
         if (feedbackIsCurrent()) toast(`Scan complete: ${res.itemsIndexed} indexed, ${res.itemsRemoved} removed.`)
       } else {
-        failTask(taskId, 'Kinora received no scan result. Previously indexed files were kept.')
-        if (feedbackIsCurrent()) toast(`Could not scan "${lib.name}". Try Scan Now again.`)
+        unconfirmTask(taskId, 'Kinora received no confirmed scan result. Check the current local index before retrying.')
+        if (feedbackIsCurrent()) toast('The scan outcome could not be confirmed. Check Local folders before retrying.')
         return
       }
     } catch {

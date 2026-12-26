@@ -191,6 +191,52 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(Number.parseInt(article.style.fontSize)).toBe(initialSize + 1)
   })
 
+  it('returns focus to the live reading surface after a bookmark jump and to Contents after removal', async () => {
+    const { reader, content } = await openReader()
+    const toc = reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')!
+    const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!
+    await act(async () => bookmark.click())
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click())
+    await act(async () => toc.click())
+    const panel = reader.querySelector('[aria-label="Table of contents and bookmarks"]')!
+    const jump = Array.from(panel.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Section 1, paragraph 1:'))!
+    jump.focus()
+    await act(async () => jump.click())
+    expect(document.activeElement).toBe(content)
+    expect(content.querySelector('h2')?.textContent).toBe('First chapter')
+    expect(reader.querySelector('[aria-label="Table of contents and bookmarks"]')).toBeNull()
+    await act(async () => toc.click())
+    const remove = reader.querySelector<HTMLButtonElement>('button[aria-label^="Remove bookmark "]')!
+    remove.focus()
+    await act(async () => remove.click())
+    expect(document.activeElement).toBe(toc)
+    expect(toc.getAttribute('aria-expanded')).toBe('true')
+    expect(reader.querySelector('button[aria-label^="Remove bookmark "]')).toBeNull()
+  })
+
+  it('exposes the current theme, font and spacing as accessible toggle choices', async () => {
+    const { reader } = await openReader()
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[title="Typography and appearance settings"]')!.click())
+    const select = async (groupName: string, label: string) => {
+      const group = reader.querySelector('[role="group"][aria-label="' + groupName + '"]')!
+      const options = Array.from(group.querySelectorAll('button'))
+      expect(options.filter((button) => button.getAttribute('aria-pressed') === 'true')).toHaveLength(1)
+      const next = options.find((button) => (button.getAttribute('aria-label') ?? button.textContent) === label)!
+      expect(next.getAttribute('aria-pressed')).toBe('false')
+      next.focus()
+      await act(async () => next.click())
+      expect(document.activeElement).toBe(next)
+      expect(next.getAttribute('aria-pressed')).toBe('true')
+      expect(options.filter((button) => button.getAttribute('aria-pressed') === 'true')).toEqual([next])
+    }
+    await select('Reading theme', 'sepia theme')
+    expect(reader.classList.contains('theme-sepia')).toBe(true)
+    await select('Reading font', 'Sans')
+    expect(reader.querySelector('article')?.classList.contains('font-sans')).toBe(true)
+    await select('Reading line spacing', 'Spacious')
+    expect(reader.querySelector('article')?.style.lineHeight).toBe('2')
+  })
+
   it('keeps bookmark feedback inside the modal top layer', async () => {
     const { reader } = await openReader()
     const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!
@@ -591,9 +637,17 @@ describe('Book reader keyboard and modal behavior', () => {
 
     const contents = reader.querySelector('[aria-label="Table of contents and bookmarks"]')!
     expect(Array.from(contents.querySelectorAll('button'), (button) => button.textContent)).toEqual(['2. Second chapter'])
-    await act(async () => contents.querySelector<HTMLButtonElement>('button')?.click())
-    expect(reader.querySelector('[aria-label="Reading content"] h2')?.textContent).toBe('Second chapter')
+    const result = contents.querySelector<HTMLButtonElement>('button')!
+    result.focus()
+    await act(async () => result.click())
+    const content = reader.querySelector<HTMLElement>('[aria-label="Reading content"]')!
+    expect(document.activeElement).toBe(content)
+    expect(content.querySelector('h2')?.textContent).toBe('Second chapter')
     expect(reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow')).toBe('100')
+    const key = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    await act(async () => document.activeElement?.dispatchEvent(key))
+    expect(key.defaultPrevented).toBe(true)
+    expect(content.querySelector('h2')?.textContent).toBe('First chapter')
   })
 
   it('opens the paragraph that matched a text search', async () => {

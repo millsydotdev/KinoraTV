@@ -6,6 +6,7 @@ import { parseDownloadItem } from '../lib/native'
 import { saveFeedAudiobooks, type FeedAudiobook } from '../lib/audiobookFeed'
 import { saveAudiobookDownloadBinding } from '../lib/audiobookOffline'
 import { AudiobookFeedShelf } from './AudiobookFeedShelf'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 
 const { playAudioSequence, playAudio, toggleAudioPlay, getDownloads, startDownload } = vi.hoisted(() => ({
   playAudioSequence: vi.fn(), playAudio: vi.fn(), toggleAudioPlay: vi.fn(), getDownloads: vi.fn(), startDownload: vi.fn(),
@@ -32,6 +33,8 @@ const reply = () => new Response(null, { headers: { 'Content-Length': '512' } })
 describe('Audiobook shelf playback ownership', () => {
   let host: HTMLDivElement
   let root: Root
+  let switchProfile!:(id:string)=>void
+  function ProfileProbe(){switchProfile=useProfiles().switchProfile;return null}
   const action = (label: string) => [...host.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === label)
   const hit = async (label: string) => {
     expect(action(label)).toBeDefined()
@@ -39,6 +42,11 @@ describe('Audiobook shelf playback ownership', () => {
   }
   beforeEach(async () => {
     localStorage.clear()
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'listener',name:'Listener',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'guest',name:'Guest',avatarColor:'#2580cb',avatarIcon:'user',isKids:false,createdAt:2},
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','listener')
     playAudioSequence.mockReset()
     playAudio.mockReset()
     toggleAudioPlay.mockReset()
@@ -50,7 +58,7 @@ describe('Audiobook shelf playback ownership', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => { root.render(<AudiobookFeedShelf requestedBookId={book.id} />) })
+    await act(async () => { root.render(<ProfileProvider><ProfileProbe/><AudiobookFeedShelf requestedBookId={book.id} /></ProfileProvider>) })
   })
   afterEach(async () => {
     await act(async () => { root.unmount() })
@@ -100,8 +108,54 @@ describe('Audiobook shelf playback ownership', () => {
     startDownload.mockResolvedValue(parseDownloadItem({ id: 'new-owned-download', url: one.url, kind: 'audio', extension: 'mp3', status: 'queued' }))
     await hit('Save Slow chapter offline')
     expect(startDownload).toHaveBeenCalledOnce()
-    expect(startDownload).toHaveBeenCalledWith('provider-file', one.url, `${book.title} · ${one.title}`, 'audio', 'mp3')
+    expect(startDownload).toHaveBeenCalledWith('provider-file', one.url, `${book.title} · ${one.title}`, 'audio', 'mp3',undefined,expect.any(Function))
     expect(loadBindings()).toEqual({ [one.id]: 'new-owned-download', [two.id]: 'owned-selected' })
+  })
+
+  it.each(['profile','book','peer-binding','peer-binding-ABA'])('does not adopt a held actual native transfer after %s retirement',async(retirement)=>{
+    const cancelled=parseDownloadItem({id:'owned-slow',url:one.url,kind:'audio',extension:'mp3',status:'cancelled'})
+    getDownloads.mockResolvedValue([cancelled,file('owned-selected',two.url)])
+    const selectCurrent=async()=>{const select=host.querySelector('select')!;for(const value of ['',book.id])await act(async()=>{select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}))})}
+    await selectCurrent()
+    let settle!:(value:ReturnType<typeof parseDownloadItem>)=>void
+    startDownload.mockImplementationOnce(()=>new Promise(resolve=>{settle=resolve}))
+    await hit('Save Slow chapter offline')
+    expect(startDownload).toHaveBeenCalledTimes(1)
+    if(retirement==='profile'){
+      await act(async()=>{switchProfile('guest');switchProfile('listener')})
+    }else if(retirement==='book'){
+      const select=host.querySelector('select')!
+      // Both changes happen before the same React commit; the old book
+      // selection epoch is nevertheless retired synchronously.
+      await act(async()=>{
+        for(const value of ['',book.id]){select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}))}
+      })
+    }else{
+      const slot='kinora.audiobook_offline_ids.v1.listener'
+      const previous=localStorage.getItem(slot)
+      saveAudiobookDownloadBinding(localStorage,'listener',one.id,'peer-winner')
+      await act(async()=>{
+        const peer=localStorage.getItem(slot)
+        window.dispatchEvent(new StorageEvent('storage',{key:slot,oldValue:previous,newValue:peer}))
+        if(retirement==='peer-binding-ABA'){
+          localStorage.setItem(slot,previous!)
+          window.dispatchEvent(new StorageEvent('storage',{key:slot,oldValue:peer,newValue:previous}))
+        }
+      })
+    }
+    await act(async()=>settle(parseDownloadItem({id:'retired-native-transfer',url:one.url,kind:'audio',extension:'mp3',status:'queued'})))
+    expect(loadBindings()[one.id]).toBe(retirement==='peer-binding'?'peer-winner':'owned-slow')
+    expect(host.textContent).not.toContain('Chapter download queued.')
+    expect(startDownload).toHaveBeenCalledTimes(1)
+    if(retirement==='peer-binding'||retirement==='peer-binding-ABA')expect(host.textContent).toContain('The download is in Downloads, but it could not be linked to this chapter.')
+    else{
+      await selectCurrent()
+      startDownload.mockResolvedValueOnce(parseDownloadItem({id:'fresh-native-transfer',url:one.url,kind:'audio',extension:'mp3',status:'queued'}))
+      await hit('Save Slow chapter offline')
+      expect(startDownload).toHaveBeenCalledTimes(2)
+      expect(loadBindings()[one.id]).toBe('fresh-native-transfer')
+      expect(host.textContent).toContain('Chapter download queued.')
+    }
   })
 
   it('retires a saved chapter when a new shelf selection leaves and returns to its book', async () => {

@@ -112,7 +112,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
       ? feed('page-2', [textBook])
       : firstPage)
     fetchFeedXml.mockResolvedValue('# Chapter One\n\nThe complete fixture text.')
-    startDownload.mockImplementation(async (url: string) => ({ id: 'download-1', status: 'queued', url }))
+    startDownload.mockImplementation(async (url: string,_title:string,kind:string,extension:string) => ({ id: 'download-1', status: 'queued', url,kind,extension }))
     const onOpenBook = vi.fn()
     const onDownloadStarted = vi.fn()
 
@@ -289,7 +289,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('pending-download', [entry('pending', [
       { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/pending.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    let resolveDownload!: (value: { id: string; status: string; url: string }) => void
+    let resolveDownload!: (value: { id: string; status: string; url: string;kind:string;extension:string }) => void
     startDownload.mockReturnValue(new Promise((resolve) => { resolveDownload = resolve }))
 
     await act(async () => root.render(
@@ -314,7 +314,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     expect(row().querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
     expect(row().textContent).not.toContain('pending.epub')
 
-    await act(async () => resolveDownload({ id: 'download-pending', status: 'queued', url: 'https://books.example.test/pending.epub' }))
+    await act(async () => resolveDownload({ id: 'download-pending', status: 'queued', url: 'https://books.example.test/pending.epub',kind:'book',extension:'epub' }))
     expect(row().textContent).toContain('Download queued. Follow the transfer in Downloads.')
     expect(row().textContent).not.toContain('file is complete')
     expect(acquire.disabled).toBe(false)
@@ -421,7 +421,7 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
       { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    startDownload.mockResolvedValueOnce(null).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
+    startDownload.mockResolvedValueOnce(null).mockImplementationOnce(async (url: string,_title:string,kind:string,extension:string) => ({ id: 'download-retried', status: 'queued', url,kind,extension }))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
@@ -432,18 +432,18 @@ describe('OPDS catalogue browse and acquisition flow', () => {
     })
 
     expect(startDownload).toHaveBeenCalledTimes(1)
-    expect(toast).toHaveBeenCalledWith('Could not start download for Book epub.', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
-    const retry = toast.mock.calls.find(([message]) => message === 'Could not start download for Book epub.')?.[1]?.run
+    expect(toast).toHaveBeenCalledWith('Could not confirm download for Book epub. Check Downloads before retrying.', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
+    const retry = toast.mock.calls.find(([message]) => message === 'Could not confirm download for Book epub. Check Downloads before retrying.')?.[1]?.run
     await act(async () => retry?.())
     expect(startDownload).toHaveBeenCalledTimes(2)
-    expect(toast).toHaveBeenCalledWith('Download started: Book epub', expect.objectContaining({ label: 'View Downloads' }))
+    expect(toast).toHaveBeenCalledWith('Download queued: Book epub', expect.objectContaining({ label: 'View Downloads' }))
   })
 
   it('offers retry when the native OPDS download command throws', async () => {
     fetchOpdsCatalogue.mockResolvedValue(feed('download', [entry('epub', [
       { rel: 'http://opds-spec.org/acquisition', href: 'https://books.example.test/book.epub', type: 'application/epub+zip', title: 'EPUB edition' },
     ])]))
-    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockImplementationOnce(async (url: string) => ({ id: 'download-retried', status: 'queued', url }))
+    startDownload.mockRejectedValueOnce(new Error('Native queue unavailable')).mockImplementationOnce(async (url: string,_title:string,kind:string,extension:string) => ({ id: 'download-retried', status: 'queued', url,kind,extension }))
 
     await act(async () => {
       root.render(<OpdsCatalogModal open onClose={() => {}} initialCatalogUrl="https://books.example.test/download" />)
@@ -453,10 +453,52 @@ describe('OPDS catalogue browse and acquisition flow', () => {
       Array.from(host.querySelectorAll<HTMLButtonElement>('.opds-acq-btn'))[0]?.click()
     })
 
-    expect(toast).toHaveBeenCalledWith('Native queue unavailable', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
-    const retry = toast.mock.calls.find(([message]) => message === 'Native queue unavailable')?.[1]?.run
+    expect(toast).toHaveBeenCalledWith('Could not confirm download for Book epub. Check Downloads before retrying.', expect.objectContaining({ label: 'Retry', run: expect.any(Function) }))
+    expect(JSON.stringify(toast.mock.calls)).not.toContain('Native queue unavailable')
+    const retry = toast.mock.calls.find(([message]) => message === 'Could not confirm download for Book epub. Check Downloads before retrying.')?.[1]?.run
     await act(async () => retry?.())
     expect(startDownload).toHaveBeenCalledTimes(2)
+  })
+
+  it('retires a closed catalogue download and a stale retry action without clearing the newer pending acquisition',async()=>{
+    const href='https://books.example.test/owned.epub'
+    fetchOpdsCatalogue.mockResolvedValue(feed('download',[entry('owned',[{rel:'http://opds-spec.org/acquisition',href,type:'application/epub+zip',title:'EPUB edition'}])]))
+    type Reply={id:string;status:string;url:string;kind:string;extension:string}|null
+    let first!: (v:Reply)=>void,second!:(v:Reply)=>void
+    startDownload.mockImplementationOnce(()=>new Promise(resolve=>{first=resolve})).mockImplementationOnce(()=>new Promise(resolve=>{second=resolve}))
+    const connected=vi.fn()
+    const render=(open:boolean)=>act(async()=>root.render(<OpdsCatalogModal open={open} onClose={()=>{}} initialCatalogUrl="https://books.example.test/download" onDownloadStarted={connected}/>))
+    const acquire=()=>host.querySelector<HTMLButtonElement>('.opds-acq-btn')!
+    await render(true)
+    await vi.waitFor(()=>expect(acquire()).not.toBeNull())
+    await act(async()=>acquire().click())
+    expect(startDownload).toHaveBeenCalledTimes(1)
+    await render(false);await render(true)
+    await vi.waitFor(()=>expect(acquire()).not.toBeNull())
+    await act(async()=>acquire().click())
+    expect(startDownload).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledExactlyOnceWith('An equivalent download request is still being submitted. Wait for it to finish and check Downloads before retrying.')
+    expect(acquire().disabled).toBe(false)
+    await act(async()=>first({id:'retired-opds-download',status:'queued',url:href,kind:'book',extension:'epub'}))
+    expect(connected).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledTimes(1)
+    toast.mockClear()
+    await act(async()=>acquire().click())
+    expect(startDownload).toHaveBeenCalledTimes(2)
+    expect(acquire().disabled).toBe(true)
+    expect(acquire().textContent).toContain('Starting download')
+    await act(async()=>second(null))
+    expect(toast).toHaveBeenCalledWith('Could not confirm download for Book owned. Check Downloads before retrying.',expect.objectContaining({label:'Retry'}))
+    const retry=toast.mock.calls.at(-1)?.[1]?.run
+    expect(retry).toBeTypeOf('function')
+    await render(false);await render(true)
+    await vi.waitFor(()=>expect(acquire().disabled).toBe(false))
+    await act(async()=>retry?.())
+    expect(startDownload).toHaveBeenCalledTimes(2)
+    startDownload.mockResolvedValueOnce({id:'fresh-opds-download',status:'queued',url:href,kind:'book',extension:'epub'})
+    await act(async()=>acquire().click())
+    expect(connected).toHaveBeenCalledOnce()
+    expect(toast).toHaveBeenLastCalledWith('Download queued: Book owned',expect.objectContaining({label:'View Downloads'}))
   })
 
   it('keeps a recoverable catalogue page error and retries the failed feed', async () => {

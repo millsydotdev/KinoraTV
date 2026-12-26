@@ -65,6 +65,7 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
   const copied = clipboardStatus === 'copied'
   const copyFailed = clipboardStatus === 'denied'
   const copyPending = clipboardStatus === 'pending'
+  const copyBlocked = clipboardStatus === 'blocked'
 
   const stopPairing = useCallback(() => {
     retireCopy()
@@ -444,11 +445,11 @@ export function TraktSettingsModal({ open, onClose }: TraktSettingsModalProps) {
                   type="button"
                   className="btn btn-ghost btn-small"
                   onClick={handleCopyCode}
-                  disabled={!copyAvailable || copyPending || pairingCommitting}
+                  disabled={!copyAvailable || copyPending || copyBlocked || pairingCommitting}
                   aria-busy={copyPending}
                 >
                   <Icon name={copied ? 'checkCircle' : 'copy'} size={14} />
-                  {copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
+                  {copyBlocked ? 'Clipboard busy (wait)' : copyPending ? 'Copying…' : copied ? 'Copied' : 'Copy Code'}
                 </button>
               </div>
               {!copyAvailable && !pairingCommitting && <div role="status">Copy unavailable until the active profile is confirmed.</div>}

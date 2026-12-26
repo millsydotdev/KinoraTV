@@ -1,8 +1,11 @@
 import { displayClassificationForTitle } from '../lib/titleClassification'
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
-import { downloadAdmissionNotice, type DownloadAuthority } from '../lib/downloadAdmission'
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { downloadAdmissionNotice, DownloadAdmissionBusyError, type DownloadAuthority } from '../lib/downloadAdmission'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { useProfiles } from '../state/profiles'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
+import { inNativeShell } from '../lib/native'
 import { episodeCode, episodeRef, movieRef, runtimeLabel, seriesRef } from '../data/refs'
 import type { Title } from '../data/types'
 import { seriesNextUp } from '../lib/library'
@@ -20,6 +23,9 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
   const startDownload = useTrackedDownloadAdmission()
   const store = useStore()
   const toast = useToast()
+  const captureFeedbackOwner=useProfileFeedbackOwner()
+  const profiles=useProfiles()
+  const location=useLocation()
   const [collecting, setCollecting] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -29,12 +35,31 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
   const downloadAuthority: DownloadAuthority = title.kind === 'movie' && title.downloadPermission === 'allowed'
     ? 'provider-file' : title.kind === 'movie' && title.downloadPermission === 'denied' ? 'provider-denied' : 'unknown'
   const downloadNotice = directStreamUrl ? downloadAdmissionNotice(directStreamUrl, downloadAuthority) : null
+  const profileEpoch=profiles.getProfileOwnershipSnapshot()?.epoch??null
+  const downloadView=useMemo(()=>Symbol('title-download-view'),[
+    profiles.activeProfile.id,profiles.activeProfile.createdAt,profileEpoch,location.key,ref,
+    directStreamUrl,downloadAuthority,title.title,title.posterUrl,title.art,
+  ])
+  const currentDownloadView=useRef<symbol|null>(null)
+  const downloadRequest=useRef<symbol|null>(null)
+  useLayoutEffect(()=>{
+    currentDownloadView.current=downloadView
+    downloadRequest.current=null
+    setDownloading(false)
+    return ()=>{currentDownloadView.current=null;downloadRequest.current=null}
+  },[downloadView])
   const canPlay = title.kind === 'movie'
     ? Boolean(title.streamUrl)
     : title.seasons.some((season) => season.some((episode) => Boolean(episode.streamUrl)))
 
   const handleDownload = async () => {
-    if (!directStreamUrl || downloading || downloadNotice) return
+    const profileCurrent=captureFeedbackOwner()
+    const href=window.location.href,historyKey=window.history.state?.key
+    const viewCurrent=()=>profileCurrent()&&currentDownloadView.current===downloadView&&window.location.href===href&&window.history.state?.key===historyKey
+    if (!directStreamUrl || downloadNotice || downloadRequest.current!==null || !viewCurrent()) return
+    const request=Symbol('title-download-request')
+    downloadRequest.current=request
+    const current=()=>viewCurrent()&&downloadRequest.current===request
     setDownloading(true)
     try {
       const extMatch = directStreamUrl.split('?')[0]?.match(/\.([a-z0-9]{2,5})$/i)
@@ -45,19 +70,25 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
         'movie',
         ext,
         title.posterUrl || title.art,
+        current,
       )
+      if (!current()) return
       if (item) {
-        toast(`Download started: ${title.title}`, {
+        const status=item.status==='queued'?'Download queued':item.status==='downloading'?'Download in progress':'Download complete'
+        toast(`${status}: ${title.title}`, {
           label: 'View Downloads',
-          run: () => window.dispatchEvent(new CustomEvent('kinora:open-downloads')),
+          run: () => { if(viewCurrent())window.dispatchEvent(new CustomEvent('kinora:open-downloads')) },
         })
       } else {
-        toast('Offline downloads require the Kinora desktop app.')
+        toast(inNativeShell()?'The download request could not be confirmed. Check Downloads before retrying.':'Offline downloads require the Kinora desktop app.')
       }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not start download.')
+    } catch(error) {
+      if(current())toast(error instanceof DownloadAdmissionBusyError?error.message:'Could not confirm this download request. Check Downloads before retrying.')
     } finally {
-      setDownloading(false)
+      if(downloadRequest.current===request){
+        downloadRequest.current=null
+        if(viewCurrent())setDownloading(false)
+      }
     }
   }
 
@@ -169,13 +200,15 @@ export function TitleActions({ title, compact = false, infoHref }: { title: Titl
               type="button"
               className="icon-btn ringed"
               aria-label={`Download ${title.title} for offline viewing`}
-              title={downloadNotice ?? "Download for offline viewing"}
+              title={downloadNotice ?? (downloading ? 'Requesting download…' : 'Download for offline viewing')}
               disabled={downloading || Boolean(downloadNotice)}
+              aria-busy={downloading}
               onClick={() => void handleDownload()}
             >
               <Icon name="download" size={18} />
             </button>
           )}
+          {downloading && <span className="muted" role="status">Requesting download…</span>}
           {downloadNotice && <span className="muted" role="note">{downloadNotice}</span>}
           <CollectionDialog open={collecting} onClose={() => setCollecting(false)} itemRef={ref} itemTitle={title.title} />
         </div>

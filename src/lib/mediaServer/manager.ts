@@ -11,6 +11,7 @@ import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
 import { PlexAdapter } from './plex'
 import { MediaServerCatalogueAccessError } from './transport'
+import {musicCatalogueId,type MediaServerMusicCatalogue} from './musicCatalogue'
 import { inNativeShell, loadMediaServerTokensVault, saveMediaServerTokensVault } from '../native'
 import {
   transcodePresetToBitrate,
@@ -131,6 +132,8 @@ export class MediaServerManager {
   private mutationQueue: Promise<void> = Promise.resolve()
   private catalogueOperations = new Map<string, symbol>()
   private catalogueMutations = new Set<string>()
+  private musicCatalogueOperations = new Map<string,Map<string,symbol>>()
+  private musicCatalogueOwners = new WeakMap<MediaServerMusicCatalogue,{owner:MediaServerConfig;token:string;operation:symbol}>()
 
   private beginCatalogueOperation(id: string): symbol {
     const operation = Symbol()
@@ -140,6 +143,7 @@ export class MediaServerManager {
 
   private retireCatalogueOperation(id: string): void {
     this.catalogueOperations.delete(id)
+    this.musicCatalogueOperations.delete(id)
   }
 
   private finishCatalogueOperation(id: string, operation: symbol): void {
@@ -524,9 +528,75 @@ export class MediaServerManager {
       const libs = await adapter.getLibraries()
       if (!owns() || !this.writeCatalogueMetadata(server, { libraries: libs })) throw new CatalogueSourceChanged()
       return libs
+    } catch(error) {
+      if(owns()&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.musicCatalogueOperations.delete(serverId)
+      throw error
     } finally {
       this.finishCatalogueOperation(serverId, operation)
     }
+  }
+
+  /** Read one explicitly enabled music library under the saved source owner.
+   * This is session metadata only. Do not put it into the video cache, update
+   * a video sync timestamp, persist transport URLs, or infer playback support.
+   */
+  async readMusicLibraryCatalogue(serverId:string,libraryId:string):Promise<MediaServerMusicCatalogue>{
+    await this.ensureCredentials()
+    if(!musicCatalogueId(serverId)||!musicCatalogueId(libraryId))throw Error('Invalid music catalogue source identity.')
+    const owner=this.readServersStrict().find(row=>row.id===serverId)
+    const token=this.credentialTokens.get(serverId)||''
+    if(!owner||this.isGuarded(owner)||!usableToken(token)||!this.hasMusicLibrary(owner,libraryId))
+      throw Error('Connect and enable the exact music library in Sources before reading its catalogue.')
+    let operations=this.musicCatalogueOperations.get(serverId)
+    if(!operations){operations=new Map();this.musicCatalogueOperations.set(serverId,operations)}
+    const operation=Symbol()
+    operations.set(libraryId,operation)
+    const owns=()=>this.ownsMusicCatalogue(owner,libraryId,token,operation)
+    try{
+      if(!owns())throw new CatalogueSourceChanged()
+      const tracks=await this.getAdapter({...owner,authToken:token}).getMusicTracks(libraryId,serverId,owns)
+      if(!owns())throw new CatalogueSourceChanged()
+      if(tracks.some(track=>track.serverId!==serverId||track.serverType!==owner.serverType||track.libraryId!==libraryId||!musicCatalogueId(track.id))||
+         new Set(tracks.map(track=>track.id)).size!==tracks.length)throw Error('Unowned music catalogue result.')
+      const catalogue:MediaServerMusicCatalogue=Object.freeze({
+        serverId,serverType:owner.serverType,libraryId,catalogueGeneration:owner.catalogueGeneration??null,tracks,
+      })
+      this.musicCatalogueOwners.set(catalogue,{owner,token,operation})
+      return catalogue
+    }catch(error){
+      const retired=!owns()
+      // Authentication refusal is source-wide; a library permission refusal
+      // retires only this requested library. Neither changes the video marker.
+      if(!retired&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.musicCatalogueOperations.delete(serverId)
+      if(this.musicCatalogueOperations.get(serverId)?.get(libraryId)===operation){
+        operations.delete(libraryId)
+        if(!operations.size)this.musicCatalogueOperations.delete(serverId)
+      }
+      if(error instanceof CatalogueSourceChanged||retired)throw Error('Music source changed before its catalogue finished.')
+      throw error
+    }
+  }
+
+  /** An older/forged catalogue is not authority for a subsequent action. */
+  isMusicCatalogueCurrent(catalogue:MediaServerMusicCatalogue):boolean{
+    const receipt=this.musicCatalogueOwners.get(catalogue)
+    return Boolean(receipt&&this.ownsMusicCatalogue(receipt.owner,catalogue.libraryId,receipt.token,receipt.operation))
+  }
+
+  private hasMusicLibrary(owner:MediaServerConfig,libraryId:string):boolean{
+    const libraries=owner.libraries
+    if(!Array.isArray(libraries)||libraries.some(library=>!library||!musicCatalogueId(library.id))||
+       new Set(libraries.map(library=>library.id)).size!==libraries.length)return false
+    return libraries.some(library=>library.id===libraryId&&library.kind==='music'&&library.enabled!==false)
+  }
+
+  private ownsMusicCatalogue(owner:MediaServerConfig,libraryId:string,token:string,operation:symbol):boolean{
+    if(this.catalogueMutations.has(owner.id)||this.musicCatalogueOperations.get(owner.id)?.get(libraryId)!==operation||
+       this.credentialTokens.get(owner.id)!==token)return false
+    try{
+      const current=this.readServersStrict().find(row=>row.id===owner.id)
+      return Boolean(current&&!this.isGuarded(current)&&sameCatalogueScope(current,owner)&&this.hasMusicLibrary(current,libraryId))
+    }catch{return false}
   }
 
   /**
@@ -561,7 +631,10 @@ export class MediaServerManager {
         } else scope = knownScope
       } catch (error) {
         if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
-        if (error instanceof MediaServerCatalogueAccessError) this.setCatalogueAccessIssue(serverId, error.status)
+        if (error instanceof MediaServerCatalogueAccessError) {
+          if(error.status===401)this.musicCatalogueOperations.delete(serverId)
+          this.setCatalogueAccessIssue(serverId, error.status)
+        }
         throw error
       }
       if (!ownsCatalogue()) return retired()
@@ -587,6 +660,7 @@ export class MediaServerManager {
           allItems.push(...items)
         } catch (error) {
           if (error instanceof MediaServerCatalogueAccessError) {
+            if(error.status===401&&ownsCatalogue())this.musicCatalogueOperations.delete(serverId)
             accessError ??= error
             rejectedLibraries++
           }
@@ -683,10 +757,20 @@ export class MediaServerManager {
     const servers = this.readServersStrict()
     const idx = servers.findIndex((saved) => !this.isGuarded(saved) && sameCatalogueSource(saved, owner))
     if (idx < 0) return false
-    servers[idx] = { ...servers[idx]!, ...patch }
+    const previous=servers[idx]!, next={...previous,...patch}
+    // Library discovery is a publication path too. Retire the independent
+    // music owner before a changed scope can be written, even if the old
+    // membership reappears later (or the storage write is refused).
+    let musicScopeChanged=true
+    try{musicScopeChanged=!sameCatalogueScope(previous,next)}catch{/* invalid previous scope cannot retain a receipt */}
+    if(musicScopeChanged)this.musicCatalogueOperations.delete(owner.id)
+    servers[idx]=next
     try {
-      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY, JSON.stringify(servers))
+      const raw=JSON.stringify(servers)
+      localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,raw)
+      if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw Error('Unconfirmed catalogue metadata')
     } catch {
+      this.musicCatalogueOperations.delete(owner.id)
       throw new Error('Could not save updated media server catalogue details. Try again.')
     }
     return true

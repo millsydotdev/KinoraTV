@@ -113,7 +113,7 @@ export function MusicScreen() {
             onPlay={sequence => store.mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
         </div> : (catalogueStatus === 'ready' || tracks.length > 0) && (tracks.length > 0 || !folderId ? (
           <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId}
-            libraries={libraries} catalogueLoading={loading || catalogueStatus === 'checking'} catalogueUnavailable={catalogueStatus === 'unavailable'} />
+            libraries={libraries} catalogueLoading={loading || catalogueStatus === 'checking'} catalogueUnavailable={catalogueStatus === 'unavailable'} manualPlaylistReady={smartReady} />
         ) : <p>No local music tracks indexed in this folder.</p>)}
       </section>
     )}
@@ -137,12 +137,13 @@ function LocalMusicArtwork({ artworkKey, role, saved }: { artworkKey: string; ro
 
 const modeLabels: Record<BrowseMode, string> = { tracks: 'Tracks', artists: 'Artists', albums: 'Albums', playlists: 'Playlists', favourites: 'Favourites' }
 
-function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, catalogueUnavailable }: {
+function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, catalogueUnavailable, manualPlaylistReady }: {
   tracks: readonly LocalMusicTrack[]
   allFolders: boolean
   libraries: readonly LocalLibrary[]
   catalogueLoading: boolean
   catalogueUnavailable: boolean
+  manualPlaylistReady: boolean
 }) {
   const { mediaLibrary, activeProfile } = useStore()
   const [customArtwork, setCustomArtwork] = useState(loadCustomArtworks)
@@ -253,7 +254,7 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
       ))}
     </div>
     {favouriteError && <p role="alert">{favouriteError}</p>}
-    {mode === 'playlists' ? <LocalMusicPlaylists tracks={tracks} profileId={activeProfile.id}
+    {mode === 'playlists' ? <LocalMusicPlaylists tracks={tracks} profileId={activeProfile.id} ready={manualPlaylistReady}
       onPlay={(sequence) => mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
       : <>
       {(artist || album) && <div className="local-music-browse">

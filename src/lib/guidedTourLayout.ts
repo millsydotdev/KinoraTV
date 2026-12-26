@@ -53,9 +53,58 @@ function renderedTourElement(element: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse'
 }
 
+/** Admit only within the visible modal authority. Nonmodal menus and
+ * listboxes must never replace an active modal merely because they have a
+ * higher numeric z-index. Native modal dialogs have browser top-layer
+ * authority; unrelated concurrent CSS modal authorities are ambiguous.
+ * Conservatively require containment in all rendered modal authorities
+ * rather than guessing from numeric z-indices across stacking contexts.
+ * Hit testing remains separate. */
+export function tourModalAllows(element: HTMLElement): boolean {
+  const doc = element.ownerDocument
+  const native = [...doc.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter(dialog => {
+    try { return dialog.matches(':modal') } catch { return false }
+  })
+  if (native.length) {
+    // Multiple unrelated native modals can have browser-defined top-layer
+    // order that differs from DOM order. Never invent that order: only
+    // admit a target owned by every active native modal.
+    if (!native.every(modal => modal.contains(element))) return false
+  }
+  for (const modal of doc.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
+    // A native top-layer modal supersedes unrelated document-layer CSS
+    // modals. Nested CSS modal authority still applies inside that layer.
+    if (native.length && !native.every(parent => parent === modal || parent.contains(modal))) continue
+    if (renderedTourElement(modal) && !modal.contains(element)) return false
+  }
+  return true
+}
+
+/** Geometry alone cannot establish whether the actual tour action is usable:
+ * a sticky surface, another modal or a player overlay can cover it without
+ * moving or resizing the target. Ignore only this tour's own presentation
+ * while measuring so moving its callout does not create a feedback loop.
+ * A bounded set of actual hit points is a reachability witness, not a
+ * complete pixel-visibility or physical-input certification. */
+function hasTourHit(element: HTMLElement, viewport: TourViewport): boolean {
+  const measured = element.getBoundingClientRect()
+  const rect = clipTourRect({ left: measured.left, top: measured.top, right: measured.right,
+    bottom: measured.bottom, width: measured.width, height: measured.height, radius: 0 },
+    [viewport, ...ancestorClips(element)])
+  if (!rect) return false
+  const doc = element.ownerDocument
+  if (typeof doc.elementsFromPoint !== 'function') return false
+  const points = [[.5, .5], [.25, .25], [.75, .25], [.25, .75], [.75, .75]] as const
+  return points.some(([x, y]) => {
+    const hit = doc.elementsFromPoint(rect.left + rect.width * x, rect.top + rect.height * y)
+      .find(node => !node.closest('.guided-tour-callout, [data-tour-spotlight]'))
+    return Boolean(hit && (hit === element || element.contains(hit)))
+  })
+}
+
 export function visibleTourRect(element: HTMLElement, viewport = readTourViewport()): TargetRect | null {
   const spotlight = spotlightElement(element)
-  if (!renderedTourElement(element) || !renderedTourElement(spotlight)) return null
+  if (!renderedTourElement(element) || !renderedTourElement(spotlight) || !tourModalAllows(element) || !hasTourHit(element, viewport)) return null
   return clipTourRect(rectOf(element), [viewport, ...ancestorClips(spotlight)])
 }
 
@@ -68,6 +117,7 @@ export const rectOf = (element: HTMLElement): TargetRect => {
 }
 // A target below a drawer's own scrollport can still be inside the viewport.
 export const revealTourTarget = (element: HTMLElement, reduceMotion: boolean) => {
+  if (!tourModalAllows(element)) return
   // The virtual Guide elects a target from the user's current scroll window.
   // Do not let a delayed tour remeasurement recenter that scroll owner.
   if (element.matches('[data-tour="live-channel"][data-tour-scroll-owner="guide"]')) return

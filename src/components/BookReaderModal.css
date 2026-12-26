@@ -393,11 +393,23 @@
   }
 }
 
-@media (max-width: 680px) and (pointer: coarse) {
+@media (pointer: coarse) {
   .book-reader-tool-btn {
     min-width: 44px;
     height: auto;
     min-height: 44px;
+  }
+
+  .book-theme-swatch {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  .book-setting-group,
+  .book-theme-options {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
 }
 

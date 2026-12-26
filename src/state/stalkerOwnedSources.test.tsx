@@ -9,7 +9,7 @@ import {LiveTV} from '../screens/LiveTV'
 import {restoreSource} from './playlists'
 import {StoreProvider,useStore} from './store'
 import {loadStalkerVodItems,retainOwnedStalkerSources} from '../lib/stalker'
-import type {OwnedStalkerSourceReceipt,SavedState} from '../lib/native'
+import {IngestError,type OwnedStalkerSourceReceipt,type SavedSourceWriteLease,type SavedState} from '../lib/native'
 
 const native=vi.hoisted(()=>({
   inNativeShell:vi.fn(()=>true),loadSources:vi.fn(),saveSources:vi.fn(),fetchPlaylist:vi.fn(),
@@ -32,6 +32,11 @@ let root:ReturnType<typeof createRoot>
 let host:HTMLDivElement
 let clock=100
 function Consumer(){store=useStore();return null}
+function checkAdmission(lease:SavedSourceWriteLease,admission:()=>boolean){
+  expect(typeof lease.release).toBe('function')
+  expect(lease.ready).toBeInstanceOf(Promise)
+  if(!admission())throw new IngestError('busy','Stalker refresh was not submitted because its originating owner changed.')
+}
 function put(id:string,name?:string){
   const value=receipt(id,++clock,name??durable.sources.find(row=>row.id===id)?.name??id)
   durable={...durable,sources:[...durable.sources.filter(row=>row.id!==id),value.source]}
@@ -52,7 +57,7 @@ beforeEach(()=>{
   native.loadSources.mockImplementation(async()=>({...structuredClone(durable),notice:null}))
   native.saveSources.mockImplementation(async(saved:SavedState)=>{durable=structuredClone(saved);for(const id of active.keys())if(!durable.sources.some(row=>row.id===id))active.delete(id)})
   native.getOwnedStalkerStatus.mockImplementation(async(id:string)=>active.has(id)?{status:'ready',publication:active.get(id)}:{status:'saved'})
-  native.refreshOwnedStalkerSource.mockImplementation(async(id:string)=>put(id))
+  native.refreshOwnedStalkerSource.mockImplementation(async(id:string,_operationId:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{await lease.ready;checkAdmission(lease,admission);return put(id)})
   native.addOwnedStalkerSource.mockImplementation(async(id:string,_url:string,_mac:string,name:string)=>put(id,name))
   native.reconnectLegacyStalkerSource.mockImplementation(async(id:string)=>put(id))
   native.openStream.mockResolvedValue({url:`kstream://localhost/${'1'.repeat(32)}`,session:1,format:'direct'})
@@ -70,7 +75,8 @@ describe('Stalker exact saved Source caller integration (mock transport)',()=>{
     durable.sources=[receipt(a,1).source,receipt(b,2).source]
     let release!:()=>void
     const held=new Promise<void>(resolve=>{release=resolve})
-    native.refreshOwnedStalkerSource.mockImplementation(async(id:string)=>{
+    native.refreshOwnedStalkerSource.mockImplementation(async(id:string,_operationId:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{
+      await lease.ready;checkAdmission(lease,admission)
       if(id===a)await held
       return put(id)
     })
@@ -93,10 +99,11 @@ describe('Stalker exact saved Source caller integration (mock transport)',()=>{
     await vi.waitFor(()=>expect(store.playlists.filter(row=>row.status==='parsed')).toHaveLength(2))
     expect(native.fetchPlaylist).not.toHaveBeenCalled()
     expect(native.refreshOwnedStalkerSource.mock.calls.map(args=>args[0])).toEqual([a,b])
-    expect(native.refreshOwnedStalkerSource.mock.calls.every(args=>args.length===3&&typeof args[1]==='string'&&args[1].startsWith('stalker-'))).toBe(true)
+    expect(native.refreshOwnedStalkerSource.mock.calls.every(args=>args.length===4&&typeof args[1]==='string'&&/^stalker-[a-z0-9-]{1,64}$/.test(args[1])&&typeof args[2].release==='function'&&typeof args[3]==='function')).toBe(true)
+    expect(new Set(native.refreshOwnedStalkerSource.mock.calls.map(args=>args[1])).size).toBe(2)
     expect(store.playlists.find(row=>row.id===a)?.channels[0]?.streamUrl).toBe(`stalker-owned://${a}/live/7?publication=${active.get(a)}`)
     expect(loadStalkerVodItems().map(row=>row.id)).toEqual([`stalker-vod-${a}.37`,`stalker-vod-${b}.37`])
-    native.refreshOwnedStalkerSource.mockRejectedValueOnce(new Error('Second page refused.'))
+    native.refreshOwnedStalkerSource.mockImplementationOnce(async(_id:string,_op:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{await lease.ready;checkAdmission(lease,admission);throw new Error('Second page refused.')})
     await act(async()=>{expect((await store.refreshPlaylist(store.playlists.find(row=>row.id===a)!)).ok).toBe(false)})
     expect(loadStalkerVodItems()).toHaveLength(2)
     expect(store.playlists.find(row=>row.id===a)?.channels[0]?.streamUrl).toBe(`stalker-owned://${a}/live/7?publication=${active.get(a)}`)
@@ -106,6 +113,37 @@ describe('Stalker exact saved Source caller integration (mock transport)',()=>{
     expect(loadStalkerVodItems().map(row=>row.id)).toEqual([`stalker-vod-${b}.37`])
     expect(durable.sources.map(row=>row.id)).toEqual([b])
     expect(localStorage.getItem('kinora.stalker.portals.v1')).toContain('00:00:00:00:00:09')
+  })
+  it('uses the exact native cancellation operation and keeps the old publication until a terminal typed cancellation',async()=>{
+    const id='pl-stalker-cancel'
+    durable.sources=[receipt(id,1).source]
+    await mount()
+    await vi.waitFor(()=>expect(store.playlists[0]?.status).toBe('parsed'))
+    const publication=active.get(id)
+    const prior=structuredClone(durable)
+    let terminate!:(reason:unknown)=>void
+    native.refreshOwnedStalkerSource.mockImplementationOnce(async(_id:string,_op:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{
+      await lease.ready;checkAdmission(lease,admission)
+      return new Promise((_resolve,reject)=>{terminate=reject})
+    })
+    native.cancelSetupFetch.mockResolvedValueOnce(true)
+    let result!:ReturnType<typeof store.refreshPlaylist>
+    await act(async()=>{result=store.refreshPlaylist(store.playlists[0]!)})
+    await vi.waitFor(()=>expect(typeof terminate).toBe('function'))
+    const call=native.refreshOwnedStalkerSource.mock.calls.at(-1)!
+    expect(call[0]).toBe(id)
+    expect(call[1]).toMatch(/^stalker-[a-z0-9-]{1,64}$/)
+    expect(call[1]).not.toBe(native.refreshOwnedStalkerSource.mock.calls[0]![1])
+    const op=store.playlists[0]!.op
+    await act(async()=>expect(store.cancelStalkerRefresh(id,op)).resolves.toBe(true))
+    expect(native.cancelSetupFetch).toHaveBeenCalledExactlyOnceWith(call[1])
+    expect(store.playlists[0]?.status).toBe('importing')
+    expect(active.get(id)).toBe(publication)
+    await act(async()=>{terminate(new IngestError('cancelled','Authored native cancellation.'));await expect(result).resolves.toMatchObject({ok:false,cancelled:true})})
+    expect(store.playlists[0]).toMatchObject({status:'parsed',error:'Refresh cancelled'})
+    expect(active.get(id)).toBe(publication)
+    expect(durable).toEqual(prior)
+    expect(loadStalkerVodItems().map(row=>row.id)).toEqual([`stalker-vod-${id}.37`])
   })
   it('Source wizard does not claim a verified preview or save a MAC before explicit Add Source',async()=>{
     await mount('/sources/add?kind=stalker')

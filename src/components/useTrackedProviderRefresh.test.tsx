@@ -102,6 +102,17 @@ it('records exact generic provider refresh outcomes and suppresses retired owner
     expect(api.tasks.map(t=>t.status).sort()).toEqual(['cancelled','completed','failed','unconfirmed','unconfirmed','unconfirmed'])
     expect(api.tasks.every(t=>t.name==='Refresh provider catalogue')).toBe(true)
     expect(refresh).toHaveBeenCalledTimes(6)
+    const actualGet=localStorage.getItem.bind(localStorage)
+    let reentered=false
+    const spy=vi.spyOn(localStorage,'getItem').mockImplementation(key=>{
+      const raw=actualGet(key)
+      if(!reentered&&key.startsWith('kinora.task_receipt.v1.')){reentered=true;switchProfile('guest');switchProfile('owned')}
+      return raw
+    })
+    try{await click();expect(reentered).toBe(true)}finally{spy.mockRestore()}
+    expect(refresh).toHaveBeenCalledTimes(6)
+    expect(api.activeTasks).toHaveLength(0)
+    expect(host.querySelector('button')?.disabled).toBe(false)
   }finally{
     await act(async()=>root.unmount());host.remove()
     for(const key of Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)!)) if(key.startsWith('kinora.'))localStorage.removeItem(key)

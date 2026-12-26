@@ -1,10 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { Art } from '../components/ui'
 import { inNativeShell } from '../lib/native'
 import {
   audiobookChapterTrack, continueAudiobookIndex, fetchFeedAudiobook, checkedFeedRefresh,
-  MAX_FEED_BOOKS, replaceFeedAudiobooks, FEED_AUDIOBOOK_CHANGED, feedAudiobookKey, type FeedAudiobook, type FeedAudiobookReceipt,
+  MAX_FEED_BOOKS, replaceFeedAudiobooks, FEED_AUDIOBOOK_CHANGED, feedAudiobookKey, type FeedAudiobook, type FeedAudiobookReceipt, type AudiobookChapter,
 } from '../lib/audiobookFeed'
 import { getEpisodePlaybackProgress } from '../state/podcastSubscriptions'
 import { audiobookOfflineExtension } from '../lib/audiobookOffline'
@@ -17,8 +17,10 @@ import './AudiobookFeedShelf.css'
 
 export function AudiobookFeedShelf({ requestedBookId }: { requestedBookId: string | null }) {
   const { activeProfile, isKidsMode } = useStore()
+  const authority=useProfiles()
+  const epoch=authority.getProfileOwnershipSnapshot()?.epoch??null
   if (isKidsMode) return null
-  return <ProfileAudiobookShelf key={activeProfile.id} profileId={activeProfile.id} requestedBookId={requestedBookId} />
+  return <ProfileAudiobookShelf key={JSON.stringify([activeProfile.id,authority.activeProfile.createdAt,epoch])} profileId={activeProfile.id} requestedBookId={requestedBookId} />
 }
 
 function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: string; requestedBookId: string | null }) {
@@ -45,25 +47,45 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
   const rootSelection = useRef<HTMLSelectElement | null>(null)
   const feedAddress = useRef<HTMLInputElement | null>(null)
   const book = books?.find((entry) => entry.id === active)
-  const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null)
+  const offlineGeneration=useRef(0)
+  const activeSelection=useRef(active)
+  const [,refreshOfflineSelection]=useState(0)
+  const chooseActive=useCallback((next:string|null)=>{
+    if(activeSelection.current!==next){activeSelection.current=next;offlineGeneration.current++;refreshOfflineSelection(value=>value+1)}
+    setActive(next)
+  },[])
+  const renderedOfflineGeneration=offlineGeneration.current
+  const sourceCurrent=(expectedBook:FeedAudiobook,chapter:AudiobookChapter)=>{
+    if(!ownerCurrent()||offlineGeneration.current!==renderedOfflineGeneration||receipt.status!=='ready')return false
+    try{
+      const confirmed=receipt.books.find(row=>row.id===expectedBook.id)
+      return activeSelection.current===expectedBook.id&&!!confirmed&&JSON.stringify(confirmed)===JSON.stringify(expectedBook)&&
+        confirmed.chapters.some(row=>JSON.stringify(row)===JSON.stringify(chapter))&&localStorage.getItem(feedAudiobookKey(profileId))===receipt.raw&&
+        offlineGeneration.current===renderedOfflineGeneration&&ownerCurrent()
+    }catch{return false}
+  }
+  const offlineScope=JSON.stringify([receipt.status,receipt.status==='ready'?receipt.raw:null,renderedOfflineGeneration])
+  const offline = useAudiobookOfflineDownloads(profileId, book?.id ?? null,offlineScope,sourceCurrent)
   const openDownloads = () => window.dispatchEvent(new CustomEvent('kinora:open-downloads'))
   useLayoutEffect(() => {
     const retire=(event:StorageEvent)=>{
       if(event.key!==null&&event.key!==feedAudiobookKey(profileId))return
-      generation.current++;busy.current=false;setPending(false);setConfirmRemove(false)
+      generation.current++;offlineGeneration.current++;busy.current=false;setPending(false);setConfirmRemove(false)
     }
+    const changed=(event:Event)=>{if((event as CustomEvent).detail===profileId)offlineGeneration.current++}
     window.addEventListener('storage',retire)
-    return ()=>{generation.current++;window.removeEventListener('storage',retire)}
+    window.addEventListener(FEED_AUDIOBOOK_CHANGED,changed)
+    return ()=>{generation.current++;offlineGeneration.current++;window.removeEventListener('storage',retire);window.removeEventListener(FEED_AUDIOBOOK_CHANGED,changed)}
   },[profileId])
   const previousRequestedBookId = useRef(requestedBookId)
   useEffect(() => {
     if (previousRequestedBookId.current === requestedBookId) return
     previousRequestedBookId.current = requestedBookId
     if (!requestedBookId) return
-    setActive(books?.some((book) => book.id === requestedBookId) ? requestedBookId : null)
+    chooseActive(books?.some((book) => book.id === requestedBookId) ? requestedBookId : null)
     setConfirmRemove(false)
     setLimit(20)
-  }, [books, requestedBookId])
+  }, [books, requestedBookId,chooseActive])
   useEffect(() => { if (active) chapterHeading.current?.focus() }, [active])
 
   function commit(items: FeedAudiobook[],expected:FeedAudiobookReceipt=receipt) {
@@ -94,7 +116,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
       }
       if (alreadySaved || commit([...books, imported])) {
         setAddress('')
-        setActive(imported.id)
+        chooseActive(imported.id)
         setConfirmRemove(false)
         setLimit(20)
         setAnnouncement(alreadySaved ? 'This book is already on your shelf.' : `Saved ${imported.title} to your shelf.`)
@@ -155,7 +177,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
       {books.length === 0 ? <p>No audiobook feeds added to this profile.</p> : <>
         <label htmlFor={`${id}-books`}>Your audiobooks</label>
         <select id={`${id}-books`} className="input" value={active ?? ''} ref={rootSelection}
-          onChange={(event) => { setActive(event.target.value || null); setConfirmRemove(false); setLimit(20) }}>
+          onChange={(event) => { chooseActive(event.target.value || null); setConfirmRemove(false); setLimit(20) }}>
           <option value="">Choose a book</option>
           {books.map((entry) => <option key={entry.id} value={entry.id}>{[entry.title, entry.author].filter(Boolean).join(' · ')}</option>)}
         </select>
@@ -184,7 +206,7 @@ function ProfileAudiobookShelf({ profileId, requestedBookId }: { profileId: stri
             const remaining = books.filter((entry) => entry.id !== book.id)
             if (commit(remaining)) {
               setError('')
-              setActive(null); setConfirmRemove(false); setAnnouncement('Book removed from the shelf. Playback progress is retained.')
+              chooseActive(null); setConfirmRemove(false); setAnnouncement('Book removed from the shelf. Playback progress is retained.')
               const target = remaining.length ? rootSelection.current : feedAddress.current
               target?.focus()
             }

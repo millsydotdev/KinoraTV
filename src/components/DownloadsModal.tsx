@@ -308,13 +308,17 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     )
     try {
       const result = await action()
-      if (options.requiresItem && !result) throw new Error('Download state was not confirmed.')
+      const responseCorrelated = !options.requiresItem || Boolean(result && typeof result === 'object' &&
+        'id' in result && result.id === id && 'status' in result &&
+        (options.task === 'pause' ? result.status === 'paused'
+          : (options.task === 'resume' || options.task === 'retry') &&
+            (result.status === 'queued' || result.status === 'downloading' || result.status === 'completed')))
       const list = !options.skipSuccessRefresh && generation === viewGeneration.current
         ? await refreshDownloads() : undefined
       if (options.task) {
         const operation = options.task
         const item = list?.find((entry) => entry.id === id)
-        const accepted = list !== undefined && generation === viewGeneration.current && (
+        const accepted = responseCorrelated && list !== undefined && generation === viewGeneration.current && (
           operation === 'pause' ? item?.status === 'paused'
             : operation === 'cancel' ? item?.status === 'cancelled' && downloadCleanupPending(item) === null
               : operation === 'delete' ? !item

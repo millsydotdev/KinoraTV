@@ -43,6 +43,22 @@ describe('authored audiobook offline ownership', () => {
     expect(() => saveAudiobookDownloadBinding(failure, 'first', chapter.id, item.id)).toThrow('quota')
   })
 
+  it('checks exact prior binding and current owner before mutation, and never rolls back a different readback',()=>{
+    const key='kinora.audiobook_offline_ids.v1.first'
+    const original=JSON.stringify({[chapter.id]:'previous'})
+    let raw=original,owner=true,reads=0
+    const storage={getItem:vi.fn(()=>{if(++reads===2)owner=false;return raw}),setItem:vi.fn((_key:string,value:string)=>{raw=value})}
+    expect(()=>saveAudiobookDownloadBinding(storage,'first',chapter.id,item.id,()=>owner,'previous')).toThrow()
+    expect(storage.setItem).not.toHaveBeenCalled();expect(raw).toBe(original)
+    owner=true;reads=0;storage.getItem.mockImplementation(()=>raw)
+    expect(()=>saveAudiobookDownloadBinding(storage,'first',chapter.id,item.id,()=>owner,'different-peer')).toThrow()
+    expect(storage.setItem).not.toHaveBeenCalled();expect(raw).toBe(original)
+    const peer=JSON.stringify({[chapter.id]:'peer-winner'})
+    storage.setItem.mockImplementation((slot)=>{expect(slot).toBe(key);raw=peer})
+    expect(()=>saveAudiobookDownloadBinding(storage,'first',chapter.id,item.id,()=>owner,'previous')).toThrow('could not be confirmed')
+    expect(storage.setItem).toHaveBeenCalledOnce();expect(raw).toBe(peer)
+  })
+
   it('offers only direct known audio extensions and checks original URL, item ID and kind rather than titles', () => {
     expect(audiobookOfflineExtension(chapter.url)).toBe('mp3')
     expect(audiobookOfflineExtension('https://books.example.test/book.M4A?part=3')).toBe('m4a')

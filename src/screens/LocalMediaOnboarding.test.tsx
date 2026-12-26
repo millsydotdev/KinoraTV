@@ -4,8 +4,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { BackgroundTaskProvider } from '../components/BackgroundTaskCenter'
 import type { LocalLibrary } from '../lib/native'
 import { StoreProvider } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaTab } from './LocalMediaTab'
 import { Setup } from './Setup'
 
@@ -17,30 +19,34 @@ const media = vi.hoisted(() => ({
   refreshStorage: vi.fn(),
   refreshCatalogue: vi.fn(),
 }))
+const mockLibraries = vi.hoisted(()=>[] as LocalLibrary[])
 const native = vi.hoisted(() => ({ inNativeShell: vi.fn(), loadSources: vi.fn(), saveSources: vi.fn() }))
 vi.mock('../state/localMedia', async (load) => ({ ...(await load<typeof import('../state/localMedia')>()), useLocalMedia: () => ({
-  libraries: [], catalogue: { movies: [], series: [], totalMediaBytes: 0 }, storageSummary: null,
+  libraries: mockLibraries, catalogue: { movies: [], series: [], totalMediaBytes: 0 }, storageSummary: null,
   scanning: {}, lastScanResult: null, loading: false, ...media,
 }) }))
 vi.mock('../lib/native', async (load) => ({ ...(await load<typeof import('../lib/native')>()), ...native }))
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
 let root: Root
+let switchProfile!:(id:string)=>void
+function ProfileProbe(){switchProfile=useProfiles().switchProfile;return null}
 function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}{useLocation().search}</output>
 }
 
-async function mount(initialEntry = '/library?tab=local&onboarding=films') {
+async function mount(initialEntry = '/library?tab=local&onboarding=films', realProfiles=false) {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={[initialEntry]}>
-      <StoreProvider><ToastProvider><LocationProbe /><Routes>
+    const app=<StoreProvider><ToastProvider><LocationProbe /><Routes>
         <Route path="/library" element={<LocalMediaTab />} />
         <Route path="/sources" element={<LocalMediaTab manageFolders />} />
         <Route path="/setup" element={<Setup />} />
       </Routes></ToastProvider></StoreProvider>
+    root.render(<MemoryRouter initialEntries={[initialEntry]}>
+      {realProfiles?<ProfileProvider><BackgroundTaskProvider><ProfileProbe/>{app}</BackgroundTaskProvider></ProfileProvider>:app}
     </MemoryRouter>)
   })
   for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve() })
@@ -64,6 +70,7 @@ const setInput = async (selector: string, value: string) => {
 
 beforeEach(() => {
   localStorage.clear()
+  mockLibraries.length=0
   native.inNativeShell.mockReturnValue(true)
   native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
   native.saveSources.mockResolvedValue(undefined)
@@ -104,11 +111,70 @@ describe('local media onboarding', () => {
     await setInput('input[placeholder="Enter a folder path"]', '/media/films')
     await click('Connect & Scan')
 
-    expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films')
+    expect(media.addLibrary).toHaveBeenCalledWith('Movies', 'movies', '/media/films',expect.objectContaining({current:expect.any(Function),beginInitialScan:expect.any(Function)}))
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ step: 'appearance', completedSteps: ['films'] })
     expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/sources?section=local-folders&onboarding=films')
     await click('Return to setup')
     expect(document.querySelector('[data-testid="location"]')?.textContent).toBe('/setup')
+  })
+
+  it('does not let a held old folder connection close, reset or claim the new same-profile form after ABA',async()=>{
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'guest',name:'Guest',avatarColor:'#2580cb',avatarIcon:'user',isKids:false,createdAt:2},
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    let oldFinish!:(l:LocalLibrary)=>void,newFinish!:(l:LocalLibrary)=>void
+    media.addLibrary.mockImplementationOnce(()=>new Promise(resolve=>{oldFinish=resolve}))
+      .mockImplementationOnce(()=>new Promise(resolve=>{newFinish=resolve}))
+    await mount('/sources?section=local-folders',true)
+    await click('Connect Folder')
+    const path='input[placeholder="Enter a folder path"]'
+    await setInput(path,'/fixture/previous')
+    await click('Connect & Scan')
+    expect(media.addLibrary).toHaveBeenCalledTimes(1)
+    const old=media.addLibrary.mock.calls[0]![3]
+    expect(old.current()).toBe(true)
+    await act(async()=>{switchProfile('guest');switchProfile('default')})
+    expect(old.current()).toBe(false)
+    expect(old.beginInitialScan({id:'retired',name:'Retired',mediaType:'movies',folders:['/fixture/previous'],lastScannedAt:null,autoScan:true,scanIntervalHours:6})).toBeNull()
+    await click('Connect Folder')
+    await setInput(path,'/fixture/current')
+    await click('Connect & Scan')
+    expect(media.addLibrary).toHaveBeenCalledTimes(2)
+    const current=media.addLibrary.mock.calls[1]![3]
+    expect(current.current()).toBe(true)
+    await act(async()=>oldFinish({id:'retired',name:'Retired',mediaType:'movies',folders:['/fixture/previous'],lastScannedAt:null,autoScan:true,scanIntervalHours:6}))
+    expect(document.querySelector<HTMLInputElement>(path)?.value).toBe('/fixture/current')
+    expect(text()).toContain('Connecting...')
+    expect(text()).not.toContain('Added library "Movies"')
+    await act(async()=>newFinish({id:'fresh',name:'Movies',mediaType:'movies',folders:['/fixture/current'],lastScannedAt:null,autoScan:true,scanIntervalHours:6}))
+    expect(text()).toContain('Initial scan was not submitted. Use Scan Now when ready.')
+    expect(document.querySelector(path)).toBeNull()
+  })
+
+  it('rejects manual scan before native dispatch when its task receipt synchronously retires the profile',async()=>{
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([
+      {id:'default',name:'Owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1},
+      {id:'guest',name:'Guest',avatarColor:'#2580cb',avatarIcon:'user',isKids:false,createdAt:2},
+    ]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    mockLibraries.push({id:'exact-scan',name:'Authored folder',mediaType:'movies',folders:['/fixture/scan'],lastScannedAt:null,autoScan:true,scanIntervalHours:6})
+    media.scanLibrary.mockResolvedValue({libraryId:'exact-scan',itemsIndexed:1,itemsRemoved:0,errors:[],durationMs:1})
+    await mount('/sources?section=local-folders',true)
+    const original=localStorage.getItem.bind(localStorage)
+    let hit=false
+    const spy=vi.spyOn(localStorage,'getItem').mockImplementation(key=>{
+      const value=original(key)
+      if(!hit&&key.startsWith('kinora.task_receipt.v1.')){hit=true;switchProfile('guest');switchProfile('default')}
+      return value
+    })
+    try{await click('Scan Now');expect(hit).toBe(true)}finally{spy.mockRestore()}
+    expect(media.scanLibrary).not.toHaveBeenCalled()
+    expect(text()).not.toContain('Scan complete: 1 indexed')
+    await click('Scan Now')
+    expect(media.scanLibrary).toHaveBeenCalledExactlyOnceWith('exact-scan',expect.any(Function))
+    expect(text()).toContain('Scan complete: 1 indexed, 0 removed.')
   })
 
   it('does not complete when saving the local library fails', async () => {

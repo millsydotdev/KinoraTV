@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { playlistName, readLocalMusicPlaylists, reorderPlaylistTracks, writeLocalMusicPlaylists } from './localMusicPlaylists'
+import { playlistName, readLocalMusicPlaylists, readLocalMusicPlaylistSnapshot, saveLocalMusicPlaylistSnapshot, localMusicPlaylistStorageKey, reorderPlaylistTracks, writeLocalMusicPlaylists } from './localMusicPlaylists'
 
 function fakeStorage() {
   const values = new Map<string, string>()
@@ -23,6 +23,35 @@ describe('local music playlists', () => {
     storage.setItem(key, invalid)
     expect(() => readLocalMusicPlaylists(storage, 'default')).toThrow('Invalid local playlist')
     expect(storage.getItem(key)).toBe(invalid)
+  })
+
+  it('checks exact raw preimage, refuses retirement before mutation and never rolls back a foreign readback',()=>{
+    const storage=fakeStorage()
+    const key=localMusicPlaylistStorageKey('owner')
+    const original=[{id:'lp_owned',name:'Original',trackIds:['la_1']}]
+    const proposed=[{...original[0]!,name:'Proposed'}]
+    storage.setItem(key,JSON.stringify(original))
+    const snapshot=readLocalMusicPlaylistSnapshot(storage,'owner')
+    const foreign=JSON.stringify([{...original[0]!,name:'Peer'}])
+    storage.setItem(key,foreign)
+    expect(saveLocalMusicPlaylistSnapshot(storage,'owner',snapshot,proposed,()=>true)).toEqual({status:'stale'})
+    expect(storage.getItem(key)).toBe(foreign)
+    storage.setItem(key,snapshot.raw!)
+    let current=true
+    const reentrant={...storage,getItem:(key:string)=>{const raw=storage.getItem(key);current=false;return raw}}
+    expect(saveLocalMusicPlaylistSnapshot(reentrant,'owner',snapshot,proposed,()=>current)).toEqual({status:'retired'})
+    expect(storage.getItem(key)).toBe(snapshot.raw)
+    let catalogueReady=true
+    const retiredCatalogue={...storage,getItem:(key:string)=>{const raw=storage.getItem(key);catalogueReady=false;return raw}}
+    expect(saveLocalMusicPlaylistSnapshot(retiredCatalogue,'owner',snapshot,proposed,()=>true,()=>catalogueReady)).toEqual({status:'retired'})
+    expect(storage.getItem(key)).toBe(snapshot.raw)
+    let writes=0
+    const replaced={...storage,setItem:(key:string,raw:string)=>{writes++;storage.setItem(key,raw);storage.setItem(key,foreign)}}
+    expect(saveLocalMusicPlaylistSnapshot(replaced,'owner',snapshot,proposed,()=>true)).toEqual({status:'unconfirmed'})
+    expect(writes).toBe(1)
+    expect(storage.getItem(key)).toBe(foreign)
+    const fresh=readLocalMusicPlaylistSnapshot(storage,'owner')
+    expect(saveLocalMusicPlaylistSnapshot(storage,'owner',fresh,proposed,()=>true)).toEqual({status:'saved',snapshot:{raw:JSON.stringify(proposed),lists:proposed}})
   })
 
   it('reorders valid members without mutating or dropping entries', () => {

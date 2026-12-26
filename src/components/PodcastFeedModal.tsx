@@ -1,6 +1,6 @@
 import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useTrackedDownloadAdmission } from './useTrackedDownloadAdmission'
-import { downloadAdmissionNotice } from '../lib/downloadAdmission'
+import { downloadAdmissionNotice, DownloadAdmissionBusyError } from '../lib/downloadAdmission'
 import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
 import { isAudioEnclosure } from '../lib/podcast/parser'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -84,6 +84,10 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const savedReceipt = useRef<ReturnType<typeof capturePodcastEpisodeReceipt>>(null)
   const unsavedCurrent = useRef<()=>boolean>(()=>false)
   const alive = useRef(true)
+  const downloadSurfaceOpen=useRef(false)
+  const pendingDownloads=useRef(new Map<string,{token:symbol;current:()=>boolean}>())
+  const [, refreshDownloadsStatus]=useState(0)
+  useLayoutEffect(()=>{downloadSurfaceOpen.current=true;return()=>{downloadSurfaceOpen.current=false}},[])
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -108,7 +112,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
   const { copy: copyAddress, retire: retireCopy, status: clipboardStatus, available: copyAvailable } = useCheckedClipboardWrite({
     text: feedUrl, scope: sourceIndex, ownerHint: profileId, enabled: isOpen && exactViewCurrent && !staleDisplay,
   })
-  const closeModal = () => { retireCopy(); onClose() }
+  const closeModal = () => { downloadSurfaceOpen.current=false;retireCopy(); onClose() }
   const displayedMetadata = !staleDisplay && exactViewCurrent ? (feed?.podcast ?? cachedSubscription) : undefined
   const feedAuthor = verifiedPodcastAuthor(displayedMetadata)
   const publishedSource = staleDisplay || subscribed || savedOrigin.current || !feed || !exactViewCurrent ? undefined : cataloguePublisherName(podcast)
@@ -373,26 +377,39 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
     else queuedToast.current = null
   }
 
+  const downloadKey=(ep:PodcastEpisode)=>JSON.stringify([ep.id,ep.audioUrl])
   const handleDownloadEpisode = async (ep: PodcastEpisode) => {
     if (!cachedEpisodeCurrent(ep) || !ep.audioUrl || podcastDownloadNotice(ep)) return
-    const current=captureEpisodeAction(ep)
+    const episodeCurrent=captureEpisodeAction(ep)
+    const current=()=>downloadSurfaceOpen.current&&episodeCurrent()
+    const key=downloadKey(ep)
+    if(!current()||pendingDownloads.current.has(key))return
+    const token=Symbol('podcast-download')
+    pendingDownloads.current.set(key,{token,current})
+    refreshDownloadsStatus(value=>value+1)
     try {
       const extMatch = new URL(ep.audioUrl).pathname.match(/\.([a-z0-9]{2,5})$/i)
       const mime = ep.mimeType?.split(';', 1)[0]?.trim().toLowerCase()
       const declaredWave = mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave' || mime === 'audio/vnd.wave'
       const ext = extMatch?.[1]?.toLowerCase() ?? (declaredWave ? 'wav' : 'mp3')
-      const item = await startDownload('provider-file', ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt)
+      const item = await startDownload('provider-file', ep.audioUrl, ep.title, 'audio', ext, ep.artworkUrl || feedArt,current)
       if(!current())return
       if (item) {
-        toast(`Downloading episode: ${ep.title}`, {
+        const status=item.status==='queued'?'Download queued':item.status==='downloading'?'Download in progress':'Download complete'
+        toast(`${status}: ${ep.title}`, {
           label: 'View Downloads',
           run: () => {if(current())window.dispatchEvent(new CustomEvent('kinora:open-downloads'))},
         })
       } else {
-        toast('Offline downloads require the Kinora desktop app.')
+        toast(inNativeShell()?'The episode download request could not be confirmed. Check Downloads before retrying.':'Offline downloads require the Kinora desktop app.')
       }
     } catch (err) {
-      if(current())toast(err instanceof Error ? err.message : 'Could not start episode download.')
+      if(current())toast(err instanceof DownloadAdmissionBusyError?err.message:'Could not confirm this episode download request. Check Downloads before retrying.')
+    } finally {
+      if(pendingDownloads.current.get(key)?.token===token){
+        pendingDownloads.current.delete(key)
+        if(downloadSurfaceOpen.current&&alive.current)refreshDownloadsStatus(value=>value+1)
+      }
     }
   }
 
@@ -462,12 +479,12 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={copyFeedUrl}
-              disabled={staleDisplay || !copyAvailable || clipboardStatus === 'pending'}
+              disabled={staleDisplay || !copyAvailable || clipboardStatus === 'pending' || clipboardStatus === 'blocked'}
               aria-busy={clipboardStatus === 'pending'}
               title="Copy podcast feed URL"
             >
               <Icon name="link" size={14} />
-              <span>{clipboardStatus === 'pending' ? 'Copying…' : clipboardStatus === 'copied' ? 'Copied' : !copyAvailable ? 'Copy unavailable' : 'Copy Feed Address'}</span>
+              <span>{clipboardStatus === 'blocked' ? 'Clipboard busy (wait)' : clipboardStatus === 'pending' ? 'Copying…' : clipboardStatus === 'copied' ? 'Copied' : !copyAvailable ? 'Copy unavailable' : 'Copy Feed Address'}</span>
             </button>
           </div>
         </div>
@@ -514,6 +531,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
               const admitted=captureEpisodeAction(ep)()
               const epProgress = admitted&&subscribed?getEpisodePlaybackProgress(ep.id, profileId):null
               const downloadNotice = podcastDownloadNotice(ep)
+              const downloadPending=pendingDownloads.current.get(downloadKey(ep))
               const downloadHintId = `${downloadHintPrefix}-playlist-${index}`
               return (
               <article key={ep.id} className="podcast-episode-card" tabIndex={0}>
@@ -562,11 +580,12 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                       <button
                         type="button"
                         className="btn btn-ghost btn-small"
-                        onClick={downloadNotice ? undefined : () => void handleDownloadEpisode(ep)}
-                        disabled={!admitted||Boolean(downloadNotice)}
+                        onClick={downloadNotice || downloadPending ? undefined : () => void handleDownloadEpisode(ep)}
+                        disabled={!admitted||Boolean(downloadNotice)||Boolean(downloadPending)}
+                        aria-busy={Boolean(downloadPending)}
                         aria-label={`Download ${ep.title}`}
                         aria-describedby={downloadNotice ? downloadHintId : undefined}
-                        title={downloadNotice ? undefined : 'Download episode for offline playback'}
+                        title={downloadNotice ? undefined : downloadPending ? 'Wait for the download request to settle' : 'Download episode for offline playback'}
                       >
                         <Icon name="download" size={14} />
                       </button>
@@ -574,6 +593,7 @@ function PodcastFeedContent({ isOpen, onClose, podcast, profileId }: PodcastFeed
                   </div>
                 </div>
 
+                {downloadPending&&<p className="muted" role="status">{downloadPending.current()?'Requesting download…':'Previous download request is still pending. Wait before retrying.'}</p>}
                 <p className="podcast-episode-desc">{ep.description}</p>
 
                 <div className="podcast-episode-foot">

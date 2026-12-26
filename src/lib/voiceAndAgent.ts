@@ -7,7 +7,8 @@
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useLayoutEffect, useRef } from 'react'
+import { BROWSER_VOICE_START_TIMEOUT_MS, BROWSER_VOICE_TERMINAL_TIMEOUT_MS } from './voiceCommand'
 import { aiVoiceConfigStorageKey } from './aiVoiceStorageKey'
 import { useProfiles, isProfileStoreMutationAllowed, getProfileRestoreGeneration } from '../state/profiles'
 import { withProfilePreferenceMutation } from '../state/profilePreferenceAuthority'
@@ -224,6 +225,8 @@ export function loadAiVoiceConfig(id='default'):AiVoiceConfig {
 type VoiceOwner={id:string;kids:boolean;current:()=>boolean;generation:()=>number;
   write:<T>(action:()=>T,unavailable:T)=>T}
 type VoiceTicket={owner:VoiceOwner;generation:number;revision:number;raw:string|null}
+type SpeechLifetime={native:boolean;generation:number;mode:SearchSpeechMode}
+type SpeechCaptureTicket={ticket:VoiceTicket;lifetime:SpeechLifetime}
 const standalone:VoiceOwner={id:'default',kids:false,current:isProfileStoreMutationAllowed,
   generation:getProfileRestoreGeneration,write:action=>action()}
 export type AiVoiceSaveStatus='saved'|'not-saved'
@@ -457,6 +460,7 @@ export async function executeAgentIntent(
  * Pluggable voice provider interface.
  * Microphone access is strictly push-to-talk and opt-in; never always-on.
  */
+export type SearchSpeechMode='offline'|'browser'|'checking'|'unavailable'
 export interface VoiceProvider {
   name: string
   isAvailable(): boolean
@@ -511,6 +515,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
   private starting = false
   private generation = 0
   private lang: string
+  private deadline: ReturnType<typeof setTimeout>|null=null
 
   constructor(lang = 'en-GB') {
     this.lang = lang
@@ -537,9 +542,26 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     this.starting = true
     const admitted=()=>{
       if(generation!==this.generation)return false
-      if(current())return true
+      const owns=current()
+      // An owner check may synchronously retire this generation and start
+      // another; the old callback must neither admit nor cancel the new one.
+      if(generation!==this.generation)return false
+      if(owns)return true
       this.stopListening();onRetired();return false
     }
+
+    const fail=(message:string)=>{
+      if(!admitted())return
+      this.stopListening()
+      onError(new Error(message))
+    }
+    const arm=(ms:number,message:string)=>{
+      this.clearDeadline()
+      this.deadline=setTimeout(()=>fail(message),ms)
+    }
+    // Permission prompts can remain unresolved; retire the session and stop
+    // any eventual raw permission stream before it can start recognition.
+    arm(BROWSER_VOICE_START_TIMEOUT_MS,'Microphone permission did not complete. Try again or type your command.')
 
     // Request explicit microphone permission if MediaDevices API is available
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
@@ -549,8 +571,7 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
         stream.getTracks().forEach((t) => t.stop())
       } catch {
         if(!admitted())return
-        this.starting = false
-        onError(new Error('Microphone permission was denied. Enable microphone access to use push-to-talk.'))
+        fail('Microphone permission was denied. Enable microphone access to use push-to-talk.')
         return
       }
     }
@@ -559,75 +580,70 @@ export class WebSpeechVoiceProvider implements VoiceProvider {
     const w = window as unknown as { SpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']>; webkitSpeechRecognition?: new () => NonNullable<WebSpeechVoiceProvider['recognition']> }
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
     if (!Ctor) {
-      this.starting = false
-      onError(new Error('Speech recognition engine unavailable.'))
+      fail('Speech recognition engine unavailable.')
       return
     }
 
     try {
       const rec = new Ctor()
-      let receivedTranscript = false
-      let reportedError = false
+      let terminal=false,started=false,finalTranscript=''
       rec.lang = this.lang
       rec.continuous = false // Single-utterance push-to-talk only, never always-on
       rec.interimResults = false
       rec.onstart = () => {
-        if(!admitted())return
-        this.starting = false
+        if(terminal||started||!admitted())return
+        started=true;this.starting = false
         this.listening = true
+        arm(BROWSER_VOICE_TERMINAL_TIMEOUT_MS,'Voice recognition did not complete. Try again or type your command.')
       }
       rec.onresult = (event) => {
-        if(!admitted())return
-        let finalTranscript = ''
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const item = event.results[i]
-          if (item && item[0]?.transcript) {
-            finalTranscript += item[0].transcript
-          }
-        }
-        this.listening = false
-        if (finalTranscript.trim()) {
-          receivedTranscript = true
-          onTranscript(finalTranscript.trim())
-        }
+        if(terminal||!started||!admitted())return
+        // Browser result arrays are cumulative. Never act on interim text or
+        // on a result that arrived before the actual start/terminal events.
+        finalTranscript=Array.from(event.results).filter(item=>item?.isFinal)
+          .map(item=>item[0]?.transcript??'').join('').trim()
       }
-      rec.onerror = (ev) => {
-        if(!admitted())return
-        reportedError = true
-        this.starting = false
-        this.listening = false
-        const code = ev?.error || 'recognition-error'
-        onError(new Error(`Voice input stopped (${code}).`))
+      rec.onerror = () => {
+        if(terminal||!admitted())return
+        terminal=true;this.stopListening()
+        onError(new Error('Voice input stopped or microphone permission was denied. Try again or type your command.'))
       }
       rec.onend = () => {
-        if(!admitted())return
-        this.starting = false
-        this.listening = false
-        if (!receivedTranscript && !reportedError) onError(new Error('No voice input was captured. Try again.'))
+        if(terminal||!admitted())return
+        terminal=true;this.clearDeadline();this.starting=false;this.listening=false;this.recognition=null
+        rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
+        if(started&&finalTranscript)onTranscript(finalTranscript)
+        else onError(new Error('No voice input was captured. Try again.'))
       }
       this.recognition = rec
       if(!admitted())return
+      arm(BROWSER_VOICE_START_TIMEOUT_MS,'Voice recognition did not start. Try again or type your command.')
       rec.start()
-    } catch (e) {
-      if(!admitted())return
-      this.starting = false
-      this.listening = false
-      onError(e instanceof Error ? e : new Error('Could not start speech recognition.'))
+    } catch {
+      fail('Could not start speech recognition. Try again or type your command.')
     }
+  }
+
+  private clearDeadline():void {
+    if(this.deadline!==null)clearTimeout(this.deadline)
+    this.deadline=null
   }
 
   public stopListening(): void {
     this.generation++
+    this.clearDeadline()
     this.starting = false
-    if (this.recognition) {
+    const rec=this.recognition
+    this.recognition=null
+    this.listening=false
+    if(rec){
+      rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
       try {
-        if(this.recognition.abort)this.recognition.abort();else this.recognition.stop()
+        if(rec.abort)rec.abort();else rec.stop()
       } catch {
         // Safe ignore
       }
     }
-    this.recognition = null
-    this.listening = false
   }
 }
 
@@ -708,6 +724,8 @@ export class VoiceAndAgentManager {
   private lastTranscript = ''
   private lastResult: IntentExecutionResult | null = null
   private lastError: string | null = null
+  private browserConsent:({token:object}&SpeechCaptureTicket)|null=null
+  private capturedCommand:({token:object;text:string}&SpeechCaptureTicket)|null=null
   private owner:VoiceOwner|null=import.meta.env.MODE==='test'?standalone:null
   private receipt=this.owner?readConfig(this.owner.id):null
   private config:AiVoiceConfig=this.receipt?.config??{...DEFAULT_AI_VOICE_CONFIG}
@@ -717,6 +735,7 @@ export class VoiceAndAgentManager {
   private captures=new Set<()=>void>()
   private invalidate():void {
     this.revision++;this.commandSequence++
+    this.browserConsent=null;this.capturedCommand=null
     this.activeProvider.stopListening();this.isListening=false
     this.lastTranscript='';this.lastResult=null;this.lastError=null
     for(const cancel of [...this.captures])cancel()
@@ -754,30 +773,56 @@ export class VoiceAndAgentManager {
   public getSaveStatus():AiVoiceSaveStatus{return this.saveStatus}
   public getPolicyGeneration():number{return this.revision}
   private ticket():VoiceTicket|null {
-    if(!this.owner||!this.owns())return null
-    const now=readConfig(this.owner.id)
+    const owner=this.owner,revision=this.revision
+    if(!owner||!this.owns()||this.owner!==owner||this.revision!==revision)return null
+    const generation=owner.generation()
+    const now=readConfig(owner.id)
+    if(this.owner!==owner||this.revision!==revision||owner.generation()!==generation||!owner.current()||
+      this.owner!==owner||this.revision!==revision||owner.generation()!==generation)return null
     if(now?.raw!==this.receipt?.raw){
-      this.invalidate();this.blockedOwners.add(this.owner.id);this.receipt=now;this.safeConfig()
+      this.invalidate()
+      if(this.owner!==owner||this.revision!==revision+1||owner.generation()!==generation)return null
+      this.blockedOwners.add(owner.id);this.receipt=now;this.safeConfig()
+      return {owner,generation,revision:this.revision,raw:now?.raw??null}
     }
-    return {owner:this.owner,generation:this.owner.generation(),revision:this.revision,raw:now?.raw??null}
+    return {owner,generation,revision,raw:now?.raw??null}
   }
   private current(ticket:VoiceTicket|null):boolean {
-    if(!ticket||this.owner!==ticket.owner||!this.owns()||this.revision!==ticket.revision||this.owner.generation()!==ticket.generation)return false
+    if(!ticket)return false
+    const matches=()=>this.owner===ticket.owner&&this.revision===ticket.revision&&ticket.owner.generation()===ticket.generation
+    if(!matches()||!this.owns()||!matches())return false
     const fresh=readConfig(ticket.owner.id)
-    return fresh?fresh.raw===ticket.raw:this.receipt===null
+    return (fresh?fresh.raw===ticket.raw:this.receipt===null)&&matches()&&ticket.owner.current()&&matches()
   }
-  public beginMicCapture(cancel:()=>void):{current:()=>boolean;release:()=>void}|null {
+  private captureSpeechLifetime():SpeechLifetime {
+    return {native:this.speechNativeBoundary,generation:this.speechProbeGeneration,mode:this.getSearchSpeechMode()}
+  }
+  private speechLifetimeCurrent(lifetime:SpeechLifetime):boolean {
+    return lifetime.native===inNativeShell()&&lifetime.native===this.speechNativeBoundary&&
+      lifetime.generation===this.speechProbeGeneration&&lifetime.mode===this.getSearchSpeechMode()
+  }
+  private currentSpeech(capture:SpeechCaptureTicket):boolean {
+    return this.speechLifetimeCurrent(capture.lifetime)&&this.current(capture.ticket)&&this.speechLifetimeCurrent(capture.lifetime)
+  }
+  public beginMicCapture(cancel:()=>void,expectedGeneration=this.revision):{current:()=>boolean;release:()=>void}|null {
+    if(this.speechNativeBoundary!==inNativeShell()){this.refreshSpeechSupport();return null}
+    const lifetime=this.captureSpeechLifetime()
+    const owner=this.owner
+    if(this.revision!==expectedGeneration)return null
     this.invalidate()
+    if(this.owner!==owner||this.revision!==expectedGeneration+1){this.notify();return null}
     const ticket=this.ticket()
-    if(!this.current(ticket)||!this.config.microphoneEnabled){this.notify();return null}
+    if(!ticket||!this.currentSpeech({ticket,lifetime})||!this.config.microphoneEnabled){this.notify();return null}
     this.captures.add(cancel);this.notify()
-    return {current:()=>this.current(ticket)&&this.config.microphoneEnabled,release:()=>{this.captures.delete(cancel)}}
+    return {current:()=>this.currentSpeech({ticket,lifetime})&&this.config.microphoneEnabled,release:()=>{this.captures.delete(cancel)}}
   }
   private listeners = new Set<() => void>()
   private commandSequence = 0
-  private speechRuntime: 'checking' | 'linux' | 'web' = inNativeShell() ? 'checking' : 'web'
+  private speechNativeBoundary = inNativeShell()
+  private speechRuntime: 'checking' | 'linux' | 'web' | 'android-unavailable' | 'unavailable' = this.speechNativeBoundary ? 'checking' : 'web'
   private nativeSpeechReady = false
   private speechProbe: Promise<void> | null = null
+  private speechProbeGeneration = 0
 
   public setProvider(provider: VoiceProvider): void {
     this.invalidate()
@@ -819,29 +864,82 @@ export class VoiceAndAgentManager {
   }
 
   public refreshSpeechSupport(): void {
-    if (!inNativeShell() || this.speechProbe) return
-    this.speechProbe = getAppInfo().then(async (info) => {
-      if (!info) return
-      if (info.os === 'linux') {
-        this.nativeSpeechReady = info.arch === 'x86_64' && await linuxSpeechAvailable()
-        this.speechRuntime = 'linux'
-      } else {
-        this.speechRuntime = 'web'
+    const native = inNativeShell()
+    if (!native) {
+      if (!this.speechNativeBoundary && this.speechRuntime === 'web' && !this.speechProbe) return
+      // A different runtime cannot inherit native capability or an active
+      // capture/consent from its predecessor. Fence before any callbacks.
+      this.speechNativeBoundary=false;this.speechProbeGeneration++;this.speechProbe=null
+      this.nativeSpeechReady=false;this.speechRuntime='web'
+      this.invalidate()
+      this.activeProvider=this.config.microphoneEnabled?this.defaultSpeechProvider():new StubVoiceProvider()
+      this.notify();return
+    }
+    if (!this.speechNativeBoundary) {
+      this.speechNativeBoundary=true;this.speechProbeGeneration++;this.speechProbe=null
+      this.nativeSpeechReady=false;this.speechRuntime='checking'
+      this.invalidate()
+    }
+    if (this.speechProbe) return
+    // Retire the old support claim before any await. A late native result
+    // may publish only while its exact probe and native boundary own it.
+    const generation=++this.speechProbeGeneration
+    this.speechRuntime='checking';this.nativeSpeechReady=false
+    if(!this.isListening)this.activeProvider=new StubVoiceProvider()
+    const owns=()=>this.speechNativeBoundary&&inNativeShell()&&this.speechProbeGeneration===generation&&this.speechProbe===probe
+    const probe:Promise<void>=Promise.resolve().then(async()=>{
+      if(!owns())return
+      const info=await getAppInfo()
+      if(!owns())return
+      let runtime:'linux'|'web'|'android-unavailable'|'unavailable'='unavailable', ready=false
+      if(info?.os==='linux'){
+        ready=info.arch==='x86_64'&&await linuxSpeechAvailable()
+        runtime='linux'
+      }else if(info) {
+        // Android's native build has no admitted microphone bridge.
+        runtime=info.os==='android'?'android-unavailable':
+          ['windows','macos'].includes(info.os)?'web':'unavailable'
       }
-      if (!this.isListening && this.config.microphoneEnabled) {
-        this.activeProvider = this.defaultSpeechProvider()
-      }
-    }).catch(() => undefined).finally(() => {
-      this.speechProbe = null
+      if(!owns())return
+      this.nativeSpeechReady=ready;this.speechRuntime=runtime
+    }).catch(()=>{
+      if(!owns())return
+      this.nativeSpeechReady=false;this.speechRuntime='unavailable'
+    }).finally(()=>{
+      if(!owns())return
+      this.speechProbe=null
+      if(!this.isListening)this.activeProvider=this.config.microphoneEnabled?this.defaultSpeechProvider():new StubVoiceProvider()
       this.notify()
     })
+    this.speechProbe=probe
+    this.notify()
   }
 
   public isOfflineSpeechSupported(): boolean {
-    return this.speechRuntime === 'linux' && this.nativeSpeechReady && /^en(?:-|$)/i.test(this.config.voiceLanguage)
+    return this.speechNativeBoundary===inNativeShell() && this.speechRuntime === 'linux' && this.nativeSpeechReady && /^en(?:-|$)/i.test(this.config.voiceLanguage)
+  }
+
+  /** Search shares the same measured platform policy, never the browser's
+   * mere presence of a recognizer on a Linux runtime. */
+  public getSearchSpeechMode():SearchSpeechMode {
+    if(this.speechNativeBoundary!==inNativeShell())return 'checking'
+    if(this.speechRuntime==='checking')return 'checking'
+    if(this.isOfflineSpeechSupported())return 'offline'
+    if(this.speechRuntime==='web'&&new WebSpeechVoiceProvider(this.config.voiceLanguage).isAvailable())return 'browser'
+    return 'unavailable'
+  }
+  public getSpeechSupportNotice():string|null {
+    return this.speechNativeBoundary===inNativeShell()&&this.speechRuntime==='android-unavailable'
+      ?'Kinora microphone recognition is unavailable in this Android build. Use typed search or commands with your device keyboard. Remote voice assistants are not connected by Kinora.'
+      :null
+  }
+
+  public createOfflineSearchProvider():VoiceProvider|null {
+    return this.getSearchSpeechMode()==='offline'?new LinuxSpeechVoiceProvider():null
   }
 
   private defaultSpeechProvider(): VoiceProvider {
+    if(this.speechNativeBoundary!==inNativeShell())return new StubVoiceProvider()
     if (this.isOfflineSpeechSupported()) return new LinuxSpeechVoiceProvider()
     if (this.speechRuntime === 'web') return new WebSpeechVoiceProvider(this.config.voiceLanguage)
     return new StubVoiceProvider()
@@ -886,11 +984,40 @@ export class VoiceAndAgentManager {
     }
   }
 
-  public async startPushToTalk(): Promise<void> {
+  public getBrowserCaptureConsent():object|null {
+    const pending=this.browserConsent
+    return pending&&this.currentSpeech(pending)&&this.browserConsent===pending?pending.token:null
+  }
+  public getCapturedCommand():{token:object;text:string}|null {
+    const pending=this.capturedCommand
+    return pending&&this.currentSpeech(pending)&&this.capturedCommand===pending?{token:pending.token,text:pending.text}:null
+  }
+  public async confirmCapturedCommand(token:object):Promise<IntentExecutionResult|null>{
+    const pending=this.capturedCommand
+    if(!pending||pending.token!==token)return null
+    if(!this.currentSpeech(pending)||this.capturedCommand!==pending){
+      if(this.capturedCommand===pending){this.capturedCommand=null;this.notify()}
+      return null
+    }
+    this.capturedCommand=null
+    return this.processNaturalCommand(pending.text,undefined,pending)
+  }
+  public async startPushToTalk(approval?:object): Promise<void> {
+    if(this.speechNativeBoundary!==inNativeShell())this.refreshSpeechSupport()
     if (this.isListening) return
+    const pending=this.browserConsent
+    if(approval&&(!pending||pending.token!==approval))return
+    if(approval&&pending&&(!this.currentSpeech(pending)||this.browserConsent!==pending)){
+      if(this.browserConsent===pending){this.browserConsent=null;this.notify()}
+      return
+    }
+    const approved=approval?pending:null
+    const lifetime=this.captureSpeechLifetime()
     this.invalidate()
     const ticket=this.ticket()
-    if (!this.current(ticket)||!this.config.microphoneEnabled) {
+    if(approved&&(!ticket||ticket.owner!==approved.ticket.owner||ticket.generation!==approved.ticket.generation||
+      ticket.raw!==approved.ticket.raw||ticket.revision!==approved.ticket.revision+1||!this.speechLifetimeCurrent(approved.lifetime)))return
+    if (!ticket||!this.currentSpeech({ticket,lifetime})||!this.config.microphoneEnabled) {
       this.lastError = 'Microphone push-to-talk is disabled. Enable it first to capture a voice command.'
       this.notify()
       return
@@ -906,26 +1033,44 @@ export class VoiceAndAgentManager {
       }
     }
 
+    if(this.activeProvider instanceof WebSpeechVoiceProvider){
+      if(!approved){
+        if(!this.currentSpeech({ticket,lifetime}))return
+        this.browserConsent={token:{},ticket,lifetime};this.notify();return
+      }
+    }else if(approved){return}
     this.isListening = true
     this.notify()
 
-    const current=()=>this.current(ticket)&&this.config.microphoneEnabled
+    const current=()=>this.currentSpeech({ticket,lifetime})&&this.config.microphoneEnabled
     const retired=()=>{
       // Never clear a new capture after its predecessor loses admission.
-      if(!ticket||this.owner!==ticket.owner||this.revision!==ticket.revision)return
+      if(this.owner!==ticket.owner||this.revision!==ticket.revision)return
+      // A platform transition is not a refusal of the saved profile opt-in.
+      // Cancel stale audio and preserve durable preferences.
+      if(!this.speechLifetimeCurrent(lifetime)){
+        if(this.speechNativeBoundary!==inNativeShell())this.refreshSpeechSupport()
+        else {this.invalidate();this.notify()}
+        return
+      }
       this.invalidate();this.blockedOwners.add(ticket.owner.id)
       this.receipt=readConfig(ticket.owner.id);this.safeConfig();this.notify()
     }
     if(!current()){retired();return}
     await this.activeProvider.startListening(
       (transcript) => {
-        if(!this.current(ticket)||!this.config.microphoneEnabled)return
+        if(!current()){retired();return}
         this.isListening = false
+        if(transcript.trim()){
+          // Captured input never executes automatically. A separate deliberate
+          // action reviews the exact captured transcript and current receipt.
+          this.lastTranscript=transcript.trim()
+          this.capturedCommand={token:{},ticket,lifetime,text:this.lastTranscript}
+        }
         this.notify()
-        if(this.current(ticket)&&this.config.microphoneEnabled)void this.processNaturalCommand(transcript)
       },
       (err) => {
-        if(!this.current(ticket))return
+        if(!current()){retired();return}
         this.isListening = false
         this.lastError = err.message
         this.notify()
@@ -939,13 +1084,16 @@ export class VoiceAndAgentManager {
     this.notify()
   }
 
-  public async processNaturalCommand(text: string, caller?: AgentCallerContext): Promise<IntentExecutionResult> {
+  public async processNaturalCommand(text: string, caller?: AgentCallerContext, approvedCapture?:SpeechCaptureTicket): Promise<IntentExecutionResult> {
+    const cancelled=():IntentExecutionResult=>({success:false,message:'Command cancelled because its owner or preferences changed.',intentType:'search'})
+    if(approvedCapture&&!this.currentSpeech(approvedCapture))return cancelled()
     this.invalidate()
     const ticket=this.ticket(),sequence=++this.commandSequence
-    const cancelled=():IntentExecutionResult=>({success:false,message:'Command cancelled because its owner or preferences changed.',intentType:'search'})
+    if(approvedCapture&&(!ticket||ticket.owner!==approvedCapture.ticket.owner||ticket.generation!==approvedCapture.ticket.generation||
+      ticket.raw!==approvedCapture.ticket.raw||ticket.revision!==approvedCapture.ticket.revision+1||!this.speechLifetimeCurrent(approvedCapture.lifetime)))return cancelled()
     const current=()=>{
       if(sequence!==this.commandSequence)return false
-      if(this.current(ticket))return true
+      if(this.current(ticket)&&(!approvedCapture||this.speechLifetimeCurrent(approvedCapture.lifetime)))return true
       this.invalidate();this.notify();return false
     }
     if(!current())return cancelled()
@@ -1038,8 +1186,9 @@ export function useVoiceAndAgentOwner():void {
   useLayoutEffect(()=>{
     const current=()=>{
       const v=latest.current,now=v.getProfileOwnershipSnapshot()
-      return v.activeProfile.id===id&&v.isKidsMode===kids&&v.isProfileOwnershipCurrent()&&
-        now?.profileId===snapshot?.profileId&&now?.epoch===epoch&&isProfileStoreMutationAllowed()
+      if(v.activeProfile.id!==id||v.isKidsMode!==kids||now?.profileId!==snapshot?.profileId||now?.epoch!==epoch||!v.isProfileOwnershipCurrent())return false
+      const final=v.getProfileOwnershipSnapshot()
+      return latest.current===v&&final?.profileId===snapshot?.profileId&&final?.epoch===epoch&&isProfileStoreMutationAllowed()
     }
     return voiceAndAgentManager.bindOwner({id,kids,current,generation:getProfileRestoreGeneration,
       write:<T,>(action:()=>T,unavailable:T)=>withProfilePreferenceMutation(()=>current()?action():unavailable,unavailable)})
@@ -1053,10 +1202,14 @@ export function useVoiceAndAgentControl() {
   const [lastTranscript, setLastTranscript] = useState(() => voiceAndAgentManager.getLastTranscript())
   const [lastResult, setLastResult] = useState(() => voiceAndAgentManager.getLastResult())
   const [lastError, setLastError] = useState(() => voiceAndAgentManager.getLastError())
+  const [browserCaptureConsent,setBrowserCaptureConsent]=useState(()=>voiceAndAgentManager.getBrowserCaptureConsent())
+  const [capturedCommand,setCapturedCommand]=useState(()=>voiceAndAgentManager.getCapturedCommand())
   const [saveStatus,setSaveStatus]=useState(()=>voiceAndAgentManager.getSaveStatus())
   const [config, setConfig] = useState<AiVoiceConfig>(() => voiceAndAgentManager.getConfig())
 
-  useEffect(() => {
+  // Retire capture at the actual committed view boundary, not in a later
+  // passive cleanup that can race a permission or queued native response.
+  useLayoutEffect(() => {
     const refreshSnapshot = () => {
       setProviderName(voiceAndAgentManager.getProviderName())
       setIsAvailable(voiceAndAgentManager.isAvailable())
@@ -1064,6 +1217,8 @@ export function useVoiceAndAgentControl() {
       setLastTranscript(voiceAndAgentManager.getLastTranscript())
       setLastResult(voiceAndAgentManager.getLastResult())
       setLastError(voiceAndAgentManager.getLastError())
+      setBrowserCaptureConsent(voiceAndAgentManager.getBrowserCaptureConsent())
+      setCapturedCommand(voiceAndAgentManager.getCapturedCommand())
       setConfig(voiceAndAgentManager.getConfig());setSaveStatus(voiceAndAgentManager.getSaveStatus())
     }
     const unsubscribe = voiceAndAgentManager.subscribe(refreshSnapshot)
@@ -1082,15 +1237,19 @@ export function useVoiceAndAgentControl() {
     isAvailable,
     isSpeechSupported: voiceAndAgentManager.isSpeechHardwareSupported(),
     isOfflineSpeechSupported: voiceAndAgentManager.isOfflineSpeechSupported(),
+    speechSupportNotice:voiceAndAgentManager.getSpeechSupportNotice(),
+    speechMode:voiceAndAgentManager.getSearchSpeechMode(),
     isListening,
     lastTranscript,
     lastResult,
     lastError,
+    browserCaptureConsent,capturedCommand,
     config,saveStatus,
     getSaveStatus:()=>voiceAndAgentManager.getSaveStatus(),
     isCurrentResult:(result:IntentExecutionResult)=>voiceAndAgentManager.getLastResult()===result,
     updateConfig: (patch: Partial<AiVoiceConfig>) => voiceAndAgentManager.updateConfig(patch),
-    startPushToTalk: () => voiceAndAgentManager.startPushToTalk(),
+    startPushToTalk: (approval?:object) => voiceAndAgentManager.startPushToTalk(approval),
+    confirmCapturedCommand:(token:object)=>voiceAndAgentManager.confirmCapturedCommand(token),
     stopPushToTalk: () => voiceAndAgentManager.stopPushToTalk(),
     processNaturalCommand: (cmd: string, caller?: AgentCallerContext) =>
       voiceAndAgentManager.processNaturalCommand(cmd, caller),

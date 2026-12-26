@@ -92,7 +92,7 @@ assert.equal(served.status,200)
 const index=sha(Buffer.from(await served.arrayBuffer()))
 assert.equal(index,sha(await readFile('dist/index.html')))
 const version=JSON.parse(await readFile('package.json','utf8')).version
-const width=Number(process.env.KINORA_258_WIDTH), height={1440:900,390:844,844:390}[width]
+const width=Number(process.env.KINORA_258_WIDTH), height={1440:900,320:800,390:844,844:390}[width]
 assert.ok(height)
 const touch=width!==1440
 const out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
@@ -120,12 +120,15 @@ const tampered=zip([['chapter.xhtml','<p>Authored checksum fixture.</p>']]);tamp
 const comic=zip([['02.png',png(202,94,30)],['01.png',png(24,85,160)]])
 function pdfBytes(){
  const stream=label=>{const text=`BT /F1 24 Tf 72 700 Td (${label}) Tj ET`;return `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`}
+ const nonTextDrawing='q 0.2 0.3 0.4 rg 72 700 160 32 re f Q'
  const objects=[
   '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /URI /URI ('+origin+canary+'pdfaction) >> >>',
-  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 8 0 R] /Count 3 >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',stream('Authored PDF page one'),stream('Authored PDF page two'),
-  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R >>',
+  `<< /Length ${Buffer.byteLength(nonTextDrawing)} >>\nstream\n${nonTextDrawing}\nendstream`]
  let pdf='%PDF-1.4\n';const offsets=[]
  for(const [i,obj] of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'}
  const xref=Buffer.byteLength(pdf);pdf+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'
@@ -221,6 +224,20 @@ try{
  const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
  const opener=button(page,'Open a local book')
  const hit=loc=>touch?loc.tap():loc.click()
+ const exactHitGeometry=async(loc,label)=>{
+  await loc.scrollIntoViewIfNeeded()
+  const geometry=await loc.evaluate(el=>{
+   const r=el.getBoundingClientRect()
+   return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height,
+    coarse:matchMedia('(pointer: coarse)').matches,
+    hit:el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)),
+    viewport:[innerWidth,innerHeight]}
+  })
+  assert.equal(geometry.hit,true,label+' control centre is intercepted')
+  assert.ok(geometry.left>=-1&&geometry.top>=-1&&geometry.right<=width+1&&geometry.bottom<=height+1,JSON.stringify({label,geometry}))
+  if(touch)assert.ok(geometry.coarse&&geometry.width>=44&&geometry.height>=44,JSON.stringify({label,geometry}))
+  check('Reader actual control geometry',{label,geometry})
+ }
  const dialog=title=>page.getByRole('dialog',{name:'Reading: '+title,exact:true})
  const choose=async(loc,name,type,buffer)=>{
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),hit(loc)])
@@ -275,8 +292,16 @@ try{
  assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
  assert.equal(await page.evaluate(()=>window.reader099Write.calls),0)
  await hit(button(htmlReader,'Appearance'))
- await hit(button(htmlReader,'sepia theme'))
+ const themeGroup=htmlReader.getByRole('group',{name:'Reading theme',exact:true})
+ assert.equal(await button(themeGroup,'dark theme').getAttribute('aria-pressed'),'true')
+ for(const theme of ['dark','sepia','black','light'])await exactHitGeometry(button(themeGroup,theme+' theme'),'theme '+theme)
+ await hit(button(themeGroup,'sepia theme'))
  await page.waitForFunction(()=>document.querySelector('dialog[open]')?.classList.contains('theme-sepia'))
+ assert.equal(await button(themeGroup,'sepia theme').getAttribute('aria-pressed'),'true')
+ assert.equal(await button(themeGroup,'dark theme').getAttribute('aria-pressed'),'false')
+ const themeAx=await themeGroup.ariaSnapshot()
+ assert.match(themeAx,/button "sepia theme" \[pressed\]/)
+ check('Actual selected theme exposed to AX',{themeAx})
  const sepiaBytes=await appearanceRaw()
  assert.equal(JSON.parse(sepiaBytes).theme,'sepia')
  assert.equal(JSON.parse(sepiaBytes).retained,'owner-fixture')
@@ -328,7 +353,49 @@ try{
  if(touch)await hit(button(e,'Next page'));else{await content.focus();await page.keyboard.press('ArrowRight')}
  await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
  await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,epubKey)
- await shot('epub-page-two');await close(e)
+ await shot('epub-page-two')
+ // The selected navigation button disappears when Contents closes. A real
+ // keyboard/pointer/touch selection must return focus to the reading region.
+ const contentsToggle=button(e,'Contents (2)')
+ await exactHitGeometry(contentsToggle,'Contents')
+ await hit(contentsToggle)
+ const toc=e.getByRole('region',{name:'Table of contents and bookmarks',exact:true})
+ const search=toc.getByRole('searchbox',{name:'Search this book'})
+ await search.fill('The first authored lantern passage.')
+ const result=button(toc,'1. Lantern chapter one')
+ await exactHitGeometry(result,'Search result')
+ if(touch)await hit(result);else{await result.focus();await page.keyboard.press('Enter')}
+ await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+ await toc.waitFor({state:'hidden'})
+ assert.equal(await content.evaluate(el=>document.activeElement===el),true,'Search result left keyboard focus outside reading surface')
+ await page.keyboard.press('ArrowRight')
+ await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
+ // Exercise actual stored bookmark navigation and deletion, not synthetic app state.
+ await hit(button(e,'Bookmark'))
+ await e.getByRole('status').filter({hasText:'Bookmarked Section 2'}).waitFor()
+ await hit(button(e,'Previous page'))
+ await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+ await hit(contentsToggle)
+ // Search state is retained while the panel is closed; clear user input before
+ // inspecting the bookmark list so the bookmark and all chapter rows can coexist.
+ await search.fill('')
+ const bookmarkJump=toc.getByRole('button',{name:/^Section 2, paragraph [0-9]+: Lantern chapter two$/})
+ await exactHitGeometry(bookmarkJump,'Bookmark jump')
+ await hit(bookmarkJump)
+ await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
+ assert.equal(await content.evaluate(el=>document.activeElement===el),true,'Bookmark jump left keyboard focus outside reading surface')
+ await hit(contentsToggle)
+ const remove=toc.getByRole('button',{name:/^Remove bookmark Section 2,/})
+ await exactHitGeometry(remove,'Remove bookmark')
+ await hit(remove)
+ await remove.waitFor({state:'hidden'})
+ assert.equal(await contentsToggle.evaluate(el=>document.activeElement===el),true,'Removing a bookmark lost focus')
+ assert.equal(await contentsToggle.getAttribute('aria-expanded'),'true')
+ await hit(contentsToggle)
+ await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1&&JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.bookmarks.length===0,epubKey)
+ await shot('epub-navigation-focus-restored')
+ check('Actual search selection, keyboard next, saved bookmark jump/removal and focus restore')
+ await close(e)
  // Direct actual reopen of exact bytes must retain this edition's progress.
  await choose(opener,'Renamed EPUB.epub','application/epub+zip',epub)
  const reopened=dialog(epubTitle);await reopened.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
@@ -361,9 +428,68 @@ try{
  const canvas=p.locator('.pdf-reader-page-canvas[data-rendered="true"]');await canvas.waitFor()
  assert.match(await canvas.getAttribute('aria-label'),/^PDF page 1 of /)
  assert.equal(await canvas.evaluate(el=>{const cx=el.getContext('2d');const bytes=cx.getImageData(0,0,el.width,el.height).data;return bytes.some((value,i)=>i%4!==3&&value<120)}),true,'Actual PDF ink must paint to canvas')
- await shot('pdf-first');await hit(button(p,'Next PDF page'))
+ await shot('pdf-first')
+ const textRegion=p.getByRole('region',{name:'PDF page text',exact:true})
+ const textDisclosure=textRegion.locator('summary')
+ const pageText=textRegion.getByTestId('pdf-page-text')
+ assert.equal(await canvas.getAttribute('aria-details'),await textRegion.getAttribute('id'))
+ await hit(textDisclosure);await pageText.filter({hasText:'Authored PDF page one'}).waitFor()
+ assert.equal((await pageText.textContent()).trim(),'Authored PDF page one')
+ const firstPdfAx=await textRegion.ariaSnapshot()
+ assert.match(firstPdfAx,/Authored PDF page one/)
+ assert.doesNotMatch(firstPdfAx,/Authored PDF page two/)
+ await pageText.scrollIntoViewIfNeeded();await shot('pdf-first-extracted-text')
+ await hit(button(p,'Next PDF page'))
  await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
- await shot('pdf-second');await close(p)
+ await pageText.filter({hasText:'Authored PDF page two'}).waitFor()
+ assert.equal((await pageText.textContent()).trim(),'Authored PDF page two')
+ const secondPdfAx=await textRegion.ariaSnapshot()
+ assert.match(secondPdfAx,/Authored PDF page two/)
+ assert.doesNotMatch(secondPdfAx,/Authored PDF page one/)
+ await pageText.scrollIntoViewIfNeeded();await shot('pdf-second-extracted-text')
+ check('Actual PDF.js embedded text exposes the exact current rendered page in Chromium AX; not physical screen reader',{firstPdfAx,secondPdfAx})
+ await hit(textDisclosure)
+ await shot('pdf-second')
+ // A PDF bookmark must focus the actual canvas, not the enclosing prose
+ // region (its PDF shortcuts deliberately belong only to the canvas).
+ await hit(button(p,'Bookmark'))
+ await p.getByRole('status').filter({hasText:'Bookmarked Page 2'}).waitFor()
+ await hit(button(p,'Previous PDF page'))
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 1 of '))
+ const pdfBookmarks=button(p,'Bookmarks (1)')
+ await exactHitGeometry(pdfBookmarks,'PDF bookmarks')
+ await hit(pdfBookmarks)
+ const pdfPanel=p.getByRole('region',{name:'PDF bookmarks',exact:true})
+ const pdfJump=button(pdfPanel,'Page 2')
+ await exactHitGeometry(pdfJump,'PDF bookmark jump')
+ await hit(pdfJump)
+ await pdfPanel.waitFor({state:'hidden'})
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ assert.equal(await canvas.evaluate(el=>document.activeElement===el),true,'PDF bookmark jump did not restore exact canvas focus')
+ assert.equal(await canvas.evaluate(el=>{const cx=el.getContext('2d');return cx.getImageData(0,0,el.width,el.height).data.some((value,i)=>i%4!==3&&value<120)}),true,'Current bookmark raster must contain actual PDF ink')
+ await page.keyboard.press('ArrowLeft')
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 1 of '))
+ await page.keyboard.press('ArrowRight')
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ await shot('pdf-bookmark-focus-actual-raster')
+ check('Actual PDF bookmark returns canvas focus, real ink and canvas-only keyboard navigation')
+ // A real PDF page of vector art has no text. Never invent OCR or
+ // retain another page's readable text to fill this accessibility gap.
+ await page.keyboard.press('ArrowRight')
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 3 of '))
+ assert.equal(await canvas.evaluate(el=>{const cx=el.getContext('2d');return cx.getImageData(0,0,el.width,el.height).data.some((value,i)=>i%4!==3&&value<120)}),true,'Non-text PDF page still paints actual authored vector ink')
+ await textRegion.getByText('No embedded text was found on this page. It may be image-only; OCR is not available.',{exact:true}).waitFor()
+ await hit(textDisclosure)
+ assert.equal(await pageText.count(),0)
+ const nonTextAx=await textRegion.ariaSnapshot()
+ assert.match(nonTextAx,/No embedded text was found/)
+ assert.doesNotMatch(nonTextAx,/Authored PDF page (one|two)/)
+ await textRegion.scrollIntoViewIfNeeded();await shot('pdf-nontext-no-ocr')
+ check('Actual non-text PDF page paints art but publishes no prior or invented reading text',{nonTextAx})
+ await hit(textDisclosure)
+ await hit(button(p,'Previous PDF page'))
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ await close(p)
  const beforeInvalid=await shelf();await choose(opener,'Invalid.pdf','application/pdf',Buffer.from('not a PDF'))
  await page.getByRole('status').filter({hasText:'missing %PDF- header'}).waitFor()
  assert.deepEqual(await shelf(),beforeInvalid);await shot('invalid-pdf-refused')
