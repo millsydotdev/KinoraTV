@@ -4,7 +4,8 @@
 // Built strictly on the standard Web Crypto API with zero runtime dependencies.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
-import { hasDuplicateJsonKeys, planBookProgressRestore, readingProgressStorageKey } from './bookParser'
+import { hasDuplicateJsonKeys } from './jsonKeys'
+import { planBookProgressRestore, readingProgressStorageKey } from './bookParser'
 import { aiVoiceConfigStorageKey } from './aiVoiceStorageKey'
 import { planPortableMediaServerRestore } from './portableMediaServerBackup'
 import { getBouquetStorageKey } from './bouquetManager'

@@ -242,6 +242,17 @@ export function placePackedTourDock(bounds: TourBounds & { width: number; sideWi
   }
 }
 
+/** The presets have scrolled out of view. If a full lane is available,
+ * measure it against the visible draft actions without retargeting the tour. */
+export function placeDetachedTourDock(bounds: Omit<Parameters<typeof placeTourCallout>[0], 'targetRect' | 'protectedRect'> & {
+  minimumDockHeight: number | null
+}, actions: TargetRect): TourPosition {
+  const packed = placePackedTourDock(bounds, actions)
+  if (packed) return packed
+  const lane = placeTourCallout({ ...bounds, targetRect: actions, protectedRect: actions })
+  return { ...lane, placement: 'dock', arrowOffset: 0 }
+}
+
 export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop, viewRight, viewBottom, safeWidth, safeHeight, width, sideWidth, height, tv, minimumDockHeight }: {
   targetRect: TargetRect | null
   protectedRect?: TargetRect

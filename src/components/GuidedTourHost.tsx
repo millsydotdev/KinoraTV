@@ -7,7 +7,7 @@ import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import type { OnboardingInterest } from '../lib/onboarding'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { calculateSpatialScore, getFocusableCandidates, type NavDirection } from '../lib/remoteNav'
-import { placePackedTourDock, placeTourCallout, placeTourOverview, tourPositionConstraints, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, tourModalAllows, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
+import { placeDetachedTourDock, placePackedTourDock, placeTourCallout, placeTourOverview, tourPositionConstraints, playbackSafeTourBottom, rectOf, resolveTourTarget, revealTourTarget, sameRect, readTourViewport, visibleTourRect, tourModalAllows, type TargetRect, type TourPosition } from '../lib/guidedTourLayout'
 import { GuidedTourSpotlight } from './GuidedTourSpotlight'
 import { RestoreTourDemonstration } from './RestoreTourDemonstration'
 import './GuidedTourHost.css'
@@ -436,10 +436,17 @@ export function GuidedTourHost() {
       const needed = shell + verticalPadding(bodyStyle) + Math.max(...heights)
       if (heights.length && heights.every(height => Number.isFinite(height) && height > 0) && Number.isFinite(needed) && needed > 0) minimumDockHeight = Math.ceil(needed)
     }
-    const packed = presetGroup?.isConnected && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
+    // Once both presets are below the usable viewport, keep the detached
+    // guide clear of the preview actions the user has scrolled back to.
+    const draftActions = presetGroup?.isConnected && protectedRect && protectedRect.top >= viewBottom
+      ? document.querySelector<HTMLElement>('.appearance-draft-bar.is-dirty .appearance-draft-actions') : null
+    const draftRect = draftActions?.getClientRects().length ? rectOf(draftActions) : null
+    const dock = draftRect && draftRect.top < viewBottom && draftRect.bottom > viewTop
+      ? placeDetachedTourDock({ ...bounds, sideWidth, minimumDockHeight, tv }, draftRect)
+      : presetGroup?.isConnected && protectedRect ? placePackedTourDock({ ...bounds, sideWidth, minimumDockHeight }, protectedRect) : undefined
     place(currentStep?.presentation === 'overview'
       ? placeTourOverview({ ...bounds, sheet: compactOverview })
-      : packed ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv, minimumDockHeight: presetGroup ? minimumDockHeight : undefined }))
+      : dock ?? placeTourCallout({ ...bounds, targetRect, protectedRect, sideWidth, tv, minimumDockHeight: presetGroup ? minimumDockHeight : undefined }))
   }, [currentStep?.presentation, inlineSlot, readerSurface, targetRect, target, targetFlyout, presetGroup, tourId, tourStep, viewport, calloutSize, audioDockRect, store.prefs.viewMode, store.prefs.layoutMode])
 
   useEffect(() => {

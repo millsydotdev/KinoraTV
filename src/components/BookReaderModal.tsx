@@ -239,6 +239,9 @@ export function BookReaderModal({
   useEffect(() => {
     const position = restorePositionRef.current
     if (!isOpen || pageOnly || !position || currentPage !== position.chapterIndex) return
+    // A reload can change only the paragraph. Let the render for the
+    // restored session consume its scroll target, even in the same chapter.
+    if (restoredGeneration !== progressGeneration.current) return
     const chapter = chapterRefs.current[position.chapterIndex]
     // Paragraph zero of a restored chapter is its reading start, including
     // the heading. Only explicit search or a later saved paragraph should
@@ -257,7 +260,7 @@ export function BookReaderModal({
       }
     }
     restorePositionRef.current = null
-  }, [isOpen, pageOnly, currentPage, readingMode, effectiveChapters.length])
+  }, [isOpen, pageOnly, currentPage, readingMode, effectiveChapters.length, restoredGeneration])
 
   const persistProgress = (desiredBookmarks: BookBookmark[], retry = false): boolean => {
     const session = progressSession.current

@@ -2966,7 +2966,9 @@ async fn handle_connection<S, F>(
                         );
                         (200, json)
                     }
-                    "tune" | "playback" | "navigate" | "favourites" | "handoff" => {
+                    // Only forward events handled by remoteServerSync.ts. Dispatch
+                    // does not acknowledge completion in the renderer.
+                    "tune" | "navigate" => {
                         {
                             let mut state = manager.inner.lock().await;
                             record_audit_action(
@@ -2975,8 +2977,8 @@ async fn handle_connection<S, F>(
                                 &caller.name,
                                 "AiAgent",
                                 &action,
-                                &payload.to_string(),
-                                "executed",
+                                "Agent command dispatched",
+                                "dispatched",
                             );
                         }
                         on_command(RemoteCommandEvent {
@@ -6719,6 +6721,88 @@ mod tests {
             CastDispatchRefusal::Unauthorized
         );
         assert!(snapshot.capabilities.contains(&DeviceCapability::MediaCast));
+    }
+
+    #[tokio::test]
+    async fn agent_route_only_dispatches_supported_renderer_commands() {
+        let manager = RemoteServerManager::new(None);
+        let pin = manager.inner.lock().await.pairing_pin.clone();
+        let paired = handle_pair_request(
+            &manager,
+            &format!(r#"{{"pin":"{pin}","deviceName":"Agent fixture","deviceType":"aiagent"}}"#),
+            "192.0.2.203".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        let deliveries = Arc::new(std::sync::Mutex::new(Vec::<RemoteCommandEvent>::new()));
+        let received = deliveries.clone();
+        let callback = Arc::new(move |event| received.lock().unwrap().push(event));
+        let cases = [
+            ("action", "playback", false),
+            ("command", " Favourites ", false),
+            ("action", "handoff", false),
+            ("action", "tune", true),
+            ("command", "Navigate", true),
+        ];
+        let payload = serde_json::json!({"channelId": "fixture", "destination": "/guide"});
+        let mut replies = Vec::new();
+        for (key, action, _) in cases {
+            let body = serde_json::json!({(key): action, "payload": payload}).to_string();
+            let request = format!(
+                "POST /api/agent/command HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                paired.token,
+                body.len()
+            );
+            let (mut client, server) = tokio::io::duplex(4096);
+            let task = tokio::spawn(handle_connection(
+                server,
+                "192.0.2.203:5000".parse().unwrap(),
+                None,
+                manager.clone(),
+                callback.clone(),
+            ));
+            client.write_all(request.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            task.await.unwrap();
+            let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+            let status = headers.split_whitespace().nth(1).unwrap().to_string();
+            replies.push((
+                status,
+                serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            ));
+        }
+        assert_eq!(
+            replies.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+            ["400", "400", "400", "200", "200"]
+        );
+        let audit = manager.get_audit_log().await;
+        let entries = &audit[audit.len() - cases.len()..];
+        let events = deliveries.lock().unwrap();
+        let mut dispatched = events.iter();
+        for (((_, action, supported), (_, reply)), entry) in
+            cases.into_iter().zip(replies).zip(entries)
+        {
+            let action = action.trim().to_ascii_lowercase();
+            assert_eq!(entry.action, action);
+            assert_eq!(entry.device_id, paired.device_id);
+            assert_eq!(reply["ok"], supported);
+            if supported {
+                assert_eq!(reply["dispatched"], true);
+                assert_eq!(entry.status, "dispatched");
+                assert!(!entry.details.contains("fixture"));
+                let event = dispatched.next().unwrap();
+                assert_eq!(event.command, format!("agent_{action}"));
+                assert_eq!(event.payload, payload);
+                assert_eq!(event.client_id.as_deref(), Some(paired.device_id.as_str()));
+            } else {
+                assert_eq!(reply["error"], "Unsupported agent action");
+                assert!(reply.get("dispatched").is_none());
+                assert_eq!(entry.status, "rejected");
+            }
+        }
+        assert!(dispatched.next().is_none());
     }
 
     #[tokio::test]

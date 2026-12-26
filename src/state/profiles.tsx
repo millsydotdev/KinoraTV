@@ -8,7 +8,7 @@ import { ProfileRegistryPodcastBootstrap } from '../components/ProfileRegistryPo
 import { PROFILES_KEY, ACTIVE_PROFILE_KEY, readStoredProfileRegistry, sameProfileRegistryReceipt, initializeProfileRegistry, writeProfileRegistry, type ProfileRegistryRead } from './profileRegistry'
 import { clearTraktTokens } from '../lib/trakt'
 import {createProfilePin,decodeStoredPinHash,verifyProfilePin} from '../lib/profilePin'
-import { hasDuplicateJsonKeys } from '../lib/bookParser'
+import { hasDuplicateJsonKeys } from '../lib/jsonKeys'
 import { clearPodcastProfile } from './podcastSubscriptions'
 import {
   isValidPinFormat,

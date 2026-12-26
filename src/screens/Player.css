@@ -600,6 +600,10 @@
   animation: drawerSlide 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.player-drawer[data-player-drawer='controls'] {
+  animation: none;
+}
+
 @keyframes drawerSlide {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }

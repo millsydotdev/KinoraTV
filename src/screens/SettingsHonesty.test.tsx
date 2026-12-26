@@ -2408,7 +2408,12 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const option=[...scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')].find(node=>node.getAttribute('aria-label')==='Server TLS fingerprint')!
     expect(option).toBeDefined()
     await act(async()=>option.click())
-    await settle()
+    // The pending route installs its actual disclosure observer on the next
+    // animation frame. Witness that frame rather than five empty act turns
+    // in the retirement scenario. Other scenarios retain their setup.
+    if(scenario==='route-retired') {
+      await act(async()=>{await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))})
+    } else await settle()
     const direct='/settings/data?highlight=settings-server-fingerprint'
     const fallback='/settings/data?highlight=set-platform-operating-mode&requested=settings-server-fingerprint'
     const location=()=>document.querySelector('[data-testid="settings-location"]')?.textContent
@@ -2429,13 +2434,19 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     if(scenario==='route-retired'){
       const appearance=[...scope.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')].find(node=>node.textContent?.trim()==='Appearance')!
       expect(appearance).toBeDefined()
+      // The real navigation act commits the route and tears down its owner
+      // before the held native receipt is released below.
       await act(async()=>appearance.click())
-      await settle()
       expect(location()).toBe('/settings/appearance')
     }
     const receipt=(mode:'standalone'|'client')=>({mode,serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0})
+    // Release the actual held native Promise inside act. The route-retired
+    // owner must stay gone through the next real animation frame; no blind
+    // ten-turn settle loop is needed to wait on that same receipt.
     await act(async()=>finish(scenario==='refused'?null:receipt(scenario==='standalone'?'standalone':'client')))
-    await settle();await settle()
+    if(scenario==='route-retired') {
+      await act(async()=>{await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))})
+    } else { await settle();await settle() }
     if(scenario==='client'){
       expect(location()).toBe(direct)
       const target=document.getElementById('settings-server-fingerprint') as HTMLInputElement

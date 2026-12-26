@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, StrictMode, Suspense, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { programmeSleepTarget, useVideoSleepTimer } from './useVideoSleepTimer'
@@ -165,6 +165,140 @@ it('reconciles a throttled elapsed deadline on page return without stopping a re
     host.remove()
     visibility.mockRestore()
     clock.mockRestore()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('refuses retained arm and cancel callbacks after committed owner replacement, return and unmount', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const pause = vi.fn()
+  type Controls = Pick<ReturnType<typeof useVideoSleepTimer>, 'arm' | 'cancel'>
+  let controls: Controls | undefined
+  function Fixture({ owner }: { owner: string }) {
+    const current = useVideoSleepTimer(owner, () => pause(owner))
+    useLayoutEffect(() => { controls = current }, [current])
+    return <output>{current.timer?.seconds ?? 'off'}</output>
+  }
+  const render = (owner: string) => act(async () => root.render(<Fixture owner={owner} />))
+  const display = () => host.querySelector('output')!.textContent
+  let mounted = true
+  try {
+    await render('A')
+    const retiredA = controls!
+    await act(async () => { expect(retiredA.arm(3, 1, 'minutes')).toBe(true) })
+    await render('B')
+    const retiredB = controls!
+    await act(async () => {
+      expect(retiredB.arm(5, 1, 'minutes')).toBe(true)
+      expect(retiredA.arm(1, 1, 'minutes')).toBe(false)
+      expect(retiredA.cancel()).toBe(false)
+    })
+    expect(display()).toBe('5')
+
+    await render('A')
+    const newA = controls!
+    expect(display()).toBe('off')
+    await act(async () => {
+      expect(newA.arm(4, 1, 'minutes')).toBe(true)
+      expect(retiredA.cancel()).toBe(false)
+      expect(retiredA.arm(1, 1, 'minutes')).toBe(false)
+      expect(retiredB.arm(1, 1, 'minutes')).toBe(false)
+    })
+    expect(display()).toBe('4')
+    // A finite input whose conversion to milliseconds overflows is not a timer.
+    await act(async () => { expect(newA.arm(Number.MAX_VALUE, 1, 'minutes')).toBe(false) })
+    expect(display()).toBe('4')
+    await act(async () => { vi.advanceTimersByTime(4000) })
+    expect(pause.mock.calls).toEqual([['A']])
+    expect(display()).toBe('off')
+
+    await act(async () => { expect(newA.arm(3, 1, 'minutes')).toBe(true) })
+    await act(async () => root.unmount())
+    mounted = false
+    await act(async () => {
+      expect(newA.arm(1, 1, 'minutes')).toBe(false)
+      expect(newA.cancel()).toBe(false)
+      vi.advanceTimersByTime(4000)
+      window.dispatchEvent(new Event('pageshow'))
+    })
+    expect(pause.mock.calls).toEqual([['A']])
+  } finally {
+    if (mounted) await act(async () => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('retires a retained-state Suspense hide and reconnect, with fresh controls only after reveal', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const pause = vi.fn()
+  const retainedStates: object[] = []
+  type Controls = Pick<ReturnType<typeof useVideoSleepTimer>, 'arm' | 'cancel'>
+  let controls: Controls | undefined
+  let reveal!: () => void
+  const held = new Promise<void>(resolve => { reveal = resolve })
+  function Fixture({ suspended }: { suspended: boolean }) {
+    const current = useVideoSleepTimer('same owner', () => pause())
+    const retained = useRef({})
+    useLayoutEffect(() => {
+      controls = current
+      retainedStates.push(retained.current)
+    }, [current])
+    if (suspended) throw held
+    return <output>{current.timer?.seconds ?? 'off'}</output>
+  }
+  const render = (suspended: boolean) => root.render(
+    <StrictMode><Suspense fallback={<p>Loading</p>}>
+      <Fixture suspended={suspended} />
+    </Suspense></StrictMode>,
+  )
+  const display = () => host.querySelector('output')!.textContent
+  try {
+    await act(async () => render(false))
+    const old = controls!
+    const state = retainedStates.at(-1)
+    expect(state).toBeDefined()
+    await act(async () => { expect(old.arm(2, 1, 'minutes')).toBe(true) })
+    expect(display()).toBe('2')
+    await act(async () => render(true))
+    expect(host.querySelector('p')?.textContent).toBe('Loading')
+    await act(async () => {
+      expect(old.cancel()).toBe(false)
+      expect(old.arm(1, 1, 'minutes')).toBe(false)
+      vi.advanceTimersByTime(3000)
+    })
+    expect(pause).not.toHaveBeenCalled()
+
+    await act(async () => {
+      render(false)
+      reveal()
+      await held
+    })
+    expect(host.querySelector('p')).toBeNull()
+    expect(retainedStates.at(-1)).toBe(state)
+    expect(display()).toBe('off')
+    const fresh = controls!
+    expect(fresh.arm).not.toBe(old.arm)
+    await act(async () => {
+      expect(fresh.arm(3, 1, 'minutes')).toBe(true)
+      expect(old.arm(1, 1, 'minutes')).toBe(false)
+      expect(old.cancel()).toBe(false)
+    })
+    expect(display()).toBe('3')
+    await act(async () => { vi.advanceTimersByTime(3000) })
+    expect(display()).toBe('off')
+    expect(pause).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   }

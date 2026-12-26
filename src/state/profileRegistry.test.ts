@@ -1,6 +1,10 @@
-import {describe,expect,it} from 'vitest'
+import {describe,expect,it,vi} from 'vitest'
 import {PROFILES_KEY,ACTIVE_PROFILE_KEY,readStoredProfileRegistry,initializeProfileRegistry,writeProfileRegistry} from './profileRegistry'
 import type {UserProfile} from './profiles'
+vi.mock('../lib/bookParser', () => {
+  throw new Error('Profile validation must work without the book parser')
+})
+
 const adult:UserProfile={id:'default',name:'Adult',avatarColor:'#112233',avatarIcon:'user',isKids:false,createdAt:1}
 const child:UserProfile={...adult,id:'child',name:'Child',isKids:true,createdAt:2}
 const raw=JSON.stringify([adult,child],null,2)

@@ -298,6 +298,54 @@ describe('persisted AI voice preferences', () => {
   })
 })
 
+describe('LinuxSpeechVoiceProvider session ownership', () => {
+  for (const phase of ['queued', 'transcript', 'error'] as const) {
+    it.each([true, false])(`keeps the replacement capture when the ${phase} owner check reenters and returns %s`, async (oldResult) => {
+      const provider = new LinuxSpeechVoiceProvider()
+      const oldText = vi.fn(), oldError = vi.fn(), oldRetired = vi.fn()
+      const newText = vi.fn(), newError = vi.fn(), newRetired = vi.fn()
+      const transcribe = vi.spyOn(native, 'transcribeLinuxSpeech').mockResolvedValue('replacement')
+      const cancel = vi.spyOn(native, 'cancelLinuxSpeech').mockResolvedValue(undefined)
+      let replaceOnCheck = false
+      let replacement: Promise<void> | undefined
+      if (phase !== 'queued') {
+        transcribe.mockImplementationOnce(async () => {
+          replaceOnCheck = true
+          if (phase === 'error') throw new Error('Earlier capture failed')
+          return 'earlier'
+        })
+      }
+      const current = () => {
+        if (!replaceOnCheck) return true
+        replaceOnCheck = false
+        provider.stopListening()
+        replacement = provider.startListening(newText, newError, () => true, newRetired)
+        return oldResult
+      }
+      try {
+        const original = provider.startListening(oldText, oldError, current, oldRetired)
+        replaceOnCheck = phase === 'queued'
+        await original
+        expect(replacement).toBeDefined()
+        await replacement
+        expect(transcribe).toHaveBeenCalledTimes(phase === 'queued' ? 1 : 2)
+        expect(cancel).not.toHaveBeenCalled()
+        expect(oldText).not.toHaveBeenCalled()
+        expect(oldError).not.toHaveBeenCalled()
+        expect(oldRetired).not.toHaveBeenCalled()
+        expect(newText).toHaveBeenCalledExactlyOnceWith('replacement')
+        expect(newError).not.toHaveBeenCalled()
+        expect(newRetired).not.toHaveBeenCalled()
+        expect(provider.isListening()).toBe(false)
+      } finally {
+        provider.stopListening()
+        transcribe.mockRestore()
+        cancel.mockRestore()
+      }
+    })
+  }
+})
+
 describe('WebSpeechVoiceProvider push-to-talk lifecycle', () => {
   it('cancels a pending microphone permission request before recognition starts', async () => {
     let resolvePermission!: (stream: MediaStream) => void

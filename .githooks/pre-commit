@@ -51,7 +51,8 @@ if echo "$STAGED" | grep -qE '^src/.*\.(ts|tsx)$'; then
       npm test
     else
       echo "==> [pre-commit] Running related Vitest tests..."
-      npx vitest related --run "${STAGED_TS_FILES[@]}" --maxWorkers=1 --passWithNoTests --reporter=dot
+      node --test scripts/related-frontend-gate.node-test.mjs
+      node scripts/test-frontend-related.mjs "${STAGED_TS_FILES[@]}"
     fi
   fi
 fi

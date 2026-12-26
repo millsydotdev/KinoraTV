@@ -153,14 +153,40 @@ try {
   await navigate(`${origin}/watch/movie%3Aharbour-lights`)
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub-btn"]\')'), 'Control Hub dock trigger')
 
+  const observeEntrance = async (target, panel) => {
+    await evaluate(`(() => {
+      window.firstPanelFocus = null
+      document.addEventListener('focusin', function capture(event) {
+        if (!event.target.matches(${JSON.stringify(target)})) return
+        document.removeEventListener('focusin', capture, true)
+        const surface = document.querySelector(${JSON.stringify(panel)})
+        const rect = surface.getBoundingClientRect()
+        const style = getComputedStyle(surface)
+        window.firstPanelFocus = {
+          inside: rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth + 0.5,
+          opacity: Number(style.opacity),
+          animation: style.animationName,
+        }
+      }, true)
+    })()`)
+  }
+  const checkEntrance = async (label) => {
+    await waitFor(() => evaluate('!!window.firstPanelFocus'), label)
+    const first = await evaluate('window.firstPanelFocus')
+    assert.ok(first.inside && first.opacity === 1, label + ': panel visible on first focus')
+    assert.equal(first.animation, 'none', label + ': focus must not depend on an entrance animation')
+  }
+
   for (const viewport of VIEWPORTS) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr, mobile: viewport.width < 600,
     }, session)
     await delay(250)
     await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
+    await observeEntrance('.pch-head [data-autofocus]', '.player-drawer')
     await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
     await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub"]\')'), `Control Hub open at ${viewport.label}`)
+    await checkEntrance('Controls ' + viewport.label)
     await delay(250)
 
     const geometry = await evaluate(`(() => {
@@ -236,8 +262,10 @@ try {
   await delay(250)
   await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-cat-audio"]\')'), 'Control Hub category grid')
+  await observeEntrance('[data-testid="pch-back-btn"]', '[data-testid="pch-sub-audio"]')
   await evaluate('document.querySelector(\'[data-testid="pch-cat-audio"]\').click()')
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-sub-audio"]\')'), 'Audio submenu')
+  await checkEntrance('Audio submenu')
   const audioScroll = await evaluate(`(() => {
     const body = document.querySelector('.pch-body')
     const bodyRect = body.getBoundingClientRect()

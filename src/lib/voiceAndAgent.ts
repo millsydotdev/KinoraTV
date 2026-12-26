@@ -668,24 +668,34 @@ export class LinuxSpeechVoiceProvider implements VoiceProvider {
     nextLinuxSpeechSessionId = (nextLinuxSpeechSessionId + 1) >>> 0
     const session = { id: nextLinuxSpeechSessionId, requested: false }
     this.active = session
+    const ownsSession = () => {
+      if (this.active !== session) return false
+      const allowed = current()
+      if (this.active !== session) return false
+      if (allowed) return true
+      this.active = null
+      onRetired()
+      return false
+    }
+    const finish = () => {
+      session.requested = false
+      if (!ownsSession()) return false
+      this.active = null
+      return true
+    }
     const operation = linuxSpeechQueue.then(async () => {
-      if (this.active !== session) return
-      if(!current()){this.active=null;onRetired();return}
+      if (!ownsSession()) return
       session.requested = true
       let transcript: string | null
       try {
         transcript = await transcribeLinuxSpeech(session.id)
       } catch (error) {
-        if (this.active !== session) return
-        this.active = null
-        if(!current()){onRetired();return}
+        if (!finish()) return
         const message = typeof error === 'string' ? error : 'Offline speech could not complete. Try again.'
         onError(new Error(message))
         return
       }
-      if (this.active !== session) return
-      this.active = null
-      if(!current()){onRetired();return}
+      if (!finish()) return
       if (transcript) onTranscript(transcript)
       else onError(new Error('No voice input was recognized. Try again.'))
     })

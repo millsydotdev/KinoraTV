@@ -1880,7 +1880,14 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       assignments.push(target)
       descriptor.set!.call(audio, target)
     } })
+    const originalRange = compactRange()
     await request('10')
+    // In the bottom-fixed bar, feedback after the controls would lift the
+    // range away from the pointer between native down and up.
+    const feedback = host.querySelector('.audio-player-status-row [role="status"]')
+    expect(feedback?.textContent).toBe('Seeking audio…')
+    expect(feedback?.parentElement?.nextElementSibling).toBe(originalRange.closest('.audio-player-container'))
+    expect(compactRange()).toBe(originalRange)
     // Reproduce the split native input/change lifecycle: React commits
     // between events, while the actual decoder has not yet acknowledged.
     expect(compactRange().value).toBe('10')

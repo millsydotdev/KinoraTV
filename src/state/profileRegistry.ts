@@ -1,5 +1,5 @@
 import type { UserProfile } from './profiles'
-import { hasDuplicateJsonKeys } from '../lib/bookParser'
+import { hasDuplicateJsonKeys } from '../lib/jsonKeys'
 import { decodeStoredPinHash } from '../lib/profilePin'
 import type { IconName } from '../components/Icon'
 

@@ -1687,11 +1687,18 @@ describe('Live TV with a guide', () => {
 
   it('opens a compact programme preview first, expands the same dialog on demand, and preserves tune ownership', async () => {
     await mount('/live')
+    // Each action awaits React's actual recursive async act flush. The assertions
+    // below witness each committed phase; do not add ten empty act turns per click.
+    // Keep the real focus animation frames and native player navigation settle.
+    const clickCommitted = async (element: Element) => {
+      expect(element).toBeTruthy()
+      await act(async () => { (element as HTMLElement).click() })
+    }
     const guide = document.querySelector<HTMLDivElement>('.guide-scroll')!
     const current = [...row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')].find(p => p.textContent?.includes('Current Show'))!
     const originalScroll = [guide.scrollLeft, guide.scrollTop]
     await act(async () => document.querySelector<HTMLElement>('[aria-label="Live TV tools"]')?.focus())
-    await click(current)
+    await clickCommitted(current)
     const selector = 'dialog[open][data-input-scope="live-guide-programme"]'
     const dialog = document.querySelector(selector)!
     expect(dialog.classList.contains('guide-programme-preview')).toBe(true)
@@ -1706,26 +1713,26 @@ describe('Live TV with a guide', () => {
     expect(native.dvrStartRecording).not.toHaveBeenCalled()
     expect([guide.scrollLeft, guide.scrollTop]).toEqual(originalScroll)
     const selectedUrl = locationKey
-    await click(button('More details'))
+    await clickCommitted(button('More details'))
     expect(document.querySelector(selector)).toBe(dialog)
     expect(dialog.classList.contains('sheet')).toBe(true)
     expect(locationKey).toBe(selectedUrl)
     expect(dialog.textContent).toContain('Midday edition')
     expect(dialog.textContent).toContain('S2 E5')
     expect(dialog.querySelector('.panel-badges')?.textContent).not.toContain('Live')
-    await click(button('Back to guide'))
+    await clickCommitted(button('Back to guide'))
     await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
     expect(document.activeElement).toBe(current)
     expect([guide.scrollLeft, guide.scrollTop]).toEqual(originalScroll)
     const next = [...row('Channel One').querySelectorAll<HTMLButtonElement>('.prog')].find(p => p.textContent?.includes('Next Show'))!
-    await click(next)
+    await clickCommitted(next)
     expect(document.querySelector(selector)?.classList.contains('guide-programme-preview')).toBe(true)
     expect(text()).toContain('The guide gives no end time; this is when the next programme starts.')
     expect(button('Watch Channel One')).toBeUndefined()
-    await click(button('Back to guide'))
-    await click(current)
-    await click(button('Watch Channel One'))
-    await click(current)
+    await clickCommitted(button('Back to guide'))
+    await clickCommitted(current)
+    await clickCommitted(button('Watch Channel One'))
+    await clickCommitted(current)
     const open = [...document.querySelectorAll('a')].find(a => a.textContent?.includes('Open player'))!
     expect(open.getAttribute('href')).toBe(`/watch/${encodeURIComponent(`channel:${channelId('tvg:one')}`)}`)
     await navigate(open.getAttribute('href')!)

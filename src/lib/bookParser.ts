@@ -49,9 +49,12 @@ export interface BookReadingProgress {
   updatedAt: string
 }
 
+import { hasDuplicateJsonKeys } from './jsonKeys'
 import { isSafeComicRaster } from './comicRaster'
 import { htmlFragmentToText, parseInertHtml, isReadableHtmlElement } from './htmlText'
 import { MAX_BOOK_FILE_BYTES, MAX_BOOK_SHELF_COVER_BYTES } from './bookLimits'
+
+export { hasDuplicateJsonKeys }
 
 const READING_PROGRESS_PREFIX = 'kinora.reading_progress.v1'
 const MAX_EPUB_ENTRIES = 4096
@@ -100,28 +103,6 @@ function checkedProgressRow(key: string, value: unknown): BookReadingProgress | 
     ids.add(bookmark.id)
   }
   return { ...value, bookmarks } as unknown as BookReadingProgress
-}
-
-// JSON.parse silently accepts duplicate object keys. Refuse ambiguous raw
-// revisions rather than collapsing an earlier value during a later write.
-export function hasDuplicateJsonKeys(raw: string): boolean {
-  const stack: (Set<string> | null)[] = []
-  for (const token of raw.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/gs)) {
-    const value = token[0]
-    if (value === '{') stack.push(new Set())
-    else if (value === '[') stack.push(null)
-    else if (value === '}' || value === ']') stack.pop()
-    else if (value.startsWith('"')) {
-      let next = token.index! + value.length
-      while (next < raw.length && /\s/.test(raw[next]!)) next += 1
-      if (raw[next] !== ':') continue
-      const keys = stack[stack.length - 1]
-      const key = JSON.parse(value) as string
-      if (!keys || keys.has(key)) return true
-      keys.add(key)
-    }
-  }
-  return false
 }
 
 /** A malformed row blocks the whole document for mutation; no salvage rewrite. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipTourRect, sameRect, placePackedTourDock, placeTourCallout, playbackSafeTourBottom, tourPositionConstraints, type TargetRect } from './guidedTourLayout'
+import { clipTourRect, sameRect, placeDetachedTourDock, placePackedTourDock, placeTourCallout, playbackSafeTourBottom, tourPositionConstraints, type TargetRect } from './guidedTourLayout'
 
 const box = (left: number, top: number, right: number, bottom: number): TargetRect =>
   ({ left, top, right, bottom, width: right - left, height: bottom - top, radius: 0 })
@@ -183,5 +183,31 @@ describe('tour geometry with an actual playback exclusion', () => {
     expect(playbackSafeTourBottom(bounds, null)).toBe(308)
     expect(playbackSafeTourBottom(bounds, box(580, 200, 760, 320))).toBe(308)
     expect(playbackSafeTourBottom(bounds, box(0, 320, 568, 384))).toBe(308)
+  })
+})
+
+describe('detached guide after scrolling back to dirty preview controls', () => {
+  it.each([
+    [768, 134, 204.859375, 'above'],
+    [844, 134, 213.671875, 'right'],
+    [920, 379.59375, 132.109375, 'left'],
+    [740, 58, 152.828125, 'packed'],
+  ] as const)('clears the complete action row at %i × 390 without pointing to a new target', (width, left, top, lane) => {
+    const actions = box(left, top, left + 406.015625, top + 44)
+    const bounds = { viewLeft: 29, viewRight: width - 31, viewTop: 36, viewBottom: 281,
+      width: 380, sideWidth: 320, safeWidth: width - 60, safeHeight: 245, minimumDockHeight: 84, height: 370, tv: false }
+    const packed = placePackedTourDock(bounds, actions)
+    const result = placeDetachedTourDock(bounds, actions)
+    expect(result).toMatchObject({ placement: 'dock', arrowOffset: 0 })
+    const size = tourPositionConstraints(result)
+    expect(result.top).toBeGreaterThanOrEqual(bounds.viewTop)
+    expect(result.top + size.maxHeight!).toBeLessThanOrEqual(bounds.viewBottom)
+    expect(result.left).toBeGreaterThanOrEqual(bounds.viewLeft)
+    expect(result.left + size.width!).toBeLessThanOrEqual(bounds.viewRight)
+    if (lane === 'packed') expect(result).toEqual(packed)
+    else expect(packed).toBeUndefined()
+    if (lane === 'right') expect(result.left).toBeGreaterThanOrEqual(actions.right + 16)
+    else if (lane === 'left') expect(result.left + size.width!).toBeLessThanOrEqual(actions.left - 16)
+    else expect(result.top + size.maxHeight!).toBeLessThanOrEqual(actions.top - 8)
   })
 })

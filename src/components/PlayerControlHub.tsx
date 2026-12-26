@@ -377,7 +377,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
 
         {/* M-02: Audio, 5-Band EQ & Lip-Sync */}
         {activeCategory === 'audio' && (
-          <div className="pch-section-stack" data-testid="pch-sub-audio">
+          <div className="pch-section-stack pch-audio" data-testid="pch-sub-audio">
             {props.audioTracks.length > 0 && (
               <>
                 <div className="pch-group-label">Audio Tracks</div>

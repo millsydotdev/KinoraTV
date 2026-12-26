@@ -334,6 +334,32 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(reader.textContent).toContain('Newer saved section')
   })
 
+  it.each(['paged', 'continuous'])('restores the exact paragraph on a same-chapter conflict reload in %s mode', async (readingMode) => {
+    const key = 'kinora.reading_progress.v1'
+    const book = { ...fixtureBook, chapters: [{ title: 'One chapter', content: ['First', 'Second', 'Third'] }] }
+    localStorage.setItem('kinora.reader_prefs.v1.default', JSON.stringify({ readingMode }))
+    await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title={book.title} initialBook={book} />))
+    const content = container.querySelector<HTMLElement>('[aria-label="Reading content"]')!
+    expect(content.classList.contains('is-continuous')).toBe(readingMode === 'continuous')
+    const target = content.querySelector<HTMLElement>('[data-reader-paragraph-index="1"]')!
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(target, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+    const row = JSON.parse(localStorage.getItem(key)!)[book.id]
+    const newer = JSON.stringify({ [book.id]: { ...row, paragraphIndex: 1, percent: 67 } })
+    localStorage.setItem(key, newer)
+
+    const bookmark = container.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!
+    await act(async () => bookmark.click())
+    expect(container.textContent).toContain('changed elsewhere')
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent?.startsWith('Reload saved progress'))!.click())
+    expect(localStorage.getItem(key)).toBe(newer)
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'start' })
+    await act(async () => bookmark.click())
+    expect(JSON.parse(localStorage.getItem(key)!)[book.id].bookmarks).toMatchObject([{ chapterIndex: 0, paragraphIndex: 1 }])
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps same-title different editions and A to B to A profile epochs separate', async () => {
     await act(async () => root.render(null))
     seedProfileRegistryFixture('reader-peer')

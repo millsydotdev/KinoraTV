@@ -82,7 +82,7 @@ assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=b=>createHash('sha256').update(b).digest('hex')
-const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/lib/readerPreferences.ts','src/state/useReaderAppearance.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
+const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/lib/jsonKeys.ts','src/lib/readerPreferences.ts','src/state/useReaderAppearance.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
 const source={}
 for(const name of srcs) {
  source[name]=sha(await readFile(name));assert.equal(source[name],sha(execFileSync('git',['show',head+':'+name])))

@@ -1972,6 +1972,15 @@ export function AudioPlayerBar({
             }
           }}
         />
+        {/* Grow upward so pending feedback cannot move the range under a held pointer. */}
+        {!modalNode && seekFeedback && (
+          <div className="audio-player-status-row audio-player-seek-status">
+            <span role="status" className="faint">{seekFeedback.notice}</span>
+            {seekFeedback.action && (
+              <button type="button" className="btn btn-small" onClick={seekFeedback.action.run}>{seekFeedback.action.label}</button>
+            )}
+          </div>
+        )}
         <div className="audio-player-container">
           {/* Track identity */}
           <button
@@ -2252,14 +2261,6 @@ export function AudioPlayerBar({
                 <Icon name="close" size={14} />
               </button>
             </div>
-          </div>
-        )}
-        {!modalNode && seekFeedback && (
-          <div className="audio-player-status-row">
-            <span role="status" className="faint">{seekFeedback.notice}</span>
-            {seekFeedback.action && (
-              <button type="button" className="btn btn-small" onClick={seekFeedback.action.run}>{seekFeedback.action.label}</button>
-            )}
           </div>
         )}
         {!error && playbackPhase && (

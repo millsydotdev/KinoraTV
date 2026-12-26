@@ -659,6 +659,12 @@
   }
 }
 
+.audio-player-seek-status {
+  padding-block: 10px 0;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Phone-only Quiet Dock: title, playback and one labelled overflow. */
 .audio-player-quiet {
   inset-inline: 0;

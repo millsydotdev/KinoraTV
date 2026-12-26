@@ -12,7 +12,7 @@
 body:has(.sidebar-flyout:focus-within) .guided-tour-callout[data-target-context='sidebar-group'] {
   visibility: hidden;
 }
-.guided-tour-callout-body { max-height: max(0px, calc(var(--guided-tour-max-height, 100vh - 24px) - var(--guided-tour-inset) - var(--guided-tour-inset) - var(--guided-tour-body-reserve)); overflow: auto; }
+.guided-tour-callout-body { max-height: max(0px, calc(var(--guided-tour-max-height, 100vh - 24px) - var(--guided-tour-inset) - var(--guided-tour-inset) - var(--guided-tour-body-reserve))); overflow: auto; }
 .guided-tour-callout::before { position: absolute; width: 10px; height: 10px; border: 1px solid var(--line-strong); background: var(--surface-2); content: ''; transform: rotate(45deg); }
 .guided-tour-callout:is([data-placement='center'], [data-placement='dock'], [data-placement='sheet'], [data-placement='inline'], [data-placement='cinematic'])::before { content: none; }
 .guided-tour-callout[data-placement='right']::before { top: calc(var(--guided-tour-arrow-offset) - 5px); left: -6px; border-top: 0; border-right: 0; }
