@@ -5,6 +5,9 @@ import { startOfDay } from '../data/channels'
 import { channelRef } from '../data/refs'
 import { clock, useNow } from '../lib/time'
 import { useStore } from '../state/store'
+import { runGuideBatches } from '../state/guideReadQueue'
+import { guideRetryScopeKey, useGuideRetryScope } from '../state/useGuideRetryScope'
+import { useProfiles } from '../state/profiles'
 import './SportsSchedulePanel.css'
 
 const CHANNEL_LIMIT = 12
@@ -12,8 +15,9 @@ const PROGRAMME_LIMIT = 6
 
 /** A small, read-only window onto the real TV Guide, not a sports streaming provider. */
 export function SportsSchedulePanel() {
-  const { channels, guideWindowReadiness, isKidsMode, orderGuideChannelsBySource, prefs, requestGuideDay,
+  const { channels, guideWindowReadiness, guideAuthorityEpoch, isKidsMode, orderGuideChannelsBySource, prefs, requestGuideWindow,
     retainGuideDays, schedule, userPreferences } = useStore()
+  const profiles=useProfiles()
   const heading = useId()
   const now = useNow(15_000)
   const day = startOfDay(now)
@@ -25,12 +29,16 @@ export function SportsSchedulePanel() {
   }, [channels, isKidsMode, orderGuideChannelsBySource, userPreferences?.preferences.hiddenItems])
   const scoped = useMemo(() => sports.slice(0, CHANNEL_LIMIT), [sports])
   const scopedIds = useMemo(() => [...new Set(scoped.flatMap(channel => channel.memberIds ?? [channel.id]))], [scoped])
+  const retryIdentity=JSON.stringify([profiles.activeProfile?.id??'default',profiles.activeProfile?.createdAt??null,profiles.getProfileOwnershipSnapshot()?.epoch??null,guideAuthorityEpoch])
+  const guideRetry=useGuideRetryScope(guideRetryScopeKey(retryIdentity,[day],scopedIds))
   useEffect(() => {
     if (scopedIds.length === 0) return
+    let active = true
     const release = retainGuideDays?.([day])
-    for (let i = 0; i < scopedIds.length; i += 100) requestGuideDay(day, scopedIds.slice(i, i + 100))
-    return release
-  }, [day, requestGuideDay, retainGuideDays, scopedIds])
+    const batches = Array.from({ length: Math.ceil(scopedIds.length / 100) }, (_, i) => scopedIds.slice(i * 100, (i + 1) * 100))
+    void runGuideBatches(batches, [day], requestGuideWindow, () => active)
+    return () => { active = false; release?.() }
+  }, [day, requestGuideWindow, retainGuideDays, scopedIds])
 
   if (isKidsMode) return null
   const channelStates = scoped.map(channel => ({ channel, state: guideWindowReadiness(day, channel) }))
@@ -45,8 +53,13 @@ export function SportsSchedulePanel() {
   }).sort((a, b) => a.programme.start - b.programme.start || a.channel.number - b.channel.number)
     .slice(0, PROGRAMME_LIMIT)
   const retry = () => {
+    if (guideRetry.pending) return
     const members = [...new Set(failed.flatMap(({ channel }) => channel.memberIds ?? [channel.id]))]
-    for (let i = 0; i < members.length; i += 100) requestGuideDay(day, members.slice(i, i + 100), true)
+    const ticket=guideRetry.start()
+    if(!ticket)return
+    const batches = Array.from({ length: Math.ceil(members.length / 100) }, (_, i) => members.slice(i * 100, (i + 1) * 100))
+    void runGuideBatches(batches, [day], (date, ids) => requestGuideWindow(date, ids, true),
+      () => guideRetry.current(ticket)).finally(() => guideRetry.finish(ticket))
   }
 
   return <section className="sports-schedule material-surface" aria-labelledby={heading}>
@@ -62,7 +75,7 @@ export function SportsSchedulePanel() {
     {pending && <p role="status">Checking sports listings…</p>}
     {failed.length > 0 && <div className="sports-schedule-status">
       <p role="status">Could not check listings for {failed.length} {failed.length === 1 ? 'channel' : 'channels'}.</p>
-      <button type="button" className="btn btn-secondary" disabled={pending} onClick={retry}>Retry sports listings</button>
+      <button type="button" className="btn btn-secondary" disabled={pending||guideRetry.pending} onClick={retry}>{guideRetry.pending?'Retrying sports listings…':'Retry sports listings'}</button>
     </div>}
     {!items.length && !pending && checked.length > 0 && <p>No current or upcoming sports programmes in the checked listings for today.</p>}
     {!items.length && !pending && !failed.length && scoped.length > 0 && checked.length === 0 &&

@@ -21,6 +21,7 @@ import { executeInputAction } from '../lib/remoteNav'
 import { resetInputModality } from '../lib/inputManager'
 import { setFeatureFlag } from '../lib/featureFlags'
 import * as guideMatching from '../state/guides'
+import { runGuideBatches } from '../state/guideReadQueue'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
 import { Player } from './Player'
@@ -232,7 +233,7 @@ describe('scoped Guide requests through StoreProvider', () => {
       return result.promise
     })
     return {
-      requests,
+      day,requests,
       request: async (id: string, retry = false) => { await act(async () => activeStore.requestGuideDay(day, [id], retry)) },
       failed: (id: string) => activeStore.guideDayFailed(day, activeStore.findChannel(id)!),
       readiness: (id: string) => activeStore.guideWindowReadiness(day, activeStore.findChannel(id)!),
@@ -325,6 +326,75 @@ describe('scoped Guide requests through StoreProvider', () => {
     ]))
     expect(probe.titles(oneId)).toEqual([])
     expect(probe.readiness(oneId)).toBe('ready')
+  })
+
+  it('retires a held old Guide producer across committed mapping A-B-A even when its raw IDs and date return unchanged',async()=>{
+    await mount('/sources')
+    const probe=captureFutureDay()
+    const oldRequest=activeStore.requestGuideWindow,oldEpoch=activeStore.guideAuthorityEpoch
+    const second=channelId('tvg:gone')
+    let running!:Promise<void>
+    await act(async()=>{
+      // Keep the old producer's validity callback deliberately alive. Store
+      // authority itself must prevent reacquiring a fresh same-fingerprint Set.
+      running=runGuideBatches([[oneId],[second]],[probe.day],(date,ids)=>oldRequest(date,ids,true),()=>true)
+    })
+    expect(probe.requests).toHaveLength(1)
+    const held=probe.requests[0]!
+    await act(async()=>activeStore.setMapping(oneId,savedGuide.id,'gone.uk'))
+    await settle()
+    expect(activeStore.guideAuthorityEpoch).toBeGreaterThan(oldEpoch)
+    const middle=activeStore.guideAuthorityEpoch
+    await act(async()=>activeStore.clearMapping(oneId))
+    await settle()
+    expect(activeStore.guideAuthorityEpoch).toBeGreaterThan(middle)
+    expect(activeStore.mappings).toEqual([])
+    await act(async()=>{held.result.resolve([probe.loadedAnswer('One.uk','Retired A result')]);await running})
+    expect(probe.requests).toHaveLength(1)
+    expect(probe.titles(oneId)).not.toContain('Retired A result')
+    await probe.request(second,true)
+    expect(probe.requests).toHaveLength(2)
+    expect(probe.requests[1]?.queries).toEqual([{guide:savedGuide.id,ids:['gone.uk']}])
+    await act(async()=>probe.requests[1]!.result.resolve([probe.loadedAnswer('gone.uk','Current authority listing')]))
+    expect(probe.titles(second)).toEqual(['Current authority listing'])
+  })
+
+  it('bounds current Guide admission without silently dropping an owned request and retries the refused row', async () => {
+    const channels = Array.from({ length: 11 }, (_, i) => entry('tvg:capacity-' + i, 'capacity-' + i, 'Capacity ' + i))
+    // Warmup must establish real channel matches for all eleven fixture rows.
+    // Without these XMLTV entries, guideDayFailed intentionally excludes unmatched
+    // channels even when the scoped read was refused.
+    for (let i = 0; i < channels.length; i++) {
+      const xmlId = 'capacity-' + i
+      listings[xmlId] = { id: xmlId, programmes: [] }
+    }
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [{ ...playlist, channels }] })
+    native.fetchPlaylist.mockResolvedValue({ ...fresh, channels })
+    await mount('/sources')
+    const probe = captureFutureDay()
+    const ids = channels.map(({ key }) => channelId(key))
+    for (const id of ids) expect(activeStore.guideMatch(activeStore.findChannel(id)!)?.state).toBe('matched')
+    for (const id of ids) await probe.request(id)
+    expect(probe.requests).toHaveLength(2)
+    expect(probe.failed(ids[10]!)).toBe(true)
+    expect(probe.readiness(ids[10]!)).toBe('failed')
+    expect(probe.failed(ids[0]!)).toBe(false)
+    for (let i = 0; i < 10; i++) {
+      expect(probe.requests[i]?.queries).toEqual([{ guide: savedGuide.id, ids: ['capacity-' + i] }])
+      await act(async () => probe.requests[i]!.result.resolve([probe.loadedAnswer('capacity-' + i, 'Actual receipt ' + i)]))
+    }
+    expect(probe.requests).toHaveLength(10)
+    expect(probe.titles(ids[0]!)).toEqual(['Actual receipt 0'])
+    expect(probe.readiness(ids[9]!)).toBe('ready')
+    expect(probe.titles(ids[10]!)).toEqual([])
+    await probe.request(ids[10]!, true)
+    expect(probe.requests).toHaveLength(11)
+    expect(probe.requests[10]?.queries).toEqual([{ guide: savedGuide.id, ids: ['capacity-10'] }])
+    await act(async () => probe.requests[10]!.result.resolve([probe.loadedAnswer('capacity-10', 'Recovered capacity row')]))
+    expect(probe.readiness(ids[10]!)).toBe('ready')
+    expect(probe.failed(ids[10]!)).toBe(false)
+    expect(probe.titles(ids[10]!)).toEqual(['Recovered capacity row'])
+    expect(probe.titles(ids[0]!)).toEqual(['Actual receipt 0'])
   })
 
   it('marks a rejected channel request failed, then clears it when retrying successfully', async () => {
@@ -423,6 +493,107 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it.each([1,4])('retries both failed later days in order only if the confirmed first day has fewer than four items (%s)',async(count)=>{
+    const primary=new Date(now);primary.setHours(0,0,0,0);primary.setDate(primary.getDate()+1)
+    const following=new Date(primary);following.setDate(following.getDate()+1)
+    const primaryDay=primary.getTime(),followingDay=following.getTime()
+    const current=listings['one.uk']!.programmes[1]!
+    current.stop=primaryDay+MIN
+    listings['one.uk']!.programmes=[listings['one.uk']!.programmes[0]!,current,
+      show('Following recovered',0,0,{start:followingDay+MIN,stop:followingDay+20*MIN})]
+    const sourceAnswer=answerWith(p=>p.title),held=deferred<GuideAnswer[]>()
+    let retrying=false
+    native.guideProgrammes.mockImplementation((queries:GuideQuery[],from:number,to:number)=>{
+      if(from===primaryDay)return retrying?held.promise:Promise.reject(new Error('Authored first-day refusal'))
+      if(from===followingDay&&!retrying)return Promise.reject(new Error('Authored second-day refusal'))
+      return sourceAnswer(queries,from,to)
+    })
+    const channel=channelId('tvg:one'),id=`${channel}@${now-30*MIN}`
+    await mount('/live?guideDay=0&group=News&focusChannel='+encodeURIComponent(channel)+'&programme='+encodeURIComponent(id))
+    const later=()=>document.querySelector('.panel-inner .later')
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    expect(native.guideProgrammes.mock.calls.some(([,from])=>from===followingDay)).toBe(true)
+    expect(later()?.textContent).toContain('Could not check all later listings')
+    const before=native.guideProgrammes.mock.calls.length
+    retrying=true
+    await click([...later()!.querySelectorAll('button')].find(b=>b.textContent==='Retry later listings')!)
+    expect(native.guideProgrammes.mock.calls.slice(before).filter(([,from])=>from===followingDay)).toHaveLength(0)
+    expect(later()?.textContent).toContain('Checking later listings')
+    const recovered=Array.from({length:count},(_,i)=>show('First confirmed '+i,0,0,{channel:'One.uk',start:primaryDay+(2+i*20)*MIN,stop:primaryDay+(22+i*20)*MIN}))
+    await act(async()=>held.resolve([{guide:savedGuide.id,loaded:true,matches:[{id:'One.uk',channel:'One.uk'}],programmes:recovered}]))
+    await settle()
+    const followingCalls=native.guideProgrammes.mock.calls.slice(before).filter(([,from])=>from===followingDay)
+    expect(followingCalls).toHaveLength(count<4?1:0)
+    if(count<4){
+      expect(followingCalls[0]?.[0]).toEqual([{guide:savedGuide.id,ids:['One.uk']}])
+      expect(later()?.textContent).toContain('Following recovered')
+    }else expect(later()?.textContent).not.toContain('Following recovered')
+    expect(later()?.textContent).toContain('First confirmed 0')
+    expect(later()?.textContent).not.toContain('Checking later listings')
+  })
+
+  it('retains confirmed following-day rows while a failed primary day retry is held',async()=>{
+    const primary=new Date(now);primary.setHours(0,0,0,0);primary.setDate(primary.getDate()+1)
+    const following=new Date(primary);following.setDate(following.getDate()+1)
+    const primaryDay=primary.getTime(),followingDay=following.getTime()
+    const current=listings['one.uk']!.programmes[1]!
+    current.stop=primaryDay+MIN
+    listings['one.uk']!.programmes=[listings['one.uk']!.programmes[0]!,current,
+      show('Following already confirmed',0,0,{start:followingDay+MIN,stop:followingDay+20*MIN})]
+    const sourceAnswer=answerWith(p=>p.title),held=deferred<GuideAnswer[]>()
+    let retrying=false
+    native.guideProgrammes.mockImplementation((queries:GuideQuery[],from:number,to:number)=>{
+      if(from===primaryDay)return retrying?held.promise:Promise.reject(new Error('Authored first-day refusal'))
+      return sourceAnswer(queries,from,to)
+    })
+    const channel=channelId('tvg:one'),id=`${channel}@${now-30*MIN}`
+    await mount('/live?guideDay=0&group=News&focusChannel='+encodeURIComponent(channel)+'&programme='+encodeURIComponent(id))
+    const later=()=>document.querySelector('.panel-inner .later')
+    expect(later()?.textContent).toContain('Following already confirmed')
+    expect(later()?.textContent).toContain('Could not check all later listings')
+    retrying=true
+    const before=native.guideProgrammes.mock.calls.length
+    await click([...later()!.querySelectorAll('button')].find(b=>b.textContent==='Retry later listings')!)
+    expect(later()?.textContent).toContain('Following already confirmed')
+    expect(later()?.textContent).toContain('Checking later listings')
+    await act(async()=>held.resolve([{guide:savedGuide.id,loaded:true,matches:[{id:'One.uk',channel:'One.uk'}],programmes:[
+      show('First day recovered',0,0,{channel:'One.uk',start:primaryDay+2*MIN,stop:primaryDay+20*MIN})
+    ]}]))
+    await settle()
+    expect(later()?.textContent).toContain('First day recovered')
+    expect(later()?.textContent).toContain('Following already confirmed')
+    expect(native.guideProgrammes.mock.calls.slice(before).filter(([,from])=>from===followingDay)).toHaveLength(0)
+  })
+
+  it('shows rejected later Guide reads and retries the exact failed day while retaining ready listings',async()=>{
+    const tomorrow=new Date(now)
+    tomorrow.setHours(0,0,0,0);tomorrow.setDate(tomorrow.getDate()+1)
+    const day=tomorrow.getTime()
+    listings['one.uk']!.programmes.push(show('Recovered tomorrow listing',0,0,{start:day+MIN,stop:day+30*MIN}))
+    const answer=answerWith(p=>p.title)
+    let refused=true
+    native.guideProgrammes.mockImplementation((queries:GuideQuery[],from:number,to:number)=>{
+      if(from===day&&refused)return Promise.reject(new Error('Authored capacity refusal'))
+      return answer(queries,from,to)
+    })
+    const channel=channelId('tvg:one')
+    const id=`${channel}@${now-30*MIN}`
+    await mount('/live?guideDay=0&group=News&focusChannel='+encodeURIComponent(channel)+'&programme='+encodeURIComponent(id))
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    const later=()=>document.querySelector('.panel-inner .later')
+    expect(later()?.textContent).toContain('Next Show')
+    expect(later()?.textContent).toContain('Could not check all later listings')
+    expect(later()?.textContent).not.toContain('Recovered tomorrow listing')
+    const before=native.guideProgrammes.mock.calls.length
+    refused=false
+    const retry=[...later()!.querySelectorAll('button')].find(b=>b.textContent==='Retry later listings')!
+    await click(retry)
+    expect(native.guideProgrammes.mock.calls.slice(before).some(([queries,from])=>from===day&&queries.some((q:GuideQuery)=>q.ids.includes('One.uk')))).toBe(true)
+    expect(later()?.textContent).toContain('Next Show')
+    expect(later()?.textContent).toContain('Recovered tomorrow listing')
+    expect(later()?.textContent).not.toContain('Could not check all later listings')
+  })
+
   it.each(['Back to guide', 'Close'])('drops only a dismissed Guide programme from a direct link via %s', async (label) => {
     const channel = channelId('tvg:one')
     const id = `${channel}@${now - 30 * MIN}`

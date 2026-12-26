@@ -37,7 +37,8 @@ import { loadBouquetConfig, applyCategoryPreferences, type BouquetConfig } from 
 import { useProfiles } from '../state/profiles'
 import { useOptionalUIState } from '../state/uiState'
 import { useStore } from '../state/store'
-import { guideMemberBatches } from '../state/guideReadQueue'
+import { guideMemberBatches, runGuideBatches } from '../state/guideReadQueue'
+import { guideRetryScopeKey, useGuideRetryScope } from '../state/useGuideRetryScope'
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
@@ -249,7 +250,7 @@ export function LiveTV() {
   }
   const rawChannels = store.channels
   const channels = useMemo(() => filterKidSafeChannels(rawChannels, isKidsMode), [rawChannels, isKidsMode])
-  const { prefs, library, findChannel, channelMode, requestGuideDay, orderGuideChannelsBySource } = store
+  const { prefs, library, findChannel, channelMode, requestGuideWindow, orderGuideChannelsBySource } = store
   const toast = useToast()
   const membership = useSavedMembershipAction()
   const [params, setParams] = useSearchParams()
@@ -1366,21 +1367,20 @@ export function LiveTV() {
     ? [listingsDay, followingListingsDay] : [listingsDay, followingListingsDay, selectionDay]),
   [retainGuideDays, listingsDay, followingListingsDay, selectionDay])
   useEffect(() => {
+    let active = true
     const loadListings = () => {
-      for (const ids of guideRequestBatches) {
-        requestGuideDay(listingsDay, ids)
-        requestGuideDay(followingListingsDay, ids)
-      }
+      void runGuideBatches(guideRequestBatches, [listingsDay, followingListingsDay],
+        requestGuideWindow, () => active)
     }
     const isTestEnv = typeof window !== 'undefined' && Boolean((window as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT)
     if (guideRequestStart === 0 || isTestEnv) {
       loadListings()
-      return
+      return () => { active = false }
     }
     // Debounce guide fetches while actively scrolling so scroll frames stay smooth.
     const timer = window.setTimeout(loadListings, 180)
-    return () => window.clearTimeout(timer)
-  }, [requestGuideDay, listingsDay, followingListingsDay, guideRequestBatches, guideRequestStart])
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [requestGuideWindow, listingsDay, followingListingsDay, guideRequestBatches, guideRequestStart])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalRawTvEntries > channels.length ? ` (${store.totalRawTvEntries} TV entries before filtering/deduplication)` : ''}`
     : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
@@ -3285,13 +3285,15 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
   const followingLaterDay = addDays(primaryLaterDay, 1)
   const selectedProgrammeDay = startOfDay(p.start)
   const channelScope = useMemo(() => channel ? (channel.memberIds ?? [channel.id]) : [], [channel])
-  const { requestGuideDay, retainGuideDays } = store
+  const { requestGuideWindow, retainGuideDays } = store
   const primaryLaterState = !compact && channel ? store.guideWindowReadiness(primaryLaterDay, channel) : 'unavailable'
   const followingLaterState = !compact && channel ? store.guideWindowReadiness(followingLaterDay, channel) : 'unavailable'
   const primaryLaterItems = channel && primaryLaterState === 'ready'
     ? store.schedule(channel, primaryLaterDay).filter((item) => item.start >= p.stop && item.start < followingLaterDay)
     : []
-  const needsFollowingDay = !compact && primaryLaterState !== 'loading' && primaryLaterItems.length < 4
+  // The following day remains relevant until a confirmed first-day answer
+  // contains four later listings. A primary retry loading state is not a result.
+  const needsFollowingDay = !compact && (primaryLaterState !== 'ready' || primaryLaterItems.length < 4)
   const followingStop = addDays(followingLaterDay, 1)
   const followingLaterItems = channel && needsFollowingDay && followingLaterState === 'ready'
     ? store.schedule(channel, followingLaterDay).filter((item) => item.start >= followingLaterDay && item.start < followingStop)
@@ -3300,18 +3302,57 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
     .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))
     .slice(0, 4)
   const upcomingLoading = primaryLaterState === 'loading' || (needsFollowingDay && followingLaterState === 'loading')
+  const upcomingFailed=primaryLaterState==='failed'||(needsFollowingDay&&followingLaterState==='failed')
+  const programmeGuideActor=JSON.stringify([store.activeProfile.id,recordingProfiles.getProfileOwnershipSnapshot()?.epoch??null,p.id,compact,store.guideAuthorityEpoch])
+  const programmeGuideScopeKey=guideRetryScopeKey(programmeGuideActor,[primaryLaterDay,followingLaterDay],channelScope)
+  const programmeGuideRetry=useGuideRetryScope(programmeGuideScopeKey)
+  const [laterRetryContinuation,setLaterRetryContinuation]=useState<{ticket:symbol;date:number;members:string[]}|null>(null)
+  const retryUpcoming=async()=>{
+    const ticket=programmeGuideRetry.start()
+    if(!ticket)return
+    const retryPrimary=primaryLaterState==='failed'
+    const retryFollowing=needsFollowingDay&&followingLaterState==='failed'
+    const members=[...channelScope]
+    const batches=Array.from({length:Math.ceil(members.length/100)},(_,i)=>members.slice(i*100,(i+1)*100))
+    let deferred=false
+    try{
+      if(retryPrimary)await runGuideBatches(batches,[primaryLaterDay],(day,ids)=>requestGuideWindow(day,ids,true),()=>programmeGuideRetry.current(ticket))
+      if(retryFollowing&&programmeGuideRetry.current(ticket)){
+        if(retryPrimary||primaryLaterState==='loading'){
+          // Wait for the committed first-day readiness, not the stale closure
+          // or an intermediate loading state. Preserve the exact second-day intent.
+          deferred=true
+          setLaterRetryContinuation({ticket,date:followingLaterDay,members})
+        }else await runGuideBatches(batches,[followingLaterDay],(day,ids)=>requestGuideWindow(day,ids,true),()=>programmeGuideRetry.current(ticket))
+      }
+    }finally{if(!deferred)programmeGuideRetry.finish(ticket)}
+  }
+  useEffect(()=>{
+    const continuation=laterRetryContinuation
+    if(!continuation)return
+    const {ticket,date,members}=continuation
+    if(!programmeGuideRetry.current(ticket)){setLaterRetryContinuation(null);return}
+    if(primaryLaterState==='loading')return
+    setLaterRetryContinuation(null)
+    if(primaryLaterState==='ready'&&primaryLaterItems.length>=4){programmeGuideRetry.finish(ticket);return}
+    const batches=Array.from({length:Math.ceil(members.length/100)},(_,i)=>members.slice(i*100,(i+1)*100))
+    void runGuideBatches(batches,[date],(day,ids)=>requestGuideWindow(day,ids,true),()=>programmeGuideRetry.current(ticket))
+      .finally(()=>programmeGuideRetry.finish(ticket))
+  },[laterRetryContinuation,primaryLaterState,primaryLaterItems.length,requestGuideWindow,programmeGuideScopeKey])
   useLayoutEffect(() => {
     if (compact || !channelScope.length) return
     return retainGuideDays?.(needsFollowingDay ? [primaryLaterDay, followingLaterDay] : [primaryLaterDay])
   }, [compact, channelScope.length, retainGuideDays, needsFollowingDay, primaryLaterDay, followingLaterDay])
   useEffect(() => {
     if (compact) return
-    for (let i = 0; i < channelScope.length; i += 100) {
-      const ids = channelScope.slice(i, i + 100)
-      if (primaryLaterState === 'loading') requestGuideDay(primaryLaterDay, ids)
-      else if (needsFollowingDay && followingLaterState === 'loading') requestGuideDay(followingLaterDay, ids)
-    }
-  }, [compact, channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideDay])
+    const date = primaryLaterState === 'loading' ? primaryLaterDay
+      : needsFollowingDay && followingLaterState === 'loading' ? followingLaterDay : null
+    if (date === null) return
+    let active = true
+    const batches = Array.from({ length: Math.ceil(channelScope.length / 100) }, (_, i) => channelScope.slice(i * 100, (i + 1) * 100))
+    void runGuideBatches(batches, [date], requestGuideWindow, () => active)
+    return () => { active = false }
+  }, [compact, channelScope, followingLaterDay, followingLaterState, needsFollowingDay, primaryLaterDay, primaryLaterState, requestGuideWindow])
   const titleRef = useRef<HTMLHeadingElement>(null)
   const [programmeRetryTarget,setProgrammeRetryTarget]=useState<HTMLDivElement|null>(null)
   const nextTitleRequest = useRef<string | null>(null)
@@ -3609,10 +3650,14 @@ export function ProgrammePanel({ programme: p, channel, now, hasActiveStreamSess
         {compact && onMore && <button type="button" className="btn btn-secondary" onClick={onMore}>More details<Icon name="right" size={16} /></button>}
       </div>
 
-      {!compact && channel && (upcoming.length > 0 || upcomingLoading) && (
+      {!compact && channel && (upcoming.length > 0 || upcomingLoading || upcomingFailed || programmeGuideRetry.pending) && (
         <div className="later">
           <h3 className="label">Later on {channel.name}</h3>
-          {upcomingLoading && <p className="panel-upcoming-status faint" role="status">Checking later listings…</p>}
+          {(upcomingLoading||programmeGuideRetry.pending) && <p className="panel-upcoming-status faint" role="status">Checking later listings…</p>}
+          {upcomingFailed && <div className="panel-upcoming-status">
+            <p className="faint" role="status">Could not check all later listings. Confirmed listings are retained.</p>
+            <button type="button" className="btn btn-secondary" disabled={programmeGuideRetry.pending} onClick={()=>{void retryUpcoming()}}>Retry later listings</button>
+          </div>}
           {upcoming.length > 0 && (
             <ul className="panel-upcoming-list">
               {upcoming.map((item) => (

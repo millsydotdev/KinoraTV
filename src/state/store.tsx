@@ -1965,16 +1965,22 @@ function useStoreValue(
   // Channel-to-guide associations and hand-map status can change without changing query IDs.
   // Hash into a compact fingerprint instead of retaining a multi-megabyte JSON string in state/refs.
   const epgKey = useMemo(() => fingerprintJson(JSON.stringify([
-    queries, guides.map((g) => [g.id, g.summary?.fetchedAt ?? null, [...g.playlists].sort()]),
+    queries, guides.map((g) => [g.id, g.summary?.fetchedAt ?? null, g.summary?.publication ?? null, [...g.playlists].sort()]),
     mappings.map(({ channel, guide, xmltvId }) => [channel, guide, xmltvId]),
   ])), [queries, guides, mappings])
   const currentKey = useRef(epgKey)
+  const guideAuthorityEpochRef=useRef(0)
+  const [guideAuthorityEpoch,setGuideAuthorityEpoch]=useState(0)
   const [requested] = useState(createGuideRequestTracker)
   const [guideReads] = useState(createGuideReadQueue<NonNullable<Awaited<ReturnType<typeof guideProgrammes>>>>)
   const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS, failed: NO_FAILURES, observed: NO_GUIDE_OBSERVATIONS, incomplete: NO_FAILURES })
   useLayoutEffect(() => {
     if (currentKey.current === epgKey) return
     currentKey.current = epgKey
+    // Equality of fingerprints cannot revive an older producer after A→B→A.
+    // Advance only at the committed tracker authority boundary, never per row receipt.
+    const epoch=++guideAuthorityEpochRef.current
+    setGuideAuthorityEpoch(epoch)
     requested.advanceGeneration(epgKey)
     guideReads.reconsider()
     // Keep last-known listings for read-only display. Returning to the same
@@ -1984,7 +1990,7 @@ function useStoreValue(
   const guideScope = useMemo(() => createGuideScope(guides, mappings), [guides, mappings])
   const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
   const requestGuideWindow = useCallback((day: number, channelIds?: string[], retry = false) => {
-    if (currentKey.current !== epgKey) return
+    if (currentKey.current !== epgKey || guideAuthorityEpoch!==guideAuthorityEpochRef.current) return
     let scopedChannels: Channel[]
     if (channelIds) {
       scopedChannels = []
@@ -2018,7 +2024,9 @@ function useStoreValue(
       },
     })
     const ids = eligibleChannels.map((c) => c.id)
-    const previousReads = retry ? guideReads.matchingOwners(requestedIds, ids) : []
+    // A bounded producer (including a replacement viewport) must wait for
+    // existing owned pending reads instead of treating deduplication as completion.
+    const previousReads = guideReads.matchingOwners(requestedIds, ids)
     const join = (own?: Promise<void>) => previousReads.length
       ? Promise.all(own ? [...previousReads, own] : previousReads).then(() => undefined)
       : own
@@ -2032,7 +2040,7 @@ function useStoreValue(
     const requestedChannelIds = channelsToLoad.map((c) => c.id)
     requestedChannelIds.forEach((id) => requestedIds.add(id))
     const release = () => requestedChannelIds.forEach((id) => requestedIds.delete(id))
-    const valid = () => currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
+    const valid = () => guideAuthorityEpoch===guideAuthorityEpochRef.current && currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
     const completion = guideReads.read(requestedIds, scopedQueries, valid,
       () => guideProgrammes(scopedQueries, day, addDays(day, 1))).then((answers) => {
       if (!answers || !valid()) {
@@ -2046,7 +2054,7 @@ function useStoreValue(
       const dayProgrammes = programmesFor(resolved, answers)
       incomplete.forEach((id) => requestedIds.delete(id))
       setEpg((e) => {
-        if (currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) return e
+        if (!valid()) return e
         const previousMatches = e.key === epgKey ? e.matches : unloadedMatches
         let matches = previousMatches
         for (const id of pendingIds) {
@@ -2098,11 +2106,11 @@ function useStoreValue(
         return { key: epgKey, matches, days, failed, observed, incomplete: incompleteByDay }
       })
     }, () => {
-      const current = currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
+      const current = valid()
       release()
       if (!current) return
       setEpg((e) => {
-        if (currentKey.current !== epgKey || !requested.isCurrent(epgKey, day, requestedIds)) return e
+        if (!valid()) return e
         const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
         const previous = failed.get(day)
         if (requestedChannelIds.every((id) => previous?.has(id))) return e
@@ -2121,7 +2129,7 @@ function useStoreValue(
     })
     guideReads.trackOwners(requestedIds, requestedChannelIds, completion)
     return join(completion)
-  }, [epgKey, allChannels, allChannelsById, guides, mappings, guideScope, requested, guideReads, today, unloadedMatches, epg.key, epg.failed])
+  }, [epgKey, guideAuthorityEpoch, allChannels, allChannelsById, guides, mappings, guideScope, requested, guideReads, today, unloadedMatches, epg.key, epg.failed])
   // Existing callers dispatch and continue; agenda Retry can wait for acknowledgement.
   const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
     void requestGuideWindow(day, channelIds, retry)
@@ -2582,9 +2590,10 @@ function useStoreValue(
       },
       requestGuideDay,
       requestGuideWindow,
+      guideAuthorityEpoch,
       retainGuideDays: requested.retainDays,
     }
-  }, [allChannelsById, clientEpgByChannel, clientSync.status, current, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, queries, requestGuideDay, requestGuideWindow, requested, restoringGuideIds, unloadedMatches])
+  }, [allChannelsById, clientEpgByChannel, clientSync.status, current, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, queries, requestGuideDay, requestGuideWindow, guideAuthorityEpoch, requested, restoringGuideIds, unloadedMatches])
   const playlistActions = useMemo(() => {
     return {
       addPlaylist: (input: { name: string; origin: PlaylistSource['origin']; url: string | null; label: string }, report: PlaylistReport) => {

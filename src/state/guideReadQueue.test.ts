@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createGuideReadQueue, guideMemberBatches } from './guideReadQueue'
+import { createGuideReadQueue, guideMemberBatches, GuideReadCapacityError, runGuideBatches } from './guideReadQueue'
 
 const query = (id: string) => [{ guide: 'owned-guide', ids: [id] }]
 const flush = async () => { for (let index = 0; index < 10; index++) await Promise.resolve() }
@@ -10,6 +10,60 @@ const hold = <T,>() => {
 }
 
 describe('owned local Guide admission', () => {
+  it('preserves two active and eight valid waiting reads, refuses excess, then admits an explicit retry', async () => {
+    const queue = createGuideReadQueue<string>()
+    const held = hold<string>()
+    const seen: string[] = []
+    const ticket = new Set<string>()
+    const read = (name: string, result: Promise<string>) =>
+      queue.read(ticket, query(name), () => true, () => { seen.push(name); return result })
+    const accepted = Array.from({ length: 10 }, (_, i) => read('row-' + i, i < 2 ? held.future : Promise.resolve('row-' + i)))
+    const refused = read('row-10', Promise.resolve('should not launch'))
+    expect(read('row-0', Promise.resolve('duplicate'))).toBe(accepted[0])
+    await expect(refused).rejects.toBeInstanceOf(GuideReadCapacityError)
+    await flush()
+    expect(seen).toEqual(['row-0', 'row-1'])
+    held.release('done')
+    expect(await Promise.all(accepted)).toEqual(['done', 'done', ...Array.from({ length: 8 }, (_, i) => 'row-' + (i + 2))])
+    expect(seen).toEqual(Array.from({ length: 10 }, (_, i) => 'row-' + i))
+    expect(await read('row-10', Promise.resolve('retried'))).toBe('retried')
+  })
+
+  it('purges invalidated waiting readers before admitting new valid work at capacity', async () => {
+    const queue = createGuideReadQueue<string>()
+    const held = hold<string>()
+    const seen: string[] = []
+    let valid = true
+    const read = (name: string, live = () => true) =>
+      queue.read(new Set<string>(), query(name), live, () => { seen.push(name); return name.startsWith('active') ? held.future : Promise.resolve(name) })
+    const active = [read('active-a'), read('active-b')]
+    await flush()
+    const obsolete = read('obsolete', () => valid)
+    const pending = Array.from({ length: 7 }, (_, i) => read('row-' + i))
+    valid = false
+    const replacement = read('replacement')
+    expect(await obsolete).toBeNull()
+    held.release('done')
+    await Promise.all(active)
+    expect(await Promise.all([...pending, replacement])).toEqual([...Array.from({ length: 7 }, (_, i) => 'row-' + i), 'replacement'])
+    expect(seen).not.toContain('obsolete')
+  })
+
+  it('runs only the current batch and stops a replaced producer before launching more work', async () => {
+    const held = hold<void>()
+    const seen: Array<[number, string[]]> = []
+    let current = true
+    const running = runGuideBatches([['first'], ['obsolete']], [1, 2], (day, ids) => {
+      seen.push([day, ids])
+      return held.future
+    }, () => current)
+    expect(seen).toEqual([[1, ['first']], [2, ['first']]])
+    current = false
+    held.release(undefined)
+    await running
+    expect(seen).toEqual([[1, ['first']], [2, ['first']]])
+  })
+
   it('preserves raw owner order through viewport batches and deduplicates shared memberships', () => {
     const ids = Array.from({ length: 101 }, (_, index) => 'owned-' + index)
     expect(guideMemberBatches([

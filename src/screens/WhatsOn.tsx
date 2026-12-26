@@ -15,6 +15,8 @@ import { useUniversalPlayback } from '../state/playbackContext'
 import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import type { GuideWindowReadiness } from '../state/guideScope'
+import { runGuideBatches } from '../state/guideReadQueue'
+import { guideRetryScopeKey, useGuideRetryScope } from '../state/useGuideRetryScope'
 import { ProgrammePanel } from './LiveTV'
 import './WhatsOn.css'
 
@@ -33,10 +35,10 @@ function guideReturn(raw: unknown): string {
 
 export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const {
-    channels, channelMode, guideWindowReadiness, library, orderGuideChannelsBySource,
-    playlists, prefs, requestGuideDay, requestGuideWindow, retainGuideDays, schedule, storageNotice, userPreferences,
+    channels, channelMode, guideWindowReadiness, guideAuthorityEpoch, library, orderGuideChannelsBySource,
+    playlists, prefs, requestGuideWindow, retainGuideDays, schedule, storageNotice, userPreferences,
   } = useStore()
-  const { activeProfile } = useProfiles()
+  const { activeProfile,getProfileOwnershipSnapshot } = useProfiles()
   const { activeStream, playbackState, ready } = useUniversalPlayback()
   const { state } = useLocation()
   const navigate = useNavigate()
@@ -54,7 +56,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const [page, setPage] = useState(0)
   const [shown, setShown] = useState(PROGRAMMES_PER_PAGE)
   const [selection, setSelection] = useState<{ actor: string; channelId: string; programme: Programme } | null>(null)
-  const [retry, setRetry] = useState<symbol | null>(null)
+
   const opener = useRef<HTMLButtonElement | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const resultsTitle = useRef<HTMLHeadingElement>(null)
@@ -72,22 +74,24 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const start = pageIndex * CHANNELS_PER_PAGE
   const pageChannels = useMemo(() => channelList.slice(start, start + CHANNELS_PER_PAGE), [channelList, start])
   const scopeIds = useMemo(() => [...new Set(pageChannels.flatMap((channel) => channel.memberIds ?? [channel.id]))], [pageChannels])
+  const retryIdentity=JSON.stringify([actor,getProfileOwnershipSnapshot()?.epoch??null,nowNext,guideAuthorityEpoch])
+  const guideRetry=useGuideRetryScope(guideRetryScopeKey(retryIdentity,nowNext?[day,nextDay]:[day],scopeIds))
+  const retry=guideRetry.pending
   // Each visible channel page owns its own bounded set, allowing every source to be reached
   // without auto-scanning thousands of unrelated channels.
   useEffect(() => {
-    for (let i = 0; i < scopeIds.length; i += 100) {
-      const ids = scopeIds.slice(i, i + 100)
-      requestGuideDay(day, ids)
-      if (nowNext) requestGuideDay(nextDay, ids)
-    }
-  }, [day, nextDay, nowNext, requestGuideDay, scopeIds])
+    let active = true
+    const batches = Array.from({ length: Math.ceil(scopeIds.length / 100) }, (_, i) => scopeIds.slice(i * 100, (i + 1) * 100))
+    void runGuideBatches(batches, nowNext ? [day, nextDay] : [day], requestGuideWindow, () => active)
+    return () => { active = false }
+  }, [day, nextDay, nowNext, requestGuideWindow, scopeIds])
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
     setPage(0)
     setShown(PROGRAMMES_PER_PAGE)
     setSearch('')
     setSelection(null)
-    setRetry(null)
+    guideRetry.retire()
   }, [actor, nowNext])
   const statuses = new Map(pageChannels.map((channel) => [channel.id, guideWindowReadiness(day, channel)]))
   const tomorrowStatuses = new Map<string, GuideWindowReadiness>(nowNext ? pageChannels.map((channel) => [channel.id, guideWindowReadiness(nextDay, channel)] as const) : [])
@@ -133,7 +137,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
     setParams(next, { replace: true, state })
     setShown(PROGRAMMES_PER_PAGE)
     setSelection(null)
-    setRetry(null)
+    guideRetry.retire()
   }
   const setScope = (value: boolean) => {
     const next = new URLSearchParams(params)
@@ -143,31 +147,32 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
     setPage(0)
     setShown(PROGRAMMES_PER_PAGE)
     setSelection(null)
-    setRetry(null)
+    guideRetry.retire()
   }
   const changePage = (value: number) => {
     setPage(value)
     setShown(PROGRAMMES_PER_PAGE)
     setSelection(null)
-    setRetry(null)
+    guideRetry.retire()
     resultsTitle.current?.focus()
   }
   const retryFailed = async () => {
+    if (guideRetry.pending) return
     const failedIds = (states: Map<string, GuideWindowReadiness>) => [...new Set(pageChannels.filter(channel => states.get(channel.id) === 'failed')
       .flatMap(channel => channel.memberIds ?? [channel.id]))]
     const windows: Array<[number, string[]]> = [[day, failedIds(statuses)]]
     if (nowNext) windows.push([nextDay, failedIds(tomorrowStatuses)])
-    const ticket = Symbol('guide-retry')
-    setRetry(ticket)
+    const ticket=guideRetry.start()
+    if(!ticket)return
     resultsTitle.current?.focus({ preventScroll: true })
     try {
-      const pending: (Promise<void> | undefined)[] = []
       for (const [date, ids] of windows) {
-        for (let i = 0; i < ids.length; i += 100) pending.push(requestGuideWindow(date, ids.slice(i, i + 100), true))
+        const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100))
+        await runGuideBatches(batches, [date], (day, members) => requestGuideWindow(day, members, true),
+          () => guideRetry.current(ticket))
       }
-      await Promise.allSettled(pending)
     } finally {
-      setRetry((current) => current === ticket ? null : current)
+      guideRetry.finish(ticket)
     }
   }
   const close = () => {
@@ -266,12 +271,12 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
               {(!completePage || lowerCoverage) && (
                 <div className="whats-on-status" role="status" data-testid="whats-on-listing-status">
                   {totals.loading > 0 && <span>Loading listings for {totals.loading} {totals.loading === 1 ? 'channel' : 'channels'}…</span>}
-                  {retry !== null ? <span>Checking failed listings again…</span> : totals.failed > 0 && <span>Could not check listings for {totals.failed} {totals.failed === 1 ? 'channel' : 'channels'}.</span>}
+                  {retry ? <span>Checking failed listings again…</span> : totals.failed > 0 && <span>Could not check listings for {totals.failed} {totals.failed === 1 ? 'channel' : 'channels'}.</span>}
                   {totals.unavailable > 0 && <span>Guide listings unavailable for {totals.unavailable} {totals.unavailable === 1 ? 'channel' : 'channels'}.</span>}
                   {tomorrowLoading && <span>Checking next listings…</span>}
-                  {tomorrowFailed && retry === null && <span>Could not confirm the next listing for some channels.</span>}
+                  {tomorrowFailed && !retry && <span>Could not confirm the next listing for some channels.</span>}
                   {tomorrowUnavailable && <span>Next listings unavailable for some channels.</span>}
-                  {showRetry && <button type="button" className="btn btn-secondary" disabled={retry !== null} onClick={() => { void retryFailed() }}>Retry listings</button>}
+                  {showRetry && <button type="button" className="btn btn-secondary" disabled={retry} onClick={() => { void retryFailed() }}>Retry listings</button>}
                   {(totals.unavailable > 0 || tomorrowUnavailable) && <Link className="text-link" to="/sources">Manage guides</Link>}
                 </div>
               )}

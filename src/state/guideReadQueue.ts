@@ -1,6 +1,14 @@
 import type { GuideQuery } from '../lib/native'
 
 export const GUIDE_MAX_NATIVE_READS = 2
+export const GUIDE_MAX_WAITING_READS = 8
+
+export class GuideReadCapacityError extends Error {
+  constructor() {
+    super('Local Guide read capacity reached; retry the current listing.')
+    this.name = 'GuideReadCapacityError'
+  }
+}
 
 /** The rendered rows are logical stations; requests must cover their owned raw members. */
 export function guideMemberBatches(
@@ -38,6 +46,21 @@ function signature(queries: GuideQuery[]): string {
     .sort(([left], [right]) => left.localeCompare(right)))
 }
 
+/** Bounded producer: wait for this batch's admitted owner promises before the next.
+ * A replaced/unmounted viewport must not launch new work after its current batch settles.
+ */
+export async function runGuideBatches(
+  batches: readonly string[][], days: readonly number[],
+  read: (day: number, ids: string[]) => Promise<void> | undefined,
+  valid: () => boolean,
+): Promise<void> {
+  if (days.length > GUIDE_MAX_NATIVE_READS) throw new Error('Guide batch exceeds native read slots.')
+  for (const ids of batches) {
+    if (!valid()) return
+    await Promise.all(days.map((day) => read(day, ids)))
+  }
+}
+
 /** Only local day-window reads. A retired read is no longer eligible to start. */
 export function createGuideReadQueue<T>() {
   let active = 0
@@ -46,8 +69,7 @@ export function createGuideReadQueue<T>() {
   const exactReads = new WeakMap<Ticket, Map<string, Promise<T | null>>>()
   const ownerReads = new WeakMap<Ticket, Map<string, Promise<void>>>()
 
-  const pump = () => {
-    scheduled = false
+  const releaseInvalidated = () => {
     // Release invalidated jobs even while both launch slots are busy.
     for (let index = waiting.length - 1; index >= 0; index--) {
       const next = waiting[index]!
@@ -56,6 +78,11 @@ export function createGuideReadQueue<T>() {
         next.resolve(null)
       }
     }
+  }
+
+  const pump = () => {
+    scheduled = false
+    releaseInvalidated()
     while (active < GUIDE_MAX_NATIVE_READS && waiting.length) {
       const next = waiting.shift()!
       if (!next.valid()) {
@@ -92,6 +119,16 @@ export function createGuideReadQueue<T>() {
       const key = signature(queries)
       const existing = table.get(key)
       if (existing) return existing
+      releaseInvalidated()
+      // The pump runs in a microtask: reserve free launch slots for work it
+      // can admit immediately, without exceeding two active plus eight waiting.
+      // Never silently retire valid admitted work (including a joined Retry).
+      // The caller handles capacity refusal as a failed current window, not
+      // a confirmed empty or indefinitely loading listing.
+      const availableSlots = GUIDE_MAX_NATIVE_READS - active
+      if (waiting.length >= availableSlots + GUIDE_MAX_WAITING_READS) {
+        return Promise.reject(new GuideReadCapacityError())
+      }
       const result = new Promise<T | null>((resolve, reject) => { waiting.push({ valid, run, resolve, reject }) })
       table.set(key, result)
       const clear = () => { if (table.get(key) === result) table.delete(key) }
