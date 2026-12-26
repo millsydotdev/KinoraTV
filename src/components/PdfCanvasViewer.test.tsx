@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PdfCanvasViewer } from './PdfCanvasViewer'
 import { BookReaderModal } from './BookReaderModal'
+import { initGlobalRemoteNav, navigateSpatial } from '../lib/remoteNav'
 
 const renderFixture = vi.hoisted(() => ({
   hold: false,
@@ -284,23 +285,46 @@ describe('PDF viewer keyboard navigation', () => {
       expect(indicator()).toBe('Page ' + page + ' of 3')
       expect(canvas().getAttribute('data-rendered')).toBe('true')
     })
-    await act(async () => root.render(createElement(BookReaderModal, { isOpen: true, onClose: () => {}, title: book.title, initialBook: book })))
-    await rendered(1)
-    await click('button[aria-label="Next PDF page"]')
-    await rendered(2)
-    await click('button[title="Save bookmark for this page"]')
-    await click('button[aria-label="Next PDF page"]')
-    await rendered(3)
-    await click('button[title="PDF bookmarks"]')
-    const jump = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="PDF bookmarks"] button')).find((button) => button.textContent === 'Page 2')!
-    jump.focus()
-    await act(async () => jump.click())
-    await rendered(2)
-    expect(document.activeElement).toBe(canvas())
-    const key = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
-    await act(async () => canvas().dispatchEvent(key))
-    expect(key.defaultPrevented).toBe(true)
-    await rendered(3)
+    // App installs this real global listener before opening the reader.
+    const cleanupRemote = initGlobalRemoteNav()
+    try {
+      await act(async () => root.render(createElement(BookReaderModal, { isOpen: true, onClose: () => {}, title: book.title, initialBook: book })))
+      await rendered(1)
+      await click('button[aria-label="Next PDF page"]')
+      await rendered(2)
+      await click('button[title="Save bookmark for this page"]')
+      await click('button[aria-label="Next PDF page"]')
+      await rendered(3)
+      await click('button[title="PDF bookmarks"]')
+      const jump = Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="PDF bookmarks"] button')).find((button) => button.textContent === 'Page 2')!
+      jump.focus()
+      await act(async () => jump.click())
+      await rendered(2)
+      expect(document.activeElement).toBe(canvas())
+      const previous = container.querySelector<HTMLButtonElement>('button[aria-label="Previous PDF page"]')!
+      // Happy DOM has no layout. Give the real spatial navigator an eligible
+      // left-hand control, as on desktop, rather than a zero-size fixture.
+      vi.spyOn(canvas(), 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 100, 125, 175))
+      vi.spyOn(previous, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 130, 50, 44))
+      expect(navigateSpatial('left', 'keyboard')).toBe(true)
+      expect(document.activeElement).toBe(previous)
+      canvas().focus()
+      const press = async (keyName: string, expected: number) => {
+        const key = new KeyboardEvent('keydown', { key: keyName, bubbles: true, cancelable: true })
+        await act(async () => canvas().dispatchEvent(key))
+        expect(key.defaultPrevented).toBe(true)
+        await rendered(expected)
+        expect(document.activeElement).toBe(canvas())
+      }
+      // Actual prior failure was Left from the bookmark's returned canvas.
+      await press('ArrowLeft', 1)
+      await press('ArrowRight', 2)
+      await press('PageDown', 3)
+      await press('PageUp', 2)
+      await press('ArrowRight', 3)
+    } finally {
+      cleanupRemote()
+    }
   })
 
   it('handles page shortcuts only while the PDF canvas has focus', async () => {

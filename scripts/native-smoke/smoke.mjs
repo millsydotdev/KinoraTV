@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { readCaptionRaster } from './caption-raster.mjs'
+import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
 const historyWitness = process.env.KINORA_NATIVE_FRESH_HISTORY ?? 'real'
@@ -339,12 +340,28 @@ try {
       try { await capture('settings-202-'+(probeName??'search')+'-'+stage+'-failure.png') }
       catch (screenshotError) { note('native Settings screenshot unavailable',screenshotError?.name??'Error') }
     }
+    async function clickCurrentSettingsSearch() {
+      // A Settings route may remount the input while WebDriver's element ID
+      // is still in flight. Qualify the exact live DOM node across frames,
+      // then use a real viewport pointer and certify its trusted events.
+      const route=await js('return location.pathname+location.search')
+      const scripts=nativeSearchPointerBrowserScripts()
+      const pointer=actions=>wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'settings-search-native-mouse',parameters:{pointerType:'mouse'},actions}]})
+      await actuateCurrentSettingsSearch({
+        stable:duration=>jsAsync(scripts.stable,settingsSearch,route,true,duration),
+        hover:point=>pointer([{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]),
+        arm:point=>js(scripts.arm,settingsSearch,route,true,point),
+        press:()=>pointer([{type:'pointerDown',button:0},{type:'pointerUp',button:0}]),
+        proof:()=>js(scripts.proof),
+        cleanup:()=>js(scripts.cleanup),
+      })
+    }
     async function submitNativeSettingSearch(label, probeName) {
       let stage='input-ready'
       try {
         assert.ok(await until(`(()=>{const rows=[...document.querySelectorAll(${JSON.stringify(settingsSearch)})],e=rows.length===1?rows[0]:null,r=e?.getBoundingClientRect();if(!e||!r||e.disabled||e.closest('[inert],[hidden],[aria-hidden="true"]')||r.width<=0||r.height<=0||r.left<0||r.top<0||r.right>innerWidth+1||r.bottom>innerHeight+1)return false;const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!hit&&(hit===e||e.contains(hit))})()`),'Exact visible hit-testable native Settings search input')
         stage='pointer-click'
-        await pointerClickSel(settingsSearch)
+        await clickCurrentSettingsSearch()
         stage='focused-empty'
         assert.ok(await until(`(()=>{const e=document.querySelector(${JSON.stringify(settingsSearch)});return !!e&&document.activeElement===e&&e.value===''})()`),'Actual search input focused and prior submitted value cleared')
         stage='type-label'
@@ -498,7 +515,7 @@ try {
         await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'settings-202-wheel-pointer',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y}]}]})
         await wd('POST',`${S}/actions`,{actions:[{type:'wheel',id:'settings-202-wheel',actions:[{type:'scroll',duration:100,origin:'viewport',x:wheelPlan.x,y:wheelPlan.y,deltaX:0,deltaY:80}]}]})
         assert.ok(await until(`window.__kinora202Hold.events.some(event=>event.type==='wheel')`),'Actual trusted wheel while real receipt held')
-        await pointerClickSel(settingsSearch)
+        await clickCurrentSettingsSearch()
         assert.ok(await until(`document.activeElement===document.querySelector(${JSON.stringify(settingsSearch)})&&window.__kinora202Hold.events.some(event=>event.type==='pointerdown'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='focusin'&&event.search)&&window.__kinora202Hold.events.some(event=>event.type==='click'&&event.search)`),'Actual trusted intervening input, click and search focus before receipt release')
       },async()=>{
         const released=await js(`return window.__kinora202Hold?.restore()`)

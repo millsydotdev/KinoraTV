@@ -50,15 +50,15 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Books is a local/offline-capable route: its status notice takes intrinsic
- * space rather than covering the profile switcher or local reader opener.
- * The shell already provides its safe-area padding. Keep the notice in the
- * document flow (including its dismiss button), not above the mobile drawer.
- * Setup and Settings own their separate existing flow rules. */
-.shell.is-books:has(> .offline-banner) {
+/* All ordinary application routes share a shell. Reserve the notice's
+ * actual intrinsic height before the sidebar/main row so the top navigation,
+ * including the phone menu button, stays painted and actionable offline.
+ * The shell already owns its safe-area padding. Setup retains its dedicated
+ * flex scrollport and the immersive player retains its separate surface. */
+.shell:not(.is-setup):has(> .offline-banner) {
   grid-template-rows: auto 1fr;
 }
-.shell.is-books > .offline-banner {
+.shell:not(.is-setup) > .offline-banner {
   position: relative;
   inset: auto;
   grid-column: 1 / -1;
@@ -66,14 +66,14 @@
   gap: 8px;
   min-inline-size: 0;
 }
-.shell.is-books > .offline-banner .offline-banner-content {
+.shell:not(.is-setup) > .offline-banner .offline-banner-content {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.shell.is-books > .offline-banner .offline-banner-content > svg {
+.shell:not(.is-setup) > .offline-banner .offline-banner-content > svg {
   flex: 0 0 auto;
 }
-.shell.is-books > .offline-banner .offline-banner-dismiss {
+.shell:not(.is-setup) > .offline-banner .offline-banner-dismiss {
   flex: 0 0 auto;
   min-inline-size: 44px;
   min-block-size: 44px;

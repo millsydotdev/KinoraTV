@@ -19,7 +19,7 @@ assert.equal(git('status','--porcelain','--untracked-files=no'),'')
 const index=await readFile(path.join(root,'dist/index.html'))
 assert.equal(sha(Buffer.from(await (await fetch(new URL('/help',origin),{redirect:'error'})).arrayBuffer())),sha(index))
 const pins={}
-for(const name of ['src/components/GuidedTourHost.tsx','src/components/GuidedTourHost.css','src/components/GuidedTourSpotlight.tsx','src/lib/guidedTourLayout.ts'])pins[name]=sha(await readFile(path.join(root,name)))
+for(const name of ['src/components/GuidedTourHost.tsx','src/components/GuidedTourHost.css','src/components/GuidedTourSpotlight.tsx','src/lib/guidedTourLayout.ts','src/components/OfflineBanner.css','src/components/PersistentPlayerDock.css','src/screens/Settings.css','src/screens/Setup.css'])pins[name]=sha(await readFile(path.join(root,name)))
 const version=JSON.parse(await readFile(path.join(root,'package.json'),'utf8')).version
 // Authored non-musical PCM silence: actual browser audio decoding, no
 // media provider, protected content, stream simulation or external requests.
@@ -251,7 +251,33 @@ try {
       return a===window.__tourCiDecoder&&a.currentSrc===src&&!a.paused&&a.currentTime>time+0.15
     },{time,src:origin.origin+audioPath})
    }
-   if(cfg.touch)await page.getByRole('button',{name:'Open menu',exact:true}).tap()
+   if(cfg.touch){
+    // The actual app may be offline on a loopback-only runner. Keep the
+    // connectivity notice visible and prove its real layout does not cover
+    // the menu before performing the same ordinary touch navigation.
+    await page.evaluate(()=>{document.querySelector('#main[data-podcast-dock-scroll]')?.scrollTo({top:0,left:0,behavior:'instant'});window.scrollTo({top:0,left:0,behavior:'instant'})})
+    const menu=page.getByRole('button',{name:'Open menu',exact:true})
+    const measure=()=>menu.evaluate(el=>{
+      const rect=node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}}
+      const banner=document.querySelector('.shell > .offline-banner'),box=rect(el),notice=banner?rect(banner):null
+      const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
+      const dismiss=banner?.querySelector('button')
+      return {online:navigator.onLine,menu:box,hit:el.contains(hit),notice,noticeRole:banner?.getAttribute('role')??null,
+        noticeText:banner?.querySelector('.offline-banner-content span')?.textContent??null,
+        noticePosition:banner?getComputedStyle(banner).position:null,dismiss:dismiss?rect(dismiss):null,
+        viewport:{width:innerWidth,height:innerHeight},scrollWidth:document.documentElement.scrollWidth}
+    })
+    const receipt=await measure()
+    const admitted=r=>{assert.ok(r.hit&&r.menu.width>=44&&r.menu.height>=44&&r.menu.top>=-1&&r.menu.bottom<=r.viewport.height+1&&r.menu.left>=-1&&r.menu.right<=r.viewport.width+1,JSON.stringify(r));
+      if(!r.online)assert.ok(r.notice&&r.noticeRole==='alert'&&r.noticeText?.includes('currently offline'),JSON.stringify(r));
+      if(r.notice)assert.ok(r.noticePosition==='relative'&&r.notice.top>=-1&&r.notice.width>0&&r.notice.height>0&&r.notice.left>=-1&&r.notice.right<=r.viewport.width+1&&r.notice.bottom<=r.menu.top+1&&r.dismiss?.width>=44&&r.dismiss?.height>=44,JSON.stringify(r))}
+    admitted(receipt)
+    const capture=await page.screenshot({path:path.join(out,name+'-playback-navigation-offline-layout.png'),animations:'disabled'})
+    const after=await measure();admitted(after)
+    assert.equal(after.online,receipt.online,'capture must not alter connectivity')
+    row.playbackNavigation={before:receipt,after,pngSha256:sha(capture)}
+    await menu.tap()
+   }
    await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('link',{name:'Help & Learning',exact:true})[cfg.touch?'tap':'click']()
    await page.waitForURL('**/help')
    await samePlayback()

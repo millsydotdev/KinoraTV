@@ -379,12 +379,12 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     }finally{finish()}
   },20_000)
   it('refuses an ordinary subtitle-language change without publishing it, then saves the exact retry', async () => {
-    const key = 'kinora.prefs.v2'
-    const peer = key + '.sibling'
+    const preferenceStorageSlot = 'kinora.prefs.v2'
+    const peer = preferenceStorageSlot + '.sibling'
     const initial = { ...defaultPrefs, subtitleLanguage: 'English', audioLanguage: 'Welsh' }
     const raw = JSON.stringify(initial)
     const sibling = JSON.stringify({ ...initial, subtitleLanguage: 'French' })
-    localStorage.setItem(key, raw)
+    localStorage.setItem(preferenceStorageSlot, raw)
     localStorage.setItem(peer, sibling)
     const render = async () => {
       await act(async () => root!.render(
@@ -404,7 +404,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     let deny = true
     let attempts = 0
     const spy = vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
-      if (target === key && JSON.parse(value).subtitleLanguage === 'Spanish') {
+      if (target === preferenceStorageSlot && JSON.parse(value).subtitleLanguage === 'Spanish') {
         attempts++
         if (deny) throw new Error('Authored preference storage refusal')
       }
@@ -422,13 +422,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       await choose()
       expect(document.body.textContent).toContain('Could not save this preference')
       expect(language().value).toBe('English')
-      expect(localStorage.getItem(key)).toBe(raw)
+      expect(localStorage.getItem(preferenceStorageSlot)).toBe(raw)
       expect(localStorage.getItem(peer)).toBe(sibling)
       expect(attempts).toBe(1)
       deny = false
       await choose()
       expect(language().value).toBe('Spanish')
-      expect(JSON.parse(localStorage.getItem(key)!)).toEqual(sanitizePrefs({ ...initial, subtitleLanguage: 'Spanish' }))
+      expect(JSON.parse(localStorage.getItem(preferenceStorageSlot)!)).toEqual(sanitizePrefs({ ...initial, subtitleLanguage: 'Spanish' }))
       expect(localStorage.getItem(peer)).toBe(sibling)
       expect(attempts).toBe(2)
       await act(async () => { root!.unmount() })
@@ -440,14 +440,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   })
 
   it('keeps ordinary preference reset open on storage failure and only acknowledges a saved retry', async () => {
-    const key = 'kinora.prefs.v2'
-    const peer = key + '.sibling'
+    const preferenceStorageSlot = 'kinora.prefs.v2'
+    const peer = preferenceStorageSlot + '.sibling'
     localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','sibling'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
     const library = 'kinora.library.v2'
     const initial = { ...defaultPrefs, autoplayNext: false, audioLanguage: 'Welsh', subtitles: true, guideZoom: 2 }
     const raw = JSON.stringify(initial)
     const sibling = JSON.stringify({ ...initial, audioLanguage: 'French' })
-    localStorage.setItem(key, raw)
+    localStorage.setItem(preferenceStorageSlot, raw)
     localStorage.setItem(peer, sibling)
     localStorage.setItem(library, JSON.stringify({ favourites: ['movie:fixture-saved'] }))
     await renderSettingsLocalMediaFlow('/settings/data')
@@ -456,7 +456,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     let deny = true
     let resetWrites = 0
     vi.spyOn(localStorage, 'setItem').mockImplementation((target, value) => {
-      if (target === key && JSON.parse(value).autoplayNext === true) {
+      if (target === preferenceStorageSlot && JSON.parse(value).autoplayNext === true) {
         resetWrites++
         if (deny) throw new Error('Authored reset storage refusal')
       }
@@ -470,7 +470,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => submit().click())
     expect(document.querySelector('dialog[open] [role="alert"]')?.textContent).toContain('Your preferences are unchanged')
     expect(document.body.textContent).not.toContain('Done')
-    expect(localStorage.getItem(key)).toBe(raw)
+    expect(localStorage.getItem(preferenceStorageSlot)).toBe(raw)
     expect(localStorage.getItem(peer)).toBe(sibling)
     expect(localStorage.getItem(library)).toBe(libraryBefore)
     expect(resetWrites).toBe(1)
@@ -479,7 +479,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => submit().click())
     expect(submit()).toBeUndefined()
     expect(document.body.textContent).toContain('Done')
-    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(sanitizePrefs(defaultPrefs))
+    expect(JSON.parse(localStorage.getItem(preferenceStorageSlot)!)).toEqual(sanitizePrefs(defaultPrefs))
     expect(localStorage.getItem(peer)).toBe(sibling)
     expect(localStorage.getItem(library)).toBe(libraryBefore)
     expect(resetWrites).toBe(2)
@@ -1085,8 +1085,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   })
 
   it.each([false, true])('keeps viewing history at its saved value %s when changing it is refused', async (initial) => {
-    const key = 'kinora.prefs.v2'
-    localStorage.setItem(key, JSON.stringify({ ...defaultPrefs, keepHistory: initial }))
+    const preferenceStorageSlot = 'kinora.prefs.v2'
+    localStorage.setItem(preferenceStorageSlot, JSON.stringify({ ...defaultPrefs, keepHistory: initial }))
 
     await act(async () => {
       root!.render(
@@ -1109,7 +1109,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const actualSet = localStorage.setItem.bind(localStorage)
     let refused = false
     const writer = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
-      if (name === key && JSON.parse(value).keepHistory === !initial) {
+      if (name === preferenceStorageSlot && JSON.parse(value).keepHistory === !initial) {
         refused = true
         throw new DOMException('Fixture quota refusal', 'QuotaExceededError')
       }
@@ -1120,7 +1120,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       await settle()
       expect(refused).toBe(true)
       expect(control!.getAttribute('aria-checked')).toBe(String(initial))
-      expect(JSON.parse(localStorage.getItem(key)!).keepHistory).toBe(initial)
+      expect(JSON.parse(localStorage.getItem(preferenceStorageSlot)!).keepHistory).toBe(initial)
       expect(document.body.textContent).toContain(initial ? 'Recording remains on.' : 'Recording remains paused.')
     } finally {
       writer.mockRestore()
@@ -1128,7 +1128,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => control!.click())
     await settle()
     expect(control!.getAttribute('aria-checked')).toBe(String(!initial))
-    expect(JSON.parse(localStorage.getItem(key)!).keepHistory).toBe(!initial)
+    expect(JSON.parse(localStorage.getItem(preferenceStorageSlot)!).keepHistory).toBe(!initial)
   })
 
   it('rolls back earlier sections when a later section of a JSON backup is invalid', async () => {
@@ -1449,13 +1449,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   // Keep the real Appearance tree and focus checks. The full Happy DOM render
   // exceeds the default budget on a shared CPU, so scope extra time to this case.
   it('restores focus to the actual scoped material control when Reset removes its button', async () => {
-    const key = 'kinora.prefs.v2'
-    const keyPeer = key + '.sibling'
+    const preferenceStorageSlot = 'kinora.prefs.v2'
+    const keyPeer = preferenceStorageSlot + '.sibling'
     const stored = JSON.stringify({ ...defaultPrefs, material: {
       ...defaultPrefs.material, surfaces: { ...defaultPrefs.material.surfaces, sidebar: { opacity: 1, blur: 0 } },
     } })
     const peer = JSON.stringify({ ...defaultPrefs, theme: 'light' })
-    localStorage.setItem(key, stored)
+    localStorage.setItem(preferenceStorageSlot, stored)
     localStorage.setItem(keyPeer, peer)
     // The appearance draft has no local-media dependency. Mount only the real
     // route and its providers rather than waiting on unrelated library reads.
@@ -1486,7 +1486,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.activeElement).toBe(range)
     expect(range.parentElement?.textContent).toMatch(/Inherits (global|role)/)
     expect(document.querySelector('button[aria-label="Reset Surface blur to inherited"]')).not.toBeNull()
-    expect(localStorage.getItem(key)).toBe(stored)
+    expect(localStorage.getItem(preferenceStorageSlot)).toBe(stored)
     expect(localStorage.getItem(keyPeer)).toBe(peer)
   }, 15_000)
 

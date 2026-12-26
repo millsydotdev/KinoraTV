@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Icon } from './Icon'
 
 export interface PdfCanvasViewerProps {
@@ -456,22 +456,22 @@ export function PdfCanvasViewer({
     }
   }, [bytes, renderKey, pageNumber, numPages, scale, fitWidth, rotation, containerWidth])
 
-  // Keyboard page navigation
-  useEffect(() => {
-    if (numPages <= 1) return
-    const onKey = (e: KeyboardEvent) => {
-      if (document.activeElement !== canvasRef.current) return
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        e.preventDefault()
-        setPageNumber((p) => Math.min(numPages, p + 1))
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault()
-        setPageNumber((p) => Math.max(1, p - 1))
-      }
+  // The focused canvas owns page shortcuts before the global window
+  // spatial-navigation listener can move focus to another control. Keep
+  // bubbling so global keyboard activity is still recorded; its action
+  // dispatcher respects defaultPrevented.
+  const handleCanvasKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
+    if (event.defaultPrevented || numPages <= 1 || loading ||
+        event.target !== canvasRef.current || document.activeElement !== canvasRef.current ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+      event.preventDefault()
+      setPageNumber((p) => Math.min(numPages, p + 1))
+    } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+      event.preventDefault()
+      setPageNumber((p) => Math.max(1, p - 1))
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [numPages])
+  }
 
   return (
     <div
@@ -680,6 +680,7 @@ export function PdfCanvasViewer({
       >
         <canvas
           ref={canvasRef}
+          onKeyDown={handleCanvasKeyDown}
           className="pdf-reader-page-canvas"
           tabIndex={0}
           aria-label={error && numPages === 0 ? 'PDF page unavailable' : `PDF page ${pageNumber} of ${title}`}

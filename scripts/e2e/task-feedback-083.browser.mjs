@@ -310,10 +310,31 @@ try{
  try{
   await peer.goto(peerUrl,{waitUntil:'domcontentloaded'})
   const callsBeforeHistory=(await facts()).calls
-  await peer.evaluate(rows=>{for(const [slot,row] of rows)localStorage.setItem(slot,JSON.stringify(row))},[[receiptSlot(currentReceipt),currentReceipt],[receiptSlot(brokenReceipt),brokenReceipt]])
   await page.bringToFront()
+  // Each real storage mutation has its own cross-document event. Do not
+  // assume that consecutive writes in the peer are atomic to this window.
+  // Capture the exact trusted delivered events without simulating them.
+  await page.evaluate(()=>{
+   window.__083PeerReceiptEvents=[]
+   window.addEventListener('storage',event=>{
+    if(event.key?.startsWith('kinora.task_receipt.v1.'))window.__083PeerReceiptEvents.push({key:event.key,value:event.newValue,trusted:event.isTrusted})
+   })
+  })
+  const peerWrite=async receipt=>{
+   const slot=receiptSlot(receipt),value=JSON.stringify(receipt)
+   const before=await page.evaluate(()=>window.__083PeerReceiptEvents.length)
+   await peer.evaluate(({slot,value})=>localStorage.setItem(slot,value),{slot,value})
+   await page.waitForFunction(({slot,value,before})=>window.__083PeerReceiptEvents.slice(before).some(e=>e.key===slot&&e.value===value&&e.trusted===true),{slot,value,before})
+   assert.equal(await page.evaluate(slot=>localStorage.getItem(slot),slot),value)
+  }
+  const unavailable=drawer.getByText('Some task history could not be read or cleared. Check storage before trying again.',{exact:true})
+  // Cold/unadmitted history: corruption is observed before any valid row.
+  await peerWrite(brokenReceipt)
   await show()
-  await drawer.getByText('Some task history could not be read or cleared. Check storage before trying again.',{exact:true}).waitFor()
+  await unavailable.waitFor()
+  assert.equal(await rows().count(),0)
+  await peerWrite(currentReceipt)
+  await unavailable.waitFor()
   assert.equal(await drawer.getByText('No background tasks.',{exact:true}).count(),0)
   assert.equal(await rows().count(),0)
   await hit(button('Recheck saved history',drawer))
@@ -332,6 +353,34 @@ try{
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(retiredReceipt)),JSON.stringify(retiredReceipt))
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(currentReceipt)),JSON.stringify(currentReceipt))
   await log('11b-current-history-checked-recovery')
+  // Distinct already-admitted history: a later malformed peer receipt
+  // retires the previously confirmed badge without inventing a native job
+  // or deleting the last-read generic row. A checked read may restore it.
+  await peerWrite(brokenReceipt)
+  await unavailable.waitFor()
+  const lastRead=rows().filter({has:page.getByText('Local folder scan',{exact:true})})
+  await status(lastRead,'Not confirmed').waitFor()
+  assert.equal(await rows().count(),1)
+  assert.equal(await status(lastRead,'Done').count(),0)
+  assert.equal(await lastRead.getByRole('progressbar').count(),0)
+  await lastRead.getByText('Last-read saved outcome could not be rechecked.',{exact:true}).first().waitFor()
+  assert.equal(await drawer.getByText('No background tasks.',{exact:true}).count(),0)
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(currentReceipt)),JSON.stringify(currentReceipt))
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(brokenReceipt)),JSON.stringify(brokenReceipt))
+  assert.deepEqual((await facts()).calls,callsBeforeHistory)
+  await log('11b1-admitted-history-retired-on-unreadable')
+  await page.evaluate(k=>localStorage.removeItem(k),receiptSlot(brokenReceipt))
+  await hit(button('Recheck saved history',drawer))
+  await status(lastRead,'Done').waitFor()
+  assert.equal(await unavailable.count(),0)
+  assert.equal(await status(lastRead,'Not confirmed').count(),0)
+  assert.equal(await rows().count(),1)
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),receiptSlot(currentReceipt)),JSON.stringify(currentReceipt))
+  assert.deepEqual((await facts()).calls,callsBeforeHistory)
+  await log('11b2-admitted-history-checked-restoration')
+  report.peerReceiptEvents=await page.evaluate(()=>window.__083PeerReceiptEvents.slice())
+  assert.ok(report.peerReceiptEvents.filter(event=>event.key===receiptSlot(brokenReceipt)&&event.value===JSON.stringify(brokenReceipt)&&event.trusted===true).length>=2)
+  assert.ok(report.peerReceiptEvents.some(event=>event.key===receiptSlot(currentReceipt)&&event.value===JSON.stringify(currentReceipt)&&event.trusted===true))
   await peer.evaluate(({slot,receipt})=>localStorage.setItem(slot,JSON.stringify(receipt)),{slot:receiptSlot(peerRunning),receipt:peerRunning})
   const foreignRunning=rows().filter({has:page.getByText('Update programme guide',{exact:true})})
   await status(foreignRunning,'Not confirmed').waitFor()

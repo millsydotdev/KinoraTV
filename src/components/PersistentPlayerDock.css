@@ -441,6 +441,24 @@
     scroll-padding-block: 8px;
   }
 
+  /* The offline row is intrinsic, so reserve it within the handheld
+     scrollport's viewport instead of creating a second document scroll.
+     Keep a top video dock's existing band above the notice, never over it. */
+  .shell:not(.is-setup):has(> .offline-banner):has(> #main[data-podcast-dock-scroll]) {
+    block-size: 100dvh;
+    min-block-size: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .shell:not(.is-setup):has(> #main[data-podcast-dock-scroll]) > .offline-banner {
+    margin-block-start: var(--podcast-dock-band-start, 0px);
+  }
+  .shell:not(.is-setup):has(> .offline-banner) > #main[data-podcast-dock-scroll] {
+    block-size: auto;
+    min-block-size: 0;
+    margin-block-start: 0;
+    margin-block-end: var(--podcast-dock-band-end, 0px);
+  }
+
   body[data-modal-open='true'] #main[data-podcast-dock-scroll] {
     overflow-y: hidden;
   }

@@ -1658,28 +1658,6 @@
   .settings-page .switch:not(:disabled):active::before { outline: 2px solid ButtonText; outline-offset: -3px; }
 }
 
-/* The existing connection notice takes real space on Settings. It scrolls with
- * the document rather than covering the search/header at larger text sizes.
- * Supports both the original sibling and the Setup shell's single banner. */
-.offline-banner:has(+ .shell .settings-page),
-.shell:has(.settings-page) > .offline-banner {
-  position: relative;
-  grid-column: 1 / -1;
-  padding-block-start: max(8px, var(--safe-top, 0px));
-}
-.shell:has(.settings-page):has(> .offline-banner) { grid-template-rows: auto 1fr; }
-.offline-banner:has(+ .shell .settings-page) .offline-banner-content,
-.shell:has(.settings-page) > .offline-banner .offline-banner-content {
-  min-inline-size: 0;
-  overflow-wrap: break-word;
-}
-.offline-banner:has(+ .shell .settings-page) .offline-banner-dismiss,
-.shell:has(.settings-page) > .offline-banner .offline-banner-dismiss {
-  flex: 0 0 auto;
-  min-inline-size: 44px;
-  min-block-size: 44px;
-}
-
 /* At narrow phone widths, the colour title and its explanatory text have
    independent min-content widths. Stacking them prevents enlarged labels
    from pushing a native control or its row outside the colour card. */

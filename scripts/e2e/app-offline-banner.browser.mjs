@@ -28,6 +28,7 @@ const cases = [
     { width:844,height:390,touch:true },
     { width:320,height:568,touch:true },
   ].map(c=>({...c,route:'/books',text:'Books, Ebooks & Reading',completed:true,books:true})),
+  ...[{width:390,height:844},{width:740,height:390},{width:320,height:568}].map(c=>({...c,touch:true,route:'/podcasts',text:'Podcasts & Audio Series',completed:true,podcasts:true})),
 ]
 try {
   for (const c of cases) {
@@ -46,7 +47,7 @@ try {
             startedAt:1,updatedAt:1,completedAt:completed?1:null,legacyConfigured:false,
           }))
           localStorage.setItem('kinora.version.v1','0.6.2')
-          localStorage.setItem('kinora.prefs.v2',JSON.stringify({ refreshSchedule:'manual',keepHistory:false }))
+          localStorage.setItem('kinora.prefs.v2',JSON.stringify({ refreshSchedule:'manual',keepHistory:false,...(completed&&location.pathname==='/podcasts'?{textSize:'large'}:{}) }))
         }
       }, c)
       await page.goto(origin+c.route)
@@ -87,6 +88,27 @@ try {
         await page.keyboard.press('Escape')
         await menu.waitFor({state:'hidden'})
         await checkBookNotice(alert)
+      }
+      if(c.podcasts){
+        const menu=page.getByRole('button',{name:'Open menu',exact:true})
+        const checkPodcastNotice=async notice=>{
+          await page.evaluate(()=>{document.querySelector('#main[data-podcast-dock-scroll]')?.scrollTo({top:0,left:0,behavior:'instant'});window.scrollTo({top:0,left:0,behavior:'instant'})})
+          const menuBox=await menu.boundingBox(),noticeBox=await notice.boundingBox(),dismissBox=await notice.getByRole('button').boundingBox()
+          assert(menuBox&&noticeBox&&dismissBox)
+          assert(noticeBox.y>=-1&&noticeBox.y+noticeBox.height<=menuBox.y+1,'Offline notice overlaps the open-menu control')
+          assert(menuBox.width>=44&&menuBox.height>=44&&dismissBox.width>=44&&dismissBox.height>=44)
+          assert(await notice.evaluate(el=>getComputedStyle(el).position==='relative'),'Notice must occupy document flow')
+          assert(await menu.evaluate(el=>{const b=el.getBoundingClientRect();return el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}),'Open menu must own its actual hit')
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=c.width+1)
+        }
+        await checkPodcastNotice(alert)
+        await menu.tap()
+        const nav=page.getByRole('navigation',{name:'Primary navigation',exact:true})
+        await nav.waitFor()
+        await page.getByRole('button',{name:'Close navigation menu',exact:true}).tap()
+        await nav.waitFor({state:'hidden'})
+        assert.equal(await page.evaluate(()=>navigator.onLine),false)
+        await checkPodcastNotice(alert)
       }
       await dismiss(alert.getByRole('button',{name:'Dismiss offline notice'}))
       await alert.waitFor({ state:'hidden' })
