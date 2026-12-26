@@ -265,12 +265,12 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
       voyageCard?.querySelector<HTMLButtonElement>('.opds-acq-btn')?.click()
     })
     await vi.waitFor(() => expect(host.textContent).toContain('The harbour lights faded behind the stern'))
+    await vi.waitFor(() => expect(host.textContent).toContain('Opened "Northern Voyage Log"'))
 
     // 6. Advance to Chapter 2 and add a bookmark
-    const nextChapterBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      b.textContent?.includes('Next') || b.getAttribute('aria-label')?.toLowerCase().includes('next chapter'),
-    )
-    expect(nextChapterBtn).toBeDefined()
+    const nextChapterBtn = host.querySelector<HTMLButtonElement>('.book-reader-footer button[aria-label="Next page"]')
+    expect(nextChapterBtn).not.toBeNull()
+    expect(nextChapterBtn?.disabled).toBe(false)
     await act(async () => {
       nextChapterBtn!.click()
     })
