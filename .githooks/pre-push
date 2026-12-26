@@ -6,6 +6,19 @@ set -euo pipefail
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+# Special scheduling is only for the exact authorized preview push.
+# All other destination refs keep the original ordinary gate.
+if [ -t 0 ]; then
+  echo "Preview pre-push requires Git's exact push-ref input." >&2; exit 1
+fi
+PUSH_REFS="$(cat)"
+GATE_MODE="$(printf '%s\n' "$PUSH_REFS" | node scripts/full-preview-test-plan.mjs --select "${1-}" "${2-}")"
+case "$GATE_MODE" in
+  partitioned) printf '%s\n' "$PUSH_REFS" | node scripts/test-full-preview.mjs "${1-}" "${2-}" --verify-only ;;
+  ordinary) ;;
+  *) echo "Unknown full preview gate selection" >&2; exit 1 ;;
+esac
+
 echo "=========================================================="
 echo "             KINORA PRE-PUSH QUALITY GATE                 "
 echo "=========================================================="
@@ -24,7 +37,11 @@ echo "==> [pre-push 4/6] Running TypeScript static typecheck..."
 npm run typecheck
 
 echo "==> [pre-push 5/6] Running full frontend Vitest suite..."
-npm test
+if [ "$GATE_MODE" = partitioned ]; then
+  printf '%s\n' "$PUSH_REFS" | node scripts/test-full-preview.mjs "${1-}" "${2-}"
+else
+  npm test
+fi
 
 if command -v cargo >/dev/null 2>&1; then
   echo "==> [pre-push 6/6] Running Rust fmt, clippy, and unit tests..."
@@ -33,6 +50,10 @@ if command -v cargo >/dev/null 2>&1; then
   npm run test:rust
 else
   echo "WARN: cargo not found on PATH; skipping Rust pre-push checks (CI will enforce them)."
+fi
+
+if [ "$GATE_MODE" = partitioned ]; then
+  printf '%s\n' "$PUSH_REFS" | node scripts/test-full-preview.mjs "${1-}" "${2-}" --verify-only
 fi
 
 echo "=========================================================="
