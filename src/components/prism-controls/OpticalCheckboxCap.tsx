@@ -7,12 +7,12 @@ import { safeHex } from '../../lib/theme'
 const DESIGN_BOX=100, CAP=1.2, REST_BEND=.55, SWELL=1.18
 const size=48, center=size/2, box=22, unit=box/DESIGN_BOX, radius=box*.3
 const markScale=box/26
-type Palette={well:string;fill:string;ink:string}
+type Palette={well:string;fill:string;ink:string;edge:string|null}
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
   const read=(name:string)=>safeHex(css.getPropertyValue(name).trim())
   const well=read('--surface-input'),fill=read('--role-primary-action'),ink=read('--role-primary-action-ink')
-  return well&&fill&&ink?{well,fill,ink}:null
+  return well&&fill&&ink?{well,fill,ink,edge:read('--text-secondary')}:null
 }
 
 /** Actual existing shared WebGL optical engine, a first-party square cap over
@@ -25,7 +25,7 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
   const scale=(DESIGN_BOX*CAP*SWELL)/120
   const scaled=scaleOptics(sliderOptics,scale)
   const radiusInDesignUnits=(radius/box)*DESIGN_BOX
-  const optics={...scaled,restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*CAP*SWELL,frostBlur:Math.min(blur/unit,8)}
+  const optics={...scaled,rimIntensity:scaled.rimIntensity*.62,dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*.56,restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*CAP*SWELL,frostBlur:Math.min(blur/unit,8)}
   const glass=useGlassCanvas({width:size,height:size,unit,cursorLight:true,
     step(dt,reduced){
       if(reduced){press.current={x:held?1:0,v:0};return false}
@@ -38,6 +38,11 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
       bg.fillStyle=fill;bg.fill()
       // A token-controlled fill stays identifiable; only the cap edge bends it.
       // Real contrast is independently sampled after the shader has rendered.
+      if(palette&&!on&&palette.edge){
+        fg.save();fg.globalAlpha=.72;fg.strokeStyle=palette.edge;fg.lineWidth=1
+        roundRect(fg,center-box/2+.5,center-box/2+.5,box-1,box-1,Math.max(0,radius-.5))
+        fg.stroke();fg.restore()
+      }
       if(palette&&on){
         fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
         if(mixed){fg.moveTo(center-6*markScale,center);fg.lineTo(center+6*markScale,center)}

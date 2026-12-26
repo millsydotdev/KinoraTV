@@ -304,11 +304,25 @@ def run_case(browser, scheme, forced, side, kind="setting"):
                                 else '[data-sample="setting-switch"]')
             role_name="Subtitles"
         else:
-            sample=page.locator("section")
-            role_name="Notifications"
-        control=sample.get_by_role("switch",name=role_name,exact=True)
-        control.wait_for(state="attached",timeout=45000)
-        assert control.count()==1, "exact native Switch target not unique"
+            # The real upstream Switch label includes both Notifications and
+            # Banners and sounds. Select its unique original demo section and
+            # its one genuine role control without assuming an exact AX name.
+            sample=page.locator("section").filter(has=page.get_by_text("Notifications",exact=True)).filter(has=page.get_by_text("Banners and sounds",exact=True))
+        try:
+            sample.wait_for(state="attached",timeout=45000)
+            assert sample.count()==1,"exact genuine demo section not unique"
+            control=(sample.get_by_role("switch",name=role_name,exact=True) if side=="kinora" else sample.get_by_role("switch"))
+            control.wait_for(state="attached",timeout=45000)
+            assert control.count()==1, "exact native Switch target not unique"
+            if side=="official":
+                assert sample.get_by_text("Notifications",exact=True).count()==1
+                assert sample.get_by_text("Banners and sounds",exact=True).count()==1
+                record["upstreamControl"]=control.evaluate(r"""e=>({tag:e.tagName,id:e.id||null,role:e.getAttribute('role'),ariaLabel:e.getAttribute('aria-label'),labelledBy:e.getAttribute('aria-labelledby'),labelledByText:(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean).map(id=>document.getElementById(id)?.textContent?.trim()??null),labels:[...e.parentElement.querySelectorAll('label')].map(l=>({for:l.htmlFor,text:l.textContent.trim()})),description:e.getAttribute('aria-describedby')})""")
+                record["upstreamAX"]=control.aria_snapshot()
+        except Exception:
+            record["locatorDiagnostics"]=page.evaluate("""()=>({path:location.pathname,sections:[...document.querySelectorAll('section')].map(s=>({heading:s.querySelector('h2')?.textContent,controls:[...s.querySelectorAll('[role=switch],input[type=checkbox]')].map(e=>({tag:e.tagName,role:e.getAttribute('role'),id:e.id,ariaLabel:e.getAttribute('aria-label'),labelledBy:e.getAttribute('aria-labelledby')}))}))})""")
+            page.screenshot(path=str(out/(name+"-locator-failure.png")),animations="allow")
+            raise
         if side=="official":
             wrapper=control.locator("xpath=..")
             stage=control.locator("xpath=ancestor::section[1]")
