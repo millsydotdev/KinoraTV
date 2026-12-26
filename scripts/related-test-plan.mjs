@@ -3,6 +3,11 @@
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 export const ISOLATED_FILE = 'src/screens/SettingsHonesty.test.tsx'
+export const SETUP_FILE = 'src/screens/Setup.test.tsx'
+// The local four-worker preview has timed out on two different unchanged
+// full-application journeys (Setup and Home). Bound only this preview gate's
+// scheduling, keeping every file, assertion and original timeout intact.
+export const PREVIEW_REGULAR_WORKERS = 2
 export function normalize(root,file){
   if(typeof file!=='string'||!file)throw Error('Missing test file')
   const relative=path.relative(root,path.resolve(root,file)).split(path.sep).join('/')
@@ -22,9 +27,14 @@ export function planRelated(root,full,related){
   // converting an uncertain empty discovery into a green hook.
   const files=selected.length?selected:all
   const isolated=files.filter(file=>file===ISOLATED_FILE)
-  const regular=files.filter(file=>file!==ISOLATED_FILE)
+  const setup=files.filter(file=>file===SETUP_FILE)
+  const regular=files.filter(file=>file!==ISOLATED_FILE&&file!==SETUP_FILE)
+  // Setup's genuine full application mount/appearance preview has hit its
+  // unchanged 20s test deadline under parallel contention; run that whole
+  // discovered file in its own process, without changing its assertions.
   const groups=[...(isolated.length?[{name:'settings-honesty-isolated',workers:1,files:isolated}]:[]),
-    ...(regular.length?[{name:'remaining-related',workers:4,files:regular}]:[])]
+    ...(setup.length?[{name:'setup-isolated',workers:1,files:setup}]:[]),
+    ...(regular.length?[{name:'remaining-related',workers:PREVIEW_REGULAR_WORKERS,files:regular}]:[])]
   if(JSON.stringify(unique(groups.flatMap(g=>g.files),'Related partition'))!==JSON.stringify(files))throw Error('Related partition incomplete')
   return {full:all,related:selected,files,groups,emptyRelatedFullFallback:!selected.length}
 }

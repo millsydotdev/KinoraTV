@@ -1,0 +1,125 @@
+name: Components Preview Popover Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-popover.yml'
+      - 'scripts/components-preview/popover-comparison.py'
+      - 'src/components/prism-controls/**'
+      - 'src/components/OpticalSearchLayer*'
+      - 'src/components/design-system/**'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/index.css'
+      - 'src/App.css'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-popover-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-popover-group:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [desktop-light, desktop-dark, desktop-forced, mobile-light, mobile-dark, mobile-forced]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Verify exact pristine tracked source before dependency installation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          for checkout in . .comparison-reference; do
+            git -C "$checkout" diff --quiet --no-ext-diff --
+            git -C "$checkout" diff --cached --quiet --no-ext-diff --
+            test -z "$(git -C "$checkout" status --porcelain --untracked-files=no)"
+          done
+      - name: Install exact source dependencies without install scripts
+        run: |
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install bounded browser review dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/popover-preflight"
+          # The Ubuntu 22.04 runner defaults to Python 3.10. Pillow 13 requires >=3.11.
+          # Use the documented runner tool cache, not an implicit system interpreter.
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/popover-preflight/python-version.txt"
+          "$python" -m venv "$RUNNER_TEMP/popover-review"
+          "$RUNNER_TEMP/popover-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/popover-preflight/python-install.log"
+          "$RUNNER_TEMP/popover-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/popover-preflight/browser-install.log"
+      - name: Compare genuine official and first-party controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-popover.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-popover.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/docs/popover >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-comparison.py --output "$RUNNER_TEMP/popover-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --group "${{ matrix.group }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Retain actual comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: popover-comparison-${{ github.sha }}-${{ matrix.group }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/popover-preflight/
+            ${{ runner.temp }}/popover-evidence/
+            ${{ runner.temp }}/kinora-popover.log
+            ${{ runner.temp }}/official-popover.log
+          retention-days: 7
+          if-no-files-found: error
+  # No partial matrix or earlier run-attempt artifact can pass.
+  compare-popover:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-popover-group
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all six independent comparison groups
+        env:
+          MATRIX_RESULT: ${{ needs.compare-popover-group.result }}
+        run: test "$MATRIX_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: popover-comparison-${{ github.sha }}-*-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/popover-groups
+          merge-multiple: false
+      - name: Rehash every required current comparison PNG
+        run: |
+          # Independent decoded-pixel/crop/pair validation uses Pillow only.
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" -m venv "$RUNNER_TEMP/popover-aggregate"
+          "$RUNNER_TEMP/popover-aggregate/bin/pip" install Pillow==13.0.0
+          "$RUNNER_TEMP/popover-aggregate/bin/python" scripts/components-preview/popover-comparison.py --verify-aggregate "$RUNNER_TEMP/popover-groups" --kinora-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"

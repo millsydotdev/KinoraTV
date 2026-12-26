@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { playSourceOpticalFace,PLAY_SOURCE_OPTICS,PLAY_FIXED_PRESS_LIFT,PLAY_PRESS_FLASH } from './playSourceOpticalFace'
-import { boundedFixedPressLift,fixedOpticalPressScale } from '../../vendor/liquid-glass-source/fixed-press-lift'
+import { boundedFixedPressLift,fixedOpticalPressScale,fixedPressTransmission } from '../../vendor/liquid-glass-source/fixed-press-lift'
 describe('source Play optical role mapping', () => {
   it('uses bounded visual-only lens growth and keeps the measured safe glow share',()=>{
     const lift=boundedFixedPressLift(PLAY_FIXED_PRESS_LIFT,false)
@@ -16,6 +16,20 @@ describe('source Play optical role mapping', () => {
     expect(PLAY_SOURCE_OPTICS.pointerLight).toBe(false)
     expect(PLAY_SOURCE_OPTICS.borderColor).toBe('var(--text-primary)')
     expect(PLAY_SOURCE_OPTICS.dark?.borderColor).toBe('var(--text-primary)')
+  })
+  it('reduces only the held own tint/frost without changing the native lift or flash',()=>{
+    const amount=PLAY_SOURCE_OPTICS.pressTransmission!
+    expect(fixedPressTransmission(amount,0)).toBe(1)
+    expect(fixedPressTransmission(amount,.5)).toBeCloseTo(.84)
+    expect(fixedPressTransmission(amount,1)).toBeCloseTo(.68)
+    expect(fixedPressTransmission(amount,2)).toBeCloseTo(.68)
+    expect(fixedPressTransmission(amount,NaN)).toBe(1)
+    expect(fixedPressTransmission(NaN,1)).toBe(1)
+    expect(fixedPressTransmission(1,1)).toBeCloseTo(.55)
+    expect(fixedPressTransmission(-1,1)).toBe(1)
+    expect(fixedPressTransmission(0,1)).toBe(1)
+    expect(PLAY_SOURCE_OPTICS.bendDepth).toBeGreaterThan(1)
+    expect(PLAY_SOURCE_OPTICS.shadowOffset).toBeGreaterThan(1)
   })
   it('preserves the ordered Appearance signal within the clear range', () => {
     const low = playSourceOpticalFace(.60, 0), high = playSourceOpticalFace(.86, 8)

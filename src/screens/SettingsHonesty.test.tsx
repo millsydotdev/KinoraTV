@@ -1870,6 +1870,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const tier = [...document.querySelectorAll<HTMLSelectElement>('select')].find((control) => control.closest('label')?.textContent?.startsWith('Performance tier'))!
     const classic = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!
     const spatial = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-spatial')!
+    const previewTier = (button: HTMLButtonElement) => button.querySelector<HTMLElement>('.appearance-preview')!.style.getPropertyValue('--material-tier')
+    expect(previewTier(classic)).toBe(tier.value)
+    expect(previewTier(spatial)).toBe(tier.value)
     const apply = () => [...document.querySelectorAll<HTMLButtonElement>('.appearance-draft-bar button')].find((button) => button.textContent?.trim() === 'Apply changes')!.click()
     await act(async () => {
       tier.value = 'lightweight'
@@ -1878,6 +1881,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => apply())
     const saved = localStorage.getItem('kinora.prefs.v2')
     expect(JSON.parse(saved!).material.values.tier).toBe('lightweight')
+    expect(previewTier(classic)).toBe('lightweight')
+    expect(previewTier(spatial)).toBe('lightweight')
     await act(async () => classic.click())
     expect(tier.value).toBe('lightweight')
     expect(document.documentElement.dataset.materialTier).toBe('solid')
@@ -1887,6 +1892,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await act(async () => spatial.click())
     expect(tier.value).toBe('lightweight')
     expect(document.documentElement.dataset.materialTier).toBe('lightweight')
+    expect(previewTier(classic)).toBe('lightweight')
+    expect(previewTier(spatial)).toBe('lightweight')
     expect(spatial.getAttribute('aria-pressed')).toBe('true')
   }, 20_000)
 
@@ -2006,35 +2013,56 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   }, 20_000)
 
   it('clears the reset-preview toast after applying the appearance', async () => {
-    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
-    await act(async () => {
-      root!.render(
-        <MemoryRouter initialEntries={['/settings/appearance']}>
-          <ToastProvider>
-            <StoreProvider>
-              <Routes>
-                <Route path="/settings/:section" element={<Settings />} />
-              </Routes>
-            </StoreProvider>
-          </ToastProvider>
-        </MemoryRouter>
-      )
-    })
-    await settle()
-
-    const clickButton = async (label: string) => {
-      const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
-        .find((item) => item.textContent?.trim() === label)
-      expect(button).toBeDefined()
-      await act(async () => button!.click())
+    // The preview toast expires after 4.5 seconds by design. Keep this
+    // mounted owner/dismissal test independent of host wall-clock rendering
+    // contention, without replacing any actual toast or appearance action.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+    try {
+      localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
+      await act(async () => {
+        root!.render(
+          <MemoryRouter initialEntries={['/settings/appearance']}>
+            <ToastProvider>
+              <StoreProvider>
+                <Routes>
+                  <Route path="/settings/:section" element={<Settings />} />
+                </Routes>
+              </StoreProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        )
+      })
       await settle()
+
+      const clickButton = async (label: string) => {
+        const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
+          .find((item) => item.textContent?.trim() === label)
+        expect(button).toBeDefined()
+        await act(async () => button!.click())
+        await settle()
+      }
+
+      const previewClock = Date.now()
+      await clickButton('Reset to defaults')
+      expect(document.querySelector('.toasts')?.textContent).toContain('Previewing Kinora default appearance')
+      await clickButton('Apply changes')
+      expect(Date.now()).toBe(previewClock)
+
+      const activeToasts = [...document.querySelectorAll('.toasts .toast')].map((toast) => toast.textContent?.trim())
+      expect(activeToasts).toEqual(['Appearance applied to this profile'])
+
+      // The old keyed preview is removed before its normal expiry. The
+      // independent applied toast still expires through the real timer path.
+      await act(async () => { await vi.advanceTimersByTimeAsync(4500) })
+      expect(document.querySelectorAll('.toasts .toast')).toHaveLength(0)
+    } finally {
+      // Retire actual provider timers before restoring the real clock.
+      try {
+        if (root) await act(async () => root!.unmount())
+      } finally {
+        root = null
+        vi.useRealTimers()
+      }
     }
-
-    await clickButton('Reset to defaults')
-    expect(document.querySelector('.toasts')?.textContent).toContain('Previewing Kinora default appearance')
-    await clickButton('Apply changes')
-
-    const activeToasts = [...document.querySelectorAll('.toasts .toast')].map((toast) => toast.textContent?.trim())
-    expect(activeToasts).toEqual(['Appearance applied to this profile'])
   }, 20_000)
 })

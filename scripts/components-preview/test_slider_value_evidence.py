@@ -5,7 +5,7 @@ from pathlib import Path
 
 from slider_value_evidence import (
     ValueAdmissionFailure, ProtocolSampleTimeout, ProtocolSampleFailure,
-    bounded_protocol, protocol_sample,
+    bounded_protocol, protocol_sample, protocol_batch,
     admit_value,
     coherent_value,
     retain_failure_diagnostic,
@@ -162,6 +162,75 @@ class SliderValueEvidence(unittest.TestCase):
         self.assertEqual(raised.exception.transition['outcome'],'protocol-sample-failed')
         self.assertEqual(raised.exception.transition['samples'],[])
         self.assertEqual(len(self.reads),1)
+
+    def batched_admit(self, read, expected=41, which='official'):
+        def batch_sampler(*, timeout):
+            self.reads.append(timeout)
+            return protocol_batch({'result': {'type':'object','value':{'samples':read()}}}, 'fixture-native-pin')
+        return admit_value(None, expected, 'ArrowRight', which=which, record=self.record,
+                           checkpoint=lambda:self.checkpoints.append(self.clock()), timeout_error=FixtureTimeout,
+                           require_focus=True, clock=self.clock, sleep=self.clock.sleep, read_batch=batch_sampler)
+
+    def test_timed_three_current_samples_share_one_bounded_host_response(self):
+        def snapshots():
+            # Mirrors dark hosted first response cost (~1.5s). Three actual
+            # time-separated observations can arrive within the same 2.5s
+            # wall deadline without three separate transport startup costs.
+            self.clock.sleep(1.507)
+            return [{'browserElapsedMs':ms,'native':sample(41,text='41')} for ms in (2,52,102)]
+        self.assertEqual(self.batched_admit(snapshots)['value'],41)
+        self.assertEqual(self.reads,[2500])
+        transition=self.record['valueTransitions'][0]
+        self.assertEqual([x['browserElapsedMs'] for x in transition['samples']],[2,52,102])
+        self.assertEqual([x['consecutive'] for x in transition['samples']],[1,2,3])
+        self.assertEqual(len(set(x['elapsedMs'] for x in transition['samples'])),1)
+        self.assertEqual(transition['outcome'],'admitted')
+
+    def test_batched_stale_present_aria_still_terminal_semantic_mismatch(self):
+        def snapshots():
+            self.clock.sleep(.2)
+            return [{'browserElapsedMs':ms,'native':sample(41,text='40')} for ms in (2,52,102)]
+        with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(snapshots)
+        self.assertFalse(failure.exception.transition['admitted'])
+        self.assertTrue(all(not x['coherent'] for x in failure.exception.transition['samples']))
+        self.assertTrue(all(x['native']['ariaText']=='40' for x in failure.exception.transition['samples']))
+
+    def test_batch_cannot_backdate_late_response_or_duplicate_timestamps(self):
+        def late():
+            self.clock.sleep(2.501)
+            return [{'browserElapsedMs':ms,'native':sample(41,text='41')} for ms in (2,52,102)]
+        with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(late)
+        self.assertEqual(failure.exception.transition['outcome'],'deadline-without-current-sample')
+        self.assertTrue(all(not x['withinDeadline'] for x in failure.exception.transition['samples']))
+        self.record={};self.clock=Clock()
+        with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(lambda:[{'browserElapsedMs':ms,'native':sample(41,text='41')} for ms in (2,2,102)])
+        self.assertEqual(failure.exception.transition['outcome'],'protocol-sample-failed')
+        self.assertEqual(failure.exception.transition['samples'],[])
+
+    def test_batch_must_refuse_replacement_and_incomplete_current_evidence(self):
+        for entries in (
+            [{'browserElapsedMs':5,'native':sample(41,text='41')}],
+            [{'browserElapsedMs':ms,'native':dict(sample(41,text='41'),pinToken='successor')} for ms in (2,52,102)],
+        ):
+            self.record={};self.clock=Clock()
+            with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(lambda:entries)
+            self.assertEqual(failure.exception.transition['outcome'],'protocol-sample-failed')
+        self.record={};self.clock=Clock()
+        with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(lambda:[{'browserElapsedMs':4,'native':dict(sample(41,text='41'),pinCurrent=False)}])
+        self.assertEqual(failure.exception.transition['outcome'],'pinned-native-disconnected-or-replaced')
+        self.assertFalse(failure.exception.transition['admitted'])
+
+    def test_batch_cannot_admit_earlier_three_when_newer_member_disagrees(self):
+        batches=iter([
+            [{'browserElapsedMs':ms,'native':sample(41,text=txt)} for ms,txt in ((2,'40'),(52,'41'),(102,'41'))],
+            [{'browserElapsedMs':ms,'native':sample(41,text=txt)} for ms,txt in ((2,'41'),(52,'40'),(102,'40'))],
+        ])
+        def snapshots():
+            self.clock.sleep(1.2)
+            return next(batches)
+        with self.assertRaises(ValueAdmissionFailure) as failure:self.batched_admit(snapshots)
+        self.assertFalse(failure.exception.transition['admitted'])
+        self.assertEqual(failure.exception.transition['samples'][-1]['native']['ariaText'],'40')
 
     def test_bounded_protocol_does_not_wait_for_cancelled_transport_cleanup(self):
         async def test():

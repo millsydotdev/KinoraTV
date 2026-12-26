@@ -11,10 +11,14 @@ export const PLAY_FIXED_PRESS_LIFT=.055
 export const PLAY_SOURCE_OPTICS:GlassOptics={
   pointerLight:false,
   rim:1.02,rimWidth:.94,bevel:1.04,fresnel:1.05,
-  inner:1.02,reflection:1.08,caustic:.8,
+  // At full actual press, preserve more of the stage texture rather than
+  // increasing the flash under the label. The same rim bends into a slightly
+  // deeper shoulder and the separation below the body remains optical only.
+  pressTransmission:.32,bendDepth:1.10,bendCurve:1.72,
+  inner:1.08,reflection:1.14,caustic:.8,
   borderColor:'var(--text-primary)',borderAlpha:.12,borderWidth:.8,
   dark:{borderColor:'var(--text-primary)',borderAlpha:.10},
-  shadow:1.04,shadowSoftness:1.05,
+  shadow:1.09,shadowSoftness:1.08,shadowOffset:1.12,
 }
 
 export function playSourceOpticalFace(tint: number, blur: number) {

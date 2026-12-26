@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Genuine pinned optical Play Button evidence; no superiority/production claim."""
 import argparse
+import base64
 import hashlib
 import json
 import subprocess
@@ -31,25 +32,27 @@ scheme = "dark" if args.case in ("dark","dark-default") else "light"
 forced = args.case == "forced"
 required_cases=["official","kinora"]
 required_states=["rest","held","focus","keyboard"] if forced else ["rest","held","focus","keyboard","pull","released"]
+original_states=["original-rest"] if forced else ["original-rest","original-held","original-focus"]
+comparison_states=required_states if forced else [*required_states,*original_states]
 # Every state retains the actual viewport and the exact unscaled crop. The
-# untouched original scene and Kinora-only Pause are separate, not pair counts.
+# original-scene pairs and normalized pairs are explicitly distinct; Pause is Kinora-only.
 required_artifacts=[f"{side}-{state}{suffix}.png" for side in required_cases
-                    for state in (*required_states,"original-rest") for suffix in ("","-viewport")]
-required_artifacts += [f"{state}-side-by-side.png" for state in required_states]
+                    for state in (*required_states,*original_states) for suffix in ("","-viewport")]
+required_artifacts += [f"{state}-side-by-side.png" for state in comparison_states]
 required_artifacts += ["kinora-pause.png","kinora-pause-viewport.png"]
 if not forced:
     required_artifacts += ["kinora-reduced-motion.png","kinora-reduced-motion-viewport.png"]
-    diagnostic_names=[f"{side}-{state}" for side in required_cases for state in (*required_states,"original-rest")]+["kinora-pause","kinora-reduced-motion"]
+    diagnostic_names=[f"{side}-{state}" for side in required_cases for state in (*required_states,*original_states)]+["kinora-pause","kinora-reduced-motion"]
     required_artifacts += [f"{name}-contrast-{mode}.png" for name in diagnostic_names for mode in ("backing","black","white","restored")]
 report = {
     "classification": "Actual hosted Play optical/interaction evidence, no superiority or release claim",
     "officialSha": args.official_sha, "kinoraSha": args.kinora_sha,
     "case": args.case, "viewport": [1440, 900], "deviceScale": 1,
     "scope": "Original Button demo Play vs first-party Lab source optical Play. Pause is Kinora-only; official Play demo has no application callback.",
-    "requiredCases":required_cases,"requiredCaptures":required_states,"requiredComparisons":required_states,
+    "requiredCases":required_cases,"requiredCaptures":required_states,"requiredOriginalCaptures":original_states,"requiredComparisons":comparison_states,
     "requiredArtifactFiles":required_artifacts,"completedCases":[],"completedComparisons":[],
     "executionComplete":False,"complete":False,"passed":False,
-    "sceneEvidence":"original-rest is captured before any backdrop CSS; ordinary paired evidence uses explicit normalized background colour only; forced evidence is not normalized",
+    "sceneEvidence":"original rest, held and keyboard focus are captured before any backdrop CSS (forced group already uses its original scene for every state). Ordinary comparison states additionally normalize backdrop colour only.",
     "cases": {}, "failures": [],
 }
 def checkpoint():
@@ -67,13 +70,19 @@ KNOWN_BLOCKED = {
 
 # The renderer deliberately counter-scales its canvas during upstream pull.
 # DPR must match the canvas's actual CSS layout dimensions, not its transformed rect.
-SAMPLE = r"""e=>{
+SAMPLE = r"""(e,p)=>{
  const s=getComputedStyle(e),r=e.getBoundingClientRect();
  const rect=b=>({left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height});
  const visible=n=>{for(let p=n;p&&p instanceof Element;p=p.parentElement){
    const z=getComputedStyle(p);if(z.display==='none'||z.visibility==='hidden'||+z.opacity===0)return false;
  }return true};
  const c=e.querySelector(':scope > canvas');
+ const checked=()=>{if(!e.isConnected||e.ownerDocument!==document||!(e instanceof HTMLButtonElement)||e.disabled||!visible(e))throw Error('Pinned native owner retired');if(p){
+   if(!p.stage.isConnected||!p.stage.contains(e)||p.stage.ownerDocument!==document)throw Error('Pinned stage owner retired');
+   if(c!==p.canvas||e.querySelector(':scope > canvas')!==c||(c&&!c.isConnected))throw Error('Pinned optical canvas occurrence changed');
+   const s=getComputedStyle(p.stage),scene={inline:p.stage.getAttribute('style'),background:s.background,backgroundColor:s.backgroundColor,texture:s.backgroundImage,surface:s.getPropertyValue('--glass-surface')};
+   if(JSON.stringify(scene)!==JSON.stringify(p.scene))throw Error('Actual original backdrop changed');
+ }};checked();
  const result={ready:e.hasAttribute('data-glass-ready'),host:e.hasAttribute('data-glass-host'),
   pulling:e.getAttribute('data-lab-pulling'),pullX:e.style.getPropertyValue('--kp-lab-pull-x'),
   pullY:e.style.getPropertyValue('--kp-lab-pull-y'),translate:s.translate,scale:s.scale,
@@ -88,15 +97,17 @@ SAMPLE = r"""e=>{
  if(c.width!==ew||c.height!==eh||(c.width===300&&c.height===150)||q.width<=0||q.height<=0)return result;
  const ctx=c.getContext('2d');if(!ctx)return result;
  const data=ctx.getImageData(0,0,c.width,c.height).data;
- let hash=2166136261,count=0,l=c.width,t=c.height,rr=-1,b=-1;
+ let count=0,l=c.width,t=c.height,rr=-1,b=-1;
  for(let i=0;i<data.length;i++){
-   hash=Math.imul(hash^data[i],16777619);
    if(i%4===3&&data[i]){const px=(i-3)/4,x=px%c.width,y=Math.floor(px/c.width);
      count++;l=Math.min(l,x);t=Math.min(t,y);rr=Math.max(rr,x);b=Math.max(b,y)}
  }
  if(!count)return result;
  const sx=q.width/c.width,sy=q.height/c.height;
- result.paint={hash:hash>>>0,count,width:c.width,height:c.height,alpha:{left:q.left+l*sx,
+ // Encode this exact synchronous RGBA snapshot; no event-loop yield before return.
+ let binary="";for(let i=0;i<data.length;i+=32768)binary+=String.fromCharCode(...data.subarray(i,i+32768));
+ const rgba=btoa(binary);checked();
+ result.paint={rgba,count,width:c.width,height:c.height,alpha:{left:q.left+l*sx,
    top:q.top+t*sy,right:q.left+(rr+1)*sx,bottom:q.top+(b+1)*sy}};
  return result;
 }"""
@@ -105,14 +116,34 @@ def signature(v):
     # Real optical bytes plus actual transformed host bounds; no invented pixels.
     rr=v["rect"]
     return (v["ready"], v["paint"] and (v["paint"]["hash"],v["paint"]["count"],
-            v["paint"]["width"],v["paint"]["height"],tuple(round(v["paint"]["alpha"][k],2) for k in ("left","top","right","bottom"))),
-            tuple(round(rr[k],2) for k in ("left","top","right","bottom")),
-            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"],v["outlineColor"],v["focus"],v["active"],v["color"],v["canvasVisible"])
+            v["paint"]["width"],v["paint"]["height"],tuple(v["paint"]["alpha"][k] for k in ("left","top","right","bottom"))),
+            tuple(rr[k] for k in ("left","top","right","bottom")),
+            v["translate"],v["scale"],v["transform"],v["background"],v["border"],v["outline"],v["outlineWidth"],v["outlineOffset"],v["outlineColor"],v["focus"],v["active"],v["color"],v["host"],v["canvasPresent"],v["canvasVisible"],v.get("canvas"),v["pulling"],v["pullX"],v["pullY"])
 
-def settle(page, control, *, optical, native_required=False):
+def hash_sample(frame):
+    paint=frame["paint"]
+    if paint is not None:
+        encoded=paint.pop("rgba")
+        expected=paint["width"]*paint["height"]*4
+        assert 0<expected<=8_000_000 and len(encoded)==4*((expected+2)//3),"Actual RGBA snapshot length invalid"
+        raw=base64.b64decode(encoded,validate=True)
+        assert len(raw)==expected,"Actual RGBA byte count invalid"
+        paint["hash"]=hashlib.sha256(raw).hexdigest()
+    return frame
+
+
+def sample(control,scope=None):
+    return hash_sample(control.evaluate(SAMPLE,scope))
+
+
+def stage_receipt(stage):
+    return stage.evaluate("""e=>{if(!e.isConnected||e.ownerDocument!==document)throw Error('Pinned stage retired');const s=getComputedStyle(e);return {inline:e.getAttribute('style'),background:s.background,backgroundColor:s.backgroundColor,texture:s.backgroundImage,surface:s.getPropertyValue('--glass-surface')}}""")
+
+
+def settle(page, control, *, optical, native_required=False, scope=None):
     previous=None; equal=0; seen=None
     for _ in range(90):
-        seen=control.evaluate(SAMPLE)
+        seen=sample(control,scope)
         admitted=(seen["ready"] and seen["host"] and bool(seen["paint"])) if optical else (
             not native_required or not seen["canvasVisible"] and not seen["ready"])
         now=signature(seen)
@@ -159,7 +190,7 @@ TEXT_OWNER_PHASE = r"""(e,p)=>{
   return true;
 }"""
 
-def raster_diagnostic(page,control,name,bounds,full,frame):
+def raster_diagnostic(page,control,name,bounds,full,frame,scope=None):
     # Sole text owner for the actual native button. No changes to label, layout,
     # background, icon, canvas, hover/active/focus, actions, or pair image.
     marker="kinora-play-contrast-"+name
@@ -186,11 +217,11 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
         for mode,paint in (("backing","transparent"),("black","#000000"),("white","#ffffff")):
             phase_args={"marker":marker,"expected":expected,"rects":admission["rects"],"previous":last,"color":admission["color"]}
             last=control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"paint","paint":paint})
-            assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed before sentinel capture"
+            assert signature(sample(control,scope))==signature(frame),"Actual frame changed before sentinel capture"
             assert control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"geometry","previous":last}),"Actual glyph layout changed"
             file=out/(name+"-contrast-"+mode+".png")
             page.screenshot(path=str(file),animations="allow")
-            assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed during sentinel capture"
+            assert signature(sample(control,scope))==signature(frame),"Actual frame changed during sentinel capture"
             assert control.evaluate(TEXT_OWNER_PHASE,{**phase_args,"phase":"geometry","previous":last}),"Actual glyph layout changed during sentinel capture"
             files[mode]=file
     except BaseException as exc:
@@ -205,7 +236,7 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
                 if primary is None:raise
     restored=out/(name+"-contrast-restored.png")
     page.screenshot(path=str(restored),animations="allow")
-    assert signature(control.evaluate(SAMPLE))==signature(frame),"Actual frame changed restoring text"
+    assert signature(sample(control,scope))==signature(frame),"Actual frame changed restoring text"
     files["restored"]=restored
     with Image.open(full) as original,Image.open(files["backing"]) as backing,Image.open(files["black"]) as dark,Image.open(files["white"]) as light,Image.open(restored) as final:
         result=exact_core_witness(original,backing,dark,light,final,bounds,admission["rects"])
@@ -218,8 +249,9 @@ def raster_diagnostic(page,control,name,bounds,full,frame):
     return result
 
 
-def crop(page, control, name, *, optical, native_required=False, stage=None):
-    frame=settle(page,control,optical=optical,native_required=native_required)
+def crop(page, control, name, *, optical, native_required=False, stage=None, scope=None):
+    frame=settle(page,control,optical=optical,native_required=native_required,scope=scope)
+    scene_before=stage_receipt(stage) if scope else None
     rr=frame["rect"];l,t,r,b=[rr[k] for k in ("left","top","right","bottom")]
     if frame["paint"]:
         aa=frame["paint"]["alpha"];l=min(l,aa["left"]);t=min(t,aa["top"])
@@ -241,12 +273,15 @@ def crop(page, control, name, *, optical, native_required=False, stage=None):
             assert t>=clip["top"] and b<=clip["bottom"], f"stage clips actual optical height {clip}"
     full=out/(name+"-viewport.png")
     page.screenshot(path=str(full),animations="allow")
-    after=control.evaluate(SAMPLE)
+    after=sample(control,scope)
     assert signature(after)==signature(frame),"actual presentation changed during screenshot"
     with Image.open(full) as image:
         assert image.size==(1440,900)
         image.crop(bounds).save(out/(name+".png"))
-    return {"bounds":bounds,"frame":frame,"contrast":None if forced else raster_diagnostic(page,control,name,bounds,full,frame)}
+    contrast=None if forced else raster_diagnostic(page,control,name,bounds,full,frame,scope)
+    scene_after=stage_receipt(stage) if scope else None
+    if scope:assert scene_before==scene_after==scope["scene"],"Original stage changed during capture"
+    return {"bounds":bounds,"frame":frame,"contrast":contrast,"stageBefore":scene_before,"stageAfter":scene_after}
 
 def observed(control):
     return control.evaluate("e=>e.__playEvidence.events.slice()")
@@ -266,7 +301,7 @@ def focus_tab(page,control):
     for _ in range(140):
         if control.evaluate("e=>e===document.activeElement"):break
         page.keyboard.press("Tab")
-    f=control.evaluate(SAMPLE)
+    f=sample(control)
     assert f["focus"] and f["outline"] not in ("none","hidden") and float(f["outlineWidth"].removesuffix("px"))>=2, f
     return f
 
@@ -345,15 +380,72 @@ def run_case(browser,side):
                 assert witness["scheme"]=="light dark" and witness["preferLight"] and not witness["preferDark"] and witness["forcedAdjust"]=="auto",witness
             else: assert witness["scheme"]==scheme,witness
         record["actualControl"]=control.aria_snapshot()
-        record["actualStageBefore"]=stage.evaluate("e=>({background:getComputedStyle(e).backgroundColor,texture:getComputedStyle(e).backgroundImage})")
-        # Capture the genuine source scene before any stage CSS normalization.
-        # This separately retained pair of files is not an additional matched state.
+        # Lock the exact current native occurrence, not a re-resolving locator.
+        assert stage.count()==1 and control.count()==1
+        stage=stage.element_handle();control=control.element_handle()
+        assert stage and control and control.evaluate("(e,s)=>e.isConnected&&e.ownerDocument===document&&s.isConnected&&s.contains(e)",stage)
+        record["actualStageBefore"]=stage_receipt(stage)
         optical=not forced
         native_required=forced and side=="kinora"
-        original_box,_,_=center(control)
-        page.mouse.move(max(1,original_box["x"]-16),max(1,original_box["y"]-16))
-        record["originalScene"]={"classification":"unmodified genuine source stage, before CSS normalization",
-                                 "capture":crop(page,control,side+"-original-rest",optical=optical,native_required=native_required,stage=stage)}
+        # Passive observation only. No callback, activation, style or state is fabricated.
+        control.evaluate("""e=>{const events=[];Object.defineProperty(e,'__playEvidence',{value:{events}});
+           for(const type of ['pointerdown','pointermove','pointerup','click','keydown']){
+             e.addEventListener(type,ev=>events.push({type:ev.type,trusted:ev.isTrusted,detail:ev.detail??null,
+               x:ev.clientX??null,y:ev.clientY??null,key:ev.key??null,pointerType:ev.pointerType??null,
+               pointerId:ev.pointerId??null,isPrimary:ev.isPrimary??null,button:ev.button??null,buttons:ev.buttons??null,
+               owner:ev.composedPath().includes(e),hit:e.contains(document.elementFromPoint(ev.clientX??-1,ev.clientY??-1))}),{capture:true,passive:true});
+           }}""")
+        count=(lambda:int(page.locator('p[aria-label="Play activations"]').inner_text().strip())) if side=="kinora" else (lambda:sum(1 for e in observed(control) if e["type"]=="click" and e["trusted"]))
+        status=(lambda:page.get_by_role("status",name="Playback status").inner_text().strip()) if side=="kinora" else (lambda:None)
+        record["initialStatus"]=status()
+        assert count()==0
+        if side=="kinora":assert record["initialStatus"]=="No action yet"
+        # Capture real original-scene rest/held/keyboard focus before any
+        # backdrop CSS. Keep the existing normalized journey separately;
+        # only the real original press changes its activation baseline.
+        base,xx,yy=center(control)
+        page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
+        settle(page,control,optical=optical,native_required=native_required)
+        canvas=control.query_selector(":scope > canvas")
+        assert not optical or canvas, "Exact current optical canvas missing"
+        original_scope={"stage":stage,"canvas":canvas,"scene":record["actualStageBefore"]}
+        original=record["originalScene"]={"classification":"unmodified genuine source stage, before CSS normalization","captures":{}}
+        original["captures"]["original-rest"]=crop(page,control,side+"-original-rest",optical=optical,native_required=native_required,stage=stage,scope=original_scope)
+        if not forced:
+            page.mouse.move(xx,yy)
+            hover=settle(page,control,optical=True,scope=original_scope)
+            start=len(observed(control))
+            page.mouse.down()
+            down=events_since(control,start,"pointerdown")
+            assert count()==0 and len(down)==1 and down[0]["owner"] and down[0]["hit"] and down[0]["isPrimary"] and down[0]["pointerType"]=="mouse" and down[0]["button"]==0 and down[0]["buttons"]&1 and isinstance(down[0]["pointerId"],int),"original true press owner missing or activated early"
+            pointer=down[0]["pointerId"]
+            original["captures"]["original-held"]=crop(page,control,side+"-original-held",optical=True,stage=stage,scope=original_scope)
+            held=original["captures"]["original-held"]["frame"]
+            assert count()==0 and held["active"] and not events_since(control,start,"pointerup") and not events_since(control,start,"click") and hover["paint"]["hash"]!=held["paint"]["hash"],"original held native active/optical frame unchanged or activated"
+            if side=="kinora":
+                rest=original["captures"]["original-rest"]["frame"]
+                def span(frame,first,last):return frame["paint"]["alpha"][last]-frame["paint"]["alpha"][first]
+                assert all(abs(held["rect"][axis]-rest["rect"][axis])<=.5 for axis in ("width","height")),"original native hit geometry changed"
+                assert span(held,"left","right")>span(hover,"left","right")+2 and span(held,"top","bottom")>span(hover,"top","bottom")+1,"original fixed optical lift missing"
+            page.mouse.up()
+            up=events_since(control,start,"pointerup");click=events_since(control,start,"click")
+            assert count()==1 and len(up)==len(click)==1 and up[0]["isPrimary"] and all(v["owner"] and v["hit"] and v["pointerId"]==pointer and v["pointerType"]=="mouse" and v["button"]==0 and not v["buttons"] for v in (up[0],click[0])),"original matching native release/click missing or duplicated"
+            original["pointerReceipt"]={"down":down[0],"up":up[0],"click":click[0]}
+            if side=="kinora":assert status()=="Playing"
+            page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
+            settle(page,control,optical=True,scope=original_scope)
+            focus_tab(page,control)
+            original["captures"]["original-focus"]=crop(page,control,side+"-original-focus",optical=True,stage=stage,scope=original_scope)
+            assert original["captures"]["original-focus"]["frame"]["focus"] and count()==1
+            if side=="kinora":
+                actual=original["captures"]["original-focus"]["frame"]["outlineColor"]
+                role=control.evaluate("""e=>{const probe=document.createElement('span');probe.style.display='none';probe.style.color=getComputedStyle(e).getPropertyValue('--focus-color').trim();document.body.append(probe);const value=getComputedStyle(probe).color;probe.remove();return value}""")
+                assert browser_color_receipt(page,actual)["rgb"]==browser_color_receipt(page,role)["rgb"],"original keyboard focus is not actual Appearance role"
+                original["focusRoleWitness"]={"actualOutline":actual,"resolvedRole":role}
+            page.keyboard.press("Shift+Tab")
+            assert not control.evaluate("e=>e===document.activeElement"),"original keyboard focus did not leave exact control"
+        assert stage_receipt(stage)==record["actualStageBefore"],"original scene changed before normalization"
+        original["activationBaseline"]=count()
         checkpoint()
         # Normalize backdrop colour only; retain each genuine source's own grid/texture and button.
         # Forced colors uses the browser/OS palette unaltered.
@@ -362,33 +454,25 @@ def run_case(browser,side):
             stage.evaluate("""(e,c)=>{e.style.setProperty('background-color',c,'important');
                e.style.setProperty('--glass-surface',c);window.dispatchEvent(new Event('resize'))}""",color)
             rgb="rgb(231, 233, 238)" if scheme=="light" else "rgb(32, 36, 42)"
-            page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[stage.element_handle(),rgb])
-        record["actualStageAfter"]=stage.evaluate("e=>({background:getComputedStyle(e).backgroundColor,texture:getComputedStyle(e).backgroundImage})")
-        # Passive observation only. No callback, activation, style or state is fabricated.
-        control.evaluate("""e=>{const events=[];Object.defineProperty(e,'__playEvidence',{value:{events}});
-           for(const type of ['pointerdown','pointermove','pointerup','click','keydown']){
-             e.addEventListener(type,ev=>events.push({type:ev.type,trusted:ev.isTrusted,detail:ev.detail??null,
-               x:ev.clientX??null,y:ev.clientY??null,key:ev.key??null,pointerType:ev.pointerType??null}),{capture:true,passive:true});
-           }}""")
-        count=(lambda:int(page.locator('p[aria-label="Play activations"]').inner_text().strip())) if side=="kinora" else (lambda:sum(1 for e in observed(control) if e["type"]=="click" and e["trusted"]))
-        status=(lambda:page.get_by_role("status",name="Playback status").inner_text().strip()) if side=="kinora" else (lambda:None)
-        record["initialStatus"]=status()
-        assert count()==0
-        if side=="kinora":assert record["initialStatus"]=="No action yet"
+            page.wait_for_function("([e,c])=>getComputedStyle(e).backgroundColor===c",arg=[stage,rgb])
+        record["actualStageAfter"]=stage_receipt(stage)
+        paired_scope={"stage":stage,"canvas":canvas,"scene":record["actualStageAfter"]}
+        baseline=count()
+        assert baseline==(0 if forced else 1)
         record["pairedSceneClassification"]="original forced-colors scene (no normalization)" if forced else "explicitly normalized backdrop colour; genuine source texture and button retained"
         if forced and side=="official":
             record["forcedClassification"]="Original upstream forced-colors rendering observed as-is; no assumption of native fallback"
         base,xx,yy=center(control)
         # Capture rest away from the button but inside the visible viewport.
         page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
-        record["captures"]["rest"]=crop(page,control,side+"-rest",optical=optical,native_required=native_required,stage=stage)
+        record["captures"]["rest"]=crop(page,control,side+"-rest",optical=optical,native_required=native_required,stage=stage,scope=paired_scope)
         page.mouse.move(xx,yy)
-        hover=settle(page,control,optical=optical,native_required=native_required)
+        hover=settle(page,control,optical=optical,native_required=native_required,scope=paired_scope)
         start=len(observed(control))
         page.mouse.down()
-        assert count()==0 and events_since(control,start,"pointerdown"),"real press must not activate early"
-        record["captures"]["held"]=crop(page,control,side+"-held",optical=optical,native_required=native_required,stage=stage)
-        assert count()==0,"held frame activated before release"
+        assert count()==baseline and events_since(control,start,"pointerdown"),"real press must not activate early"
+        record["captures"]["held"]=crop(page,control,side+"-held",optical=optical,native_required=native_required,stage=stage,scope=paired_scope)
+        assert count()==baseline,"held frame activated before release"
         if optical:
             held=record["captures"]["held"]["frame"]
             assert hover["paint"]["hash"]!=held["paint"]["hash"],"true held optical raster unchanged"
@@ -400,12 +484,12 @@ def run_case(browser,side):
                 record["fixedLensLift"]={"classification":"real painted alpha extent; native host remains fixed","widthDelta":span(held,"left","right")-span(hover,"left","right"),"heightDelta":span(held,"top","bottom")-span(hover,"top","bottom")}
         page.mouse.up()
         assert len(events_since(control,start,"click"))==1,"actual native pointer click missing or duplicated"
-        assert count()==1
+        assert count()==baseline+1
         if side=="kinora":assert status()=="Playing"
         page.mouse.move(max(1,base["x"]-16),max(1,base["y"]-16))
-        settle(page,control,optical=optical,native_required=native_required)
+        settle(page,control,optical=optical,native_required=native_required,scope=paired_scope)
         focus_tab(page,control)
-        record["captures"]["focus"]=crop(page,control,side+"-focus",optical=optical,native_required=native_required,stage=stage)
+        record["captures"]["focus"]=crop(page,control,side+"-focus",optical=optical,native_required=native_required,stage=stage,scope=paired_scope)
         if side=="kinora" and not forced:
             actual=record["captures"]["focus"]["frame"]["outlineColor"]
             role=control.evaluate("""e=>{const probe=document.createElement('span');probe.style.display='none';probe.style.color=getComputedStyle(e).getPropertyValue('--focus-color').trim();document.body.append(probe);const value=getComputedStyle(probe).color;probe.remove();return value}""")
@@ -414,22 +498,22 @@ def run_case(browser,side):
         start=len(observed(control));page.keyboard.press("Enter")
         assert any(e["key"]=="Enter" for e in events_since(control,start,"keydown"))
         clicks=events_since(control,start,"click")
-        assert len(clicks)==1 and clicks[0]["detail"]==0 and count()==2,"native keyboard activation failed"
+        assert len(clicks)==1 and clicks[0]["detail"]==0 and count()==baseline+2,"native keyboard activation failed"
         if side=="kinora":assert status()=="Playing"
-        record["captures"]["keyboard"]=crop(page,control,side+"-keyboard",optical=optical,native_required=native_required,stage=stage)
+        record["captures"]["keyboard"]=crop(page,control,side+"-keyboard",optical=optical,native_required=native_required,stage=stage,scope=paired_scope)
         if not forced:
             b,x,y=center(control);dx=18
             assert dx>=8 and x+dx<b["x"]+b["width"]-4,"pull must remain inside original native bounds"
-            page.mouse.move(x,y);before=settle(page,control,optical=True);start=len(observed(control));prior=count()
+            page.mouse.move(x,y);before=settle(page,control,optical=True,scope=paired_scope);start=len(observed(control));prior=count()
             page.mouse.down();page.mouse.move(x+dx,y,steps=5)
             page.wait_for_function("""e=>e.__playEvidence.events.some(v=>v.trusted&&v.type==='pointermove')""",
-                                   arg=control.element_handle())
+                                   arg=control)
             moves=events_since(control,start,"pointermove")
             assert any(e["pointerType"]=="mouse" and abs(e["x"]-x)>=8 for e in moves),"no genuine mouse pull from original target"
             if side=="kinora":
                 page.wait_for_function("e=>e.getAttribute('data-lab-pulling')==='true'&&Math.abs(parseFloat(e.style.getPropertyValue('--kp-lab-pull-x'))) > 0",
-                                       arg=control.element_handle())
-            record["captures"]["pull"]=crop(page,control,side+"-pull",optical=True,stage=stage)
+                                       arg=control)
+            record["captures"]["pull"]=crop(page,control,side+"-pull",optical=True,stage=stage,scope=paired_scope)
             pulled=record["captures"]["pull"]["frame"]
             assert count()==prior and pulled["paint"]["hash"]!=before["paint"]["hash"],"hold/pull activation or optical evidence failed"
             assert abs(pulled["rect"]["left"]-before["rect"]["left"])>0.5 or pulled["translate"]!=before["translate"],"actual pull did not move native host"
@@ -444,12 +528,12 @@ def run_case(browser,side):
                            "after":count(),"trustedNativeClicks":events_since(control,start,"click"),
                            "appActivationSuppressed":count()==prior if side=="kinora" else None}
             page.mouse.move(max(1,b["x"]-16),max(1,b["y"]-16))
-            released=settle(page,control,optical=True)
+            released=settle(page,control,optical=True,scope=paired_scope)
             def midpoint(rect,axis):
                 return (rect[axis]+rect[{"left":"right","top":"bottom"}[axis]])/2
             resting=record["captures"]["rest"]["frame"]["rect"]
             assert all(abs(midpoint(released["rect"],axis)-midpoint(before["rect"],axis))<=1 for axis in ("left","top")) and all(abs(released["rect"][axis]-resting[axis])<=1 for axis in ("width","height")),"pull did not return to actual resting position/size"
-            record["captures"]["released"]=crop(page,control,side+"-released",optical=True,stage=stage)
+            record["captures"]["released"]=crop(page,control,side+"-released",optical=True,stage=stage,scope=paired_scope)
             # Next separate genuine click must not be swallowed by drag suppression.
             prior=count();control.click();assert count()==prior+1
         record["events"]=observed(control)
@@ -501,7 +585,7 @@ try:
             run_case(browser,side)
             report["completedCases"].append(side)
             checkpoint()
-        for state in required_states:
+        for state in comparison_states:
             compose(state)
             report["completedComparisons"].append(state)
             checkpoint()
@@ -511,18 +595,18 @@ except Exception as exc:
     report["failures"].append({"runnerFailure":repr(exc),"traceback":traceback.format_exc(limit=5)})
 report["complete"]=bool(
     report["executionComplete"] and report["completedCases"]==required_cases and
-    report["completedComparisons"]==required_states and set(report["cases"])==set(required_cases) and
+    report["completedComparisons"]==comparison_states and set(report["cases"])==set(required_cases) and
     all(record.get("functional") is True and set(record["captures"])==set(required_states)
-        and record.get("originalScene",{}).get("capture") for record in report["cases"].values()) and
+        and set(record.get("originalScene",{}).get("captures",{}))==set(original_states) for record in report["cases"].values()) and
     "pause" not in report["cases"]["official"] and report["cases"]["kinora"].get("pause",{}).get("capture") and
     (forced or report["cases"]["kinora"].get("reducedMotion",{}).get("capture")) and
-    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 102) and
+    len(set(required_artifacts))==len(required_artifacts)==(26 if forced else 129) and
     {p.name for p in out.glob("*.png")}==set(required_artifacts) and
     all((out/file).is_file() and (out/file).stat().st_size>0 for file in required_artifacts)
 )
 if report["complete"] and not forced:
     for side,record in report["cases"].items():
-        groups=[record["originalScene"]["capture"],*record["captures"].values()]
+        groups=[*record["originalScene"]["captures"].values(),*record["captures"].values()]
         if side=="kinora":groups.extend([record["pause"]["capture"],record["reducedMotion"]["capture"]])
         assert record["browserColorSelftest"]["positive"]["oklch(0.205 0 none)"]["rgb"]==[23,23,23]
         assert len(record["browserColorSelftest"]["rejected"])==4

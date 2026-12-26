@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import TimeoutError, sync_playwright
 from slider_value_evidence import (ValueAdmissionFailure, ProtocolSampleTimeout, ProtocolSampleFailure,
-    bounded_protocol, protocol_sample, admit_value, retain_failure_diagnostic)
+    bounded_protocol, protocol_sample, protocol_batch, admit_value, retain_failure_diagnostic)
 
 assert version("playwright")=="1.62.0", "pinned sync-CDP bounded adapter requires exact Playwright 1.62.0"
 
@@ -117,8 +117,8 @@ class PinnedNativeRange:
                  'wrapper':wrapper._impl_obj,'track':track._impl_obj,'which':which}),2500))
         assert admitted is True,'actual unique native input pin was refused'
 
-    def read(self,timeout,details=False):
-        expression="""(()=>{
+    def sample_expression(self,details=False):
+        return """(()=>{
           const key=KEY, pinned=globalThis[key];
           if(!pinned)return {pinCurrent:false,pinToken:key,connected:false,native:false};
           const {node:e,section,wrapper,track}=pinned;
@@ -137,14 +137,44 @@ class PinnedNativeRange:
               extent:{left:r.left-pad,top:r.top-pad,right:r.right+pad,bottom:r.bottom+pad}};}
           return sample;
         })()""".replace('KEY',json.dumps(self.key)).replace('DETAILS','true' if details else 'false')
+    def evaluate(self,expression,timeout,await_promise):
         try:
             result=self.page._sync(bounded_protocol(self.session.send('Runtime.evaluate',{
-                'expression':expression,'returnByValue':True,'awaitPromise':False,
+                'expression':expression,'returnByValue':True,'awaitPromise':await_promise,
                 'timeout':timeout,'silent':True,
             }),timeout))
-            return protocol_sample(result)
+            return result
         except (ProtocolSampleTimeout,ProtocolSampleFailure):raise
         except Exception as exc:raise ProtocolSampleFailure(f'pinned native CDP read failed: {exc}') from exc
+
+
+    def read(self,timeout,details=False):
+        return protocol_sample(self.evaluate(self.sample_expression(details),timeout,False))
+
+    def read_batch(self,timeout):
+        # The hosted dark reference returned one current coherent sample at
+        # 1507ms, then exhausted the remaining budget on a second round trip.
+        # Make the browser perform three actual current-owner reads 50ms
+        # apart in separate tasks; no duplicate read, hidden mutation, longer
+        # deadline, or cached values. Each invokes the sticky pin admission.
+        expression="""(async()=>{
+          const read=()=>SAMPLE;
+          const started=performance.now(),deadline=started+BUDGET,samples=[];
+          let next=started;
+          for(let i=0;i<3;i++){
+            while(performance.now()<next){
+              await new Promise(resolve=>setTimeout(resolve,Math.max(1,next-performance.now())));
+            }
+            if(performance.now()>deadline)break;
+            const native=read(),observed=performance.now();
+            samples.push({browserElapsedMs:observed-started,native});
+            if(native.pinCurrent!==true||observed>=deadline)break;
+            // A 1ms scheduling margin keeps both elapsed-time representations >=50ms.
+            next=observed+51;
+          }
+          return {samples};
+        })()""".replace('SAMPLE',self.sample_expression()).replace('BUDGET',json.dumps(timeout))
+        return protocol_batch(self.evaluate(expression,timeout,True),self.key)
 
 
 def value_of(control, timeout=2500, details=False):
@@ -156,7 +186,7 @@ def value_of(control, timeout=2500, details=False):
 def wait_value(control, expected, operation, *, which, record, require_focus=False):
     return admit_value(
         control.read,expected,operation,which=which,record=record,checkpoint=checkpoint,
-        timeout_error=ProtocolSampleTimeout,require_focus=require_focus,
+        timeout_error=ProtocolSampleTimeout,require_focus=require_focus,read_batch=control.read_batch,
     )
 
 

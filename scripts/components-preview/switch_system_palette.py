@@ -5,7 +5,7 @@ import re
 _NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)"
 _COLOR = re.compile(rf"(rgb|rgba)\(\s*({_NUMBER})\s*,\s*({_NUMBER})\s*,\s*({_NUMBER})(?:\s*,\s*({_NUMBER}))?\s*\)")
 _SWATCH = r"(?:rgba?\([^()]*\)|#[0-9a-fA-F]{3,8})"
-_GRADIENT = re.compile(rf"linear-gradient\(\s*({_SWATCH})\s*,\s*({_SWATCH})\s*\)")
+_GRADIENT = re.compile(rf"linear-gradient\(\s*({_SWATCH})\s*,\s*({_SWATCH})\s*\)(?:\s*,\s*none)?")
 
 
 def computed_rgba(css):
@@ -42,7 +42,13 @@ def composite_over_opaque(color, backdrop):
 
 
 def solid_gradient_color(css):
-    """Reject arbitrary gradients/multiple layers: only the exact uniform role overlay."""
+    """Admit one uniform role gradient and at most one inert no-image layer.
+
+    Chromium serializes the authored gradient-over-Canvas shorthand as
+    a uniform gradient followed by literal none; that final layer has only
+    the separately verified opaque system backgroundColor. No additional
+    painted layer, alternate stop, angle, or arbitrary trailing image fits.
+    """
     match = _GRADIENT.fullmatch(css.strip())
     assert match is not None, f'expected exact uniform role overlay: {css}'
     first, second = map(computed_rgba, match.groups())

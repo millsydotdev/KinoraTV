@@ -12,6 +12,7 @@ import { DateTimeReelStudy } from './DateTimeReelStudy'
 import { LabOverlayFamilies } from './LabOverlayFamilies'
 import { LabCustomFamilies } from './LabCustomFamilies'
 import { LabAsyncActionStudy } from './LabAsyncActionStudy'
+import { LabInputStudy } from './LabInputStudy'
 import { MediaAccordionStudy } from './PrismMediaAccordion'
 import { GroupedActionsStudy } from './PrismGroupedActions'
 import { PrismDateAndTimeField } from './PrismDateAndTimeField'
@@ -38,6 +39,7 @@ function Lab() {
   const [compactDate,setCompactDate]=useState('2026-12-25T09:05')
   const [popoverResult,setPopoverResult]=useState('No action')
   const [popoverPlacement,setPopoverPlacement]=useState<'center'|'edge'>('center')
+  const [reminderChoice,setReminderChoice]=useState<string|null>(null)
   const [customAppearance, setCustomAppearance] = useState<LabCustomAppearance>(labCustomDefaults)
   const [customRole, setCustomRole] = useState<AccentRole>('navigationSelection')
   const [customSurface,setCustomSurface]=useState<MaterialSurface>('menu')
@@ -80,6 +82,8 @@ function Lab() {
   const [opacity, setOpacity] = useState(70)
   const [language, setLanguage] = useState('original')
   const [panel, setPanel] = useState('picture')
+  const [programmeRange, setProgrammeRange] = useState('week')
+  const [programmeRangeDirection, setProgrammeRangeDirection] = useState<'ltr' | 'rtl'>('ltr')
   const [floatingDirection, setFloatingDirection] = useState<'ltr' | 'rtl'>('ltr')
   const [floatingTab, setFloatingTab] = useState<'home' | 'library' | 'search' | 'settings'>('home')
   const [action, setAction] = useState('No action yet')
@@ -203,6 +207,7 @@ function Lab() {
         <PrismCheckbox optical label="Match original language" checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
       </PrismCard>
+      <LabInputStudy />
       <PrismCard>
         <h2>Selection controls</h2>
         <PrismTabs label="Playback preferences" selected={panel} onSelectionChange={setPanel} tabs={[
@@ -212,6 +217,14 @@ function Lab() {
             onChange={event => setLanguage(event.currentTarget.value)}
             options={[{value:'original',label:'Original'}, {value:'en',label:'English'}, {value:'fr',label:'French'}]} /> },
         ]} />
+      </PrismCard>
+      <PrismCard data-sample="segmented-tabs">
+        <h2>Programme range selectors</h2>
+        <label>Programme range direction <select value={programmeRangeDirection} onChange={event => setProgrammeRangeDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}><option value="ltr">Left to right</option><option value="rtl">Right to left</option></select></label>
+        <div dir={programmeRangeDirection}>
+          <PrismTabs label="Programme range" selected={programmeRange} onSelectionChange={setProgrammeRange}
+            tabs={['day', 'week', 'month', 'year'].map(key => ({ key, label: key[0]!.toUpperCase() + key.slice(1), panel: <p>Programme range: {key}</p> }))} />
+        </div>
       </PrismCard>
       <PrismSlideToConfirmStudy />
       <DateTimeReelStudy />
@@ -223,6 +236,19 @@ function Lab() {
         <label>Popover placement <select value={popoverPlacement} onChange={event=>setPopoverPlacement(event.currentTarget.value==='edge'?'edge':'center')}><option value="center">Centered</option><option value="edge">Adjacent edge</option></select></label>
         <PrismPopover triggerLabel="Show sample options" title="Playback options" description="Choose a local sample action." over={popoverPlacement} actions={[{id:'remember',label:'Remember',variant:'quiet',onSelect:()=>setPopoverResult('Remembered')},{id:'apply',label:'Apply',variant:'solid',onSelect:()=>setPopoverResult('Applied')},{id:'unavailable',label:'Unavailable',disabled:true}]} />
         <output role="status">{popoverResult}</output>
+      </PrismCard>
+      {/* Separate comparison specimen: same task/content as the pinned
+          reference, not a substitute for the existing functional sample.
+          Only our real PrismPopover and Appearance-controlled styling. */}
+      <PrismCard data-sample="popover-reminder-comparison"><h2>Reminder popover comparison</h2>
+        <div className="kp-popover-comparison-scene">
+          <PrismPopover triggerLabel={reminderChoice??'Remind me'} title="Remind me" description="We will send one notification, then leave you alone." actions={[
+            {id:'hour',label:'In an hour',onSelect:()=>setReminderChoice('In an hour')},
+            {id:'tonight',label:'Tonight at 8',onSelect:()=>setReminderChoice('Tonight at 8')},
+            {id:'tomorrow',label:'Tomorrow morning',onSelect:()=>setReminderChoice('Tomorrow morning')},
+          ]} />
+        </div>
+        <output aria-label="Local reminder selection">{reminderChoice??'Not selected'}</output>
       </PrismCard>
       <LabOverlayFamilies />
       <LabCustomFamilies />

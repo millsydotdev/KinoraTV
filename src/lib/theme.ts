@@ -405,9 +405,21 @@ export function resolveAppearance(input: AppearanceInput) {
   return { mode, theme, accent, secondary, distribution, intensity, roleInfluence, tokens }
 }
 
+/** Publish only the actual changed inline tokens. Do not cache a prior draft:
+ * another appearance owner can have republished these same properties. Read
+ * the current physical declaration and priority before each write. */
+export function publishAppearanceTokens(el: HTMLElement, tokens: Record<string, string>) {
+  const style = el.style
+  for (const [name, value] of Object.entries(tokens)) {
+    if (style.getPropertyValue(name) !== value || style.getPropertyPriority(name) !== '') {
+      style.setProperty(name, value)
+    }
+  }
+}
+
 export function applyThemeTokensToElement(el: HTMLElement, theme: ThemeName, accent: AccentName | 'custom', customAccent: string, appearance?: Partial<AppearanceConfig>, themeMode?: ThemeMode, systemTheme?: 'dark' | 'light') {
   const resolved = resolveAppearance({ theme, themeMode, accent, customAccent, appearance, systemTheme })
-  el.dataset.theme = resolved.theme
-  for (const [name, value] of Object.entries(resolved.tokens)) el.style.setProperty(name, value)
+  if (el.dataset.theme !== resolved.theme) el.dataset.theme = resolved.theme
+  publishAppearanceTokens(el, resolved.tokens)
   return resolved
 }

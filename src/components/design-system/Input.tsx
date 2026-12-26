@@ -108,7 +108,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const effectiveType = isPassword ? (showPassword ? 'text' : 'password') : type
   const hasValue = controlled ? String(value).length > 0 : nativeHasValue
   const supportsClear = ['text', 'search', 'email', 'tel', 'url', 'password', 'number'].includes(type)
-  const canClear = clearable && supportsClear && hasValue && !disabled && !readOnly && (!controlled || Boolean(onClear))
+  const hasClearControl = clearable && supportsClear && (!controlled || Boolean(onClear))
+  const canClear = hasClearControl && hasValue && !disabled && !readOnly
   useLayoutEffect(() => {
     const authority = {}
     clearAuthority.current = authority
@@ -116,7 +117,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   }, [canClear, controlled, onClear, value, effectiveType, rest.form, rest.name, rest.defaultValue, attachInput])
 
   return (
-    <div className={`ds-field-wrapper ds-field-${size} ${error ? 'has-error' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}>
+    <div className={`ds-field-wrapper ds-field-${size} ${hasClearControl ? 'has-clear-control' : ''} ${error ? 'has-error' : ''} ${disabled ? 'is-disabled' : ''} ${className}`}>
       {label && (
         <label htmlFor={inputId} className="ds-field-label">
           {label}
@@ -147,10 +148,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           className="ds-input"
           {...rest}
         />
+        {hasClearControl && !canClear && <span className="ds-input-clear-target" aria-hidden="true" />}
         {canClear && (
           <button
             type="button"
-            className="ds-input-btn"
+            className="ds-input-btn ds-input-clear-target"
             aria-label="Clear input"
             onClick={(e) => {
               e.preventDefault()

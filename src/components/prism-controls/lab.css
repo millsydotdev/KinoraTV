@@ -538,3 +538,25 @@
   background-image:none; box-shadow:none;
 }
 @media (forced-colors:active) { .kp-switch[data-switch-finish='glass'][aria-checked='true'] .kp-switch-track span { background:Highlight; } }
+
+
+/* The comparison uses our own responsive appearance-token stage. This is
+   a local demonstration of real CSS material over a visible authored grid;
+   neither the reference image nor the reference implementation is inserted. */
+.kp-popover-comparison-scene {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 30rem;
+  inline-size: 100%;
+  border-radius: var(--r-s, .75rem);
+  background:
+    radial-gradient(ellipse, transparent 36%, var(--surface-1) 91%),
+    repeating-linear-gradient(90deg, transparent 0 39px, var(--line) 39px 40px),
+    repeating-linear-gradient(0deg, transparent 0 39px, var(--line) 39px 40px);
+  background-position: center;
+  background-color: var(--surface-1);
+}
+@media (forced-colors: active) {
+  .kp-popover-comparison-scene { background: Canvas; border: 1px solid CanvasText; }
+}

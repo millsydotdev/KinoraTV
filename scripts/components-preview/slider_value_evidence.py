@@ -45,6 +45,38 @@ def protocol_sample(response):
     return result['value']
 
 
+def protocol_batch(response, pin_token):
+    """One CDP response, three distinct timed reads of the same live pin.
+
+    Browser elapsed times prove distinct task-separated reads. Admission
+    still uses the host monotonic deadline for the entire response; these
+    times never authorize a response delivered late.
+    """
+    envelope = protocol_sample(response)
+    samples = envelope.get('samples')
+    if set(envelope) != {'samples'} or not isinstance(samples, list) or not 1 <= len(samples) <= 3:
+        raise ProtocolSampleFailure('CDP returned an invalid bounded native batch')
+    previous = None
+    for entry in samples:
+        if not isinstance(entry, dict) or set(entry) != {'browserElapsedMs', 'native'}:
+            raise ProtocolSampleFailure('CDP returned malformed timed sample evidence')
+        elapsed, sample = entry['browserElapsedMs'], entry['native']
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or not math.isfinite(elapsed) or not 0 <= elapsed <= 2500:
+            raise ProtocolSampleFailure('CDP returned noncurrent browser sample timing')
+        if previous is not None and elapsed - previous < 50:
+            raise ProtocolSampleFailure('CDP samples were not separated by 50ms')
+        if not isinstance(sample, dict) or sample.get('pinToken') != pin_token:
+            raise ProtocolSampleFailure('CDP sample left its exact pinned native owner')
+        previous = elapsed
+    # An early terminated batch can only be the exact owner's terminal
+    # refusal. It cannot manufacture a partial successful observation.
+    if len(samples) < 3 and samples[-1]['native'].get('pinCurrent') is True:
+        raise ProtocolSampleFailure('CDP returned an incomplete current native batch')
+    if any(entry['native'].get('pinCurrent') is not True for entry in samples[:-1]):
+        raise ProtocolSampleFailure('CDP continued sampling after pinned owner retired')
+    return samples
+
+
 class ValueAdmissionFailure(AssertionError):
     def __init__(self, transition):
         self.transition = transition
@@ -95,7 +127,7 @@ def coherent_value(sample, expected, which, require_focus):
 
 
 def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
-                timeout_error, require_focus=False, clock=time.monotonic, sleep=time.sleep):
+                timeout_error, require_focus=False, clock=time.monotonic, sleep=time.sleep, read_batch=None):
     # Same original 2500ms monotonic wall deadline; three identical current
     # coherent samples. Never sample again after a timeout to claim success.
     started = clock()
@@ -103,16 +135,20 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
     transition = {
         "operation": operation, "expected": expected, "requireFocus": require_focus,
         "budgetMs": 2500, "samples": [], "admitted": False, "outcome": "pending",
+        "transport": "bounded-three-timed-reads" if read_batch else "bounded-single-read",
     }
     record.setdefault("valueTransitions", []).append(transition)
     previous = None
     consecutive = 0
     while clock() < deadline:
         remaining = deadline - clock()
-        if remaining <= 0:
+        if remaining <= 0 or read_batch and remaining * 1000 < 102:
+            # A complete three-read batch needs at least two 51ms gaps.
+            # Do not start a known-impossible request merely to mask the
+            # already observed semantic mismatch as transport timeout.
             break
         try:
-            sample = read_sample(timeout=remaining * 1000)
+            batch = read_batch(timeout=remaining * 1000) if read_batch else [{'native': read_sample(timeout=remaining * 1000)}]
         except timeout_error as exc:
             transition["timeout"] = str(exc)
             transition["outcome"] = "protocol-timeout"
@@ -123,20 +159,25 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
             break
         measured = clock()
         within = measured <= deadline
-        valid = within and coherent_value(sample, expected, which, require_focus)
-        if valid:
-            consecutive = consecutive + 1 if sample == previous else 1
-        else:
-            consecutive = 0
-        transition["samples"].append({
-            "elapsedMs": (measured - started) * 1000,
-            "withinDeadline": within, "coherent": valid,
-            "consecutive": consecutive, "native": sample,
-        })
-        previous = sample if valid else None
-        if within and sample.get("pinCurrent") is not True:
-            transition["outcome"] = "pinned-native-disconnected-or-replaced"
+        # Every snapshot in this response shares its actual host-receipt
+        # time. Never backdate a late response with the browser's clock.
+        for item in batch:
+            sample = item['native']
+            valid = within and coherent_value(sample, expected, which, require_focus)
+            consecutive = (consecutive + 1 if sample == previous else 1) if valid else 0
+            row = {"elapsedMs": (measured - started) * 1000, "withinDeadline": within,
+                   "coherent": valid, "consecutive": consecutive, "native": sample}
+            if 'browserElapsedMs' in item:
+                row['browserElapsedMs'] = item['browserElapsedMs']
+            transition["samples"].append(row)
+            previous = sample if valid else None
+            if within and sample.get("pinCurrent") is not True:
+                transition["outcome"] = "pinned-native-disconnected-or-replaced"
+                break
+        if transition["outcome"] != "pending":
             break
+        # Do not accept an early member of a batch if a newer received
+        # member disagrees: the final three must all remain coherent.
         if consecutive >= 3:
             transition["admitted"] = True
             transition["outcome"] = "admitted"

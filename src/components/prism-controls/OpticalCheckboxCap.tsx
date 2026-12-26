@@ -27,6 +27,30 @@ function surfaceLuminance(hex:string){
   })
   return .2126*r+.7152*g+.0722*b
 }
+/** The visible cap has two independently resolved material poles. A dark
+ * action ink in a bright Look must not become a specular highlight. Pick
+ * actual role tones by luminance; never insert a fixed brand colour, pure
+ * white flash, or a second outline around the refractive SDF. */
+function materialPoles(palette:Palette,on:boolean){
+  // Unchecked controls use neutral surface/text roles, never the selected
+  // action's pigment or its ink. A neutral cap must not masquerade as on.
+  const tones=on?[palette.fill,palette.well,palette.surface,palette.edge,palette.ink]:[palette.well,palette.surface,palette.edge]
+  return {
+    bright:tones.reduce((a,b)=>surfaceLuminance(a)>=surfaceLuminance(b)?a:b),
+    dark:tones.reduce((a,b)=>surfaceLuminance(a)<=surfaceLuminance(b)?a:b),
+  }
+}
+/** Smooth off-axis pigment lobes on the refracted sampling field. Their
+ * support ends before the exact centre, leaving the existing contrast
+ * controlled vertical face unchanged there; the glyph stays a separate
+ * foreground ink. No square or cap-shaped seam. */
+export function checkboxCapFieldGeometry(hx:number,hy:number){
+  const radius=Math.min(hx,hy)*.72
+  return [
+    {x:-.76*hx,y:-.36*hy,radius},
+    {x:.76*hx,y:.36*hy,radius},
+  ] as const
+}
 /** All finish colours are derived from the actual owner's role tokens. The
  * smooth shoulder is part of the lens SDF, never a separate fixed-size ring. */
 /** Keep the user's exact role when it has sufficient raster headroom. When
@@ -43,8 +67,10 @@ export function checkboxBoundaryInk(role:string,surface:string){
   return endpoint
 }
 export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
+  const poles=materialPoles(palette,on)
   if(on)return {frostAtRest:Math.max(.04,Math.min(.13,tint*.11)),frostCenter:palette.fill,frostEdge:palette.fill,frostShoulder:0,
-    sampleSurface:palette.fill,top:pigmentTone(palette,palette.ink,.16),bottom:pigmentTone(palette,palette.well,.26),opaqueShoulder:false}
+    sampleSurface:palette.fill,top:pigmentTone(palette,poles.bright,.16),bottom:pigmentTone(palette,poles.dark,.26),
+    glow:pigmentTone(palette,poles.bright,.30),shade:pigmentTone(palette,poles.dark,.34),opaqueShoulder:false}
   // The neutral face remains translucent and curved. An independent opaque
   // SDF shoulder carries the off-state silhouette on every axis, including
   // when frost fades during a held press. The old subpixel frost-only band
@@ -54,7 +80,8 @@ export function checkboxCapFinish(palette:Palette,on:boolean,tint:number){
   const boundary=checkboxBoundaryInk(palette.edge,palette.surface)
   return {frostAtRest:.39+.09*saturate(tint)+.1*bright,frostCenter:mixTone(neutral,palette.edge,.035),
     frostEdge:boundary,frostShoulder:(2.15+.15*bright)/unit,opaqueShoulder:true,
-    top:mixTone(neutral,palette.edge,.23-.08*bright),bottom:mixTone(neutral,palette.edge,.015)}
+    top:mixTone(neutral,poles.bright,.23-.08*bright),bottom:mixTone(neutral,poles.dark,.15),
+    glow:mixTone(neutral,poles.bright,.44),shade:mixTone(neutral,poles.dark,.30)}
 }
 function paletteFor(owner:HTMLElement):Palette|null{
   const css=getComputedStyle(owner)
@@ -102,6 +129,27 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
         bg.fillStyle=satin
       }else bg.fillStyle=tokens.track
       bg.fillRect(0,0,width,height)
+      if(finish){
+        // The old all-width vertical gradient provided the same pigment at
+        // both sides of the box. A natural convex cap refracts a spatial
+        // field (the genuine reference samples a two-dimensional recess).
+        // These soft lobes give the cap side-to-side volume without bringing
+        // back the second hard rectangle that failed the paired comparison.
+        const lobes=checkboxCapFieldGeometry(lens.hx*unit,lens.hy*unit)
+        const tones=[finish.glow,finish.shade] as const
+        bg.save()
+        bg.globalAlpha=.72
+        for(const [index,lobe] of lobes.entries()){
+          const x=centerX+lobe.x,y=centerY+lobe.y,tone=tones[index]!
+          const spot=bg.createRadialGradient(x,y,0,x,y,lobe.radius)
+          spot.addColorStop(0,tone)
+          spot.addColorStop(.48,tone+'55')
+          spot.addColorStop(1,tone+'00')
+          bg.fillStyle=spot
+          bg.fillRect(0,0,width,height)
+        }
+        bg.restore()
+      }
       if(palette&&on){
         fg.strokeStyle=palette.ink;fg.lineWidth=2.8*markScale;fg.lineCap='round';fg.lineJoin='round';fg.beginPath()
         if(mixed){fg.moveTo(centerX-6*markScale,centerY);fg.lineTo(centerX+6*markScale,centerY)}

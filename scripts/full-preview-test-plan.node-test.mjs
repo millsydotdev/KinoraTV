@@ -4,25 +4,27 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {ISOLATED_FILE,verifyRelatedReport} from './related-test-plan.mjs'
+import {ISOLATED_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,verifyRelatedReport} from './related-test-plan.mjs'
 import {fullPreviewPlan,previewPushCommit,readFullPreviewAuthority,GUIDE_FILE,PREVIEW_ORIGIN,selectFullPreviewGate} from './full-preview-test-plan.mjs'
 const root=path.resolve('fixture-root')
-const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts',GUIDE_FILE]
+const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts',GUIDE_FILE,SETUP_FILE]
 const oid='a'.repeat(40),zero='0'.repeat(40),ref='refs/heads/components-preview'
 const input=(commit=oid,remote=ref,local=ref)=>`${local} ${commit} ${remote} ${zero}\n`
 
-test('full preview plan executes every discovered file once, isolates only observed expensive file',()=>{
+test('full preview plan executes every discovered file once, isolates observed expensive files and caps regular preview workers',()=>{
+  assert.equal(PREVIEW_REGULAR_WORKERS,2)
   const p=fullPreviewPlan(root,files)
   assert.deepEqual(p.files,[...files].sort())
   assert.deepEqual(p.groups,[{name:'settings-honesty-isolated',workers:1,files:[ISOLATED_FILE]},
     {name:'guide-flows-isolated',workers:1,files:[GUIDE_FILE]},
-    {name:'remaining-full',workers:4,files:['src/A.test.ts','src/B.test.ts']}])
-  for(const bad of [[],[files[0]],files.filter(file=>file!==GUIDE_FILE),[...files,files[0]],[...files,'../outside.test.ts']])assert.throws(()=>fullPreviewPlan(root,bad))
+    {name:'setup-isolated',workers:1,files:[SETUP_FILE]},
+    {name:'remaining-full',workers:2,files:['src/A.test.ts','src/B.test.ts']}])
+  for(const bad of [[],[files[0]],files.filter(file=>file!==GUIDE_FILE),files.filter(file=>file!==SETUP_FILE),[...files,files[0]],[...files,'../outside.test.ts']])assert.throws(()=>fullPreviewPlan(root,bad))
   const row=name=>({name,status:'passed',assertionResults:[{status:'passed'}]})
   const report={success:true,numTotalTests:2,numPassedTests:2,testResults:[row(files[0]),row(files[2])]}
-  assert.equal(verifyRelatedReport(root,p.groups[2].files,report),2)
-  assert.throws(()=>verifyRelatedReport(root,p.groups[2].files,{...report,testResults:[row(files[0])]}))
-  assert.throws(()=>verifyRelatedReport(root,p.groups[2].files,{...report,testResults:[row(files[0]),{...row(files[2]),assertionResults:[{status:'skipped'}]}]}))
+  assert.equal(verifyRelatedReport(root,p.groups[3].files,report),2)
+  assert.throws(()=>verifyRelatedReport(root,p.groups[3].files,{...report,testResults:[row(files[0])]}))
+  assert.throws(()=>verifyRelatedReport(root,p.groups[3].files,{...report,testResults:[row(files[0]),{...row(files[2]),assertionResults:[{status:'skipped'}]}]}))
 })
 test('push admission binds one exact preview ref and refuses unrelated or ambiguous refs',()=>{
   assert.equal(previewPushCommit(input()),oid)

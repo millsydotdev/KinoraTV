@@ -498,6 +498,33 @@
   color: var(--text, #f0f2f5);
 }
 
+/* Reserve the same native Clear slot while empty or unavailable, so a
+   newly typed value never changes field height or its text measure.
+   Only opted-in, supported Clear fields use the touch-sized geometry. */
+.ds-field-wrapper.has-clear-control .ds-input {
+  min-block-size: 44px;
+}
+
+.ds-input-clear-target {
+  box-sizing: border-box;
+  inline-size: 44px;
+  block-size: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  margin: 0;
+}
+
+button.ds-input-clear-target:focus-visible {
+  outline: 2px solid var(--focus-color, var(--focus, var(--accent)));
+  outline-offset: -3px;
+}
+
+@media (forced-colors: active) {
+  button.ds-input-clear-target:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
 .ds-select {
   cursor: pointer;
   padding-right: 12px;

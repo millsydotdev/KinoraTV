@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
-import { checkboxBoundaryInk,checkboxCapDimensions,checkboxCapFinish } from './OpticalCheckboxCap'
+import { checkboxBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish } from './OpticalCheckboxCap'
 import { contrast } from '../../lib/theme'
 import { pressedLens,stepSpring,refractedSampleSurface } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -105,7 +105,7 @@ test('optical neutral satin has an independent visible SDF shoulder through pres
     expect(pressedLens(spring.x,rest,held,off.frostAtRest).frost).toBe(initial.frost)
     const on=checkboxCapFinish(palette,true,.75)
     expect([on.frostCenter,on.frostEdge,on.sampleSurface]).toEqual(Array(3).fill(palette.fill))
-    for(const pigment of [on.top,on.bottom])expect(contrast(pigment,palette.ink)).toBeGreaterThanOrEqual(Math.min(4.5,contrast(palette.fill,palette.ink)))
+    for(const pigment of [on.top,on.bottom,on.glow,on.shade])expect(contrast(pigment,palette.ink)).toBeGreaterThanOrEqual(Math.min(4.5,contrast(palette.fill,palette.ink)))
     expect(on.frostShoulder).toBe(0)
     expect(on.opaqueShoulder).toBe(false)
   }
@@ -113,6 +113,37 @@ test('optical neutral satin has an independent visible SDF shoulder through pres
   expect(checkboxCapFinish(light,false,.75).frostAtRest).toBeGreaterThan(checkboxCapFinish(dark,false,.75).frostAtRest)
   expect(checkboxCapFinish(light,false,.75).frostShoulder).toBeGreaterThan(checkboxCapFinish(dark,false,.75).frostShoulder)
   expect(checkboxCapFinish(dark,true,.75).bottom).not.toBe(dark.fill)
+})
+
+test('convex checkbox has role-derived distinct spatial poles with no second contour in rest or hold',()=>{
+  const dark={well:'#252c40',fill:'#0b7d74',ink:'#ffffff',edge:'#a0a8bc',surface:'#20242a'}
+  const bright={well:'#e7edf3',fill:'#e8a33a',ink:'#111318',edge:'#565d70',surface:'#eff1f5'}
+  const dimWarm={well:'#2f2b22',fill:'#b5a272',ink:'#211e18',edge:'#c1baae',surface:'#3c351e'}
+  for(const palette of [dark,bright,dimWarm]){
+    for(const checked of [false,true]){
+      const field=checkboxCapFinish(palette,checked,.7)
+      // Dark foreground ink must not become the brighter lobe on bright
+      // custom action colours. Compare actual luminance via the same black
+      // reference, not channel values or a hard-coded theme.
+      expect(contrast(field.glow,'#000000')).toBeGreaterThan(contrast(field.shade,'#000000'))
+      if(checked){
+        expect(field.frostCenter).toBe(palette.fill)
+        expect(field.sampleSurface).toBe(palette.fill)
+        for(const tone of [field.glow,field.shade])expect(contrast(tone,palette.ink)).toBeGreaterThanOrEqual(Math.min(4.5,contrast(palette.fill,palette.ink)))
+      }else expect(field.opaqueShoulder).toBe(true)
+    }
+  }
+  // Altering only the selected action must never tint the neutral cap.
+  expect(checkboxCapFinish(dark,false,.7)).toEqual(checkboxCapFinish({...dark,fill:'#ffec21',ink:'#191410'},false,.7))
+  for(const dimensions of Object.values(checkboxCapDimensions)){
+    const hx=dimensions.w*.22/2,hy=dimensions.h*.22/2
+    const [glow,shade]=checkboxCapFieldGeometry(hx,hy)
+    expect(glow.x).toBeLessThan(0)
+    expect(glow.y).toBeLessThan(0)
+    expect(shade.x).toBe(-glow.x)
+    expect(shade.y).toBe(-glow.y)
+    for(const lobe of [glow,shade])expect(Math.hypot(lobe.x,lobe.y)).toBeGreaterThan(lobe.radius)
+  }
 })
 
 test('enclosed pigment affects only an admitted lens sample and does not carry into ordinary controls',()=>{

@@ -241,6 +241,66 @@ describe('Design System Primitives', () => {
       expect(replacement === 'form owner' ? previousClear : nextClear).not.toHaveBeenCalled()
     })
 
+    it.each(['small', 'medium', 'large'] as const)('keeps a native Clear action slot stable at %s in RTL and leaves nonclearable PIN alone', async (size) => {
+      const clear = () => host.querySelector<HTMLButtonElement>('button[aria-label="Clear input"]')
+      const slot = () => host.querySelector('.ds-input-clear-target')
+      await act(async () => root.render(<div dir="rtl"><Input size={size} defaultValue="" clearable label="Collection name" /></div>))
+      const input = host.querySelector<HTMLInputElement>('input')!
+      const wrapper = input.closest('.ds-field-wrapper')!
+      expect(wrapper.classList.contains('has-clear-control')).toBe(true)
+      expect(wrapper.classList.contains('ds-field-' + size)).toBe(true)
+      expect(input.closest('[dir]')?.getAttribute('dir')).toBe('rtl')
+      const reservation = slot()
+      expect(reservation?.tagName).toBe('SPAN')
+      expect(reservation?.getAttribute('aria-hidden')).toBe('true')
+      expect(reservation?.hasAttribute('tabindex')).toBe(false)
+      expect(clear()).toBeNull()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'authored collection')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(host.querySelector('input')).toBe(input)
+      expect(input.closest('.ds-field-wrapper')).toBe(wrapper)
+      expect(slot()).toBe(clear())
+      expect(clear()?.type).toBe('button')
+      expect(host.querySelectorAll('.ds-input-clear-target')).toHaveLength(1)
+      await act(async () => { clear()!.focus(); clear()!.click() })
+      expect(input.value).toBe('')
+      expect(document.activeElement).toBe(input)
+      expect(input.closest('.ds-field-wrapper')).toBe(wrapper)
+      expect(slot()?.tagName).toBe('SPAN')
+      expect(host.querySelectorAll('.ds-input-clear-target')).toHaveLength(1)
+      expect(clear()).toBeNull()
+      // These mount assertions prove the stable semantic/CSS slot contract.
+      // Exact 44px and no geometry jump require the real browser operator.
+      await act(async () => root.render(<Input key="pin" size={size} type="password" value="1234" onChange={() => {}} label="Current PIN" maxLength={4} />))
+      expect(host.querySelector('.has-clear-control')).toBeNull()
+      expect(slot()).toBeNull()
+      expect(clear()).toBeNull()
+      const reveal = host.querySelector<HTMLButtonElement>('[aria-label="Show password"]')!
+      expect(reveal.classList.contains('ds-input-clear-target')).toBe(false)
+      await act(async () => reveal.click())
+      expect(host.querySelector('input')!.type).toBe('text')
+      expect(host.querySelector('input')!.value).toBe('1234')
+    })
+
+    it('reserves no dead Clear slot on unsupported or controlled callback-less inputs', async () => {
+      await act(async () => root.render(<Input type="checkbox" clearable />))
+      expect(host.querySelector('.ds-input-clear-target')).toBeNull()
+      expect(host.querySelector('.has-clear-control')).toBeNull()
+      await act(async () => root.render(<Input key="controlled" value="saved" onChange={() => {}} clearable />))
+      expect(host.querySelector('.ds-input-clear-target')).toBeNull()
+      expect(host.querySelector('.has-clear-control')).toBeNull()
+      const onClear = vi.fn()
+      await act(async () => root.render(<Input key="controlled" value="saved" onChange={() => {}} onClear={onClear} clearable disabled />))
+      expect(host.querySelector('.ds-input-clear-target')?.tagName).toBe('SPAN')
+      expect(host.querySelector('button[aria-label="Clear input"]')).toBeNull()
+      await act(async () => root.render(<Input key="controlled" value="saved" onChange={() => {}} onClear={onClear} clearable readOnly />))
+      expect(host.querySelector('.ds-input-clear-target')?.tagName).toBe('SPAN')
+      expect(host.querySelector('button[aria-label="Clear input"]')).toBeNull()
+      expect(onClear).not.toHaveBeenCalled()
+    })
+
     it('clears a native default without a callback and forwards React 19 ref cleanup', async () => {
       const cleanup = vi.fn()
       const callback = vi.fn((_node: HTMLInputElement | null) => cleanup)

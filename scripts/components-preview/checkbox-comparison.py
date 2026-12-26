@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Real pinned Checkbox evidence only; never labels visual superiority automatically."""
 import argparse
+import base64
+import hashlib
 import json
 import math
 import statistics
 import subprocess
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import urlparse
@@ -39,13 +42,26 @@ def typography_receipt(page,wrapper):
 
 def crop_actual(page,wrapper,name):
     page.wait_for_timeout(250)
-    wrapper.scroll_into_view_if_needed();rect=wrapper.bounding_box();assert rect and rect['width']>0 and rect['height']>0
+    wrapper.scroll_into_view_if_needed()
+    pinned=wrapper.element_handle()
+    assert pinned is not None, 'actual checkbox wrapper unavailable'
+    kinora='-kinora-' in name
+    state=name.rsplit('-',1)[-1]
+    # Pin actual DOM objects once; never re-resolve a replacement canvas or
+    # input during capture. Bind full RGBA as well as the opaque source mask.
+    canvas=pinned.query_selector('canvas') if kinora else None
+    input_element=pinned.query_selector('input[type=checkbox]') if kinora else None
+    if kinora:assert input_element is not None, 'actual native checkbox unavailable'
+    pin={'canvas':canvas,'input':input_element} if kinora else None
     # Preserve the actual rendered pixels, not a synthetic mask. The canvas
     # backing is read only to measure its painted footprint, never to edit it.
-    measure="""e=>{
+    measure="""(e,pin)=>{
+      if(!e.isConnected||e.ownerDocument!==document)throw Error('capture wrapper retired');
       const face=e.querySelector('.ds-checkbox-box')||e.querySelector('[role=checkbox]')||e;
       const c=e.querySelector('canvas'),style=c&&getComputedStyle(c),cr=c?.getBoundingClientRect();
-      const r=face.getBoundingClientRect(),fs=getComputedStyle(face);
+      const input=e.querySelector('input[type=checkbox]');
+      if(pin&&(e.querySelectorAll('input[type=checkbox]').length!==1||input!==pin.input||!input.isConnected||e.querySelectorAll('canvas').length!==(pin.canvas?1:0)||c!==pin.canvas))throw Error('capture owner changed');
+      const r=face.getBoundingClientRect(),fs=getComputedStyle(face),wr=e.getBoundingClientRect();
       const ring=fs.outlineStyle!=='none'?Math.max(0,parseFloat(fs.outlineWidth)||0)+Math.max(0,parseFloat(fs.outlineOffset)||0):0;
       let painted=null,alpha=null,opaqueSource=null;
       if(c&&style.visibility!=='hidden'&&style.display!=='none'&&c.width>0&&c.height>0&&cr.width>0&&cr.height>0){
@@ -66,33 +82,80 @@ def crop_actual(page,wrapper,name):
               for(let x=0;x<c.width;x++)row+=pixels[(y*c.width+x)*4+3]>=250?'1':'0'
               rows.push(row)
             }
-            opaqueSource={rect:{left:cr.left,top:cr.top,width:cr.width,height:cr.height},width:c.width,height:c.height,rows}
+            // Bind the entire raw RGBA frame, including colour and shadow.
+            let frameBytes=null;
+            if(pin){
+              let raw='';
+              for(let i=0;i<pixels.length;i+=4096)raw+=String.fromCharCode(...pixels.subarray(i,i+4096));
+              frameBytes=btoa(raw);
+            }
+            opaqueSource={rect:{left:cr.left,top:cr.top,width:cr.width,height:cr.height},width:c.width,height:c.height,rows,frameBytes}
             alpha={left:x0,top:y0,right:x1,bottom:y1,count,canvasWidth:c.width,canvasHeight:c.height};
             painted={left:cr.left+x0*cr.width/c.width,top:cr.top+y0*cr.height/c.height,right:cr.left+x1*cr.width/c.width,bottom:cr.top+y1*cr.height/c.height};
           }
         }catch{}
       }
-      return {painted,alpha,opaqueSource,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring}};
+      return {painted,alpha,opaqueSource,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring},
+        wrapperRect:{x:wr.x,y:wr.y,width:wr.width,height:wr.height},
+        ownerState:pin?{checked:input.checked,indeterminate:input.indeterminate,pressSource:e.getAttribute('data-kp-press-source'),focused:input===document.activeElement,faceReady:face.hasAttribute('data-glass-ready'),capReady:c?.getAttribute('data-glass-ready')??null}:null};
     }"""
-    bounds=wrapper.evaluate(measure)
+    def check_owner(bounds):
+        if not kinora:return
+        owner=bounds['ownerState']
+        assert owner and owner['checked']==(state=='checked') and not owner['indeterminate'], f'capture owner checked state differs: {owner}'
+        if state=='pressed':assert owner['pressSource']=='pointer', f'capture lost actual primary pointer: {owner}'
+        elif state in ('unchecked','checked','focus'):assert owner['pressSource'] is None, f'capture retained an unrelated press: {owner}'
+    def read_bounds():
+        bounds=pinned.evaluate(measure,pin)
+        check_owner(bounds)
+        source=bounds['opaqueSource']
+        if source is not None:
+            encoded=source.pop('frameBytes')
+            if kinora:
+                assert isinstance(encoded,str), 'actual current RGBA source unavailable'
+                raw=base64.b64decode(encoded,validate=True)
+                assert len(raw)==source['width']*source['height']*4, 'actual current RGBA dimensions changed'
+                source['frameSha256']=hashlib.sha256(raw).hexdigest()
+            else:source['frameSha256']=None
+        return bounds
+    bounds=read_bounds()
+    bound_to_frame=kinora and state in ('unchecked','checked','pressed','focus') and bounds['opaqueSource'] is not None
+    if bound_to_frame:
+        # Wait for actual consecutive identical current optical frames, not
+        # an arbitrary extra delay. Take exactly one screenshot, after the
+        # single current source frame settles; its post-witness must match.
+        deadline=time.monotonic()+2.5
+        stable=0
+        while stable<2:
+            assert time.monotonic()<deadline, 'current optical frame did not settle before capture'
+            page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
+            current=read_bounds()
+            assert time.monotonic()<deadline, 'current optical frame settled after deadline'
+            assert current['opaqueSource'] and current['opaqueSource']['frameSha256'], 'actual optical source retired'
+            stable=stable+1 if current==bounds else 0
+            bounds=current
+    rect=bounds['wrapperRect']
+    assert rect['width']>0 and rect['height']>0
     areas=[{'left':rect['x'],'top':rect['y'],'right':rect['x']+rect['width'],'bottom':rect['y']+rect['height']},bounds['face']]
     if bounds['painted']:areas.append(bounds['painted'])
     # Union the actual control, visible outline and painted canvas. No
     # surplus vertical margin that captures an unrelated neighboring row.
     full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
-    # Radial witnesses must remain anchored to the actual current painted
-    # source before/after this viewport capture. Never reuse a prior frame's
-    # alpha mask. Pressed/forced states are still separately measured.
-    if '-kinora-' in name and name.endswith('-unchecked') and bounds['opaqueSource']:
-        current=wrapper.evaluate(measure)
-        assert current['opaqueSource']==bounds['opaqueSource'], 'unchecked source opaque geometry changed across actual screenshot'
-        assert current['face']==bounds['face'], 'unchecked face geometry moved across actual screenshot'
+    # The single actual screenshot must be bracketed by identical current
+    # owner, full RGBA frame, alpha/opaque mask, wrapper and face. No stale
+    # resting mask can support a held footprint or held radial probe.
+    if kinora:
+        current=read_bounds()
+        if bound_to_frame:
+            assert current==bounds, f'{state} optical frame or owner changed across actual screenshot'
+        else:
+            assert current['ownerState']==bounds['ownerState'] and current['wrapperRect']==bounds['wrapperRect'] and current['face']==bounds['face'], f'{state} native capture owner or geometry changed'
     with Image.open(full) as img:
         x=math.floor(min(a['left'] for a in areas));y=math.floor(min(a['top'] for a in areas))
         xr=math.ceil(max(a['right'] for a in areas));yb=math.ceil(max(a['bottom'] for a in areas))
         assert 0<=x<xr<=img.width and 0<=y<yb<=img.height, f'visible control or painted optics clipped: {(x,y,xr,yb)} on {img.size}'
         img.crop((x,y,xr,yb)).save(out/(name+'.png'))
-    return {'wrapper':rect,'crop':[x,y,xr,yb],**bounds}
+    return {'wrapper':rect,'crop':[x,y,xr,yb],'currentFrameBound':bound_to_frame,'viewportSha256':hashlib.sha256(full.read_bytes()).hexdigest(),**bounds}
 
 def measured_checkbox_contrast(scheme, which, record, expected_ink):
     """A bounded real screenshot witness for the known 22px Kinora control.
@@ -117,37 +180,54 @@ def measured_checkbox_contrast(scheme, which, record, expected_ink):
         cx=round((f['left']+f['right'])/2)
         cy=round((f['top']+f['bottom'])/2)
         path=out/f'{scheme}-{which}-{state}-viewport.png'
+        assert record['captures'][state]['currentFrameBound'] and record['captures'][state]['viewportSha256']==hashlib.sha256(path.read_bytes()).hexdigest(), f'{state} viewport does not match current frame receipt'
         with Image.open(path) as original:
             return original.convert('RGB'),cx,cy
     assert expected_ink.startswith('#') and len(expected_ink)==7, f'actual role ink not hex: {expected_ink}'
     ink=tuple(int(expected_ink[i:i+2],16) for i in (1,3,5))
-    opaque=record['captures']['unchecked']['opaqueSource']
-    assert opaque and opaque['width']>0 and opaque['height']>0, 'actual opaque source pixels unavailable'
-    rect=opaque['rect']
-    assert rect['width']>0 and rect['height']>0
-    def full_cap(x,y):
-        # Screenshot pixels are pixel-center coordinates, independent of
-        # fractional CSS placement and canvas backing-store DPR.
-        sx=math.floor((x+.5-rect['left'])*opaque['width']/rect['width'])
-        sy=math.floor((y+.5-rect['top'])*opaque['height']/rect['height'])
-        return 0<=sx<opaque['width'] and 0<=sy<opaque['height'] and opaque['rows'][sy][sx]=='1'
-    unchecked,cx,cy=sample('unchecked')
-    with unchecked as image:
-        assert 20<=cx<image.width-20 and 20<=cy<image.height-20
-        probes=[];probe_samples=[]
-        for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
-            for shift in (-2,0,2):
-                adjacent_xy=(cx+dx*17+dy*shift,cy+dy*17+dx*shift)
-                assert not full_cap(*adjacent_xy), f'adjacent scene fell within opaque cap: {adjacent_xy}'
-                adjacent=image.getpixel(adjacent_xy)
-                ring=[]
-                for d in range(10,14):
-                    xy=(cx+dx*d+dy*shift,cy+dy*d+dx*shift)
-                    if full_cap(*xy):ring.append({'xy':xy,'ratio':contrast(adjacent,image.getpixel(xy))})
-                assert ring, f'no fully painted relevant edge pixels for radial direction {(dx,dy,shift)}'
-                peak=max(item['ratio'] for item in ring)
-                probes.append(peak)
-                probe_samples.append({'direction':[dx,dy,shift],'adjacent':adjacent_xy,'eligibleOpaquePixels':ring,'peakRatio':peak})
+    def radial(state):
+        opaque=record['captures'][state]['opaqueSource']
+        assert opaque and opaque['width']>0 and opaque['height']>0 and opaque['frameSha256'], f'{state} actual opaque source pixels unavailable'
+        rect=opaque['rect']
+        assert rect['width']>0 and rect['height']>0
+        def full_cap(x,y):
+            # Screenshot pixel-centre coordinates, independent of backing-store DPR.
+            sx=math.floor((x+.5-rect['left'])*opaque['width']/rect['width'])
+            sy=math.floor((y+.5-rect['top'])*opaque['height']/rect['height'])
+            return 0<=sx<opaque['width'] and 0<=sy<opaque['height'] and opaque['rows'][sy][sx]=='1'
+        actual,cx,cy=sample(state)
+        with actual as image:
+            assert 24<=cx<image.width-24 and 24<=cy<image.height-24
+            probes=[];probe_samples=[]
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+                for shift in (-2,0,2):
+                    def at(d):return (cx+dx*d+dy*shift,cy+dy*d+dx*shift)
+                    if state=='unchecked':
+                        # Preserve the original resting raster criterion.
+                        distances,adjacent_d=range(10,14),17
+                    else:
+                        # The held lens expands unequally on its axes. Find
+                        # the actual outer opaque edge on this strip, then
+                        # sample only the four nearest source-cap pixel centres.
+                        admitted=[d for d in range(10,19) if full_cap(*at(d))]
+                        assert admitted and not any(full_cap(*at(d)) for d in range(19,24)), f'held opaque edge not bounded in radial direction {(dx,dy,shift)}'
+                        edge=admitted[-1]
+                        distances,adjacent_d=range(max(10,edge-3),edge+1),max(17,edge+4)
+                        assert all(full_cap(*at(d)) for d in distances), f'held opaque edge strip was not contiguous: {(dx,dy,shift)}'
+                    adjacent_xy=at(adjacent_d)
+                    assert not full_cap(*adjacent_xy), f'{state} adjacent scene fell within opaque cap: {adjacent_xy}'
+                    adjacent=image.getpixel(adjacent_xy)
+                    ring=[]
+                    for d in distances:
+                        xy=at(d)
+                        if full_cap(*xy):ring.append({'xy':xy,'ratio':contrast(adjacent,image.getpixel(xy))})
+                    assert ring, f'{state} no fully painted relevant edge pixels for radial direction {(dx,dy,shift)}'
+                    peak=max(item['ratio'] for item in ring)
+                    probes.append(peak)
+                    probe_samples.append({'direction':[dx,dy,shift],'adjacent':adjacent_xy,'eligibleOpaquePixels':ring,'peakRatio':peak})
+        return probes,probe_samples
+    probes,probe_samples=radial('unchecked')
+    held_probes,held_samples=radial('pressed')
     checked_image,cx,cy=sample('checked')
     with checked_image as image:
         assert 20<=cx<image.width-20 and 20<=cy<image.height-20
@@ -158,6 +238,7 @@ def measured_checkbox_contrast(scheme, which, record, expected_ink):
         a,b=sorted((lum(actual_glyph),statistics.median(map(lum,face))))
         glyph_contrast=(b+.05)/(a+.05)
     return {'offRadialPeakRatios':probes,'offRadialOpaqueSamples':probe_samples,'offMinimum':min(probes),'offMedian':statistics.median(probes),
+            'heldRadialPeakRatios':held_probes,'heldRadialOpaqueSamples':held_samples,'heldMinimum':min(held_probes),'heldMedian':statistics.median(held_probes),
             'glyphRoleInk':ink,'glyphActualPixel':actual_glyph,'glyphChannelDelta':glyph_diff,
             'checkedGlyphContrast':glyph_contrast,'minimumWitness':3.0}
 
@@ -312,7 +393,9 @@ def case(browser,scheme,forced,which):
                 # through a larger transparent canvas or shadow.
                 def opaque_dimensions(state):
                     source=record['captures'][state]['opaqueSource']
-                    assert source and source['width']>0 and source['height']>0
+                    capture=record['captures'][state]
+                    assert capture['currentFrameBound'] and source and source['frameSha256'] and source['width']>0 and source['height']>0
+                    assert capture['viewportSha256']==hashlib.sha256((out/f'{name}-{state}-viewport.png').read_bytes()).hexdigest(), f'{state} viewport digest changed'
                     points=[(x,y) for y,row in enumerate(source['rows']) for x,pixel in enumerate(row) if pixel=='1']
                     assert points, f'no fully painted {state} cap'
                     xs,ys=zip(*points)
@@ -329,6 +412,7 @@ def case(browser,scheme,forced,which):
             record['actualRasterContrastWitness']=witness
             assert witness['glyphChannelDelta']<=20 and witness['checkedGlyphContrast']>=3, f'actual checked glyph contrast/ink failed: {witness}'
             assert len(witness['offRadialPeakRatios'])==12 and witness['offMinimum']>=3, f'actual unchecked cap boundary contrast failed in one or more opaque radial strips: {witness}'
+            assert len(witness['heldRadialPeakRatios'])==12 and witness['heldMinimum']>=3, f'actual pressed cap boundary contrast failed in one or more opaque radial strips: {witness}'
     except Exception as e:report['failures'].append({'case':name,'failure':repr(e),'traceback':traceback.format_exc(limit=5)});record['functional']=False
     finally:
         if record['pageErrors']:report['failures'].append({'case':name,'pageErrors':record['pageErrors']})

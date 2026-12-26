@@ -1,5 +1,5 @@
 import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -18,7 +18,7 @@ import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP
 import { useClientSync } from '../lib/clientSync'
 import { externalAgentEndpointIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
-import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
+import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, applyThemeTokensToElement, defaultAccentRoleValue, publishAppearanceTokens, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
 import { MATERIAL_ACTIVE_SURFACES, MATERIAL_PRESETS, MATERIAL_SURFACES, classicMaterial, defaultSpatialMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial, type MaterialConfig, type MaterialProperty, type MaterialSurface } from '../lib/material'
 import { defaultPrefs, useStore, type Prefs } from '../state/store'
 import { mergeLibraryBackup, readPortableLibraryBackup } from '../lib/backupLibraryRestore'
@@ -26,6 +26,7 @@ import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geom
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
 import { appearanceLookSettings, loadAppearanceLooks, parseAppearanceLooks, saveAppearanceLooks, type AppearanceLook, type AppearanceLookSettings } from '../lib/appearanceLooks'
+import { publishAppearancePresetPreview } from '../lib/appearancePresetPreview'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
 import { Input } from '../components/design-system/Input'
@@ -743,6 +744,28 @@ function SettingsLayoutChoices({ layout, view, apply }: {
   )
 }
 
+/** Keep the full real preset palette on its own decorative token owner.
+ * Layout publication is synchronous before paint; native button ownership
+ * remains with the surrounding Appearance preset button. */
+function AppearancePresetPreview({ spatial, tokens }: { spatial: boolean; tokens: Record<string, string> }) {
+  const preview = useRef<HTMLSpanElement>(null)
+  const owned = useRef<ReadonlySet<string>>(new Set<string>())
+  useLayoutEffect(() => {
+    if (preview.current) owned.current = publishAppearancePresetPreview(preview.current, tokens, owned.current)
+  }, [tokens])
+  return (
+    <span ref={preview} className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true">
+      <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
+        <Icon name="home" size={14} /><Icon name="live" size={14} /><Icon name="film" size={14} />
+      </span>
+      <span className="appearance-preview-content">
+        <img src="/art/low-orbit.jpg" alt="" />
+        <span className="appearance-preview-transport material-surface" data-material-surface="playbackControls"><Icon name="play" size={11} /><span /></span>
+      </span>
+    </span>
+  )
+}
+
 function AppearanceSection({
   prefs: savedPrefs,
   applyPrefs,
@@ -836,9 +859,7 @@ function AppearanceSection({
       const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
       const effectiveSystemTheme = scheme ? (scheme.matches ? 'dark' : 'light') : systemTheme
       applyThemeTokensToElement(root, config.theme, config.accent, config.customAccent, config.appearance, config.themeMode, effectiveSystemTheme)
-      const applyTokens = (tokens: Record<string, string>) => {
-        for (const [name, value] of Object.entries(tokens)) root.style.setProperty(name, value)
-      }
+      const applyTokens = (tokens: Record<string, string>) => publishAppearanceTokens(root, tokens)
       const geometry = resolveGeometry(config.geometry)
       const typography = resolveTypography(config.typography, textSize)
       const systemReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -1106,15 +1127,7 @@ function AppearanceSection({
             })
             const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
-              <span className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true" style={{ ...preview.tokens, ...material.tokens } as CSSProperties}>
-                <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
-                  <Icon name="home" size={14} /><Icon name="live" size={14} /><Icon name="film" size={14} />
-                </span>
-                <span className="appearance-preview-content">
-                  <img src="/art/low-orbit.jpg" alt="" />
-                  <span className="appearance-preview-transport material-surface" data-material-surface="playbackControls"><Icon name="play" size={11} /><span /></span>
-                </span>
-              </span>
+              <AppearancePresetPreview spatial={spatial} tokens={{ ...preview.tokens, ...material.tokens }} />
               <span className="appearance-product-copy"><strong>{item.name}</strong><span>{item.description}</span></span>
               <span className="appearance-product-action">{active ? 'Preview selected' : 'Preview look'}</span>
             </button>

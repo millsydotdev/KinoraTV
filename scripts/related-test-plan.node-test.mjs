@@ -4,16 +4,23 @@ import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
 import {spawnSync} from 'node:child_process'
-import {ISOLATED_FILE,planRelated,verifyRelatedReport,relatedChildEnv,readRelatedAuthority,assertDiscoveredTracked} from './related-test-plan.mjs'
+import {ISOLATED_FILE,SETUP_FILE,PREVIEW_REGULAR_WORKERS,planRelated,verifyRelatedReport,relatedChildEnv,readRelatedAuthority,assertDiscoveredTracked} from './related-test-plan.mjs'
 const root=path.resolve('fixture-root')
-const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts']
-test('related inventory isolates only observed expensive file, keeps all selected once and regular workers unchanged',()=>{
-  const p=planRelated(root,files,[ISOLATED_FILE,'src/A.test.ts'])
-  assert.deepEqual(p.files,[ISOLATED_FILE,'src/A.test.ts'].sort())
+const files=['src/A.test.ts',ISOLATED_FILE,'src/B.test.ts',SETUP_FILE]
+test('related inventory isolates only observed expensive files, keeps all selected once and regular preview workers bounded',()=>{
+  assert.equal(PREVIEW_REGULAR_WORKERS,2)
+  const p=planRelated(root,files,[ISOLATED_FILE,SETUP_FILE,'src/A.test.ts'])
+  assert.deepEqual(p.files,[ISOLATED_FILE,SETUP_FILE,'src/A.test.ts'].sort())
   assert.deepEqual(p.groups,[{name:'settings-honesty-isolated',workers:1,files:[ISOLATED_FILE]},
-    {name:'remaining-related',workers:4,files:['src/A.test.ts']}])
-  assert.deepEqual(planRelated(root,files,['src/B.test.ts']).groups,[{name:'remaining-related',workers:4,files:['src/B.test.ts']}])
-  assert.deepEqual(planRelated(root,files,[]).files,[...files].sort())
+    {name:'setup-isolated',workers:1,files:[SETUP_FILE]},
+    {name:'remaining-related',workers:2,files:['src/A.test.ts']}])
+  assert.deepEqual(planRelated(root,files,['src/B.test.ts']).groups,[{name:'remaining-related',workers:2,files:['src/B.test.ts']}])
+  assert.deepEqual(planRelated(root,files,[SETUP_FILE]).groups,[{name:'setup-isolated',workers:1,files:[SETUP_FILE]}])
+  const fullFallback=planRelated(root,files,[])
+  assert.deepEqual(fullFallback.files,[...files].sort())
+  assert.deepEqual(fullFallback.groups.flatMap(group=>group.files).sort(),[...files].sort())
+  assert.equal(fullFallback.groups.find(group=>group.name==='setup-isolated')?.workers,1)
+  assert.equal(fullFallback.groups.find(group=>group.name==='remaining-related')?.workers,2)
   for(const related of [[files[0],files[0]],['src/unknown.test.ts'],['../outside.test.ts']])assert.throws(()=>planRelated(root,files,related))
 })
 test('actual report cannot omit, add, duplicate or skip planned file assertions',()=>{

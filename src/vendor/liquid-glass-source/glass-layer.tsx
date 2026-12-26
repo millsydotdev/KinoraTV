@@ -71,7 +71,7 @@ import {
 
 import { createAdapting, readLevels } from './glass-adapt'
 import { FROSTED, faceOf, frameOf, labelsOn, useGlassSurface, type GlassLook, type GlassSurface } from './glass-surface'
-import { boundedFixedPressLift,fixedOpticalPressScale } from './fixed-press-lift'
+import { boundedFixedPressLift,fixedOpticalPressScale,fixedPressTransmission } from './fixed-press-lift'
 
 export type GlassMaterial = 'clear' | 'tinted'
 export type GlassDroplet = 'none' | 'apart' | 'merged'
@@ -128,6 +128,8 @@ export type GlassOptics = {
   frame?: boolean
   /** With `bendMode: 'bezel'`: the light on the rim, 0–1 (default 0): a white line 1.2px wide, lit from the upper left and, as its echo, the lower right. */
   rimShine?: number
+  /** Opt-in clear liquid face: reduce own tint and central blur by this bounded share at actual full press. Never removes over-text protection. */
+  pressTransmission?: number
   /** Light on the glass, all of it (default 1). */
   light?: number
   /** × the rim light (default 1) and × its line's thickness (default 1). */
@@ -1127,7 +1129,9 @@ export function GlassLayer({
         const tint = over ? lerp(tuneRef.current.tint, Math.max(tuneRef.current.tint, OVER_TEXT.tint), over) : tuneRef.current.tint
         const blur = over ? lerp(tuneRef.current.blur, Math.max(tuneRef.current.blur, OVER_TEXT.blur), over) : tuneRef.current.blur
         // How much its own colour covers it. (A face has none; under the kit's light its rim mirrors as much as glass so covered would.)
-        const own = clamp(darkGlass ? (o?.dark?.tint ?? tint) : tint)
+        const transmission = clear && !face && !over && !swell
+          ? fixedPressTransmission(o?.pressTransmission ?? 0,pc) : 1
+        const own = clamp(darkGlass ? (o?.dark?.tint ?? tint) : tint) * transmission
         if (face?.kitLight !== undefined) face.kitLight = own
         // The engine scales the shadow with the light too; divide it back out, so they tune apart.
         const strength = Math.max(clamp(o?.light ?? 1, 0, 3), 1e-4)
@@ -1389,10 +1393,10 @@ export function GlassLayer({
                 refract: lerp(44, 37, pc) * Math.max(0, o?.refraction ?? 1),
                 magnify: Math.max(0, o?.magnify ?? 0),
                 dispersion: Math.max(0, o?.dispersion ?? 0.12),
-                blurCenter: Math.max(0, o?.clearBlur ?? 0.35),
+                blurCenter: Math.max(0, o?.clearBlur ?? 0.35) * transmission,
                 blurEdge: Math.max(0, o?.clearBlurEdge ?? 2.2),
                 frost: face ? 0 : own,
-                blur: face ? (face.frost ?? FROSTED.frost) : blur,
+                blur: face ? (face.frost ?? FROSTED.frost) : blur * transmission,
                 blurMix: o?.frostMix,
                 radial: o?.bendMode === 'radial' ? 0.065 * Math.max(0, o?.refraction ?? 1) : undefined,
                 bezel,
