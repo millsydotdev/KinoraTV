@@ -128,6 +128,43 @@ describe('OPDS 1.2 and 2.0 Catalogue Parser', () => {
     expect(book.supportedFormats).toContain('epub')
   })
 
+  it('publishes only visible owned Atom XHTML, escaped HTML, and plain summary prose', () => {
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Authored catalogue</title><subtitle type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Catalogue prose</p><iframe>Hidden catalogue frame</iframe></div></subtitle>
+      <entry><id>one</id><title>Structured</title>
+        <foreign xmlns="urn:other"><summary>Wrong nested summary owner</summary></foreign>
+        <summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>First <strong>book</strong> passage</p><script>Hidden script</script><object><p>Hidden object</p></object><iframe>Hidden iframe</iframe><svg xmlns="http://www.w3.org/2000/svg"><title>Hidden vector</title></svg><form><p>Hidden form</p></form><p>Second book passage</p></div></summary>
+        <content>Wrong lower-priority content</content>
+        <link rel="http://opds-spec.org/acquisition" href="one.epub" type="application/epub+zip"/>
+      </entry>
+      <entry><id>two</id><title>Escaped</title><summary type="html">&lt;p&gt;First encoded&lt;/p&gt;&lt;iframe&gt;Hidden encoded frame&lt;/iframe&gt;&lt;p&gt;Second encoded&lt;/p&gt;</summary><link rel="http://opds-spec.org/acquisition" href="two.epub" type="application/epub+zip"/></entry>
+      <entry><id>three</id><title>Plain</title><summary>Plain &amp; readable summary</summary><link rel="http://opds-spec.org/acquisition" href="three.epub" type="application/epub+zip"/></entry>
+      <entry><id>four</id><title>Content fallback</title><summary/><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Fallback prose</p><iframe>Hidden fallback frame</iframe></div></content><link rel="http://opds-spec.org/acquisition" href="four.epub" type="application/epub+zip"/></entry>
+    </feed>`
+    const previous = document.body.innerHTML
+    const result = parseOpdsCatalog(feed, 'https://catalogue.invalid/feed')
+    expect(result.subtitle).toBe('Catalogue prose')
+    expect(result.entries.map(entry=>entry.summary)).toEqual(['First book passage Second book passage','First encoded Second encoded','Plain & readable summary','Fallback prose'])
+    expect(result.entries.map(entry=>entry.acquisitionLinks[0]?.href)).toEqual(['https://catalogue.invalid/one.epub','https://catalogue.invalid/two.epub','https://catalogue.invalid/three.epub','https://catalogue.invalid/four.epub'])
+    expect(document.body.innerHTML).toBe(previous)
+  })
+
+  it('retains explicit and default plain Atom subtitle text literally', () => {
+    for (const type of ['', ' type="text"']) {
+      const feed = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Catalogue</title><subtitle' + type + '>Use &lt;example&gt; syntax.</subtitle></feed>'
+      expect(parseOpdsCatalog(feed, 'https://catalogue.invalid/feed').subtitle).toBe('Use <example> syntax.')
+    }
+  })
+
+  it('keeps OPDS JSON description blocks separate without exposing hidden content', () => {
+    const input = JSON.parse(sampleOpds2Json)
+    input.metadata.description = '<p>Catalogue first</p><object>Hidden catalogue object</object><p>Catalogue second</p>'
+    input.publications[0].metadata.description = '<p>First JSON prose</p><script>Hidden JSON script</script><p>Second JSON prose</p>'
+    const result = parseOpdsCatalog(JSON.stringify(input), 'https://catalogue.invalid/feed')
+    expect(result.subtitle).toBe('Catalogue first Catalogue second')
+    expect(result.entries[0]?.summary).toBe('First JSON prose Second JSON prose')
+  })
+
   it('accurately classifies ebook formats from MIME types and extensions', () => {
     expect(classifyEbookFormat('application/epub+zip')).toBe('epub')
     expect(classifyEbookFormat('application/x-epub', 'book.epub')).toBe('epub')

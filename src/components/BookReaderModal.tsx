@@ -52,6 +52,56 @@ function ComicPage({ src, alt }: { src: string; alt: string }) {
   )
 }
 
+// Reader-local ordered Tab admission. The native dialog still owns the top
+// layer, Escape, background inertness, and the actual opener lifecycle.
+// Structural admission is separately exercised in a layoutless mounted test.
+export function readerTabCandidates(dialog: HTMLDialogElement): HTMLElement[] {
+  const candidates = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'button, input, select, textarea, a[href], area[href], summary, [tabindex], [contenteditable="true"]',
+  ))
+  const admitted = candidates.filter(node => {
+    if (node.closest('dialog[open]') !== dialog || node.matches(':disabled') ||
+        node.closest('[hidden], [inert], [aria-hidden="true"]')) return false
+    // The first summary of a details element is natively sequential even in
+    // engines whose DOM tabIndex getter reports -1 for an implicit summary.
+    const implicitSummary = node.matches('details > summary:first-of-type:not([tabindex])')
+    if (node.tabIndex < 0 && !implicitSummary) return false
+    for (let ancestor: HTMLElement | null = node; ancestor && ancestor !== dialog; ancestor = ancestor.parentElement) {
+      const style = getComputedStyle(ancestor)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+      if (ancestor instanceof HTMLDetailsElement && !ancestor.open &&
+          !ancestor.querySelector(':scope > summary')?.contains(node)) return false
+    }
+    return true
+  })
+  // Match sequential native order for explicit positive indices, then DOM
+  // order for normal controls. Current Reader controls use zero/default.
+  const rank = (node: HTMLElement) => node.tabIndex > 0 ? node.tabIndex : Number.MAX_SAFE_INTEGER
+  return admitted.sort((a, b) => rank(a) - rank(b))
+}
+
+function moveReaderTab(event: KeyboardEvent<HTMLDialogElement>): boolean {
+  const owner = event.currentTarget
+  const target = event.target
+  // The browser, not DOM order, owns top-layer inertness. Both the active
+  // element and the event target must be the same element of this connected
+  // actual modal, never an underlying, detached, or nonmodal open dialog.
+  if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey ||
+      !owner.isConnected || !owner.matches(':modal') ||
+      !(target instanceof HTMLElement) || document.activeElement !== target ||
+      target.closest('dialog[open]') !== owner || target.closest('dialog:modal') !== owner) return false
+  const controls = readerTabCandidates(owner).filter(node =>
+    Array.from(node.getClientRects()).some(rect => rect.width > 0 && rect.height > 0))
+  if (!controls.length) return false
+  const index = controls.indexOf(document.activeElement as HTMLElement)
+  const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+    : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length
+  event.preventDefault()
+  event.stopPropagation()
+  controls[next]!.focus()
+  return true
+}
+
 export function BookReaderModal({
   isOpen,
   onClose,
@@ -78,6 +128,8 @@ export function BookReaderModal({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const tocButtonRef = useRef<HTMLButtonElement>(null)
   const localFileGeneration = useRef(0)
+  const localPdfAdmission = useRef<AbortController | null>(null)
+  const retireLocalPdfAdmission = () => { localPdfAdmission.current?.abort(); localPdfAdmission.current = null }
   const chapterRefs = useRef<(HTMLElement | null)[]>([])
   const restorePositionRef = useRef<{ chapterIndex: number; paragraphIndex: number; exactParagraph?: boolean } | null>(null)
 
@@ -104,7 +156,7 @@ export function BookReaderModal({
   // Invalidate it on the commit, before old results can reach the new reader.
   useLayoutEffect(() => {
     setLoadingFile(false)
-    return () => { localFileGeneration.current += 1 }
+    return () => { localFileGeneration.current += 1; retireLocalPdfAdmission() }
   }, [initialBook, isOpen, profileId, owner])
 
   const [currentPage, setCurrentPage] = useState(0)
@@ -373,7 +425,7 @@ export function BookReaderModal({
   }, [isOpen, pageOnly, activeChapter, setFontSize])
 
   const handleReaderKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.defaultPrevented) return
+    if (event.defaultPrevented || moveReaderTab(event)) return
     // Only the reading surface owns chapter shortcuts. Toolbar controls keep
     // their native keyboard behavior, and Space/PageUp/PageDown scroll prose.
     if (event.target !== contentRef.current || !activeChapter || isPdfMode) return
@@ -391,12 +443,15 @@ export function BookReaderModal({
     e.target.value = ''
     if (!file || !isOpen || !sameOwner()) return
     const generation = ++localFileGeneration.current
-    const isCurrent = () => generation === localFileGeneration.current && sameOwner()
+    retireLocalPdfAdmission()
+    const pdfAdmission = new AbortController()
+    localPdfAdmission.current = pdfAdmission
+    const isCurrent = () => generation === localFileGeneration.current && !pdfAdmission.signal.aborted && sameOwner()
     setLoadingFile(true)
     setLoadError(null)
     setReaderStatus('')
     try {
-      const parsed = await parseLocalBookFile(file)
+      const parsed = await parseLocalBookFile(file, isCurrent, pdfAdmission.signal)
       if (!isCurrent()) return
       setLoadedBook(parsed)
       setUseSamplePreview(false)
@@ -411,6 +466,7 @@ export function BookReaderModal({
       setLoadError(msg)
     } finally {
       if (isCurrent()) setLoadingFile(false)
+      if (localPdfAdmission.current === pdfAdmission) localPdfAdmission.current = null
     }
   }
 
@@ -539,6 +595,7 @@ export function BookReaderModal({
 
   const closeReader = () => {
     localFileGeneration.current += 1
+    retireLocalPdfAdmission()
     setLoadingFile(false)
     setReaderStatus('')
     const surface = readerSurfaceRef.current
@@ -884,7 +941,14 @@ export function BookReaderModal({
                 <Icon name="folder" size={16} />
                 <span>Open Local Book (.cbz, .epub, .pdf, .txt)</span>
               </button>
-              <button type="button" className="btn btn-secondary" onClick={() => { setReaderStatus(''); setUseSamplePreview(true) }}>
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                localFileGeneration.current += 1
+                retireLocalPdfAdmission()
+                setLoadingFile(false)
+                setLoadError(null)
+                setReaderStatus('')
+                setUseSamplePreview(true)
+              }}>
                 <span>Preview Reader Typography</span>
               </button>
             </div>

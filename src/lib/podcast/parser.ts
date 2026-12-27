@@ -6,7 +6,7 @@
  */
 
 import type { PodcastEpisode, PodcastParseResult } from './types'
-import { htmlToText } from '../htmlText'
+import { syndicatedSummaryText } from '../htmlText'
 
 export function parsePodcastDuration(raw: string | null | undefined): { text: string; ms: number | null } {
   if (!raw || !raw.trim()) {
@@ -62,8 +62,10 @@ export function isAudioEnclosure(mimeType: string, url: string): boolean {
   )
 }
 
-function cleanHtmlText(raw: string): string {
-  return htmlToText(raw).replace(/\s+/g, ' ').trim()
+// Preserve the established preference between feed text constructs without
+// flattening their XML descendants into purported visible description text.
+function firstDescription(...nodes: (Element | undefined)[]): Element | undefined {
+  return nodes.find(node => Boolean(node?.textContent))
 }
 
 function identity(value: string): string {
@@ -144,7 +146,7 @@ function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
   }
 
   const title = directChild(channel, 'title')?.textContent?.trim() || 'Untitled Podcast'
-  const description = cleanHtmlText(directChild(channel, 'description')?.textContent || '')
+  const description = syndicatedSummaryText(directChild(channel, 'description'), true)
   const link = directChild(channel, 'link')?.textContent?.trim() || feedUrl
 
   // A managingEditor is editorial/contact metadata (often an email address),
@@ -178,12 +180,11 @@ function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
   let epIndex = 1
   itemNodes.forEach((item) => {
     const itemTitle = directChild(item, 'title')?.textContent?.trim() || `Episode ${epIndex}`
-    const itemDesc = cleanHtmlText(
-      directChild(item, 'encoded', CONTENT_NS)?.textContent ||
-        directChild(item, 'summary', ITUNES_NS)?.textContent ||
-        directChild(item, 'description')?.textContent ||
-        '',
-    )
+    const itemDesc = syndicatedSummaryText(firstDescription(
+      directChild(item, 'encoded', CONTENT_NS),
+      directChild(item, 'summary', ITUNES_NS),
+      directChild(item, 'description'),
+    ), true)
     const pubDate = directChild(item, 'pubDate')?.textContent?.trim() || ''
 
     const enclosure = firstAudioEnclosure(directChildren(item, 'enclosure'), 'url', feedUrl)
@@ -255,7 +256,7 @@ function parseRssFeed(root: Element, feedUrl: string): PodcastParseResult {
 function parseAtomFeed(feed: Element, feedUrl: string): PodcastParseResult {
   const ns = feed.namespaceURI
   const title = directChild(feed, 'title', ns)?.textContent?.trim() || 'Atom Feed'
-  const description = cleanHtmlText(directChild(feed, 'subtitle', ns)?.textContent || '')
+  const description = syndicatedSummaryText(directChild(feed, 'subtitle', ns), ns === null, 'atom')
   const link = directChildren(feed, 'link', ns).find(link => link.getAttribute('rel') === 'alternate')?.getAttribute('href') || feedUrl
   const author = directChild(directChild(feed, 'author', ns), 'name', ns)?.textContent?.trim() || undefined
   const artworkUrl = webUrl(directChild(feed, 'logo', ns)?.textContent?.trim(), feedUrl)
@@ -271,7 +272,10 @@ function parseAtomFeed(feed: Element, feedUrl: string): PodcastParseResult {
   let index = 1
   entryNodes.forEach((entry) => {
     const entryTitle = directChild(entry, 'title', ns)?.textContent?.trim() || `Entry ${index}`
-    const entryDesc = cleanHtmlText(directChild(entry, 'summary', ns)?.textContent || directChild(entry, 'content', ns)?.textContent || '')
+    const entryDesc = syndicatedSummaryText(firstDescription(
+      directChild(entry, 'summary', ns),
+      directChild(entry, 'content', ns),
+    ), ns === null, 'atom')
     const pubDate = directChild(entry, 'published', ns)?.textContent?.trim() || directChild(entry, 'updated', ns)?.textContent?.trim() || ''
 
     const enclosure = firstAudioEnclosure(directChildren(entry, 'link', ns).filter(link => link.getAttribute('rel') === 'enclosure'), 'href', feedUrl)

@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
@@ -435,6 +436,10 @@ function RecordingsView() {
   const closeRuleForm = () => {
     if (!ruleSubmitLock.current) setRuleModalOpen(false)
   }
+  const { handlers: ruleBackdrop } = useBackdropDismiss({
+    onDismiss: closeRuleForm, enabled: visibleDialog === 'rule' && !ruleSubmitting,
+    owner: editingRule?.id ?? null,
+  })
 
   const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -894,9 +899,7 @@ function RecordingsView() {
           role="dialog"
           aria-modal="true"
           aria-label={ruleFormTitle}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) closeRuleForm()
-          }}
+          {...ruleBackdrop}
         >
           <form className="series-rule-modal" onSubmit={handleSaveRule}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

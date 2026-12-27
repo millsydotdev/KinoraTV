@@ -363,12 +363,18 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(shelf.get('profile-reader')?.[0]).toMatchObject({ id: 'opds-entry-42', hasCachedFile: true, format: 'html' })
     expect(cacheBookFile).toHaveBeenCalledWith('opds-entry-42', expect.any(File), 'profile-reader', expect.any(Function))
 
-    parseLocalBookFile.mockResolvedValueOnce({
-      id: 'html:cached-edition',
-      title: 'Different embedded title',
-      author: 'Local Resource',
-      format: 'html',
-      chapters: [{ title: 'First Chapter', content: ['Saved text.'] }],
+    parseLocalBookFile.mockImplementationOnce(async (file: File, current: () => boolean, signal: AbortSignal) => {
+      expect(file).toBeInstanceOf(File)
+      expect(current()).toBe(true)
+      expect(signal).toBeInstanceOf(AbortSignal)
+      expect(signal.aborted).toBe(false)
+      return {
+        id: 'html:cached-edition',
+        title: 'Different embedded title',
+        author: 'Local Resource',
+        format: 'html',
+        chapters: [{ title: 'First Chapter', content: ['Saved text.'] }],
+      }
     })
 
     act(() => root.unmount())
@@ -378,7 +384,7 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     })
 
     expect(loadCachedBookFile).toHaveBeenCalledWith('opds-entry-42', 'profile-reader', expect.objectContaining({isCurrent:expect.any(Function)}))
-    expect(parseLocalBookFile).toHaveBeenCalledWith(expect.any(File))
+    expect(parseLocalBookFile).toHaveBeenCalledWith(expect.any(File), expect.any(Function), expect.any(AbortSignal))
     expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('opds-entry-42')
     expect(host.querySelector('[data-testid="reader"]')?.textContent).toBe('Fixture OPDS Essay')
   })
@@ -721,6 +727,44 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     const expected=hasEntries?host.querySelector('[type="search"]'):[...host.querySelectorAll('button')].find(b=>b.textContent?.includes('Open a local book'))
     expect(expected).toBeTruthy()
     await vi.waitFor(()=>expect(document.activeElement).toBe(expected))
+  })
+
+  it.each(['failure', 'success'] as const)('retires a held cached PDF decision when the same-profile durable shelf row changes before %s', async (outcome) => {
+    const prior = { id: 'owned-pdf', title: 'Prior PDF', author: 'A', format: 'pdf', fileName: 'prior.pdf', hasCachedFile: true }
+    const replacement = { ...prior, title: 'Current PDF', fileName: 'current.pdf' }
+    shelf.set('profile-reader', [prior])
+    const originalFile = new File(['authored prior header'], 'prior.pdf', { type: 'application/pdf' })
+    cachedFiles.set('profile-reader:owned-pdf', originalFile)
+    let finish!: () => void
+    let admitted!: { current: () => boolean; signal: AbortSignal }
+    parseLocalBookFile.mockImplementationOnce((file: File, current: () => boolean, signal: AbortSignal) => {
+      expect(file).toBe(originalFile)
+      admitted = {current, signal}
+      return new Promise((resolve, reject) => {
+        finish = () => outcome === 'failure'
+          ? reject(new Error('Retired PDF decode failure'))
+          : resolve({id: 'retired-pdf', title: 'Retired decoded PDF', author: 'A', format: 'pdf', chapters: []})
+      })
+    })
+    await mount()
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Prior PDF (PDF)'))!.click()
+    })
+    await vi.waitFor(() => expect(admitted).toBeTruthy())
+    expect(admitted.current()).toBe(true)
+    expect(admitted.signal.aborted).toBe(false)
+    shelf.set('profile-reader', [replacement])
+    expect(admitted.current()).toBe(false)
+    await act(async () => finish())
+    expect(admitted.signal.aborted).toBe(true)
+    expect(host.textContent).toContain('Current PDF')
+    expect(host.textContent).not.toContain('saved book file could not be read')
+    expect(host.textContent).not.toContain('Retired PDF decode failure')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(shelf.get('profile-reader')).toEqual([replacement])
+    expect(cachedFiles.get('profile-reader:owned-pdf')).toBe(originalFile)
+    expect(cacheBookFile).not.toHaveBeenCalled()
+    expect(toast.mock.calls.some(([message]) => String(message).includes('Saved bookshelf records changed'))).toBe(true)
   })
 
   it('distinguishes a cached book that cannot be parsed from a missing file', async () => {

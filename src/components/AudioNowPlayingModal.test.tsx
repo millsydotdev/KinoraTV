@@ -18,6 +18,57 @@ describe('AudioNowPlayingModal visualizer status', () => {
     vi.unstubAllGlobals()
   })
 
+  it('refuses synthetic outside gestures and retargeted slider/header presses while retaining explicit sheet close', async () => {
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const onClose = vi.fn()
+    const props = {
+      isOpen: true, phone: true, onClose,
+      track: {id:'owned-sheet', name:'Owned chapter', provider:'Fixture', streamUrl:'https://audio.example.test/chapter.mp3', mediaType:'audiobook' as const},
+      isPlaying: true, volume: 0.8, onTogglePlay: () => {}, onVolumeChange: () => {},
+    }
+    await act(async () => root.render(<AudioNowPlayingModal {...props} />))
+    const sheet = host.querySelector('dialog.audio-phone-sheet')!
+    const inner = sheet.querySelector('.audio-phone-sheet-inner')!
+    const header = sheet.querySelector('h2')!
+    const geometry = vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 100, 370, 700))
+    const point = (target: Element, type: string, x: number, y: number, id=1) =>
+      target.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,pointerId:id,pointerType:'mouse',button:0,clientX:x,clientY:y}))
+    const click = (target: Element,x:number,y:number,detail=1) =>
+      target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail,button:0,clientX:x,clientY:y}))
+    // Browser common-ancestor retarget: starting inside, releasing outside
+    // must not dismiss. Dialog's own inside padding is also not backdrop.
+    point(inner,'pointerdown',120,400)
+    point(sheet,'pointerup',5,50)
+    click(sheet,5,50)
+    point(sheet,'pointerdown',20,150)
+    point(header,'pointerup',120,150)
+    click(sheet,20,150)
+    point(sheet,'pointerdown',5,50)
+    point(sheet,'pointercancel',5,50)
+    click(sheet,5,50)
+    point(sheet,'pointerdown',5,50,1)
+    point(sheet,'pointerup',5,50,2)
+    click(sheet,5,50)
+    click(sheet,5,50,0)
+    expect(onClose).not.toHaveBeenCalled()
+    point(sheet,'pointerdown',5,50)
+    point(sheet,'pointerup',5,50)
+    click(sheet,5,50)
+    expect(onClose).not.toHaveBeenCalled()
+    click(sheet,5,50)
+    expect(onClose).not.toHaveBeenCalled()
+    // A replacement phone pane cannot inherit a completed gesture.
+    point(sheet,'pointerdown',5,50)
+    point(sheet,'pointerup',5,50)
+    await act(async () => root.render(<AudioNowPlayingModal {...props} phonePane="queue" />))
+    click(sheet,5,50)
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close Up Next"]')!.click())
+    expect(onClose).toHaveBeenCalledTimes(1)
+    geometry.mockRestore()
+  })
+
   it('does not simulate audio analysis when there is no analyser data', async () => {
     host = document.createElement('div')
     document.body.appendChild(host)

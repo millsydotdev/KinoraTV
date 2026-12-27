@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Icon } from './Icon'
+import { startLocalPdfDocument } from '../lib/localPdfDocument'
 
 export interface PdfCanvasViewerProps {
   bytes: Uint8Array
@@ -180,26 +181,12 @@ export function PdfCanvasViewer({
 
     const loadDoc = async () => {
       try {
-        // Load the matching compatibility build and worker lazily for browsers and desktop WebViews.
-        const [pdfjs, workerUrlMod] = await Promise.all([
-          import('pdfjs-dist/legacy/build/pdf.mjs'),
-          import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-        ])
-        if (cancelled) return
-
-        if (pdfjs.GlobalWorkerOptions && workerUrlMod.default) {
-          pdfjs.GlobalWorkerOptions.workerSrc = workerUrlMod.default
-        }
-
-        // Copy bytes because pdfjs-dist transfers the underlying ArrayBuffer to the worker
-        const copy = new Uint8Array(bytes.byteLength)
-        copy.set(bytes)
-
-        const task = pdfjs.getDocument({
-          data: copy,
-          useSystemFonts: true,
-        })
+        const task = await startLocalPdfDocument(bytes, () => !cancelled)
+        if (!task) return
         loadingTask = task
+        // The helper can return across an async boundary after the cleanup.
+        // Retire that exact late task, never publish it to a successor.
+        if (cancelled) { destroyTask(); return }
         const doc = (await task.promise) as unknown as PdfDocumentLike
         if (cancelled) return
 

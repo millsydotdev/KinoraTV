@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,6 +36,42 @@ test('fresh phase validates without connecting to the native driver', () => {
   })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, '')
+})
+
+test('Reader native scope admits only its explicitly fresh disposable development owner', (t) => {
+  const smoke = fileURLToPath(new URL('./smoke.mjs', import.meta.url))
+  const run = fileURLToPath(new URL('./run.sh', import.meta.url))
+  const accepted = spawnSync(process.execPath, [smoke, '--check-phase', 'reader-258', 'dev'], {encoding:'utf8',timeout:5000})
+  assert.equal(accepted.status,0,accepted.stderr)
+  const release = spawnSync(process.execPath, [smoke, '--check-phase', 'reader-258', 'release'], {encoding:'utf8',timeout:5000})
+  assert.equal(release.status,2,release.stderr)
+  const profile = join(temporaryDirectory(t),'untouched')
+  for (const [owner,admission,diagnostic] of [
+    ['wrong-owner','1','FAIL: reader-258 requires ci-reader-258 owner'],
+    ['ci-reader-258','0','FAIL: reader-258 requires explicit disposable admission'],
+  ]) {
+    const result=spawnSync('bash',[run,owner,'dev','reader-258'],{
+      env:{...process.env,KINORA_SMOKE_DIR:profile,KINORA_258_DISPOSABLE:admission},
+      encoding:'utf8',timeout:5000,
+    })
+    assert.equal(result.status,1,result.stderr)
+    assert.equal(result.stderr.trim(),diagnostic)
+    assert.equal(existsSync(profile),false)
+    assert.doesNotMatch(result.stdout,/running before|PASS/)
+  }
+  const retained=join(profile,'env-ci-reader-258')
+  mkdirSync(retained,{recursive:true})
+  const marker=join(retained,'retained-owner.txt')
+  writeFileSync(marker,'must not touch')
+  const refused=spawnSync('bash',[run,'ci-reader-258','dev','reader-258'],{
+    env:{...process.env,KINORA_SMOKE_DIR:profile,KINORA_258_DISPOSABLE:'1'},
+    encoding:'utf8',timeout:5000,
+  })
+  assert.equal(refused.status,1,refused.stderr)
+  assert.equal(refused.stderr.trim(),'FAIL: reader-258 refuses retained owner directory')
+  assert.equal(readFileSync(marker,'utf8'),'must not touch')
+  assert.equal(existsSync(join(retained,'data')),false)
+  assert.doesNotMatch(refused.stdout,/running before|PASS/)
 })
 
 function runGate(t, { nativeStatus = 0, ready = true, requireNative = false } = {}) {

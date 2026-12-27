@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader'
@@ -501,6 +502,7 @@ function ArtworkUploadModal({
   const store = useStore()
   const toast = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const { handlers: backdrop } = useBackdropDismiss({ onDismiss: onClose, owner: JSON.stringify([store.activeProfile.id, replacing?.id ?? null]) })
   const hasExplicitChoice = useRef(false)
   const imageSelectionGeneration = useRef(0)
   useEffect(() => { modalActive.current = true; return () => { modalActive.current = false; imageSelectionGeneration.current++ } }, [])
@@ -766,7 +768,7 @@ function ArtworkUploadModal({
   }
 
   return (
-    <div className="artwork-modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="artwork-modal-backdrop" {...backdrop}>
       <div className="artwork-modal-card" role="dialog" aria-modal="true" aria-labelledby="artwork-modal-title">
         <header className="artwork-modal-header">
           <div className="artwork-modal-title-row">

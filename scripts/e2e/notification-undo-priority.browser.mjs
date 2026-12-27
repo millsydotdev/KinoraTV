@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { captureOverlayFonts } from './overlay-204-browser-fonts.mjs'
+import { createOverlayAssetLedger } from './overlay-204-browser-assets.mjs'
 
 const origin = new URL(process.env.KINORA_E2E_ORIGIN).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -14,6 +16,10 @@ const head = execFileSync('git', ['rev-parse','HEAD'], { encoding:'utf8' }).trim
 assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const delta = sha(execFileSync('git', ['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html']))
 assert.equal(delta, process.env.KINORA_204_PRODUCT_DELTA ?? sha(''))
+if(process.env.KINORA_204_EXACT_HOSTED==='1'){
+  assert.equal(execFileSync('git',['status','--porcelain','--untracked-files=all'],{encoding:'utf8'}).trim(),'','Required hosted replay must use committed exact source')
+  assert.equal(delta,sha(''),'Required hosted candidate must have no product delta')
+}
 const route = '/library?tab=collections'
 const indexHash = sha(readFileSync(path.join(process.env.KINORA_APP_DIST ?? 'dist','index.html')))
 const preview = await fetch(origin + route, { redirect: 'error' })
@@ -26,8 +32,7 @@ const touch = width === 390
 const height = touch ? 844 : 900
 const require = createRequire(process.env.PW_REQUIRE)
 const { chromium } = require('playwright-core')
-const engineModule = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
-const engine = engineModule?.default ?? engineModule
+assert.ok(process.env.KINORA_CHROMIUM,'Use an integrity-qualified Chromium binary; no unsandboxed fallback')
 const version = JSON.parse(readFileSync('package.json','utf8')).version
 const out = process.env.KINORA_E2E_EVIDENCE_DIR
 if (out) mkdirSync(out, { recursive:true })
@@ -42,13 +47,20 @@ const watchlist = [b.ref]
 const unavailableRef = 'local-movie:owned-272-retired'
 const collection = { id:'owned-272',name:'Watch later together',items:[b.ref,unavailableRef,a.ref],createdAt:1 }
 const screenshots = {}
-const browser = await chromium.launch({ headless:true, args:engine?.args.filter(arg=>arg!=='--single-process'), executablePath:process.env.KINORA_CHROMIUM ?? await engine.executablePath() })
+const tree=execFileSync('git',['rev-parse',head+'^{tree}'],{encoding:'utf8'}).trim()
+const anchors=Object.fromEntries(['src/App.tsx','src/components/Notifications.tsx','src/components/Notifications.css','src/components/Toast.tsx','src/lib/useBackdropDismiss.ts','src/lib/backdropStackOwner.ts','src/lib/overlayFocus.ts','src/screens/Library.tsx','src/screens/Library.css','src/state/uiState.tsx'].map(file=>[file,execFileSync('git',['rev-parse',head+':'+file],{encoding:'utf8'}).trim()]))
+const report={head,tree,anchors,delta,indexHash,width,height,version,touch,screenshots,fonts:null,drawerGeometry:[],backdrop:null,failure:null}
+const browser = await chromium.launch({ headless:true,chromiumSandbox:true,executablePath:process.env.KINORA_CHROMIUM })
 try {
   const context = await browser.newContext({ viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block' })
+  const ledger=await createOverlayAssetLedger(origin,indexHash)
   try {
-    await context.route('**/*', route => {
+    await context.route('**/*', async route => {
       const url = route.request().url()
-      return url.startsWith('data:') || url.startsWith('blob:' + origin + '/') || new URL(url).origin === origin ? route.continue() : route.abort()
+      if(await ledger.handleLocal(route))return
+      if(url.startsWith('data:')||url.startsWith('blob:'+origin+'/'))return route.continue()
+      ledger.noteForeign(route,'blocked')
+      return route.abort()
     })
     await context.addInitScript(({version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection}) => {
       if (location.hostname !== '127.0.0.1') return
@@ -59,6 +71,8 @@ try {
       const setup = {version:2,status:'completed',path:'easy',step:'done',interests:['library'],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}
       const seen = { versions:[version], features:[], pendingVersions:[], deferredVersions:[] }
       put('kinora.profiles.v1', [{ id:'default',name:'History owner',avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1 },{ id:'guest',name:'History guest',avatarColor:'#10b981',avatarIcon:'heart',isKids:false,createdAt:2 }])
+      localStorage.setItem('kinora.active_profile.v1','default')
+      localStorage.setItem('kinora.last_session.v1','/library?tab=collections')
       for (const [id,suffix] of [['default',''],['guest','.guest']]) {
         put('kinora.prefs.v2'+suffix,prefs)
         put('kinora.onboarding.v2'+suffix,setup)
@@ -78,6 +92,9 @@ try {
     }
     await page.goto(origin+route,{waitUntil:'domcontentloaded'})
     const card = page.locator('[data-collection-card="owned-272"]')
+    await card.waitFor()
+    // Qualify actual local font rendering before the time-limited Undo.
+    report.fonts=await captureOverlayFonts(page)
     await activate(card)
     await page.waitForURL(url => url.searchParams.get('c') === collection.id)
     const removeButton = named('Remove '+b.title,page.locator('.item-grid'))
@@ -89,6 +106,24 @@ try {
     const close=named('Close notification center',drawer)
     const historyUndo=named('Undo',drawer.locator('.ds-notif-item').filter({hasText:message}).first())
     const red=process.env.KINORA_204_EXPECT_DUPLICATE==='1'
+    const backdropRed=process.env.KINORA_204_NOTICE_BACKDROP_RED==='1'
+    const ownerAbaRed=process.env.KINORA_204_NOTICE_OWNER_ABA_RED
+    assert.ok(!backdropRed||(!red&&touch&&!ownerAbaRed),'Captured-touch RED has a separate exact compact scene')
+    assert.ok(!ownerAbaRed||(!red&&touch&&!backdropRed&&['child','foreign'].includes(ownerAbaRed)),'Owner ABA RED is a separately scoped compact gesture')
+    const measureDrawer=async()=>{
+      const receipt=await drawer.evaluate(el=>{
+        const v=visualViewport,r=el.getBoundingClientRect(),style=getComputedStyle(el)
+        if(!v)throw Error('Actual visual viewport not available')
+        return {viewport:{left:v.offsetLeft,top:v.offsetTop,width:v.width,height:v.height},rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height},
+          material:el.getAttribute('data-material-surface'),role:el.getAttribute('role'),modal:el.getAttribute('aria-modal'),
+          padding:{left:style.paddingLeft,right:style.paddingRight,top:style.paddingTop,bottom:style.paddingBottom}}
+      })
+      assert.equal(receipt.material,'drawer')
+      assert.equal(receipt.role,'dialog');assert.equal(receipt.modal,'true')
+      const v=receipt.viewport,r=receipt.rect
+      assert.ok(r.width>0&&r.height>0&&r.left>=v.left-1&&r.right<=v.left+v.width+1&&r.top>=v.top-1&&r.bottom<=v.top+v.height+1,JSON.stringify(receipt))
+      report.drawerGeometry.push(receipt)
+    }
     await removeButton.waitFor()
     const owner = await read(ownerKey), guest = await read(guestKey)
     const recordRemoval=async()=>{
@@ -99,6 +134,7 @@ try {
       await activate(bell)
       await drawer.waitFor()
       await historyUndo.waitFor()
+      await measureDrawer()
       assert.ok(await close.evaluate(el=>el===document.activeElement))
       const visible=[]
       for(const button of await page.getByRole('button',{name:'Undo',exact:true}).all()){
@@ -150,8 +186,173 @@ try {
       await drawer.waitFor()
       assert.equal(await historyUndo.count(),0,'consumed Undo must not recur when reopening')
       await activate(close)
+      // A separate fresh center has no pending Undo and does not extend any
+      // earlier timer. Actual touch capture can retain a backdrop event
+      // target after the visible pointer entered the real drawer.
+      await activate(bell)
+      await drawer.waitFor()
+      await measureDrawer()
+      const notificationBytes=()=>page.evaluate(()=>localStorage.getItem('kinora.notifications.v1'))
+      const beforeNotificationBytes=await notificationBytes()
+      assert.ok(beforeNotificationBytes!==null,'Current durable notification history must exist')
+      const persisted=JSON.parse(beforeNotificationBytes)
+      assert.ok(Array.isArray(persisted))
+      const unread=persisted.filter(n=>!n.read).length
+      const beforeBell=await bell.getAttribute('aria-label')
+      const badge=drawer.locator('.ds-notif-unread-badge')
+      const expectedBadge=unread?unread+' new':null
+      const checkNotificationAuthority=async(phase,retained)=>{
+        assert.equal(await notificationBytes(),beforeNotificationBytes,'Gesture must preserve byte-identical notifications.v1: '+phase)
+        assert.equal(await bell.getAttribute('aria-label'),beforeBell,'Gesture must preserve actual bell unread state: '+phase)
+        if(retained)assert.equal(await badge.count()?await badge.textContent():null,expectedBadge,'Retained actual drawer unread badge: '+phase)
+        assert.deepEqual(await read(ownerKey),owner);assert.deepEqual(await read(guestKey),guest)
+        report.notificationAuthority??=[]
+        report.notificationAuthority.push({phase,receiptSha256:sha(beforeNotificationBytes),unread,bell:beforeBell,drawerBadge:retained?expectedBadge:null,unchanged:true})
+      }
+      await checkNotificationAuthority('before-physical-gesture',true)
+      const points=await drawer.evaluate(el=>{
+        const backdrop=el.closest('.ds-notif-backdrop'),r=el.getBoundingClientRect()
+        const x=Math.floor(r.left+r.width/2),y=Math.floor(r.top)-2,innerY=Math.ceil(r.top)+3
+        if(!backdrop||y<0||document.elementFromPoint(x,y)!==backdrop||!el.contains(document.elementFromPoint(x,innerY)))
+          throw Error('No actual Notification Center backdrop-to-drawer boundary')
+        const trace=window.ownedNotice204=[]
+        window.ownedNotice204Drawer=el
+        window.ownedNotice204Backdrop=backdrop
+        for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture','click'])document.addEventListener(type,event=>{
+          const hit=document.elementFromPoint(event.clientX,event.clientY)
+          if(trace.length>=100)throw Error('Notification gesture trace too large')
+          trace.push({type,trusted:event.isTrusted,pointerType:event.pointerType??null,pointerId:event.pointerId??null,
+            targetBackdrop:event.target===backdrop,hitBackdrop:hit===backdrop,hitDrawer:el.contains(hit),x:event.clientX,y:event.clientY})
+        },true)
+        return {x,y,innerY}
+      })
+      let cdp
+      const trace=()=>page.evaluate(()=>window.ownedNotice204)
+      const waitClick=()=>page.waitForFunction(()=>window.ownedNotice204.some(e=>e.type==='click'&&e.trusted),undefined,{timeout:2500})
+      if(touch){
+        cdp=await context.newCDPSession(page)
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:points.x,y:points.innerY,id:1,radiusX:1,radiusY:1}]})
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+        await waitClick()
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        const captured=await trace()
+        const down=captured.find(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitBackdrop)
+        const up=captured.find(e=>e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitDrawer)
+        const click=captured.find(e=>e.type==='click'&&e.trusted&&e.targetBackdrop)
+        report.backdrop={points,captured,retained:await drawer.isVisible()}
+        assert.ok(down&&up&&click&&down.pointerId===up.pointerId&&down.pointerId===click.pointerId,
+          'Require actual touch capture crossing inside the drawer before its trusted click, not a synthetic event')
+        if(backdropRed){
+          assert.equal(report.backdrop.retained,false,'RED requires observed improper dismissal from the actual captured-inside touch')
+          await drawer.waitFor({state:'hidden'})
+          report.backdrop.redObserved=true
+          await checkNotificationAuthority('captured-inside-red-retained-bytes',false)
+          await shot('204-red-captured-touch-drawer-dismissed')
+        }else{
+          assert.equal(report.backdrop.retained,true,'Captured touch released inside the real drawer must not dismiss it')
+          await page.keyboard.press('Tab')
+          assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true)
+          await shot('204-captured-touch-drawer-retained')
+          await checkNotificationAuthority('captured-inside-retained',true)
+          report.backdrop.aba=[]
+          // Exact mounted drawer/backdrop remain the real Notification route.
+          // These bounded adversarial mutations occur only after a genuine
+          // pointerup and before its actual subsequent native click. The
+          // temporary native modal is an explicit authored stack adversary,
+          // not another claimed production route or a mocked trusted event.
+          for(const kind of ownerAbaRed?[ownerAbaRed]:['child','foreign']){
+            await page.evaluate(kind=>{
+              window.ownedNotice204.length=0
+              window.addEventListener('pointerup',event=>{
+                const drawer=window.ownedNotice204Drawer,backdrop=window.ownedNotice204Backdrop
+                if(!event.isTrusted||event.target!==backdrop||document.elementFromPoint(event.clientX,event.clientY)!==backdrop||
+                  !drawer.isConnected||drawer.parentElement!==backdrop)throw Error('Wrong exact physical drawer backdrop release')
+                if(kind==='child'){
+                  const before=drawer.nextSibling
+                  backdrop.removeChild(drawer);backdrop.insertBefore(drawer,before)
+                  if(!drawer.isConnected||drawer.parentElement!==backdrop)throw Error('Same exact live drawer child required after ABA')
+                }else{
+                  const foreign=document.createElement('dialog')
+                  foreign.textContent='Authored temporary modal stack adversary'
+                  try{
+                    document.body.appendChild(foreign)
+                    foreign.showModal()
+                    const hit=document.elementFromPoint(event.clientX,event.clientY)
+                    if(!foreign.matches(':modal')||!(hit===foreign||foreign.contains(hit)))throw Error('Actual temporary higher native modal admission required')
+                    foreign.close()
+                  }finally{if(foreign.open)foreign.close();foreign.remove()}
+                  if(!drawer.isConnected||drawer.parentElement!==backdrop)throw Error('Original drawer must remain after foreign retirement')
+                }
+                window.ownedNotice204.push({type:'stack-aba-'+kind,trusted:false,targetBackdrop:true})
+              },{once:true})
+            },kind)
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+            await waitClick()
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+            const records=await trace()
+            const began=records.find(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitBackdrop)
+            const released=records.findIndex(e=>e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitBackdrop&&e.pointerId===began?.pointerId)
+            const inserted=records.findIndex(e=>e.type==='stack-aba-'+kind)
+            const clicked=records.findIndex(e=>e.type==='click'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.pointerId===began?.pointerId)
+            const retained=await drawer.isVisible()
+            report.backdrop.aba.push({kind,records,retained})
+            assert.ok(began&&released>=0&&inserted>released&&clicked>inserted,'Actual intervening owner ABA must precede the same trusted native click')
+            if(ownerAbaRed){
+              assert.equal(retained,false,'Owner ABA RED requires actually observed improper dismissal of this drawer')
+              await drawer.waitFor({state:'hidden'})
+              await checkNotificationAuthority('owner-aba-'+kind+'-red-unchanged-bytes',false)
+              await shot('204-owner-aba-'+kind+'-red-dismissed')
+            }else{
+              assert.equal(retained,true,'Same physical backdrop must not consume retired stack owner gesture')
+              assert.equal(await drawer.evaluate(el=>el===window.ownedNotice204Drawer&&el.parentElement===window.ownedNotice204Backdrop),true)
+              await checkNotificationAuthority('owner-aba-'+kind+'-retained',true)
+              await page.keyboard.press('Tab')
+              assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true)
+              await shot('204-owner-aba-'+kind+'-retained')
+            }
+          }
+          if(!ownerAbaRed){
+            await page.evaluate(()=>{window.ownedNotice204.length=0})
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+          }
+        }
+      }else await page.mouse.click(points.x,points.y)
+      if(!backdropRed&&!ownerAbaRed){
+        await drawer.waitFor({state:'hidden'})
+        const admitted=await trace(),positive=admitted.filter(e=>e.trusted&&e.targetBackdrop&&e.hitBackdrop&&['pointerdown','pointerup','click'].includes(e.type))
+        assert.deepEqual(positive.map(e=>e.type),['pointerdown','pointerup','click'])
+        assert.ok(positive.every(e=>e.pointerType===(touch?'touch':'mouse')&&e.pointerId===positive[0].pointerId))
+        report.backdrop={...(report.backdrop??{points}),positive:admitted,freshDismissal:true}
+        assert.equal(await bell.evaluate(el=>document.activeElement===el),true,'Fresh actual backdrop dismissal restores exact bell')
+        await checkNotificationAuthority('fresh-physical-dismissal',false)
+        await shot('204-fresh-actual-backdrop-dismissal')
+      }
+      await cdp?.detach()
     }
     assert.deepEqual(errors,[])
-    console.log(JSON.stringify({head,width,red,receipt:red?'duplicate reproduced':'modal owner, natural expiry, exact one-use Undo, focus and profile verified',screenshots}))
+    report.assetAuthority=await ledger.receipt()
+    report.red=red
+    report.backdropRed=backdropRed
+    report.ownerAbaRed=ownerAbaRed??null
+    report.receipt=ownerAbaRed?'RED: actual '+ownerAbaRed+' stack-owner ABA incorrectly dismissed the drawer':backdropRed?'RED: actual captured-inside touch incorrectly dismissed the drawer':red?'duplicate reproduced':'modal owner, natural expiry, exact one-use Undo, focus and profile verified'
+    console.log(JSON.stringify(report))
+  } catch(error) {
+    report.failure=error instanceof Error?error.stack:String(error)
+    report.assetAuthority=ledger.diagnostics()
+    if(out){
+      const failedPage=context.pages()[0]
+      if(failedPage){
+        report.observedFailureTrace=await failedPage.evaluate(()=>window.ownedNotice204??[]).catch(()=>[])
+        const bytes=await failedPage.screenshot({path:path.join(out,'notice-204-'+width+'-failure.png'),animations:'disabled'}).catch(()=>null)
+        if(bytes)screenshots.failure=sha(bytes)
+      }
+    }
+    throw error
   } finally { await context.close() }
-} finally { await browser.close() }
+} finally {
+  await browser.close()
+  if(out)writeFileSync(path.join(out,'notice-204-'+width+'-receipt.json'),JSON.stringify(report,null,2)+'\n')
+}

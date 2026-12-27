@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
@@ -110,6 +111,17 @@ export function TrailerPlayerModal({
   const isDirect = address.kind === 'direct'
   const externalUrl = address.kind === 'external' ? address.url : null
   const confirmExternal = externalUrl !== null && confirmExternalFor === externalUrl
+  const { handlers: backdrop } = useBackdropDismiss({
+    enabled: open && !confirmExternal, owner: rawUrl,
+    onDismiss: () => {
+      if (videoRef.current) {
+        videoRef.current.pause()
+        videoRef.current.removeAttribute('src')
+        videoRef.current.load()
+      }
+      onClose()
+    },
+  })
 
   // Reset state on open or URL change
   useEffect(() => {
@@ -248,16 +260,7 @@ export function TrailerPlayerModal({
       role="dialog"
       aria-modal="true"
       aria-label={`${previewKind}: ${title}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          if (videoRef.current) {
-            videoRef.current.pause()
-            videoRef.current.removeAttribute('src')
-            videoRef.current.load()
-          }
-          onClose()
-        }
-      }}
+      {...backdrop}
     >
       <div className="trailer-modal-stage" ref={containerRef} onClick={(e) => e.stopPropagation()}>
         {/* Header Bar */}

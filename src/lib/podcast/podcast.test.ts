@@ -118,6 +118,32 @@ describe('Podcast RSS and Atom Parser', () => {
     expect(ep2.mimeType).toBe('audio/x-m4a')
   })
 
+  it('extracts visible Atom XHTML descriptions without flattening unsafe fallback text', () => {
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Authored Atom</title><subtitle type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Show first</p><script>Hidden show script</script><p>Show second</p></div></subtitle>
+      <entry><id>urn:first</id><title>Structured</title><summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>First <b>episode</b> paragraph</p><iframe>Hidden frame</iframe><object><p>Hidden object</p></object><p>Second episode paragraph</p></div></summary><content>Wrong lower-priority description</content><link rel="enclosure" href="https://fixture.invalid/one.mp3" type="audio/mpeg"/></entry>
+      <entry><id>urn:second</id><title>Escaped</title><summary/><content type="html">&lt;p&gt;Escaped first&lt;/p&gt;&lt;svg&gt;&lt;title&gt;Hidden vector&lt;/title&gt;&lt;/svg&gt;&lt;p&gt;Escaped second&lt;/p&gt;</content><link rel="enclosure" href="https://fixture.invalid/two.mp3" type="audio/mpeg"/></entry>
+    </feed>`
+    const previous = document.body.innerHTML
+    const result = parsePodcastXml(feed, 'https://fixture.invalid/feed.atom')
+    expect(result.podcast.description).toBe('Show first Show second')
+    expect(result.episodes.map(episode=>episode.description)).toEqual(['First episode paragraph Second episode paragraph','Escaped first Escaped second'])
+    expect(result.episodes.map(episode=>episode.audioUrl)).toEqual(['https://fixture.invalid/one.mp3','https://fixture.invalid/two.mp3'])
+    expect(document.body.innerHTML).toBe(previous)
+  })
+
+  it('preserves RSS content precedence, unqualified visible blocks, and encoded/ordinary descriptions', () => {
+    const feed = `<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>
+      <title>Authored RSS</title><description><p>Visible show first</p><iframe>Hidden show frame</iframe><p>Visible show second</p></description>
+      <item><guid>first</guid><title>Nested</title><content:encoded><p>Visible first</p><script>Hidden script</script><object>Hidden object</object>&lt;script&gt;Hidden encoded <!-- ignored -->script<foreign xmlns="urn:foreign">Hidden foreign</foreign> payload&lt;/script&gt;&lt;p&gt;Visible encoded middle&lt;/p&gt;<p>Visible second</p></content:encoded><itunes:summary>Wrong lower-priority summary</itunes:summary><description>Wrong lower-priority description</description><enclosure url="https://fixture.invalid/one.mp3" type="audio/mpeg"/></item>
+      <item><guid>second</guid><title>Encoded</title><content:encoded>&lt;p&gt;Encoded first&lt;/p&gt;&lt;form&gt;Hidden form&lt;/form&gt;&lt;p&gt;Encoded second&lt;/p&gt;</content:encoded><description>Wrong lower-priority description</description><enclosure url="https://fixture.invalid/two.mp3" type="audio/mpeg"/></item>
+      <item><guid>third</guid><title>Plain</title><description>Plain &amp; readable description</description><enclosure url="https://fixture.invalid/three.mp3" type="audio/mpeg"/></item>
+    </channel></rss>`
+    const result = parsePodcastXml(feed, 'https://fixture.invalid/feed.rss')
+    expect(result.podcast.description).toBe('Visible show first Visible show second')
+    expect(result.episodes.map(episode=>episode.description)).toEqual(['Visible first Visible encoded middle Visible second','Encoded first Encoded second','Plain & readable description'])
+  })
+
   it('keeps a renamed feed distinct from another feed with the same title', () => {
     const original = parsePodcastXml(sampleRssXml, 'https://example.com/feed.xml')
     const renamed = parsePodcastXml(sampleRssXml.replace('In Our Time: History', 'New title'), 'https://example.com/feed.xml#preview')

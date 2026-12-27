@@ -12,7 +12,7 @@ import type {
   OpdsLink,
   OpdsNavigation,
 } from './types'
-import { htmlToText } from '../htmlText'
+import { htmlToText, syndicatedSummaryText } from '../htmlText'
 import { downloadAdmissionNotice } from '../downloadAdmission'
 
 export function classifyEbookFormat(mimeType?: string, href?: string): EbookFormat {
@@ -66,7 +66,11 @@ function resolveUrl(href: string, base: string): string {
 }
 
 function cleanHtmlText(raw: string): string {
-  return htmlToText(raw).replace(/\s+/g, ' ').trim()
+  return htmlToText(raw, true).replace(/\s+/g, ' ').trim()
+}
+
+function ownTextConstruct(parent: Element, name: string): Element | undefined {
+  return Array.from(parent.children).find(child => child.localName === name && child.namespaceURI === parent.namespaceURI)
 }
 
 export function parseOpdsCatalog(rawText: string, feedUrl: string): OpdsFeedResult {
@@ -91,7 +95,7 @@ function parseOpds1Atom(xmlText: string, feedUrl: string): OpdsFeedResult {
     throw new Error('Expected an Atom OPDS feed.')
   }
   const title = feed.querySelector('title')?.textContent?.trim() || 'OPDS Catalogue'
-  const subtitle = feed.querySelector('subtitle')?.textContent?.trim() || undefined
+  const subtitle = syndicatedSummaryText(ownTextConstruct(feed, 'subtitle'), feed.namespaceURI === null, 'atom-subtitle') || undefined
   const feedId = feed.querySelector('id')?.textContent?.trim() || feedUrl
   const icon = feed.querySelector('icon')?.textContent?.trim() || undefined
 
@@ -134,11 +138,11 @@ function parseOpds1Atom(xmlText: string, feedUrl: string): OpdsFeedResult {
   entryNodes.forEach((entry) => {
     const entryId = entry.querySelector('id')?.textContent?.trim() || `entry-${entries.length + 1}`
     const entryTitle = entry.querySelector('title')?.textContent?.trim() || 'Untitled Document'
-    const summary = cleanHtmlText(
-      entry.querySelector('summary')?.textContent ||
-        entry.querySelector('content')?.textContent ||
-        '',
-    )
+    // Select a direct owned Atom text construct before extracting prose.
+    // XHTML text must retain its element boundaries through sanitation.
+    const summaryNode = ownTextConstruct(entry, 'summary')
+    const contentNode = ownTextConstruct(entry, 'content')
+    const summary = syndicatedSummaryText(summaryNode?.textContent ? summaryNode : contentNode, entry.namespaceURI === null, 'atom')
     const published = entry.querySelector('published')?.textContent?.trim() || undefined
     const updated = entry.querySelector('updated')?.textContent?.trim() || undefined
 
@@ -236,7 +240,7 @@ function parseOpds2Json(jsonText: string, feedUrl: string): OpdsFeedResult {
   }
   const meta = data.metadata || {}
   const title = meta.title || 'OPDS 2.0 Catalogue'
-  const subtitle = meta.description || undefined
+  const subtitle = typeof meta.description === 'string' ? cleanHtmlText(meta.description) || undefined : undefined
   const feedId = meta.identifier || feedUrl
 
   const navigation: OpdsNavigation[] = []

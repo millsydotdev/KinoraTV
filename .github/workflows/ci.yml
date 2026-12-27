@@ -79,7 +79,12 @@ jobs:
     # Preserve the original 60-minute job budget. The three new required
     # Settings ownership modes add 240 + 120 + 90 seconds, plus three
     # 10-second kill reserves: exactly eight additional minutes of work.
-    timeout-minutes: 68
+    # Preserve that full 68-minute envelope. Six required overlay modes add
+    # 240 + 240 + 300 + 360 + 180 + 180 seconds, plus six 10-second
+    # kill reserves: exactly 26 additional minutes, no prior cap changed.
+    # Required #258 real CDATA product acceptance adds 110 seconds plus its
+    # 10-second kill reserve; preserve the existing 94-minute budget.
+    timeout-minutes: 96
     permissions:
       contents: read
     steps:

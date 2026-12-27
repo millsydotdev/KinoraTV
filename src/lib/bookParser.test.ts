@@ -2,6 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { deflateRawSync } from 'node:zlib'
 import { MAX_BOOK_FILE_BYTES } from './bookLimits'
+import { validateLocalPdfDocument } from './localPdfDocument'
+import { authoredPdf } from './testFixtures/localPdfFixture'
+vi.mock('./localPdfDocument', () => ({ validateLocalPdfDocument: vi.fn(async () => undefined) }))
 import {
   cachedFileMatchesEdition,
   extractParagraphsFromHtml,
@@ -374,14 +377,18 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
 
   })
 
-  it('validates real PDF headers and stores raw PDF bytes for canvas rendering', async () => {
-    const validPdfBytes = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n')
+  it('requires decoder admission after PDF header before preserving exact bytes for canvas rendering', async () => {
+    const validPdfBytes = authoredPdf()
     const validFile = {
       name: 'Kinora_Guide.pdf',
       arrayBuffer: async () => validPdfBytes.buffer.slice(0),
     } as unknown as File
 
-    const parsed = await parseLocalBookFile(validFile)
+    const current = () => true
+    const decoder = vi.mocked(validateLocalPdfDocument)
+    decoder.mockClear()
+    const parsed = await parseLocalBookFile(validFile, current)
+    expect(decoder).toHaveBeenCalledExactlyOnceWith(validPdfBytes, current, undefined, undefined)
     expect(parsed.format).toBe('pdf')
     expect(parsed.title).toBe('Kinora Guide')
     expect(parsed.pdfBytes).toBeInstanceOf(Uint8Array)
@@ -394,6 +401,12 @@ describe('bookParser real EPUB, HTML, TXT parsing and reading progress', () => {
     } as unknown as File
 
     await expect(parseLocalBookFile(invalidFile)).rejects.toThrow('missing %PDF- header')
+    expect(decoder).toHaveBeenCalledTimes(1)
+    decoder.mockRejectedValueOnce(new Error('Selected file could not be decoded as a readable PDF document.'))
+    await expect(parseLocalBookFile(validFile)).rejects.toThrow('could not be decoded')
+    expect(decoder).toHaveBeenCalledTimes(2)
+    await expect(parseLocalBookFile(validFile, () => false)).rejects.toThrow('retired')
+    expect(decoder).toHaveBeenCalledTimes(2)
   })
 
   it.each(['Large.epub', 'Large.pdf', 'Large.txt', 'Large.md', 'Large.html', 'Large.xhtml'])('rejects oversized supported files before reading bytes (%s)', async (name) => {

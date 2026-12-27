@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { useCallback, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { Art, type RenderedArtwork } from './ui'
@@ -44,6 +45,7 @@ export function ArtworkLightboxModal({
   const [result, setResult] = useState<{ key: string; artwork: RenderedArtwork }>()
   const [zoomKey, setZoomKey] = useState<string>()
   const updateArtwork = useCallback((artwork: RenderedArtwork) => setResult({ key: imageKey, artwork }), [imageKey])
+  const { handlers: backdrop } = useBackdropDismiss({ onDismiss: onClose, enabled: Boolean(active), owner: JSON.stringify([ownerRef, imageKey]) })
   useFocusTrap(dialogRef, Boolean(active))
   if (!active) return null
 
@@ -107,7 +109,7 @@ export function ArtworkLightboxModal({
           ))}
         </div>
       )}
-      <div className="lightbox-body" onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <div className="lightbox-body" {...backdrop}>
         <div className={`lightbox-image-wrap${zoomed ? ' is-zoomed' : ''}`}>
           <Art
             key={imageKey}

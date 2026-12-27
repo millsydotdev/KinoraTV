@@ -4,18 +4,25 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { captureOverlayFonts } from './overlay-204-browser-fonts.mjs'
+import { createOverlayAssetLedger } from './overlay-204-browser-assets.mjs'
 
 const origin = new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const out = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
 const req = createRequire(process.env.PW_REQUIRE)
 const { chromium } = req('playwright-core')
-const module = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
-const binary = module?.default ?? module
+assert.ok(process.env.KINORA_CHROMIUM, 'Use an integrity-qualified Chromium binary; no unsandboxed fallback')
+const version = JSON.parse(await readFile('package.json','utf8')).version
+assert.match(version, /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const hashDiff = sha(execFileSync('git', ['diff', '--binary', 'HEAD', '--', 'src/components/design-system/ContextMenu.tsx']))
+if(process.env.KINORA_204_EXACT_HOSTED==='1'){
+  assert.equal(execFileSync('git',['status','--porcelain','--untracked-files=all'],{encoding:'utf8'}).trim(),'','Required hosted replay must use committed exact source')
+  assert.equal(hashDiff,sha(''),'Required hosted candidate must have no product delta')
+}
 const response = await fetch(origin + '/')
 assert.ok(response.ok, 'Use the corresponding running application preview')
 const index = sha(Buffer.from(await response.arrayBuffer()))
@@ -27,18 +34,22 @@ const ownedPoster=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAHgAAAC0CAIAAADQLH9KAAABT
 assert.ok(!artworkAuthority||!submenuAudit)
 assert.ok(!submenuAudit || ['baseline','verify'].includes(submenuAudit))
 await mkdir(out, { recursive: true })
-const executable = process.env.KINORA_CHROMIUM ?? await binary.executablePath()
 const launch = () => chromium.launch({
-  executablePath: executable,
-  args: binary?.args,
+  executablePath: process.env.KINORA_CHROMIUM,
+  chromiumSandbox: true,
   headless: true,
 })
-const result = { head, hashDiff, index, red, records: [], failures: [] }
-const seed = (submenuAudit) => {
+const anchors = Object.fromEntries(['src/App.tsx','src/lib/overlayFocus.ts','src/components/design-system/ContextMenu.tsx','src/components/design-system/ContextMenu.css','src/components/Tiles.tsx','src/screens/Movies.tsx','src/components/ArtworkDiagnosticsModal.tsx','src/screens/Settings.tsx','src/screens/Settings.css'].map(file=>[file,execFileSync('git',['rev-parse',head+':'+file],{encoding:'utf8'}).trim()]))
+const result = { head, tree: execFileSync('git',['rev-parse',head+'^{tree}'],{encoding:'utf8'}).trim(), anchors, hashDiff, index, version, red, fonts: [], records: [], failures: [], screenshots: {} }
+const seed = ({submenuAudit,version}) => {
   if (submenuAudit && localStorage.getItem('kinora.189-submenu-seeded')) return
+  if (localStorage.getItem('kinora.version.v1')) return
   if (submenuAudit) localStorage.setItem('kinora.189-submenu-seeded','1')
   const put = (key, value) => localStorage.setItem(key, JSON.stringify(value))
-  const version = '0.6.2'
+  const owner={id:'default',name:'Context fixture owner',avatarColor:'#e50d24',avatarIcon:'user',isKids:false,createdAt:1}
+  put('kinora.profiles.v1',[owner])
+  localStorage.setItem('kinora.active_profile.v1',owner.id)
+  localStorage.setItem('kinora.last_session.v1','/movies')
   localStorage.setItem('kinora.version.v1', version)
   put('kinora.prefs.v2', { demoMode: true, sidebarCollapsed: true, soundFeedback: false, refreshSchedule: 'manual' })
   put('kinora.onboarding.v2', { version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['films'], completedSteps: [], unresolvedRequirements: [], pendingOperations: [], startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false })
@@ -47,7 +58,11 @@ const seed = (submenuAudit) => {
 const readData = (page) => page.evaluate(() => {
   return Object.fromEntries(['kinora.demoLibrary.v1', 'kinora.library.v2', 'kinora.active_profile.v1'].map(key => [key, localStorage.getItem(key)]))
 })
-const snap = (page, name) => page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' })
+const snap = async (page, name) => {
+  const bytes = await page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' })
+  result.screenshots[name] = sha(bytes)
+  return bytes
+}
 const frame = (page) => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 const children = (page) => page.getByRole('menu', { name: 'More actions submenu', exact: true })
 const box = async (locator) => {
@@ -71,6 +86,107 @@ async function proveMountedRole(submenu, parentOpacity, scene) {
  assert.deepEqual(proof,{role:'submenu',visibleOpacity:'100%',submenuToken:'100%',parentToken:parentOpacity,parentOpacity})
  result.records.push({scene,isolatedSubmenuAppearance:proof})
 }
+// Separate current-app negative-side-fit scene. No fake viewport rectangle,
+// disabled control, DOM relocation, or synthetic resize/event is injected.
+async function proveWideNoSideFit(page, cards, initialRoot, initialChild) {
+  await page.setViewportSize({width:1440,height:900})
+  await frame(page)
+  const width=620
+  // Use measured production pane sizes to find a real pointer anchor that
+  // can leave the root contained while neither full side pane can fit.
+  const lower=Math.max(12,Math.ceil(width-8-initialRoot.width-4-initialChild.width+2))
+  const upper=Math.min(Math.floor(initialChild.width+10),Math.floor(width-8-initialRoot.width))
+  assert.ok(lower<upper,JSON.stringify({wideNoSideFitImpossible:{width,lower,upper,initialRoot,initialChild}}))
+  const point=await cards.evaluateAll((elements,{lower,upper})=>{
+    for(const el of elements){
+      const r=el.getBoundingClientRect()
+      const lo=Math.max(lower,Math.ceil(r.left+8)),hi=Math.min(upper,Math.floor(r.right-8))
+      if(lo>hi||r.bottom<100||r.top>innerHeight-30)continue
+      const x=Math.round((lo+hi)/2),top=Math.max(90,Math.ceil(r.top+8)),bottom=Math.min(innerHeight-8,Math.floor(r.bottom-8))
+      if(top>bottom)continue
+      const title=el.querySelector('.card-caption strong')?.textContent?.trim(),href=el.getAttribute('href')
+      if(!title||!href)continue
+      for(let y=top;y<=bottom;y+=12){
+        const hit=document.elementFromPoint(x,y)
+        if(hit?.closest('.grid-posters a.card-poster')===el&&!hit.closest('button,input,select,textarea,[role="button"]'))return {x,y,title,href}
+      }
+    }
+    return null
+  },{lower,upper})
+  assert.ok(point,JSON.stringify({noActualPosterHit:{lower,upper}}))
+  const anchor=cards.and(page.locator('[href='+JSON.stringify(point.href)+']')).first()
+  await anchor.evaluate(el=>el.focus({preventScroll:true}))
+  assert.equal(await anchor.evaluate((el,{x,y})=>document.activeElement===el&&document.elementFromPoint(x,y)?.closest('.grid-posters a.card-poster')===el,point),true)
+  const unchanged=await readData(page),url=page.url()
+  await page.mouse.click(point.x,point.y,{button:'right'})
+  const root=page.locator('.ds-context-menu.is-media-card-menu:not(.ds-context-submenu)').and(page.locator('[aria-label='+JSON.stringify('Options for '+point.title)+']'))
+  const parent=root.locator('[data-menu-item-id="more-actions"]')
+  await parent.press('ArrowRight')
+  const child=children(page)
+  await child.waitFor()
+  await frame(page)
+  const first=child.locator('[role="menuitem"]:not([disabled]):not(.ds-context-back)').first()
+  const firstNode=await first.elementHandle(),parentNode=await parent.elementHandle()
+  assert.ok(firstNode&&parentNode)
+  assert.equal(await firstNode.evaluate(el=>document.activeElement===el),true)
+  const initial=await root.evaluate(el=>{
+    const v=visualViewport,r=el.getBoundingClientRect()
+    const s=document.querySelector('.ds-context-submenu')?.getBoundingClientRect()
+    const toBox=b=>({left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height})
+    if(!v||!s)throw Error('Actual visual viewport and submenu required')
+    return {viewport:{left:v.offsetLeft,top:v.offsetTop,width:v.width,height:v.height},root:toBox(r),child:toBox(s),inert:el.inert}
+  })
+  assert.equal(initial.inert,false)
+  assert.ok(initial.child.left>=initial.root.right+3.99,'Actual wide child must initially be on the right')
+  await page.setViewportSize({width,height:900})
+  await frame(page)
+  const compact=await root.evaluate(el=>{
+    const v=visualViewport,r=el.getBoundingClientRect(),sub=document.querySelector('.ds-context-submenu')
+    const s=sub?.getBoundingClientRect()
+    const back=sub?.querySelector('.ds-context-back')
+    const b=back?.getBoundingClientRect()
+    if(!v||!s||!b)throw Error('Actual wider-than-breakpoint compact submenu and Back required')
+    const toBox=q=>({left:q.left,right:q.right,top:q.top,bottom:q.bottom,width:q.width,height:q.height})
+    return {viewport:{left:v.offsetLeft,top:v.offsetTop,width:v.width,height:v.height},root:toBox(r),child:toBox(s),back:toBox(b),
+      inert:el.inert,hidden:el.getAttribute('aria-hidden'),backHit:back.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))}
+  })
+  assert.ok(compact.viewport.width>=600,'This is measured no-side-fit at a wide visual viewport, not the compact breakpoint')
+  const v=compact.viewport,edgeRight=v.left+v.width-8,edgeBottom=v.top+v.height-8
+  assert.ok(compact.root.left>=v.left+7.99&&compact.root.right<=edgeRight+.01)
+  assert.ok(compact.root.right+4+compact.child.width>edgeRight&&compact.root.left-4-compact.child.width<v.left+8,'Both measured sides must actually be impossible')
+  assert.equal(compact.inert,true)
+  assert.equal(compact.hidden,'true')
+  assert.ok(compact.child.left>=v.left+7.99&&compact.child.right<=edgeRight+.01&&compact.child.top>=v.top+7.99&&compact.child.bottom<=edgeBottom+.01)
+  assert.equal(compact.backHit,true)
+  assert.equal(await page.getByRole('menu').count(),1,'Only the actual child menu is exposed while root is inert')
+  assert.equal(await firstNode.evaluate(el=>document.activeElement===el),true,'Existing exact enabled child retains focus across resize')
+  const back=child.getByRole('menuitem',{name:'Back to card options',exact:true})
+  const backNode=await back.elementHandle()
+  assert.ok(backNode)
+  await page.keyboard.press('Home')
+  assert.equal(await backNode.evaluate(el=>document.activeElement===el),true)
+  await snap(page,'620-actual-no-side-fit-compact-back')
+  await page.setViewportSize({width:1440,height:900})
+  await frame(page)
+  assert.equal(await root.evaluate(el=>el.inert||el.hasAttribute('aria-hidden')),false)
+  assert.equal(await backNode.evaluate(el=>el.isConnected),false,'The actual compact Back row retires on widening')
+  assert.equal(await firstNode.evaluate(el=>document.activeElement===el),true,'A real enabled child, not body, receives retired Back focus')
+  const widenedRoot=await box(root),widenedChild=await box(child)
+  assert.ok(widenedChild.x>=widenedRoot.x+widenedRoot.width+3.99||widenedChild.x+widenedChild.width<=widenedRoot.x-3.99)
+  await snap(page,'1440-restored-side-pane-after-back-retired')
+  await page.keyboard.press('Escape')
+  await child.waitFor({state:'hidden'})
+  assert.equal(await parentNode.evaluate(el=>document.activeElement===el),true)
+  await page.keyboard.press('Escape')
+  await root.waitFor({state:'hidden'})
+  assert.equal(await anchor.evaluate(el=>document.activeElement===el),true,'Root dismissal returns to exact opened poster')
+  assert.equal(page.url(),url)
+  assert.deepEqual(await readData(page),unchanged)
+  return {scene:'actual-wide-measured-no-side-fit-compact-back',point,initial,compact,widenedRoot,widenedChild,
+    enabledChildBackFallback:true,exactParentAndPosterRestored:true,readOnly:true,
+    coverage:'Actual production More actions has an enabled Artwork Diagnostics action. This is not an all-disabled production caller.'}
+}
+
 try {
  for (const scene of red ? ['desktop'] : ['desktop', 'compact']) {
   const browser = await launch()
@@ -79,6 +195,7 @@ try {
   const page = await context.newPage()
   page.setDefaultTimeout(12000)
   const faults = [], foreign = []
+  const ledger=await createOverlayAssetLedger(origin,index)
   page.on('pageerror', e => faults.push(e.message))
   try {
     let expectedArtworkTitle, releaseArtworkRequest, armedArtworkOperation
@@ -86,10 +203,12 @@ try {
     const titleKey=text=>(text??'').replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim().toLowerCase()
     await context.route('**/*', async route => {
       const url = new URL(route.request().url())
-      if (url.origin === origin || url.protocol === 'data:') return route.continue()
+      if(await ledger.handleLocal(route))return
+      if(url.protocol==='data:')return route.continue()
       if(artworkAuthority && expectedArtworkTitle &&
         url.origin==='https://api.themoviedb.org'&&url.pathname==='/3/search/movie'&&
         url.searchParams.get('api_key')==='owned-098-browser-fixture'){
+        ledger.noteForeign(route,'authored-fixture')
         const query=url.searchParams.get('query')
         const year=url.searchParams.get('year')
         const apiReply=results=>route.fulfill({status:200,contentType:'application/json',
@@ -108,12 +227,14 @@ try {
         return apiReply([{id:83098,title:expectedArtworkTitle,release_date:'2024-01-01',poster_path:'/owned-098-poster.png'}])
       }
       if(artworkAuthority&&url.origin==='https://image.tmdb.org'&&/^\/t\/p\/w\d+\/owned-098-poster\.png$/.test(url.pathname)){
+        ledger.noteForeign(route,'authored-fixture')
         return route.fulfill({status:200,contentType:'image/png',body:ownedPoster})
       }
       foreign.push(url.origin)
+      ledger.noteForeign(route,'blocked')
       return route.abort()
     })
-    await page.addInitScript(seed,submenuAudit)
+    await page.addInitScript(seed,{submenuAudit,version})
     let parentOpacity
     if(submenuAudit){
       await page.goto(origin+'/settings/appearance')
@@ -121,6 +242,7 @@ try {
       const fine=page.locator('details.appearance-customize')
       const fineSummary=fine.locator(':scope > summary[data-tour="appearance-fine-tune"]')
       await fineSummary.waitFor()
+      result.fonts.push({scene,route:'settings/appearance',...await captureOverlayFonts(page)})
       if(!await fine.evaluate(node=>node.open))await activate(fineSummary)
       const section=fine.locator('details#set-material-glass')
       const summary=section.locator(':scope > summary')
@@ -131,7 +253,7 @@ try {
       const option=select.locator('option[value="submenu"]')
       if(submenuAudit==='baseline'){
         assert.equal(await option.count(),0)
-        result.records.push({scene,submenuMissingFromRealAppearance:true})
+        result.records.push({scene,submenuMissingFromRealAppearance:true,assetAuthority:await ledger.receipt()})
         continue
       }
       parentOpacity=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--material-contextMenu-opacity-effective').trim())
@@ -145,6 +267,8 @@ try {
     }
     await page.goto(origin + '/movies')
     const browse = page.getByRole('button', { name: 'A-Z', exact: true })
+    await browse.waitFor()
+    result.fonts.push({scene,route:'movies',...await captureOverlayFonts(page)})
     if (touch) await browse.tap()
     else await browse.click()
     const cards = page.locator('.grid-posters a.card-poster[href^="/movies/"]')
@@ -219,7 +343,7 @@ try {
       assert.equal(armedArtworkOperation,undefined)
       assert.deepEqual(faults,[])
       await snap(page,scene+'-098-owned-enrichment-refused-then-accepted')
-      result.records.push({scene,title:candidate.title,refused:true,retried:true,stored,artworkRequests,backgroundFixtureRequests,blockedExternalOrigins:[...new Set(foreign)],authoredAssetSha256:sha(ownedPoster)})
+      result.records.push({scene,title:candidate.title,refused:true,retried:true,stored,artworkRequests,backgroundFixtureRequests,blockedExternalOrigins:[...new Set(foreign)],authoredAssetSha256:sha(ownedPoster),assetAuthority:await ledger.receipt()})
       continue
     }
     if (touch) {
@@ -288,13 +412,15 @@ try {
         await dialog.waitFor({state:'hidden'})
       }
       result.records.push({scene,movie:candidate.title,root0,sub0,target,root1,sub1,control:a,hit})
+      if(!red)result.records.push(await proveWideNoSideFit(page,cards,root0,sub0))
     }
     assert.equal(page.url(),pageURL)
     assert.deepEqual(await readData(page),data,'Placement proof is read-only: no media history or saved data changes')
     assert.deepEqual(faults,[])
+    result.records.push({scene,assetAuthority:await ledger.receipt()})
   } catch (error) {
     await snap(page,'failed-'+scene).catch(()=>{})
-    result.failures.push({scene,error:error.stack,faults,foreignAttemptedOrigins:[...new Set(foreign)]})
+    result.failures.push({scene,error:error.stack,faults,foreignAttemptedOrigins:[...new Set(foreign)],assetAuthority:ledger.diagnostics()})
   } finally { await browser.close() }
  }
 } finally {

@@ -141,6 +141,8 @@ export function BooksScreen() {
   const recoveryTargetRef = useRef<{ entry: BookshelfEntry; profileId: string } | null>(null)
   const openedBookQueryRef = useRef<string | null>(null)
   const readerOpenGeneration = useRef(0)
+  const readerPdfAdmissionController = useRef<AbortController | null>(null)
+  const retireReaderPdfAdmission = () => { readerPdfAdmissionController.current?.abort(); readerPdfAdmissionController.current = null }
   const downloadedBookOpenController = useRef<AbortController | null>(null)
 
   // A disappearing Retry control cannot be restored by the modal's generic
@@ -169,6 +171,9 @@ export function BooksScreen() {
     const requestProfileId = profileId
     const blocked = removalRef.current?.profileId === requestProfileId
     const generation = ++readerOpenGeneration.current
+    retireReaderPdfAdmission()
+    const pdfAdmission = new AbortController()
+    readerPdfAdmissionController.current = pdfAdmission
     retryReaderReturn.current = null
     downloadedBookOpenController.current?.abort()
     downloadedBookOpenController.current = null
@@ -177,7 +182,8 @@ export function BooksScreen() {
     return {
       requestProfileId,
       generation,
-      isCurrent: () => !blocked && generation === readerOpenGeneration.current &&
+      pdfSignal: pdfAdmission.signal,
+      isCurrent: () => !blocked && !pdfAdmission.signal.aborted && generation === readerOpenGeneration.current &&
         ownerCurrent(),
     }
   }
@@ -194,6 +200,7 @@ export function BooksScreen() {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      retireReaderPdfAdmission()
       downloadedBookOpenController.current?.abort()
     }
   }, [])
@@ -207,6 +214,7 @@ export function BooksScreen() {
 
   useLayoutEffect(() => {
     readerOpenGeneration.current += 1
+    retireReaderPdfAdmission()
     retryReaderReturn.current = null
     downloadedBookOpenController.current?.abort()
     downloadedBookOpenController.current = null
@@ -311,12 +319,12 @@ export function BooksScreen() {
     if (removalRef.current?.profileId === profileId) { toast('Wait until the bookshelf removal finishes before opening a book.'); return }
     const request = beginReaderOpen()
     if (!request) return
-    const { requestProfileId, generation, isCurrent } = request
+    const { requestProfileId, generation, isCurrent, pdfSignal } = request
     setLocalOpening({ profileId: requestProfileId, generation, phase: 'opening' })
     const recovery = recoveryTargetRef.current
     recoveryTargetRef.current = null
     try {
-      const parsed = await parseLocalBookFile(file)
+      const parsed = await parseLocalBookFile(file, isCurrent, pdfSignal)
       if (!isCurrent()) return
       const previousShelf = readBookshelf(requestProfileId)
       const selectedRecovery = recovery?.profileId === requestProfileId ? recovery.entry : null
@@ -394,7 +402,7 @@ export function BooksScreen() {
     if (removalRef.current?.profileId === profileId) return
     const request = beginReaderOpen()
     if (!request) return
-    const { requestProfileId, isCurrent } = request
+    const { requestProfileId, isCurrent, pdfSignal } = request
     let parseFailed = false
     let cacheFailed = false
     try {
@@ -450,12 +458,29 @@ export function BooksScreen() {
       if (file) {
         let parsed: ParsedBook
         try {
-          parsed = await parseLocalBookFile(file)
+          parsed = await parseLocalBookFile(file, currentShelf, pdfSignal)
         } catch {
+          // A decoder refusal caused by a changed durable row is not evidence
+          // that its successor is corrupt. Retire only this admitted attempt.
+          if (!currentShelf()) {
+            if (isCurrent()) {
+              readerOpenGeneration.current += 1
+              retireReaderPdfAdmission()
+              refuseStaleShelfSelection(requestProfileId)
+            }
+            return
+          }
           parseFailed = true
           throw new Error('Saved book file could not be read.')
         }
-        if (!currentShelf()) return
+        if (!currentShelf()) {
+          if (isCurrent()) {
+            readerOpenGeneration.current += 1
+            retireReaderPdfAdmission()
+            refuseStaleShelfSelection(requestProfileId)
+          }
+          return
+        }
         const saved = await persistOpenedBook({ ...entry, series: parsed.series ?? entry.series, shelfCover: parsed.shelfCover ?? entry.shelfCover,
           hasCachedFile: Boolean(cachedFile) || entry.hasCachedFile, cachePending: cachedFile ? false : entry.cachePending, lastOpenedAt: new Date().toISOString() }, cachedFile ? undefined : file, requestProfileId, isCurrent, stored.raw)
         if (!isCurrent()) return
@@ -508,7 +533,7 @@ export function BooksScreen() {
       readerOpenGeneration.current !== retryGeneration)) return
     const request = beginReaderOpen()
     if (!request) return
-    const { requestProfileId, generation, isCurrent } = request
+    const { requestProfileId, generation, isCurrent, pdfSignal } = request
     const attempt = { profileId: requestProfileId, downloadId, generation }
     const controller = new AbortController()
     downloadedBookOpenController.current = controller
@@ -518,7 +543,7 @@ export function BooksScreen() {
       if (!isCurrent()) return
       if (!downloaded) throw new Error('This completed book download is no longer available.')
       const { item, file } = downloaded
-      const parsed = await parseLocalBookFile(file)
+      const parsed = await parseLocalBookFile(file, isCurrent, pdfSignal)
       if (!isCurrent()) return
       const storedShelf = readBookshelf(requestProfileId)
       const existing = storedShelf.status === 'ready' ? storedShelf.entries : []
@@ -713,6 +738,7 @@ export function BooksScreen() {
     removalRef.current = request
     // An older reader open must not recreate the removed shelf metadata.
     readerOpenGeneration.current += 1
+    retireReaderPdfAdmission()
     downloadedBookOpenController.current?.abort()
     downloadedBookOpenController.current = null
     setDownloadOpening(null)
@@ -811,6 +837,7 @@ export function BooksScreen() {
                 onClick={() => {
                   if (readerOpenGeneration.current !== currentDownloadOpening.generation) return
                   readerOpenGeneration.current += 1
+                  retireReaderPdfAdmission()
                   downloadedBookOpenController.current?.abort()
                   downloadedBookOpenController.current = null
                   localBookOpenerRef.current?.focus({ preventScroll: true })
@@ -1016,6 +1043,7 @@ export function BooksScreen() {
         onClose={() => {
           if (!ownerCurrent()) return
           const generation = ++readerOpenGeneration.current
+          retireReaderPdfAdmission()
           const returnId = retryReaderReturn.current
           retryReaderReturn.current = null
           const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null

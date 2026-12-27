@@ -4,20 +4,27 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { captureOverlayFonts } from './overlay-204-browser-fonts.mjs'
+import { createOverlayAssetLedger } from './overlay-204-browser-assets.mjs'
 
 const origin = new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
 const out = path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
 const req = createRequire(process.env.PW_REQUIRE)
 const { chromium } = req('playwright-core')
-const module = process.env.KINORA_CHROMIUM ? null : req('@sparticuz/chromium')
-const binary = module?.default ?? module
+assert.ok(process.env.KINORA_CHROMIUM, 'Use an integrity-qualified Chromium binary; no unsandboxed fallback')
+const version = JSON.parse(await readFile('package.json','utf8')).version
+assert.match(version, /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/)
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 assert.equal(head, process.env.KINORA_E2E_EXPECTED_SHA)
 const sha = (data) => createHash('sha256').update(data).digest('hex')
 const files = ['src/App.tsx','src/lib/overlayFocus.ts','src/components/design-system/ContextMenu.tsx','src/components/design-system/ContextMenu.css','src/components/design-system/CommandPalette.tsx','src/components/design-system/CommandPalette.css','src/components/MediaCategoryPage.tsx','src/components/ResourceCard.tsx','src/components/ResourceDetailModal.tsx'];
 const anchors = Object.fromEntries(files.map(file=>[file,execFileSync('git',['rev-parse',head+':'+file],{encoding:'utf8'}).trim()]));
 const hashDiff = sha(execFileSync('git', ['diff','--binary','HEAD','--',...files]));
+if(process.env.KINORA_204_EXACT_HOSTED==='1'){
+  assert.equal(execFileSync('git',['status','--porcelain','--untracked-files=all'],{encoding:'utf8'}).trim(),'','Required hosted replay must use committed exact source')
+  assert.equal(hashDiff,sha(''),'Required hosted candidate must have no product delta')
+}
 const response = await fetch(origin + '/')
 assert.ok(response.ok, 'Use the corresponding running application preview')
 const index = sha(Buffer.from(await response.arrayBuffer()))
@@ -26,14 +33,18 @@ const red = process.env.KINORA_096_PRIORITY_OLD === '1'
 const hoverRed = process.env.KINORA_096_HOVER_OLD === '1'
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({
-  executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(),
-  args: binary?.args,
+  executablePath: process.env.KINORA_CHROMIUM,
+  chromiumSandbox: true,
   headless: true,
 })
-const result = { head, anchors, hashDiff, index, red, records: [], failures: [] }
-const seed = () => {
+const result = { head, tree: execFileSync('git',['rev-parse',head+'^{tree}'],{encoding:'utf8'}).trim(), anchors, hashDiff, index, version, red, fonts: [], records: [], failures: [], screenshots: {} }
+const seed = version => {
+  if(localStorage.getItem('kinora.version.v1'))return
   const put = (key, value) => localStorage.setItem(key, JSON.stringify(value))
-  const version = '0.6.2'
+  const owner={id:'default',name:'Context priority fixture owner',avatarColor:'#e50d24',avatarIcon:'user',isKids:false,createdAt:1}
+  put('kinora.profiles.v1',[owner])
+  localStorage.setItem('kinora.active_profile.v1',owner.id)
+  localStorage.setItem('kinora.last_session.v1','/movies')
   localStorage.setItem('kinora.version.v1', version)
   put('kinora.prefs.v2', { demoMode: true, sidebarCollapsed: true, soundFeedback: false, refreshSchedule: 'manual' })
   put('kinora.onboarding.v2', { version: 2, status: 'completed', path: 'easy', step: 'done', interests: ['films'], completedSteps: [], unresolvedRequirements: [], pendingOperations: [], startedAt: 1, updatedAt: 2, completedAt: 2, legacyConfigured: false })
@@ -42,7 +53,11 @@ const seed = () => {
 const readData = (page) => page.evaluate(() => {
   return Object.fromEntries(['kinora.demoLibrary.v1', 'kinora.library.v2', 'kinora.active_profile.v1'].map(key => [key, localStorage.getItem(key)]))
 })
-const snap = (page, name) => page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' })
+const snap = async (page, name) => {
+  const bytes = await page.screenshot({ path: path.join(out, name + '.png'), animations: 'disabled' })
+  result.screenshots[name] = sha(bytes)
+  return bytes
+}
 const frame = (page) => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 const children = (page) => page.getByRole('menu', { name: 'More actions submenu', exact: true })
 const box = async (locator) => {
@@ -56,16 +71,21 @@ try {
  const page=await context.newPage()
  page.setDefaultTimeout(12000)
  const faults=[],foreign=[],phases=[]
+ const ledger=await createOverlayAssetLedger(origin,index)
  page.on('pageerror',error=>faults.push(error.message))
  try {
-  await context.route('**/*',r=>{
+  await context.route('**/*',async r=>{
    const reqUrl=new URL(r.request().url())
-   if(reqUrl.origin===origin||reqUrl.protocol==='data:')return r.continue()
+   if(await ledger.handleLocal(r))return
+   if(reqUrl.protocol==='data:')return r.continue()
    foreign.push(reqUrl.origin)
+   ledger.noteForeign(r,'blocked')
    return r.abort()
   })
-  await page.addInitScript(seed)
+  await page.addInitScript(seed,version)
   await page.goto(origin + '/movies')
+  await page.getByRole('button',{name:'A-Z',exact:true}).waitFor()
+  result.fonts.push({route:'movies',...await captureOverlayFonts(page)})
   await page.getByRole('button',{name:'A-Z',exact:true}).click()
   const card=page.locator('.grid-posters a.card-poster[href^="/movies/"]').first()
   await card.waitFor()
@@ -167,6 +187,7 @@ try {
   const resourceName='Internet Archive (archive.org)'
   const detail=page.getByRole('button',{name:'Open details for '+resourceName,exact:true}).first()
   await detail.waitFor()
+  result.fonts.push({route:'archives',...await captureOverlayFonts(page)})
   const authBefore=await readData(page), archiveURL=page.url(), tabs=context.pages().length
   const openOuter=page.getByRole('dialog',{name:resourceName,exact:true})
   const launchConfirm=openOuter.getByRole('button',{name:/^Open Resource Portal(?: External)?$/})
@@ -174,7 +195,8 @@ try {
   const inspectDialogs=()=>page.evaluate(()=>{
    const dialogs=[...document.querySelectorAll('dialog[open]')]
    const active=document.activeElement
-   return {names:dialogs.map(el=>el.querySelector('h2')?.textContent?.trim()),modal:dialogs.map(el=>el.matches(':modal')),activeDialog:active?.closest('dialog')?.querySelector('h2')?.textContent?.trim()??null}
+   return {names:dialogs.map(el=>el.querySelector('h2')?.textContent?.trim()),modal:dialogs.map(el=>el.matches(':modal')),
+     material:dialogs.map(el=>el.getAttribute('data-material-surface')),activeDialog:active?.closest('dialog')?.querySelector('h2')?.textContent?.trim()??null}
   })
   await detail.press('Enter')
   await openOuter.waitFor()
@@ -184,6 +206,40 @@ try {
   assert.deepEqual(layers.names,[resourceName,'Open External Resource?'])
   assert.deepEqual(layers.modal,[true,true])
   assert.equal(layers.activeDialog,'Open External Resource?')
+  assert.deepEqual(layers.material,['dialog','dialog'],'Both actual native surfaces retain their designated material')
+  // Native modal opening order is not DOM/z-index order. With two actual
+  // :modal owners the backdrop gesture policy is intentionally conservative;
+  // verify a real trusted backdrop tap cannot dismiss either unexpectedly,
+  // then retain the original keyboard/explicit close path below.
+  const nestedBackdrop=await confirm.evaluate(el=>{
+    const r=el.getBoundingClientRect(),v=visualViewport
+    if(!v||!el.matches(':modal'))throw Error('Actual native modal viewport required')
+    const inside=x=>x>=v.offsetLeft&&x<v.offsetLeft+v.width
+    const insideY=y=>y>=v.offsetTop&&y<v.offsetTop+v.height
+    const candidates=[
+      {x:Math.floor(r.left+r.width/2),y:Math.floor(r.top)-4},
+      {x:Math.floor(r.left)-4,y:Math.floor(r.top+r.height/2)},
+      {x:Math.ceil(r.right)+4,y:Math.floor(r.top+r.height/2)},
+    ]
+    const hit=candidates.find(({x,y})=>inside(x)&&insideY(y)&&document.elementFromPoint(x,y)===el&&
+      (x<r.left||x>=r.right||y<r.top||y>=r.bottom))
+    if(!hit)throw Error('No actual top native backdrop point')
+    window.owned204NestedMouse=[]
+    for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,event=>{
+      window.owned204NestedMouse.push({type,trusted:event.isTrusted,targetOwner:event.target===el,
+        pointerType:event.pointerType??null,pointerId:event.pointerId??null,x:event.clientX,y:event.clientY})
+    },true)
+    return {...hit,rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom}}
+  })
+  await page.mouse.click(nestedBackdrop.x,nestedBackdrop.y)
+  await frame(page)
+  const nestedMouse=await page.evaluate(()=>window.owned204NestedMouse)
+  assert.deepEqual(nestedMouse.map(e=>e.type),['pointerdown','pointerup','click'])
+  assert.ok(nestedMouse.every(e=>e.trusted&&e.targetOwner&&e.pointerType==='mouse'&&e.pointerId===nestedMouse[0].pointerId))
+  assert.deepEqual((await inspectDialogs()).names,[resourceName,'Open External Resource?'],'Ambiguous nested backdrop must retain both actual native modal owners')
+  assert.equal(page.url(),archiveURL)
+  assert.equal(context.pages().length,tabs)
+  await snap(page,'1440-nested-native-backdrop-retained')
   const focusWalk=[]
   for(const movement of ['Tab','Tab','Tab','Tab','Shift+Tab','Shift+Tab']){
    await page.keyboard.press(movement)
@@ -223,13 +279,14 @@ try {
   assert.equal(page.url(),archiveURL)
   assert.deepEqual(await readData(page),authBefore)
   assert.deepEqual(faults,[])
-  result.records.push({scene:'native-dialog-over-native-dialog',layers,focusWalk,mappedExit})
+  result.records.push({scene:'native-dialog-over-native-dialog',layers,nestedBackdrop,nestedMouse,focusWalk,mappedExit})
 
   }
   }
+  result.assetAuthority=await ledger.receipt()
  }catch(error){
   await snap(page,'failed-1440-priority').catch(()=>{})
-  result.failures.push({scene:'1440-priority',error:error.stack,phases,faults,foreign:[...new Set(foreign)]})
+  result.failures.push({scene:'1440-priority',error:error.stack,phases,faults,foreign:[...new Set(foreign)],assetAuthority:ledger.diagnostics()})
  }finally{await context.close()}
 }finally{
  await browser.close()

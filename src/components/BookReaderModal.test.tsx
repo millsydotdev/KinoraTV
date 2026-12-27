@@ -2,7 +2,9 @@
 import { act, StrictMode, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BookReaderModal } from './BookReaderModal'
+import { BookReaderModal, readerTabCandidates } from './BookReaderModal'
+import * as pdfAdmission from '../lib/localPdfDocument'
+import { authoredPdf } from '../lib/testFixtures/localPdfFixture'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 
@@ -120,6 +122,41 @@ describe('Book reader keyboard and modal behavior', () => {
     }
   }
 
+  it.each(['success', 'failure'])('explicit typography preview retires the held PDF admission before late %s', async outcome => {
+    await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title="Owned empty reader" />))
+    let satisfy!: () => void
+    let admitted!: { current: () => boolean; signal: AbortSignal }
+    const decoder = vi.spyOn(pdfAdmission, 'validateLocalPdfDocument').mockImplementationOnce((_bytes, current, _start, signal) => {
+      if (!current || !signal) throw new Error('Missing exact fixture owner')
+      admitted = {current, signal}
+      return new Promise<void>((resolve,reject) => {
+        satisfy = () => outcome === 'success' ? resolve() : reject(new Error('Retired decoder error'))
+      })
+    })
+    try {
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+      const bytes = authoredPdf()
+      const file = new File([bytes], 'Retired PDF.pdf', {type: 'application/pdf'})
+      Object.defineProperty(input, 'files', {value: [file], configurable: true})
+      await act(async () => input.dispatchEvent(new Event('change', {bubbles: true})))
+      await vi.waitFor(() => expect(admitted).toBeTruthy())
+      expect(admitted.current()).toBe(true)
+      expect(admitted.signal.aborted).toBe(false)
+      expect(openingStatus()?.textContent).toBe('Opening local book…')
+      const preview = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Preview Reader Typography'))!
+      await act(async () => preview.click())
+      expect(admitted.current()).toBe(false)
+      expect(admitted.signal.aborted).toBe(true)
+      expect(openingStatus()?.textContent).toBe('')
+      expect(container.textContent).toContain('Sample Chapter: Typography & Reader Preview')
+      await act(async () => satisfy())
+      expect(container.textContent).toContain('Sample Chapter: Typography & Reader Preview')
+      expect(container.textContent).not.toMatch(/Retired PDF|Retired decoder error/)
+      expect(container.querySelector('[data-testid="pdf-view"]')).toBeNull()
+      expect(openingStatus()?.textContent).toBe('')
+    } finally { decoder.mockRestore() }
+  })
+
   it.each(['success', 'failure'])('announces local book opening until the actual file read completes with %s', async (outcome) => {
     await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title="Owned empty reader" />))
     expect(openFileActions()).toHaveLength(2)
@@ -233,6 +270,65 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(progress.getAttribute('aria-valuenow')).toBe('100')
     expect(await press(content, 'ArrowLeft')).toBe(true)
     expect(progress.getAttribute('aria-valuenow')).toBe('50')
+  })
+
+  it('admits live Reader controls structurally, skipping disabled, hidden, inert and closed-detail stops', async () => {
+    const { content, details, opener, reader } = await openReader()
+    const controls = reader.querySelector('.book-reader-controls')!
+    const openLocal = controls.querySelector<HTMLButtonElement>('button')!
+    const next = reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!
+    const previous = reader.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!
+    const close = controls.querySelector<HTMLButtonElement>('button[aria-label="Close reader"]')!
+    const appearance = Array.from(controls.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Appearance')!
+    const fixture = document.createElement('div')
+    fixture.innerHTML = '<div hidden><button>Hidden</button></div><div inert><button>Inert</button></div><div aria-hidden="true"><button>ARIA hidden</button></div><div style="display:none"><button>Display hidden</button></div><div style="visibility:hidden"><button>Visibility hidden</button></div><details><summary>Summary</summary><button>Closed detail child</button></details>'
+    reader.append(fixture)
+    const injected = Array.from(fixture.querySelectorAll<HTMLElement>('button, summary'))
+    const summary = fixture.querySelector('summary')!
+    const closedChild = fixture.querySelector('details button')!
+    try {
+      expect(previous.disabled).toBe(true)
+      const initial = readerTabCandidates(reader)
+      expect(initial[0]).toBe(openLocal)
+      expect(initial).toContain(content)
+      expect(initial).toContain(next)
+      expect(initial).not.toContain(previous)
+      expect(initial).toContain(summary)
+      for (const node of injected.filter(node => node !== summary)) expect(initial).not.toContain(node)
+      fixture.querySelector('details')!.open = true
+      expect(readerTabCandidates(reader)).toContain(closedChild)
+      fixture.querySelector('details')!.open = false
+
+      appearance.focus()
+      await act(async () => appearance.click())
+      const continuous = reader.querySelector<HTMLElement>('[role="group"][aria-label="Reading flow"] button:last-child')!
+      const expanded = readerTabCandidates(reader)
+      expect(expanded[expanded.indexOf(content) - 1]).toBe(continuous)
+      await act(async () => appearance.click())
+      const collapsed = readerTabCandidates(reader)
+      expect(collapsed).not.toContain(continuous)
+      expect(collapsed[collapsed.indexOf(content) - 1]).toBe(close)
+    } finally { fixture.remove() }
+
+    // Locked HappyDOM has no native :modal or rendered client rectangles.
+    // It can prove the mounted structure and rejection, not real Tab travel.
+    expect(reader.open).toBe(true)
+    expect(reader.matches(':modal')).toBe(false)
+    expect(Array.from(content.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)).toBe(false)
+    content.focus()
+    for (const [target, modifiers] of [
+      [content, {}], [content, { ctrlKey: true }], [content, { altKey: true }],
+      [content, { metaKey: true }], [openLocal, {}], [opener, {}],
+    ] as const) {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...modifiers })
+      await act(async () => { target.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(content)
+    }
+    const cancel = new Event('cancel', { cancelable: true })
+    await act(async () => { reader.dispatchEvent(cancel) })
+    expect(details.open).toBe(true)
+    expect(document.activeElement).toBe(opener)
   })
 
   it('limits Ctrl-wheel text resizing to the reading surface', async () => {

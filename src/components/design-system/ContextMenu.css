@@ -2,6 +2,8 @@
 
 .ds-context-menu {
   position: fixed;
+  box-sizing: border-box;
+  overflow-x: hidden;
   z-index: var(--z-toast, 260);
   min-width: min(216px, calc(100vw - 16px));
   max-width: min(292px, calc(100vw - 16px));
@@ -96,6 +98,8 @@
 
 .ds-context-label {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ds-context-shortcut {
@@ -124,7 +128,7 @@
   box-sizing: border-box;
 }
 
-.ds-context-menu.is-media-card-menu[aria-hidden='true'] {
+.ds-context-menu[aria-hidden='true'] {
   visibility: hidden;
 }
 

@@ -70,6 +70,55 @@ describe('QuickSearchModal Spotlight Search Suite', () => {
     expect(html).toContain('No matches found for &quot;NonExistentTitleX99Z&quot;')
   })
 
+  it('preserves the open search and its focus on a retargeted drag, rejects synthetic backdrop input and restores the opener on Escape', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+    const host=document.body.appendChild(document.createElement('div'))
+    const root=createRoot(host)
+    function Example() {
+      const [open,setOpen]=useState(false)
+      return <>
+        <button id="search-opener" onClick={()=>setOpen(true)}>Open search</button>
+        <QuickSearchModal open={open} onClose={()=>setOpen(false)} initialQuery="Harbour"/>
+      </>
+    }
+    try {
+      await act(async()=>root.render(<MemoryRouter><StoreProvider><Example/></StoreProvider></MemoryRouter>))
+      const opener=host.querySelector<HTMLButtonElement>('#search-opener')!
+      opener.focus()
+      await act(async()=>opener.click())
+      const backdrop=host.querySelector('.quick-search-backdrop')!
+      const input=host.querySelector<HTMLInputElement>('.quick-search-input')!
+      expect(document.activeElement).toBe(input)
+      const hit=vi.spyOn(document,'elementFromPoint').mockReturnValue(backdrop)
+      const pointer=(target:Element,type:string)=>target.dispatchEvent(new PointerEvent(type,{
+        bubbles:true,cancelable:true,isPrimary:true,pointerId:7,pointerType:'mouse',button:0,clientX:1,clientY:1,
+      }))
+      const click=()=>backdrop.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,button:0,clientX:1,clientY:1}))
+      await act(async()=>{pointer(input,'pointerdown'); pointer(backdrop,'pointerup'); click()})
+      expect(backdrop.isConnected).toBe(true)
+      expect(document.activeElement).toBe(input)
+      expect(input.value).toBe('Harbour')
+      // Native touch capture may retarget the up/click to the original
+      // backdrop. Keep the exact modal open when the actual hit is inside.
+      hit.mockImplementationOnce(()=>backdrop).mockReturnValue(input)
+      await act(async()=>{pointer(backdrop,'pointerdown');pointer(backdrop,'pointerup');click()})
+      expect(backdrop.isConnected).toBe(true)
+      expect(input.value).toBe('Harbour')
+      hit.mockReturnValue(backdrop)
+      await act(async()=>{pointer(backdrop,'pointerdown');pointer(backdrop,'pointerup');click()})
+      expect(backdrop.isConnected).toBe(true)
+      expect(input.value).toBe('Harbour')
+      await act(async()=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+      expect(backdrop.isConnected).toBe(false)
+      expect(document.activeElement).toBe(opener)
+      hit.mockRestore()
+    } finally {
+      await act(async()=>root.unmount())
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('closes with Escape from a category and returns focus to the opener', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const host = document.body.appendChild(document.createElement('div'))

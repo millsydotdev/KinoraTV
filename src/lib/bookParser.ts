@@ -1,9 +1,11 @@
 /**
  * Real Book Parser and Reading Progress Persistence for Kinora.
  * Parses local and fetched EPUB (.epub), Plain Text (.txt), Markdown (.md),
- * HTML/XHTML, PDF, and supported CBZ page archives with zero runtime parser dependencies.
+ * HTML/XHTML and supported CBZ page archives; local PDF admission uses the bundled PDF.js decoder.
  * Strictly adheres to project typography standards: zero em-dashes.
  */
+
+import { validateLocalPdfDocument } from './localPdfDocument'
 
 export interface BookChapter {
   title: string
@@ -790,7 +792,7 @@ async function parseCbzBuffer(buffer: ArrayBuffer, title: string): Promise<Parse
 }
 
 /** Loads a user-selected File (.cbz, .epub, .pdf, .txt, .md, .html, .xhtml) into a ParsedBook. */
-export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
+export async function parseLocalBookFile(file: File, isCurrent: () => boolean = () => true, signal?: AbortSignal): Promise<ParsedBook> {
   const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name
   const format = localBookFormat(file.name)
   if (!format) {
@@ -825,6 +827,9 @@ export async function parseLocalBookFile(file: File): Promise<ParsedBook> {
     if (!isPdfHeader) {
       throw new Error('Selected file is not a valid PDF document (missing %PDF- header).')
     }
+    if (signal?.aborted || !isCurrent()) throw new Error('This book opening was retired.')
+    await validateLocalPdfDocument(pdfBytes, isCurrent, undefined, signal)
+    if (signal?.aborted || !isCurrent()) throw new Error('This book opening was retired.')
     return {
       id: await localBookEditionId(buffer, 'pdf'),
       legacyLocalId: `pdf:${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,

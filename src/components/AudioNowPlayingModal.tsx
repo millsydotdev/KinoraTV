@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { Icon } from './Icon'
@@ -131,6 +132,10 @@ export function AudioNowPlayingModal({
   repeatMode,
   onPrevious,
 }: AudioNowPlayingModalProps) {
+  const { handlers: backdrop, reset: resetBackdrop } = useBackdropDismiss<HTMLDialogElement>({
+    onDismiss: onClose, enabled: isOpen && phone, nativeDialog: true,
+    owner: JSON.stringify([track.id, track.streamUrl, phonePane ?? null]),
+  })
   const [internalEqPreset, setInternalEqPreset] = useState<EqualizerPreset>('Flat')
   const supportsLyrics = track.mediaType === 'music'
   const [selectedViewMode, setViewMode] = useState<'visualizer' | 'lyrics'>(() => (
@@ -383,8 +388,8 @@ export function AudioNowPlayingModal({
     return (
       <dialog ref={dialogRef} className="audio-phone-sheet material-surface"
         data-material-surface="audioExpanded" data-spoken-kind={spoken ? track.mediaType : undefined} aria-labelledby={`${viewId}-phone-title`}
-        onCancel={(event) => { event.preventDefault(); onClose() }}
-        onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+        onCancel={(event) => { resetBackdrop(); event.preventDefault(); onClose() }}
+        {...backdrop}>
         <div className="audio-phone-sheet-inner">
           <header className="audio-phone-sheet-header">
             <h2 id={`${viewId}-phone-title`}>{paneTitle}</h2>

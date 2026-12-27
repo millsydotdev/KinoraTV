@@ -22,6 +22,7 @@ import { StoreProvider, useStore } from '../state/store'
 import { ProfileProvider, useProfiles, type ProfileRestoreLease } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
 import { resetInputModality } from '../lib/inputManager'
+import { installContextMenuLayoutFixture } from '../lib/testFixtures/contextMenuLayout'
 import { setFeatureFlag } from '../lib/featureFlags'
 import * as guideMatching from '../state/guides'
 import { runGuideBatches } from '../state/guideReadQueue'
@@ -1986,6 +1987,7 @@ describe('Live TV with a guide', () => {
   })
 
   it('refuses a retired local channel context while keeping the already active decoder unchanged', async () => {
+    installContextMenuLayoutFixture()
     const second={...playlist,id:'pl-mirror',name:'Mirror lineup'}
     const firstId=channelId('tvg:one'), primary='pl-mirror~tvg_3a_one'
     localStorage.setItem('kinora.library.v2',JSON.stringify({favourites:[`channel:${firstId}`]}))

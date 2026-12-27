@@ -1,4 +1,5 @@
 import { getTopOverlay } from '../lib/overlayFocus'
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
@@ -465,6 +466,21 @@ function NotificationCenterDrawer({
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const setDrawerOpen = useOptionalUIState()?.setDrawerOpen
+  // The visible scrim is the physical backdrop, but the actual modal owner
+  // is its current drawer child. A higher overlay cannot lend its gesture
+  // to this lower owner when it later disappears.
+  const resolveNotificationBackdropOwner = useCallback((element: HTMLElement) => {
+    const drawer = drawerRef.current
+    return drawer?.isConnected && drawer.parentElement === element && getTopOverlay() === drawer ? drawer : null
+  }, [])
+  const { handlers: backdrop } = useBackdropDismiss<HTMLDivElement>({
+    enabled: open,
+    resolveBackdropOwner: resolveNotificationBackdropOwner,
+    onDismiss: admitted => {
+      const physical = admitted?.parentElement
+      if (physical && resolveNotificationBackdropOwner(physical) === admitted) onClose()
+    },
+  })
 
   useLayoutEffect(() => {
     const drawer = drawerRef.current
@@ -565,7 +581,7 @@ function NotificationCenterDrawer({
   const unreadCount = notifications.filter((n) => !n.read).length
 
   return (
-    <div className="ds-notif-backdrop" onClick={onClose}>
+    <div className="ds-notif-backdrop" {...backdrop}>
       <aside
         className="ds-notif-drawer material-surface"
         data-material-surface="drawer"

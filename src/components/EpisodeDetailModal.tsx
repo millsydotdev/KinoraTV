@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { type TitleClassificationDisplay } from '../lib/titleClassification'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -83,6 +84,7 @@ export function EpisodeDetailModal({
   playable = false,
   sourceSwitch,
 }: EpisodeDetailModalProps) {
+  const { handlers: backdrop } = useBackdropDismiss({ onDismiss: onClose, enabled: open, owner: JSON.stringify([seriesId, seasonNumber, currentEpisodeId]) })
   const [retryTarget, setRetryTarget] = useState<HTMLDivElement | null>(null)
   const store = useStore()
   const toast = useToast()
@@ -215,9 +217,7 @@ export function EpisodeDetailModal({
       data-preserve-route-focus={getReturnFocusFallback ? true : undefined}
       aria-label={`${epCode}: ${episode.title}`}
       tabIndex={-1}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+      {...backdrop}
     >
       <div className="episode-detail-modal material-surface" data-material-surface="dialog">
         <header className="episode-detail-topbar">

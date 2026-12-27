@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationProvider, useNotifications } from './Notifications'
 import { ToastProvider, useToast } from './Toast'
 import { UIStateProvider } from '../state/uiState'
+import { captureBackdropStackOwner, STACK_OWNER_ATTRIBUTES } from '../lib/backdropStackOwner'
+import { getTopOverlay } from '../lib/overlayFocus'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 
@@ -133,6 +135,179 @@ describe('unified toast and notification provider', () => {
     expect((await send(first, 'Escape')).defaultPrevented).toBe(true)
     expect(drawer.isConnected).toBe(false)
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('requires an owned trusted backdrop gesture, preserving drawer and unread receipt on synthetic or foreign input', async () => {
+    const seed=[{id:'owner',category:'library',level:'info',title:'Owned receipt',message:'Keep unread',timestamp:400,read:false}]
+    localStorage.setItem('kinora.notifications.v1',JSON.stringify(seed))
+    await renderProviders()
+    const opener=host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async()=>{opener.focus();opener.click()})
+    const drawer=host.querySelector<HTMLElement>('.ds-notif-drawer')!
+    const backdrop=drawer.parentElement!
+    const close=drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
+    expect(document.activeElement).toBe(close)
+    const input=(target:HTMLElement,type:string,x:number)=>target.dispatchEvent(new PointerEvent(type,{
+      pointerId:7,pointerType:'touch',isPrimary:true,button:0,clientX:x,clientY:5,bubbles:true,cancelable:true,detail:type==='click'?1:0,
+    }))
+    const hit=vi.spyOn(document,'elementFromPoint').mockImplementation((x)=>x===10?drawer:backdrop)
+    const higher=document.createElement('div')
+    higher.setAttribute('role','dialog');higher.style.zIndex='99999'
+    try{
+      // Programmatic backdrop clicks cannot dismiss a modal; real browser
+      // gestures are covered separately by the native pointer association.
+      await act(async()=>input(backdrop,'click',5))
+      expect(drawer.isConnected).toBe(true)
+      await act(async()=>{
+        input(backdrop,'pointerdown',5)
+        input(backdrop,'pointerup',10)
+        input(backdrop,'click',10)
+      })
+      expect(drawer.isConnected).toBe(true)
+      // A foreign actual overlay owns focus and cannot give this drawer a
+      // new synthetic dismissal on the lower backdrop.
+      document.body.appendChild(higher)
+      const foreign=higher.appendChild(document.createElement('button'))
+      foreign.focus()
+      await act(async()=>{
+        input(backdrop,'pointerdown',5)
+        input(backdrop,'pointerup',5)
+        input(backdrop,'click',5)
+      })
+      expect(drawer.isConnected).toBe(true)
+      expect(document.activeElement).toBe(foreign)
+      higher.remove()
+      await act(async()=>input(backdrop,'click',5))
+      expect(drawer.isConnected).toBe(true)
+      expect(JSON.parse(localStorage.getItem('kinora.notifications.v1')!)).toEqual(seed)
+      // Explicit user controls are unchanged and retain exact focus return.
+      await act(async()=>{close.focus();close.click()})
+      expect(drawer.isConnected).toBe(false)
+      expect(document.activeElement).toBe(opener)
+      expect(JSON.parse(localStorage.getItem('kinora.notifications.v1')!)).toEqual(seed)
+    } finally {
+      higher.remove()
+      hit.mockRestore()
+    }
+  })
+
+  it('retires the exact mounted drawer authority after child ABA, replacement and transient foreign overlay admission', async () => {
+    await renderProviders()
+    const opener=host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async()=>{opener.focus();opener.click()})
+    const drawer=host.querySelector<HTMLElement>('.ds-notif-drawer')!
+    const backdrop=drawer.parentElement!
+    // Exercise the production stack-guard input against the actual mounted
+    // Notification drawer DOM. No isTrusted modification or synthetic
+    // positive gesture is claimed by this MutationObserver contract test.
+    const resolve=(element:HTMLElement)=>{
+      const candidate=element.querySelector<HTMLElement>(':scope > .ds-notif-drawer')
+      return candidate&&getTopOverlay()===candidate?candidate:null
+    }
+    const observe=()=>{
+      const guard=captureBackdropStackOwner(backdrop,resolve)!
+      expect(guard.owner).toBe(drawer)
+      const observer=new MutationObserver(()=>{})
+      observer.observe(document,{childList:true,subtree:true,attributes:true,attributeOldValue:true,attributeFilter:STACK_OWNER_ATTRIBUTES})
+      return {guard,observer}
+    }
+    expect(resolve(backdrop)).toBe(drawer)
+    // Ordinary content and a closed native dialog that never becomes modal
+    // are not observed foreign overlay admission.
+    const stable=observe()
+    const text=drawer.appendChild(document.createElement('span'))
+    text.textContent='Temporary ordinary content'
+    text.remove()
+    const closed=document.body.appendChild(document.createElement('dialog'))
+    closed.remove()
+    // Closed native explicit role/class and their former selector values
+    // still do not supply a native admission. Include both a direct closed
+    // sibling and a closed native candidate nested inside a removed wrapper.
+    const styledClosed=document.createElement('dialog')
+    styledClosed.setAttribute('role','dialog')
+    styledClosed.className='ds-bottom-sheet'
+    document.body.appendChild(styledClosed)
+    expect(styledClosed.open).toBe(false)
+    styledClosed.setAttribute('role','alertdialog')
+    styledClosed.className='ds-command-backdrop'
+    styledClosed.removeAttribute('role')
+    styledClosed.close()
+    styledClosed.removeAttribute('open')
+    styledClosed.toggleAttribute('open',false)
+    styledClosed.remove()
+    const wrapper=document.createElement('div')
+    const nestedClosed=wrapper.appendChild(document.createElement('dialog'))
+    nestedClosed.setAttribute('role','dialog')
+    nestedClosed.className='ds-notif-drawer'
+    document.body.appendChild(wrapper)
+    expect(nestedClosed.open).toBe(false)
+    wrapper.remove()
+    expect(resolve(backdrop)).toBe(drawer)
+    expect(styledClosed.open).toBe(false)
+    expect(nestedClosed.open).toBe(false)
+    const stableRecords=stable.observer.takeRecords()
+    expect(stableRecords.filter(record=>record.type==='attributes'&&record.attributeName==='open')).toHaveLength(0)
+    expect(stable.guard.current(stableRecords)).toBe(true)
+    stable.observer.disconnect()
+
+    const aba=observe(),next=drawer.nextSibling
+    backdrop.removeChild(drawer);backdrop.insertBefore(drawer,next)
+    expect(resolve(backdrop)).toBe(drawer)
+    expect(aba.guard.current(aba.observer.takeRecords())).toBe(false)
+    expect(aba.guard.current([])).toBe(false)
+    aba.observer.disconnect()
+
+    const swapped=observe(),replacement=drawer.cloneNode(true) as HTMLElement
+    try{
+      backdrop.replaceChild(replacement,drawer)
+      expect(resolve(backdrop)).toBe(replacement)
+      expect(swapped.guard.current(swapped.observer.takeRecords())).toBe(false)
+    }finally{
+      backdrop.replaceChild(drawer,replacement)
+      expect(resolve(backdrop)).toBe(drawer)
+      expect(swapped.guard.current(swapped.observer.takeRecords())).toBe(false)
+      swapped.observer.disconnect()
+    }
+
+    // A foreign native modal is actually admitted and retired before the
+    // synchronous drain. Its final closed/disconnected state must not erase
+    // the observed admission and grant the old drawer a new owner lifetime.
+    const native=observe(),higher=document.createElement('dialog')
+    try{
+      document.body.appendChild(higher);higher.showModal()
+      expect(higher.open).toBe(true)
+      expect(getTopOverlay()).toBe(higher)
+      higher.close();higher.remove()
+      expect(resolve(backdrop)).toBe(drawer)
+      const nativeRecords=native.observer.takeRecords()
+      // Observe the real ordered attribute lifecycle; oldValue can be
+      // null in Happy DOM for a removed empty string, but no fabricated
+      // MutationRecord or trusted event is injected.
+      expect(nativeRecords.filter(record=>record.type==='attributes'&&record.target===higher&&record.attributeName==='open')).toHaveLength(2)
+      expect(native.guard.current(nativeRecords)).toBe(false)
+      expect(native.guard.current([])).toBe(false)
+    }finally{if(higher.open)higher.close();higher.remove();native.observer.disconnect()}
+
+    // Detect old selector membership even if its role is absent when the
+    // records are drained; likewise a hidden foreign overlay's visibility ABA.
+    const marker=document.body.appendChild(document.createElement('div'))
+    marker.style.zIndex='99999'
+    try{
+      const role=observe()
+      marker.setAttribute('role','dialog');expect(getTopOverlay()).toBe(marker)
+      marker.removeAttribute('role');expect(resolve(backdrop)).toBe(drawer)
+      expect(role.guard.current(role.observer.takeRecords())).toBe(false)
+      role.observer.disconnect()
+      marker.setAttribute('role','dialog');marker.style.display='none'
+      const visibility=observe()
+      marker.style.display='block';expect(getTopOverlay()).toBe(marker)
+      marker.style.display='none';expect(resolve(backdrop)).toBe(drawer)
+      expect(visibility.guard.current(visibility.observer.takeRecords())).toBe(false)
+      visibility.observer.disconnect()
+    }finally{marker.remove()}
+    const close=drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
+    await act(async()=>{close.focus();close.click()})
+    expect(drawer.isConnected).toBe(false);expect(document.activeElement).toBe(opener)
   })
 
   it('reserves measured right-panel geometry, but not when the same center becomes a bottom sheet', async () => {

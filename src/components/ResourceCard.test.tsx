@@ -9,6 +9,7 @@ import type { MediaResource } from '../data/personalLibrary'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { StoreProvider } from '../state/store'
 import { ToastProvider } from './Toast'
+import { installContextMenuLayoutFixture } from '../lib/testFixtures/contextMenuLayout'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -88,6 +89,7 @@ describe('ResourceCard interaction semantics', () => {
   })
 
   it('routes the resource context menu to source actions, not title lists or invented links', async () => {
+    installContextMenuLayoutFixture()
     const ownerFavourite = vi.fn(() => true), ownerSave = vi.fn(() => true)
     await act(async () => root.render(<MemoryRouter><StoreProvider initialDemo><ToastProvider>
       <ResourceCard resource={{...resource,url:'https://private.example/user/token'}} inLibrary={false} isFavourite={false}

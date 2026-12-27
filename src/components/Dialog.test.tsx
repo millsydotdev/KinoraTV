@@ -6,7 +6,7 @@ import { Dialog } from './Dialog'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it('dismisses only a genuine complete backdrop gesture, not a retargeted held child press', async () => {
+it('rejects synthetic backdrop gestures and retargeted held child presses', async () => {
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const onClose = vi.fn()
@@ -53,9 +53,9 @@ it('dismisses only a genuine complete backdrop gesture, not a retargeted held ch
     pointer(dialog, 'pointerdown', 15, 15)
     pointer(dialog, 'pointerup', 15, 15)
     click(dialog, 15, 15)
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
     click(dialog, 15, 15)
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
 
     const cancel = new Event('cancel', { bubbles: true, cancelable: true })
     dialog.dispatchEvent(cancel)
@@ -67,7 +67,7 @@ it('dismisses only a genuine complete backdrop gesture, not a retargeted held ch
     pointer(dialog, 'pointerdown', 15, 15)
     pointer(dialog, 'pointerup', 15, 15)
     click(dialog, 15, 15)
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
     rect.mockRestore()
   } finally {
     await act(async () => root.unmount())

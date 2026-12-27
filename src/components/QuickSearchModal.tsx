@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
@@ -55,6 +56,7 @@ function HighlightMatchedText({ text, query }: { text: string; query: string }) 
 export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSearchModalProps) {
   const navigate = useNavigate()
   const store = useStore()
+  const { handlers: backdrop } = useBackdropDismiss({ onDismiss: onClose, enabled: open, owner: store.activeProfile.id })
   const [query, setQuery] = useState(initialQuery)
   const [category, setCategory] = useState<CategoryFilter>('all')
   const [selectedIndex, setSelectedIndex] = useState(0)
@@ -369,9 +371,7 @@ export function QuickSearchModal({ open, onClose, initialQuery = '' }: QuickSear
         event.stopPropagation()
         onClose()
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+      {...backdrop}
       role="dialog"
       aria-modal="true"
       aria-label="Quick Search"

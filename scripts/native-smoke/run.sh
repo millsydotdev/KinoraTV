@@ -18,6 +18,13 @@ if [ "$PHASE" = podcast-seek-250 ]; then
   test ! -e "${KINORA_SMOKE_DIR:?Explicit disposable smoke root required}/env-$ENV"
   test ! -L "$KINORA_SMOKE_DIR/env-$ENV"
 fi
+if [ "$PHASE" = reader-258 ]; then
+  test "$ENV" = ci-reader-258 || { echo 'FAIL: reader-258 requires ci-reader-258 owner' >&2; exit 1; }
+  test "$KIND" = dev || { echo 'FAIL: reader-258 requires development binary' >&2; exit 1; }
+  test "${KINORA_258_DISPOSABLE:-}" = 1 || { echo 'FAIL: reader-258 requires explicit disposable admission' >&2; exit 1; }
+  test ! -e "${KINORA_SMOKE_DIR:?Explicit disposable smoke root required}/env-$ENV" || { echo 'FAIL: reader-258 refuses retained owner directory' >&2; exit 1; }
+  test ! -L "$KINORA_SMOKE_DIR/env-$ENV" || { echo 'FAIL: reader-258 refuses retained owner directory' >&2; exit 1; }
+fi
 READY_TIMEOUT=${KINORA_SMOKE_READY_TIMEOUT_S:-30}
 if [[ ! "$READY_TIMEOUT" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
   echo "KINORA_SMOKE_READY_TIMEOUT_S must be an integer between 0 and 9999." >&2

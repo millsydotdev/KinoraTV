@@ -6,6 +6,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {deflateSync} from 'node:zlib'
 import path from 'node:path'
+import {auditReaderFocus,installReaderFocusProbe,readReaderFocusProbe,disposeReaderFocusProbe} from './fixtures/reader-focus-observer.mjs'
 
 function crc32(data) {
   let crc = -1
@@ -82,7 +83,7 @@ assert.equal(git(['status','--porcelain','--untracked-files=no']),'')
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const sha=b=>createHash('sha256').update(b).digest('hex')
-const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/lib/jsonKeys.ts','src/lib/readerPreferences.ts','src/state/useReaderAppearance.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs']
+const srcs=['src/lib/htmlText.ts','src/lib/bookParser.ts','src/lib/localPdfDocument.ts','src/lib/jsonKeys.ts','src/lib/readerPreferences.ts','src/state/useReaderAppearance.ts','src/components/BookReaderModal.tsx','src/components/BookReaderModal.css','src/components/PdfCanvasViewer.tsx','src/screens/BooksScreen.tsx','src/state/bookshelf.ts','src/state/profileRegistry.ts','src/App.tsx','src/components/OfflineBanner.css','src/components/ResourceCard.tsx','scripts/e2e/reader-258.browser.mjs','scripts/e2e/fixtures/reader-focus-observer.mjs']
 const source={}
 for(const name of srcs) {
  source[name]=sha(await readFile(name));assert.equal(source[name],sha(execFileSync('git',['show',head+':'+name])))
@@ -123,12 +124,13 @@ function pdfBytes(){
  const nonTextDrawing='q 0.2 0.3 0.4 rg 72 700 160 32 re f Q'
  const objects=[
   '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /URI /URI ('+origin+canary+'pdfaction) >> >>',
-  '<< /Type /Pages /Kids [3 0 R 4 0 R 8 0 R] /Count 3 >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 8 0 R 10 0 R] /Count 4 >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>',stream('Authored PDF page one'),stream('Authored PDF page two'),
   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 9 0 R >>',
-  `<< /Length ${Buffer.byteLength(nonTextDrawing)} >>\nstream\n${nonTextDrawing}\nendstream`]
+  `<< /Length ${Buffer.byteLength(nonTextDrawing)} >>\nstream\n${nonTextDrawing}\nendstream`,
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10000 10000] /Contents 9 0 R >>']
  let pdf='%PDF-1.4\n';const offsets=[]
  for(const [i,obj] of objects.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'}
  const xref=Buffer.byteLength(pdf);pdf+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'
@@ -137,8 +139,9 @@ function pdfBytes(){
  return Buffer.from(pdf)
 }
 const pdf=pdfBytes(),late=Buffer.from('Never publish this retired read sentence.'),next=Buffer.from('Current exact same-name reading edition.')
+const malformedPdf=Buffer.from('%PDF-1.7\nAuthored invalid PDF structure, no valid pages.\n')
 const edition=(kind,b)=>kind+':v2:'+sha(b)
-report.fixtureDigests={html:sha(html),epub:sha(epub),duplicate:sha(duplicate),malformedSpine:sha(malformedSpine),tampered:sha(tampered),comic:sha(comic),pdf:sha(pdf),late:sha(late),next:sha(next)}
+report.fixtureDigests={html:sha(html),epub:sha(epub),duplicate:sha(duplicate),malformedSpine:sha(malformedSpine),tampered:sha(tampered),comic:sha(comic),pdf:sha(pdf),malformedPdf:sha(malformedPdf),late:sha(late),next:sha(next)}
 const {chromium}=createRequire(process.env.PW_REQUIRE)('playwright-core')
 assert.ok(process.env.KINORA_CHROMIUM,'Qualified hosted Chromium required')
 let browser,context,page
@@ -240,6 +243,8 @@ try{
  }
  const dialog=title=>page.getByRole('dialog',{name:'Reading: '+title,exact:true})
  const choose=async(loc,name,type,buffer)=>{
+  // Actual external opener identity survives inner file replacements.
+  await loc.evaluate(el=>{if(!el.closest('dialog[open]'))window.__reader258ActualOpener=el})
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),hit(loc)])
   await chooser.setFiles({name,mimeType:type,buffer})
  }
@@ -250,23 +255,34 @@ try{
   await page.waitForFunction(([profile,key])=>JSON.parse(localStorage.getItem('kinora.bookshelf.v1.'+profile)??'[]').some(row=>row.id===key&&row.hasCachedFile&&!row.cachePending),[id,key])
   return key
  }
+ const focusCycle=d=>auditReaderFocus({
+  assert,start:()=>d.evaluate(installReaderFocusProbe),read:()=>page.evaluate(readReaderFocusProbe),
+  dispose:()=>page.evaluate(disposeReaderFocusProbe),step:shift=>page.keyboard.press(shift?'Shift+Tab':'Tab'),
+ })
  const modal=async(d)=>{
   await d.waitFor();assert.equal(await d.evaluate(el=>el.matches(':modal')),true)
-  assert.equal(await d.evaluate(el=>el.contains(document.activeElement)),true)
+  assert.equal(await d.evaluate(el=>el.querySelector('[aria-label="Reading content"]')===document.activeElement),true)
   const ax=await d.ariaSnapshot();assert.match(ax,/dialog "Reading:/);assert.match(ax,/region "Reading content"/);assert.match(ax,/button "Close reader"/)
-  for(const reversed of [false,true]){
-   for(let i=0;i<4;i++){
-    await page.keyboard.press(reversed?'Shift+Tab':'Tab')
-    const confined=await d.evaluate(el=>el.contains(document.activeElement)||document.activeElement===document.body)
-    assert.ok(confined,'Focus escaped modal into an active background control')
-   }
-  }
-  check('native HTML dialog and AX snapshot (not physical assistive tech)',{ax})
+  // Deliberately untrusted negative events on the actual connected modal:
+  // modifiers and a non-active real Reader control must not take focus.
+  // They are separate from, and never counted as, trusted real Tab cycles.
+  const negative=await d.evaluate(el=>{
+   const current=document.activeElement,other=el.querySelector('button[aria-label="Close reader"]')
+   if(!current||!other||current===other||!el.matches(':modal'))throw Error('Exact Reader negative fixture is unavailable')
+   return [[current,{ctrlKey:true}],[current,{altKey:true}],[current,{metaKey:true}],[other,{}]].map(([target,options])=>{
+    const event=new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true,...options})
+    target.dispatchEvent(event)
+    return {trusted:event.isTrusted,prevented:event.defaultPrevented,unchanged:document.activeElement===current}
+   })
+  })
+  assert.deepEqual(negative,Array.from({length:4},()=>({trusted:false,prevented:false,unchanged:true})))
+  const focus=await focusCycle(d)
+  check('native HTML dialog and AX snapshot (not physical assistive tech)',{ax,negative,focus})
  }
  const close=async(d)=>{
   if(touch)await hit(button(d,'Close reader'));else await page.keyboard.press('Escape')
   await d.waitFor({state:'hidden'})
-  await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Open a local book')
+  await page.waitForFunction(()=>window.__reader258ActualOpener?.isConnected&&document.activeElement===window.__reader258ActualOpener)
  }
  const pixel=async(loc,expected)=>{
   await loc.scrollIntoViewIfNeeded()
@@ -294,6 +310,9 @@ try{
  await hit(button(htmlReader,'Appearance'))
  const themeGroup=htmlReader.getByRole('group',{name:'Reading theme',exact:true})
  assert.equal(await button(themeGroup,'dark theme').getAttribute('aria-pressed'),'true')
+ const expandedFocus=await focusCycle(htmlReader)
+ assert.ok(expandedFocus.eligible.some(item=>item.label==='dark theme')&&expandedFocus.eligible.some(item=>item.label==='Continuous'))
+ check('Actual expanded Appearance controls join both complete trusted Reader Tab cycles',{focus:expandedFocus})
  for(const theme of ['dark','sepia','black','light'])await exactHitGeometry(button(themeGroup,theme+' theme'),'theme '+theme)
  await hit(button(themeGroup,'sepia theme'))
  await page.waitForFunction(()=>document.querySelector('dialog[open]')?.classList.contains('theme-sepia'))
@@ -348,9 +367,51 @@ try{
  const epubKey=await saved('default','epub',epub)
  await shot('epub-safe-illustration');check('Real local EPUB raster bytes and guarded remote/escaping art',illustration)
  const content=e.getByRole('region',{name:'Reading content',exact:true})
- await content.focus();await page.keyboard.press('PageDown')
- await page.waitForFunction(()=>document.querySelector('.book-reader-content-wrap').scrollTop>0)
- if(touch)await hit(button(e,'Next page'));else{await content.focus();await page.keyboard.press('ArrowRight')}
+ if(touch){
+  // A real browser touch gesture, not scrollTop assignment, wheel emulation,
+  // simulated DOM dispatch or keyboard navigation on a touch viewport.
+  const handle=await content.elementHandle();assert.ok(handle)
+  const gesture=await handle.evaluate(el=>{
+   const r=el.getBoundingClientRect(),x=r.left+r.width/2,y0=r.top+r.height*.8,y1=r.top+r.height*.3
+   if(!el.isConnected||!el.closest('dialog')?.matches(':modal')||!matchMedia('(pointer:coarse)').matches||
+      !el.contains(document.elementFromPoint(x,y0))||!el.contains(document.elementFromPoint(x,y1))||
+      y0-y1<48||el.scrollHeight-el.clientHeight-el.scrollTop<48)throw Error('Actual touch reading scroll area unavailable')
+   const events=[],controller=new AbortController()
+   for(const type of ['touchstart','touchmove','touchend','touchcancel'])el.addEventListener(type,event=>events.push({
+    type:event.type,trusted:event.isTrusted,owner:el.contains(event.target)
+   }),{passive:true,capture:true,signal:controller.signal})
+   el.__reader258Touch={events,controller}
+   return {x,y0,y1,scrollTop:el.scrollTop,windowScroll:window.scrollY,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}
+  })
+  const session=await context.newCDPSession(page)
+  try{
+   await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:gesture.x,y:gesture.y0}]})
+   for(let i=1;i<=6;i++){
+    await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:gesture.x,y:gesture.y0+(gesture.y1-gesture.y0)*i/6}]})
+    await page.waitForTimeout(16)
+   }
+   await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+   await page.waitForFunction(([el,before])=>el.isConnected&&el.scrollTop>before+8,[handle,gesture.scrollTop])
+   const actual=await handle.evaluate(el=>({scrollTop:el.scrollTop,windowScroll:window.scrollY,events:el.__reader258Touch.events,
+    current:el.isConnected&&el.closest('dialog')?.matches(':modal')}))
+   assert.ok(actual.current&&actual.scrollTop>gesture.scrollTop+8)
+   assert.equal(actual.windowScroll,gesture.windowScroll)
+   assert.ok(actual.events.length>=2&&actual.events[0].type==='touchstart'&&actual.events.some(x=>x.type==='touchmove'))
+   assert.ok(actual.events.every(x=>x.trusted&&x.owner))
+   await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
+   check('Actual trusted touchscreen scroll stays within the current reading region',{before:gesture,after:actual})
+   await shot('epub-touch-scroll')
+  }finally{
+   await session.detach()
+   await handle.evaluate(el=>{el.__reader258Touch?.controller.abort();delete el.__reader258Touch})
+   await handle.dispose()
+  }
+  await hit(button(e,'Next page'))
+ }else{
+  await content.focus();await page.keyboard.press('PageDown')
+  await page.waitForFunction(()=>document.querySelector('.book-reader-content-wrap').scrollTop>0)
+  await content.focus();await page.keyboard.press('ArrowRight')
+ }
  await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
  await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,epubKey)
  await shot('epub-page-two')
@@ -424,8 +485,10 @@ try{
  await shot('comic-first');await hit(button(c,'Next page'));await pixel(c.getByRole('img',{name:'Comic page 2 of 2',exact:true}),[202,94,30])
  await shot('comic-second');await close(c)
  await choose(opener,'Authored PDF.pdf','application/pdf',pdf)
- const p=dialog(pdfTitle);await modal(p);const pdfKey=await saved('default','pdf',pdf)
+ const p=dialog(pdfTitle);const pdfKey=await saved('default','pdf',pdf)
  const canvas=p.locator('.pdf-reader-page-canvas[data-rendered="true"]');await canvas.waitFor()
+ // PDF controls are admitted only after the current raster/controls settle.
+ await modal(p)
  assert.match(await canvas.getAttribute('aria-label'),/^PDF page 1 of /)
  assert.equal(await canvas.evaluate(el=>{const cx=el.getContext('2d');const bytes=cx.getImageData(0,0,el.width,el.height).data;return bytes.some((value,i)=>i%4!==3&&value<120)}),true,'Actual PDF ink must paint to canvas')
  await shot('pdf-first')
@@ -487,12 +550,69 @@ try{
  await textRegion.scrollIntoViewIfNeeded();await shot('pdf-nontext-no-ocr')
  check('Actual non-text PDF page paints art but publishes no prior or invented reading text',{nonTextAx})
  await hit(textDisclosure)
+ // The fourth page is a small authored vector PDF object declaring an
+ // oversized raster viewport, not a decompression bomb. The actual renderer
+ // must reject dimensions before canvas allocation and keep last confirmed
+ // progress. Its previous bitmap and text must not masquerade as page four.
+ // Reopen the exact previous text page and keep its disclosure visibly
+ // expanded before going straight to the oversized page, so absence of
+ // stale text cannot be explained by a closed disclosure.
  await hit(button(p,'Previous PDF page'))
  await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ if(!await textDisclosure.evaluate(el=>el.closest('details').open))await hit(textDisclosure)
+ await pageText.filter({hasText:'Authored PDF page two'}).waitFor()
+ assert.equal((await pageText.textContent()).trim(),'Authored PDF page two')
+ await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,pdfKey)
+ const progressBeforeRenderFailure=await progress()
+ const jump=p.getByRole('spinbutton',{name:'Jump to PDF page number',exact:true})
+ await jump.fill('4');await hit(button(p,'Go to page'))
+ await p.getByRole('alert').filter({hasText:'exceeds the safe raster size'}).waitFor()
+ const failedCanvas=p.locator('.pdf-reader-page-canvas')
+ assert.equal(await failedCanvas.getAttribute('data-rendered'),'false')
+ assert.equal(await failedCanvas.getAttribute('aria-busy'),'false')
+ assert.equal(await failedCanvas.evaluate(el=>el.getContext('2d').getImageData(0,0,el.width,el.height).data.every((value,i)=>i%4!==3||value===0)),true)
+ if(!await textDisclosure.evaluate(el=>el.closest('details').open))await hit(textDisclosure)
+ assert.equal(await textDisclosure.evaluate(el=>el.closest('details').open),true)
+ await textRegion.getByText('Page text unavailable while this page cannot be rendered.',{exact:true}).waitFor()
+ assert.equal(await pageText.count(),0)
+ const failedAx=await textRegion.ariaSnapshot()
+ assert.match(failedAx,/Page text unavailable while this page cannot be rendered/)
+ assert.doesNotMatch(failedAx,/Authored PDF page (one|two)/)
+ assert.deepEqual((await progress())[pdfKey],progressBeforeRenderFailure[pdfKey])
+ await shot('pdf-oversized-raster-refused')
+ await hit(button(p,'Previous PDF page'))
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 3 of '))
+ assert.equal(await p.getByRole('alert').filter({hasText:'exceeds the safe raster size'}).count(),0)
+ check('Actual oversized PDF raster refused before publication, previous pixels absent and current normal page recovers')
+ await hit(button(p,'Previous PDF page'))
+ await page.waitForFunction(()=>document.querySelector('.pdf-reader-page-canvas[data-rendered="true"]')?.getAttribute('aria-label')?.startsWith('PDF page 2 of '))
+ await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,pdfKey)
+ const inlineShelf=await shelf(),inlineProgress=await progress()
+ await choose(button(p,'Open Local Book'),'Inline Invalid.pdf','application/pdf',malformedPdf)
+ await p.getByRole('alert').filter({hasText:'could not be decoded as a readable PDF document'}).waitFor()
+ assert.equal(await p.getByRole('button',{name:'Open Local Book',exact:true}).isEnabled(),true)
+ assert.equal(await canvas.getAttribute('data-rendered'),'true')
+ assert.match(await canvas.getAttribute('aria-label'),/^PDF page 2 of /)
+ assert.deepEqual(await shelf(),inlineShelf);assert.deepEqual(await progress(),inlineProgress)
+ assert.equal(await p.getByText(/Opened "Inline Invalid"/).count(),0)
+ check('Actual malformed replacement reports failure without retiring the current valid PDF or progress')
+ await shot('inline-invalid-pdf-refused')
  await close(p)
  const beforeInvalid=await shelf();await choose(opener,'Invalid.pdf','application/pdf',Buffer.from('not a PDF'))
  await page.getByRole('status').filter({hasText:'missing %PDF- header'}).waitFor()
  assert.deepEqual(await shelf(),beforeInvalid);await shot('invalid-pdf-refused')
+ // A syntactically present header is not decoder success. This actual PDF.js
+ // structural refusal must happen before opening a modal, shelf/cache mutation
+ // or success receipt. Retain prior exact shelf/progress bytes.
+ const beforeBadPdf=await shelf(),beforeBadProgress=await progress()
+ await choose(opener,'Decoder Invalid.pdf','application/pdf',malformedPdf)
+ await page.getByRole('status').filter({hasText:'could not be decoded as a readable PDF document'}).waitFor()
+ assert.equal(await page.locator('dialog:modal').count(),0)
+ assert.deepEqual(await shelf(),beforeBadPdf);assert.deepEqual(await progress(),beforeBadProgress)
+ assert.ok(!beforeBadPdf.some(row=>row.id===edition('pdf',malformedPdf)))
+ assert.equal(await page.getByText('Opened "Decoder Invalid"',{exact:true}).count(),0)
+ check('Actual PDF.js rejects a header-prefixed malformed document before shelf, progress or success publication',{edition:edition('pdf',malformedPdf)})
+ await shot('decoder-invalid-pdf-refused')
  // Separate profile cannot see the owner's authored shelf/progress, and must create its own exact receipt.
  const ownerShelf=await shelf(),ownerProgress=await progress()
  assert.deepEqual(new Set(ownerShelf.map(row=>row.id)),new Set([htmlKey,epubKey,nextKey,comicKey,pdfKey]))
@@ -541,6 +661,7 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})
  assert.equal(await page.evaluate(()=>navigator.onLine),false)
  const coldShelfBook=button(page,epubTitle+' (EPUB)')
+ await coldShelfBook.evaluate(el=>window.__reader258ActualOpener=el)
  await hit(coldShelfBook)
  const coldReader=dialog(epubTitle)
  await coldReader.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
@@ -550,8 +671,7 @@ try{
  assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
  assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})
  await shot('reader-099-cold-document-exact-cached-epub')
- if(touch)await hit(button(coldReader,'Close reader'));else await page.keyboard.press('Escape')
- await coldReader.waitFor({state:'hidden'})
+ await close(coldReader)
  assert.equal(await appearanceRaw(),uncertainBytes)
  assert.equal(await appearanceRaw('qa-reader-guest'),originalGuest)
  assert.deepEqual(await page.evaluate(()=>window.reader099Write),{armed:false,calls:0,peerCalls:0,uncertain:0})

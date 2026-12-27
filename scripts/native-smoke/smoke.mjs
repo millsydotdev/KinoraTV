@@ -26,11 +26,11 @@ const phases = new Set([
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr', 'dvr-075', 'sleep-night-091', 'podcast-credit-251', 'podcast-seek-250',
+  'dvr', 'dvr-075', 'sleep-night-091', 'reader-258', 'podcast-credit-251', 'podcast-seek-250',
   'download-090-start', 'download-090-resume', 'download-090-offline',
   'source-file-239-add', 'source-file-239-remove', 'source-file-239-cold',
 ])
-if (!phases.has(phase) || !['dev', 'release'].includes(kind) || phase==='podcast-seek-250'&&kind!=='dev') {
+if (!phases.has(phase) || !['dev', 'release'].includes(kind) || (phase==='podcast-seek-250'||phase==='reader-258')&&kind!=='dev') {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
   console.error('Supported phases: %s', [...phases].join(', '))
   process.exit(2)
@@ -46,6 +46,17 @@ if (phase === 'podcast-seek-250') {
     const directory=path.join(base,leaf)
     assert.equal(fs.realpathSync(process.env[variable]),directory)
     assert.deepEqual(fs.readdirSync(directory),[],'Native manual seek requires a fresh disposable owner root')
+  }
+}
+if (phase === 'reader-258') {
+  assert.equal(kind,'dev')
+  assert.equal(process.env.KINORA_258_DISPOSABLE,'1','Explicit fresh Reader native admission required')
+  const root=fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  const base=path.join(root,'env-ci-reader-258')
+  for(const [variable,leaf] of [['XDG_DATA_HOME','data'],['XDG_CACHE_HOME','cache'],['XDG_CONFIG_HOME','config']]){
+    const directory=path.join(base,leaf)
+    assert.equal(fs.realpathSync(process.env[variable]),directory)
+    assert.deepEqual(fs.readdirSync(directory),[],'Reader phase requires a fresh disposable owner root')
   }
 }
 if (phase.startsWith('source-file-239-')) {
@@ -1355,6 +1366,11 @@ try {
     }catch(error){try{note('091 native programme resume failure',JSON.stringify({decoder:await timerDiagnostic091(),play:await nativeControlState('.player-bottom button[aria-label="Play"]')}));await capture('091-native-programme-resume-failure.png')}catch{};throw error}
     finally{await js('window.__091ResumeProbe?.controller.abort();delete window.__091ResumeProbe;return true').catch(()=>{})}
     ok('same native player resumes after timer; no OS power-state assertion',true)
+  }
+
+  if (phase === 'reader-258') {
+    const {runReader258}=await import('./reader-258.mjs')
+    await runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pressEscape,pointerClickSel,capture,wait,ok,note})
   }
 
   if (phase.startsWith('source-file-239-')) {

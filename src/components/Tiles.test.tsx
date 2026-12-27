@@ -11,6 +11,7 @@ import type { Channel } from '../data/types'
 import { StreamingCard } from './StreamingComponents'
 import * as native from '../lib/native'
 import * as refs from '../data/refs'
+import { installContextMenuLayoutFixture } from '../lib/testFixtures/contextMenuLayout'
 import { publishOwnedStalkerVod, retireOwnedStalkerVod } from '../lib/stalker'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -19,6 +20,7 @@ describe('media-card touch context menu', () => {
   let host: HTMLDivElement
   let root: Root
   let currentPath = ''
+  let contextMenuLayout: ReturnType<typeof installContextMenuLayoutFixture> | undefined
 
   function PathProbe() {
     currentPath = useLocation().pathname
@@ -35,10 +37,13 @@ describe('media-card touch context menu', () => {
   afterEach(() => {
     act(() => root.unmount())
     host.remove()
+    contextMenuLayout?.mockRestore()
+    contextMenuLayout = undefined
     vi.useRealTimers()
   })
 
   it('suppresses the release click after a long hold and opens the menu without document listeners per card', async () => {
+    contextMenuLayout = installContextMenuLayoutFixture()
     const resolveMenu = vi.spyOn(refs, 'resolve')
     const documentClickSpy = vi.spyOn(document, 'addEventListener')
     await act(async () => {
@@ -82,6 +87,7 @@ describe('media-card touch context menu', () => {
   })
 
   it('uses the real adjustments mark for the Manage Collections submenu action', async () => {
+    contextMenuLayout = installContextMenuLayoutFixture()
     const libraryStorageSlot='kinora.library.v2', preferencesStorageSlot='kinora.prefs.v2'
     const previous=[localStorage.getItem(libraryStorageSlot),localStorage.getItem(preferencesStorageSlot)]
     localStorage.setItem(libraryStorageSlot, JSON.stringify({favourites:[],watchlist:[],progress:{},watched:[],history:[],

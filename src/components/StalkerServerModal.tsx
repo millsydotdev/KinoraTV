@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../lib/useBackdropDismiss'
 // StalkerServerModal.tsx - Modal for connecting and managing MAG / Stalker / Ministra middleware portals.
 // Strictly adheres to project typography standards: zero em-dashes across all code and comments.
 
@@ -34,6 +35,7 @@ export function StalkerServerModal({
   onClose,
   onPortalConnected,
 }: StalkerServerModalProps) {
+  const { handlers: backdrop } = useBackdropDismiss({onDismiss: onClose, enabled: open})
   const [portalUrl, setPortalUrl] = useState('')
   const [mac, setMac] = useState('00:1A:79:')
   const [label, setLabel] = useState('')
@@ -153,7 +155,7 @@ export function StalkerServerModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="stalker-modal-title"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      {...backdrop}
     >
       <div className="stalker-modal">
         <div className="stalker-modal-header">

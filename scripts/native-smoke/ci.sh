@@ -153,7 +153,7 @@ if [ "$audio_251_status" -ne 0 ] && [ -n "$pulse_pid" ]; then
   wait "$pulse_pid" 2>/dev/null || true
   pulse_pid=
 fi
-for phase in podcast-credit-251 podcast-seek-250 sleep-night-091; do
+for phase in podcast-credit-251 podcast-seek-250 sleep-night-091 reader-258; do
   if { [ "$phase" = podcast-credit-251 ] || [ "$phase" = podcast-seek-250 ]; } && { [ "$fixture_251_status" -ne 0 ] || [ "$audio_251_status" -ne 0 ] || [ "$encoded_251_status" -ne 0 ]; }; then
     printf '%s NOT RUN (encoded fixture exit=%s, private native audio prerequisite exit=%s, encoded decode prerequisite exit=%s)\n' "$phase" "$fixture_251_status" "$audio_251_status" "$encoded_251_status" | tee -a "$E/product-phase-status.txt"
     new_status=1
@@ -173,6 +173,8 @@ for phase in podcast-credit-251 podcast-seek-250 sleep-night-091; do
     # The preceding native Guide stress test intentionally imported 10,000
     # channels. The #091 acceptance owns a separate fresh playback profile.
     phase_env=ci-sleep-night-091
+  elif [ "$phase" = reader-258 ]; then
+    phase_env=ci-reader-258
   fi
   if [ -e "$KINORA_SMOKE_DIR/env-$phase_env" ] || [ -L "$KINORA_SMOKE_DIR/env-$phase_env" ]; then
       printf '%s NOT RUN (fresh disposable profile unavailable)\n' "$phase" | tee "$E/$phase.log"
@@ -182,6 +184,9 @@ for phase in podcast-credit-251 podcast-seek-250 sleep-night-091; do
   fi
   if [ "$phase" = podcast-seek-250 ]; then
     KINORA_250_DISPOSABLE=1 bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
+  elif [ "$phase" = reader-258 ]; then
+    KINORA_258_DISPOSABLE=1 KINORA_SMOKE_TIMEOUT_S=240 \
+      bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
   else
     bash scripts/native-smoke/run.sh "$phase_env" dev "$phase" host Europe/London | tee "$E/$phase.log" || phase_status=$?
   fi
@@ -192,6 +197,11 @@ for phase in podcast-credit-251 podcast-seek-250 sleep-night-091; do
     phase_status=1
   fi
   awk '/^[0-9]+\/[0-9]+ checks passed$/ { split($1,n,"/"); if (n[1]==n[2] && n[1]>0) ok=1 } END {exit !ok}' "$E/$phase.log" || phase_status=1
+  if [ "$phase" = reader-258 ]; then
+    # Eight scoped Reader checks plus actual native startup and CSP.
+    awk '/^PASS  \[dev:reader-258\] reader258 / {products++} /^10\/10 checks passed$/ {summary++} END {exit !(products==8 && summary==1)}' "$E/$phase.log" || phase_status=1
+    test -s "$E/reader-258-native.json" || phase_status=1
+  fi
   printf '%s exit=%s\n' "$phase" "$phase_status" | tee -a "$E/product-phase-status.txt"
   if [ "$phase_status" -ne 0 ]; then new_status=1; fi
 done
@@ -254,4 +264,4 @@ else
   new_status=1
 fi
 test "$new_status" -eq 0
-printf 'PASS: fresh, playback, Guide, podcast-credit-251, sleep-night-091, download-090 and dvr-075 native checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"
+printf 'PASS: fresh, playback, Guide, podcast-credit-251, sleep-night-091, reader-258, download-090 and dvr-075 native checks on %s\n' "$GITHUB_SHA" | tee "$E/receipt.txt"

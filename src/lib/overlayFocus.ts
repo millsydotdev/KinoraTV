@@ -1,4 +1,4 @@
-const overlaySelector = [
+export const overlaySelector = [
   'dialog[open]', '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]',
   '#header-search-dropdown', '.modal-backdrop', '.ds-command-backdrop',
   '[data-voice-interaction="active"]',
