@@ -140,3 +140,18 @@ test('all dedicated native phase names validate without starting a driver',()=>{
   assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'')
  }
 })
+
+test('release verifier dependencies select the combined Vitest fixture',()=>{
+ const suite='src/lib/release-pipeline.test.ts'
+ for(const file of ['scripts/verify-release-assets.cjs','scripts/release-build-identity.cjs',
+   'scripts/generate-updater-manifest.cjs','scripts/updater-release-notes.cjs',
+   'scripts/android-update-verifier.cjs','scripts/android-version.cjs','scripts/VerifyAndroidBundle.java',suite]){
+  for(const status of ['M','D']){
+   const plan=planOperatorPreflight([{status,file}])
+   assert.ok(plan.vitestTests.includes(suite),file)
+   if(['scripts/verify-release-assets.cjs','scripts/release-build-identity.cjs'].includes(file))
+    assert.ok(plan.nodeTests.includes('scripts/release-build-identity.node-test.cjs'),file)
+  }
+ }
+ assert.ok(!planOperatorPreflight([{status:'M',file:'scripts/unrelated.cjs'}]).vitestTests.includes(suite))
+})

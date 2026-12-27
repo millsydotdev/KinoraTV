@@ -28,7 +28,7 @@ function releaseScript(dir: string, script: string, channel: 'stable' | 'develop
       writeFileSync(target, text)
     }
     mkdirSync(join(root, 'scripts'))
-    for (const name of [GEN_SCRIPT, VERIFY_SCRIPT, 'updater-release-notes.cjs', 'android-update-verifier.cjs', 'android-version.cjs', 'VerifyAndroidBundle.java']) {
+    for (const name of [GEN_SCRIPT, VERIFY_SCRIPT, 'release-build-identity.cjs', 'updater-release-notes.cjs', 'android-update-verifier.cjs', 'android-version.cjs', 'VerifyAndroidBundle.java']) {
       copyFileSync(join(REPO_ROOT, 'scripts', name), join(root, 'scripts', name))
     }
     put('package.json', JSON.stringify({ version: PKG_VERSION }))

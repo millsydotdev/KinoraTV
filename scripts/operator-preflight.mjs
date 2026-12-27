@@ -53,6 +53,10 @@ export function planOperatorPreflight(changes,{all=false}={}){
   if(/^src\/styles\//.test(file)){for(const entry of ['guide','appearance','downloads'])visual.add(entry);native=true}
   if(/^src\/(?:components\/(?:DownloadsModal|PodcastFeedModal|Dialog)|screens\/(?:LiveTV|Library|Podcasts)|lib\/(?:downloader|guide))/.test(file))native=true
  }
+ if(changes.some(({file})=>/^scripts\/(?:verify-release-assets|release-build-identity)\.cjs$/.test(file)))tests.push('scripts/release-build-identity.node-test.cjs')
+ // The release fixture copies these production modules into an isolated repo.
+ // Run the same combined verifier suite when any of its inputs changes.
+ if(changes.some(({file})=>/^scripts\/(?:generate-updater-manifest\.cjs|verify-release-assets\.cjs|release-build-identity\.cjs|updater-release-notes\.cjs|android-update-verifier\.cjs|android-version\.cjs|VerifyAndroidBundle\.java)$/.test(file)||file==='src/lib/release-pipeline.test.ts'))vitestTests.push('src/lib/release-pipeline.test.ts')
  if(changes.some(({file})=>/^(?:scripts\/operator-preflight|scripts\/run-qualified-operator-preflight|\.githooks\/)/.test(file)))tests.push('scripts/operator-preflight.node-test.mjs')
  if(all){native=true;for(const entry of ['guide','appearance','downloads','hosted-ui'])visual.add(entry)}
  if(native)tests.push(...fixedNative)
