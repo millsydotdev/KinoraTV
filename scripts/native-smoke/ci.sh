@@ -14,6 +14,7 @@ export XDG_RUNTIME_DIR="$KINORA_SMOKE_DIR/runtime"
 E="$KINORA_SMOKE_DIR/evidence"
 test -x src-tauri/target/debug/kinora
 node --test scripts/native-smoke/podcast-seek-250.test.mjs > "$E/podcast-250-receipt-validator.log" 2>&1
+node --test scripts/native-smoke/initial-playback-trace.test.mjs > "$E/initial-playback-trace-operator-tests.log" 2>&1
 {
   printf 'Commit: %s\n' "$GITHUB_SHA"
   printf 'Scope: Linux WebKitGTK native development binary, local fixtures only\n'

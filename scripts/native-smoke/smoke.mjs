@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { guideProofExpression, readFixtureStart } from './guide-profile-proof.mjs'
 import { readCaptionRaster } from './caption-raster.mjs'
 import { nativeControlActionableSource } from './control-readiness.mjs'
+import { initialPlaybackProbeScript, volumePlanScript, volumePointerReadyScript, volumeFocusedScript, volumeReceiptScript } from './initial-playback-trace.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 const [, , app, phase, kind] = process.argv
@@ -303,11 +304,13 @@ const addUrl = async (url, name, opts = {}) => {
   }
   return r
 }
-const watch = async (name) => {
+const watch = async (name, beforeRoute) => {
   await go('/live?view=channels')
   const href = await until(`[...document.querySelectorAll('a.channel-card-primary')].find(a => a.textContent.includes(${JSON.stringify(name)}))?.getAttribute('href')`)
   const id = href && new URLSearchParams(href.split('?')[1]).get('channel')
-  await go(`/watch/${encodeURIComponent('channel:' + id)}`)
+  const route=`/watch/${encodeURIComponent('channel:' + id)}`
+  if(beforeRoute)await beforeRoute(route,id)
+  await go(route)
   return id
 }
 const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
@@ -1709,22 +1712,62 @@ try {
 
   if (phase === 'playback') {
     await go('/live')
-    await js(`[...document.querySelectorAll('.guide-channel-tune')].find(b => b.getAttribute('aria-label').includes('Fixture HLS')).click()`); await wait(500)
-    ok('selecting a channel in Live TV docks the player', !!(await js(`return document.querySelector('.pip-dock-container.is-docked')`)))
-    await watch('Fixture HLS')
-    ok('HLS master playlist plays (variant chosen, TS segments)', !!(await playing()), await status())
+    // Arm the existing opt-in production diagnostic before the first real tune,
+    // including the docked-to-full-player transition. It cannot satisfy playing().
+    const initialProbe=await js(initialPlaybackProbeScript).catch(()=>false)
+    let initialWitness=null,initialRoute=null,initialFailed=false,dockChecked=false,initialChecked=false
+    try {
+      await js(`[...document.querySelectorAll('.guide-channel-tune')].find(b => b.getAttribute('aria-label').includes('Fixture HLS')).click()`); await wait(500)
+      ok('selecting a channel in Live TV docks the player', !!(await js(`return document.querySelector('.pip-dock-container.is-docked')`)));dockChecked=true
+      await watch('Fixture HLS',async(route,id)=>{
+        initialRoute=id?route:null
+        if(initialProbe&&initialRoute)await js('return window.__NativePlaybackSwitch?.markWatch(arguments[0])===true',initialRoute).catch(()=>false)
+      })
+      if(initialProbe&&initialRoute)await js('return window.__NativePlaybackSwitch?.confirmWatch()===true').catch(()=>false)
+      initialWitness=await playing()
+      ok('HLS master playlist plays (variant chosen, TS segments)', !!initialWitness, await status());initialChecked=true
+    } catch {
+      initialFailed=true
+      if(!dockChecked)ok('selecting a channel in Live TV docks the player',false,'see bounded initial diagnostic')
+      if(!initialChecked)ok('HLS master playlist plays (variant chosen, TS segments)',false,'see bounded initial diagnostic')
+    } finally {
+      const receipt=initialProbe?await js('return window.__NativePlaybackSwitch?.receipt(arguments[0])??null',initialRoute).catch(()=>null):null
+      note('initial Fixture HLS diagnostic',JSON.stringify({armed:initialProbe===true,playbackPassed:!!initialWitness&&!initialFailed,receipt}))
+      if(!initialWitness||initialFailed)await capture('native-playback-initial-hls-failure.png').catch(()=>{})
+      if(initialProbe)await js('window.__NativePlaybackSwitch?.controller.abort();delete window.__NativePlaybackSwitch;return true').catch(()=>{})
+    }
     await clickSel('[aria-label="Pause"]'); await wait(800)
-    ok('pause pauses the video', await js(`return document.querySelector('video.player-video').paused`))
+    ok('pause pauses the video', (await js(`return document.querySelector('video.player-video')?.paused===true`))===true)
     await clickSel('[aria-label="Play"]')
     ok('play resumes', !!(await playing(10000, 0)))
     await clickSel('[aria-label="Mute"]'); await wait(300)
-    ok('mute mutes the video', await js(`return document.querySelector('video.player-video').muted`))
+    ok('mute mutes the video', (await js(`return document.querySelector('video.player-video')?.muted===true`))===true)
     await clickSel('[aria-label="Unmute"]'); await wait(200)
-    await js(`const i = document.querySelector('input[aria-label="Volume"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '30'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true }))`); await wait(300)
-    const vol = await js(`return document.querySelector('video.player-video').volume`)
-    ok('volume control sets the video volume', Math.abs(vol - 0.3) < 0.02, vol)
+    // Do not invoke a prototype setter on a missing or wrong-brand element.
+    // Use a genuine WebDriver range click and keyboard actuation, preserving
+    // the original decoder volume assertion and continuing later smoke checks.
+    const plan=await js(volumePlanScript,initialRoute).catch(()=>({state:'inspection-failed'}))
+    let volumeAction=false,volumeError=null
+    if(plan.state==='ready'){
+      try {
+        const found=await wd('POST',`${S}/element`,{using:'css selector',value:'input[aria-label="Volume"]'})
+        const elementId=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+        if(!elementId||!await js(volumePointerReadyScript,plan,found))throw Error('Volume pointer owner retired')
+        await wd('POST',`${S}/element/${elementId}/click`,{})
+        const focused=await js(volumeFocusedScript,plan)
+        if(focused){
+          const keys=['\uE011',...Array(plan.rights).fill('\uE014')]
+          await wd('POST',`${S}/actions`,{actions:[{type:'key',id:'keyboard',actions:keys.flatMap(value=>[{type:'keyDown',value},{type:'keyUp',value}])}]})
+          volumeAction=true
+        }else volumeError='focus-or-range-changed'
+      }catch{volumeError='webdriver-action-failed'}
+    }
+    await wait(300)
+    const volume=await js(volumeReceiptScript,plan).catch(()=>({state:'inspection-failed',videoVolume:null,rangeValue:null,owner:false}))
+    note('initial Fixture HLS volume diagnostic',JSON.stringify({plan,action:volumeAction,error:volumeError,volume}))
+    ok('volume control sets the video volume', volumeAction&&volume.owner===true&&volume.rangeValue===30&&typeof volume.videoVolume==='number'&&Math.abs(volume.videoVolume-0.3)<0.02,volume.videoVolume??volume.state)
     await clickSel('[aria-label="Full screen"]'); await wait(800)
-    const fs1 = await js(`return !!document.fullscreenElement || document.querySelector('.player').classList.contains('is-fullscreen')`)
+    const fs1 = await js(`return !!document.fullscreenElement || document.querySelector('.player')?.classList.contains('is-fullscreen')===true`)
     note('full screen entered', fs1)
     if (fs1) { await js(`document.exitFullscreen?.()`); await wait(800) }
     ok('full screen leaves cleanly', !(await js(`return !!document.fullscreenElement`)))
