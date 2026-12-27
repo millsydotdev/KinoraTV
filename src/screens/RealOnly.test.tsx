@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -7,6 +8,7 @@ import { movies, series } from '../data/catalog'
 import type { PlaylistChannel } from '../lib/native'
 import { createSource } from '../state/playlists'
 import { StoreProvider } from '../state/store'
+import { renderMountedCatalogue } from '../state/mountedCatalogue.fixture'
 import { Home } from './Home'
 import { Library } from './Library'
 import { MovieDetail } from './MovieDetail'
@@ -43,8 +45,8 @@ function render(path: string, route: string, element: ReactNode, withPlaylist = 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 describe('with a real playlist, no fictional films or series anywhere', () => {
-  it('Home shows real channels and no fictional titles', () => {
-    const t = text(render('/', '/', <Home />))
+  it('Home shows real channels and no fictional titles', async () => {
+    const t = text(await renderMountedCatalogue('/', '/', <Home />, [real], false, true))
     expect(t).toContain('Real Channel 1')
     for (const f of fictional) expect(t).not.toContain(f)
   })
@@ -78,8 +80,8 @@ describe('with a real playlist, no fictional films or series anywhere', () => {
     expect(text(render('/', '/', <Home />))).not.toContain('Artwork unavailable')
   })
 
-  it('Home renders a live channel hero with watch action and guide button in real mode', () => {
-    const html = render('/', '/', <Home />)
+  it('Home renders a live channel hero with watch action and guide button in real mode', async () => {
+    const html = await renderMountedCatalogue('/', '/', <Home />, [real], false, true)
     const t = text(html)
     expect(t).toContain('Now on Real Channel 1')
     expect(t).toContain('Watch Live')

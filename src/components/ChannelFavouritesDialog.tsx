@@ -6,10 +6,11 @@ import './ChannelFavouritesDialog.css'
 
 const PAGE = 36
 
-export function ChannelFavouritesDialog({ channels, favourites, owner, onSet, onClose }: {
+export function ChannelFavouritesDialog({ channels, favourites, owner, isHeld, onSet, onClose }: {
   channels: readonly Channel[]
   favourites: ReadonlySet<string>
   owner: 'profile' | 'sample' | 'server'
+  isHeld?: (id: string) => boolean
   onSet: (id: string, checked: boolean) => 'saved' | 'storage' | 'paired'
   onClose: () => void
 }) {
@@ -71,7 +72,8 @@ export function ChannelFavouritesDialog({ channels, favourites, owner, onSet, on
             <li key={channel.id}>
               <label className="live-favourites-choice">
                 <input type="checkbox" data-favourite-choice={channel.id}
-                  checked={favourites.has(channel.id)} disabled={owner === 'server'} onChange={event => {
+                  checked={favourites.has(channel.id)} disabled={owner === 'server' || isHeld?.(channel.id) === true} onChange={event => {
+                    if (isHeld?.(channel.id)) return
                     const result = onSet(channel.id, event.currentTarget.checked)
                     setWriteError(result === 'saved' ? '' : result === 'paired'
                       ? 'Your paired Kinora Server manages these favourites.'
@@ -80,6 +82,7 @@ export function ChannelFavouritesDialog({ channels, favourites, owner, onSet, on
                 <span>
                   <strong>{channel.number} {cleanChannelTitle(channel.name)}</strong>
                   {channel.group && <span className="faint">{channel.group}</span>}
+                  {isHeld?.(channel.id) && <span className="faint">Favourite belongs to another or multiple channel sources. This combined row cannot safely change it.</span>}
                 </span>
               </label>
             </li>

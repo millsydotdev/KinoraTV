@@ -45,6 +45,8 @@ import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
 import { playChannelSwitchSound, playFavoriteSound, primeProgrammeReminderSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
+import { projectHomeChannelMembership, type ChannelPreferenceProjection } from '../lib/channelPreferenceProjection'
+import { createChannelContextOccurrence, scheduleChannelContextFocus } from '../lib/channelContextOccurrence'
 import { getOwnedStalkerEpg, parseOwnedStalkerStreamUrl, inNativeShell } from '../lib/native'
 import { mapStalkerEpgToProgrammes, currentOwnedStalkerPublication } from '../lib/stalker'
 import { assessStalkerLiveTune } from '../lib/stalkerLiveTune'
@@ -283,25 +285,37 @@ export function LiveTV() {
     } catch {}
   }, [sortMode])
 
-  const favIds = useMemo(() => library.favourites.filter((r) => r.startsWith('channel:')).map((r) => r.slice(8)), [library.favourites])
-  const favIdSet = useMemo(() => new Set(favIds), [favIds])
-  const recentChannelIds = useMemo(
-    () => library.history.filter((r) => r.ref.startsWith('channel:')).map((r) => r.ref.slice(8)),
-    [library.history],
-  )
-
   const hiddenItems = userPreferences?.preferences.hiddenItems ?? []
   const hiddenItemSet = useMemo(() => new Set(hiddenItems), [hiddenItems])
+  const projection = store.homeChannelPreferenceProjection
+  const localMembership = useMemo(() => projection
+    ? projectHomeChannelMembership(channels, projection, hiddenItems, library.favourites) : undefined,
+  [channels, projection, hiddenItems, library.favourites])
   const notHidden = useMemo(
-    () => channels.filter((c) => !hiddenItemSet.has(channelRef(c.id))),
-    [channels, hiddenItemSet],
+    () => localMembership?.channels ?? channels.filter(c => !hiddenItemSet.has(channelRef(c.id))),
+    [localMembership, channels, hiddenItemSet],
   )
-  const notHiddenById = useMemo(() => new Map(notHidden.map((c) => [c.id, c])), [notHidden])
+  const notHiddenById = useMemo(() => new Map(notHidden.map(c => [c.id, c])), [notHidden])
+  // Presentation only. The existing route/active decoder uses the independent
+  // raw channel catalogue and is never retuned by this display projection.
+  const presentationChannels = localMembership ? notHidden : channels
+  const favIds = useMemo(() => localMembership ? [...localMembership.favouriteIds]
+    : library.favourites.filter(r => r.startsWith('channel:')).map(r => r.slice(8)), [localMembership, library.favourites])
+  const favIdSet = useMemo(() => new Set(favIds), [favIds])
+  const hasStoredFavourites = library.favourites.some(ref => ref.startsWith('channel:'))
+  const recentChannelIds = useMemo(() => {
+    const rawIds = library.history.filter(r => r.ref.startsWith('channel:')).map(r => r.ref.slice(8))
+    return projection ? [...projection.visibleIds(rawIds)].filter(id => notHiddenById.has(id)) : rawIds
+  }, [projection, library.history, notHiddenById])
+  const favouriteWritable = (id: string) => !projection || projection.favouriteState(id, library.favourites).writable
+  const favouriteActionCurrent = (id: string, present: boolean) => !projection
+    || store.canChangeHomeChannelFavourite(id, present)
+  const heldFavouriteLabel = 'Favourite belongs to another or multiple channel sources. This combined row cannot safely change it.'
 
   const providerCategories = useMemo(
-    () => (channelMode === 'playlists' ? channelGroups(channels) : CHANNEL_GROUPS.filter((g) => channels.some((c) => inCategory(c, g))))
-      .filter((category) => category.toLowerCase() !== 'catch-up'),
-    [channelMode, channels],
+    () => (channelMode === 'playlists' ? channelGroups(presentationChannels) : CHANNEL_GROUPS.filter(g => presentationChannels.some(c => inCategory(c, g))))
+      .filter(category => category.toLowerCase() !== 'catch-up'),
+    [channelMode, presentationChannels],
   )
   const tabParam = params.get('tab')
   const requestedGroup = params.get('group') ?? (tabParam === 'catchup' ? 'Catch-up' : tabParam === 'reminders' ? 'Reminders' : null)
@@ -311,16 +325,16 @@ export function LiveTV() {
     !requestedGroup!.startsWith('bouquet:') &&
     !providerCategories.includes(requestedGroup!)
   )
-  const classifyGuideChannel = useMemo(() => createGuideCategoryCache(), [channels])
+  const classifyGuideChannel = useMemo(() => createGuideCategoryCache(), [presentationChannels])
   const canonicalCategories = useMemo(() => {
     if (!needsCanonicalScan) return []
     const present = new Set<string>()
-    for (const c of channels) {
+    for (const c of presentationChannels) {
       const cat = classifyGuideChannel(c)
       present.add(cat.category)
     }
     return LIVE_TV_CATEGORIES.map((def) => def.name).filter((name) => present.has(name))
-  }, [channels, needsCanonicalScan, classifyGuideChannel])
+  }, [presentationChannels, needsCanonicalScan, classifyGuideChannel])
 
 
   const activeCategories = useMemo(() => {
@@ -359,13 +373,27 @@ export function LiveTV() {
   const programmeClock = useMemo(() => createGuideClockCache(gridClock), [gridClock])
   const guideTimeZone = view === 'guide' && prefs.guideShowOverview ? Intl.DateTimeFormat().resolvedOptions().timeZone : ''
   const selectionActor = JSON.stringify([profileId, activeProfile?.createdAt ?? null, getProfileOwnershipSnapshot()?.epoch ?? null])
-  type ProgrammeSelection = { programme: Programme; day: number; stage: 'preview' | 'details'; actor: string }
+  type ProgrammeSelection = { programme: Programme; day: number; stage: 'preview' | 'details'; actor: string; localChannel?: Channel }
+  // Guide retries can refresh programme metadata without replacing channel
+  // ownership. Compare the exact selected primary and source alternatives,
+  // not an alias lookup or a guessed successor. URLs stay in memory only.
+  const sameSelectionChannel = (a: Channel, b: Channel) =>
+    a.id === b.id && a.sourceId === b.sourceId && a.streamUrl === b.streamUrl &&
+    a.xtreamPlaybackPublication === b.xtreamPlaybackPublication &&
+    JSON.stringify(a.memberIds ?? [a.id]) === JSON.stringify(b.memberIds ?? [b.id]) &&
+    JSON.stringify((a.streamOptions ?? []).map(option => [option.id,option.channelId,option.sourceId,option.streamUrl])) ===
+      JSON.stringify((b.streamOptions ?? []).map(option => [option.id,option.channelId,option.sourceId,option.streamUrl]))
   type ProgrammeReturn = { origin: HTMLElement | null; programmeId: string; channelId: string; actor: string; day: number; grid: boolean; scroll: { left: number; top: number } | null }
   const [selection, setSelection] = useState<ProgrammeSelection | null>(null)
   const focusedChannelParam = params.get('focusChannel')
   const programmeParam = params.get('programme')
-  const selected = selection?.actor === selectionActor && selection.programme.channelId === focusedChannelParam &&
-    selection.programme.id === programmeParam ? selection.programme : null
+  const matchingSelection = selection?.actor === selectionActor && selection.programme.channelId === focusedChannelParam &&
+    selection.programme.id === programmeParam
+  const selectedLocalRow = selection && projection ? notHiddenById.get(selection.programme.channelId) : undefined
+  const currentSelectionOwner = projection
+    ? Boolean(selection?.localChannel && selectedLocalRow && sameSelectionChannel(selection.localChannel, selectedLocalRow))
+    : !selection?.localChannel
+  const selected = selection && matchingSelection && currentSelectionOwner ? selection.programme : null
   const programmePreview = selected !== null && selection?.stage === 'preview'
   const programmeDetailsOpen = Boolean(selected && !programmePreview)
   const programmeDialogRef = useRef<HTMLDialogElement>(null)
@@ -408,8 +436,32 @@ export function LiveTV() {
   const [manageMode, setManageMode] = useState(false)
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   useEffect(() => setSelectedChannels([]), [store.activeProfile.id, store.demoTitles])
-  const [contextChannel, setContextChannel] = useState<{ channel: Channel; x: number; y: number; anchor: HTMLButtonElement | null } | null>(null)
+  type ChannelContextReceipt = {
+    channel: Channel; x: number; y: number; anchor: HTMLButtonElement | null
+    projection?: ChannelPreferenceProjection
+    owner: typeof store.sourceEditOwner
+  }
+  const contextRowAuthority = useRef({ projection, owner: store.sourceEditOwner, rows: notHiddenById })
+  contextRowAuthority.current = { projection, owner: store.sourceEditOwner, rows: notHiddenById }
+  const [contextChannel, setContextChannel] = useState<(ChannelContextReceipt & { serial: number }) | null>(null)
+  const occurrence = useMemo(() => createChannelContextOccurrence<ChannelContextReceipt>(), [])
+  useLayoutEffect(() => () => occurrence.retire(), [occurrence])
+  const contextRowCurrent = (receipt: ChannelContextReceipt): boolean => {
+    const current = contextRowAuthority.current
+    if (current.projection !== receipt.projection || current.owner !== receipt.owner ||
+        current.rows.get(receipt.channel.id) !== receipt.channel) return false
+    return !receipt.projection || (store.canWriteSourceOwner() && store.canPresentHomeChannel(receipt.projection) && contextRowAuthority.current === current)
+  }
+  const contextCurrent = (receipt: ChannelContextReceipt): boolean =>
+    occurrence.isCurrent(receipt) && contextRowCurrent(receipt) && occurrence.isCurrent(receipt)
+  const openChannelContext = (receipt: ChannelContextReceipt) => {
+    if (!contextRowCurrent(receipt)) return
+    setContextChannel(occurrence.open(receipt))
+  }
   const channelContextOpen = contextChannel !== null
+  useEffect(() => {
+    if (contextChannel && !contextCurrent(contextChannel) && occurrence.close(contextChannel)) setContextChannel(null)
+  }, [contextChannel, projection, store.sourceEditOwner, notHiddenById])
   useEffect(() => {
     if (!channelContextOpen) return
     const onAction = (event: Event) => {
@@ -422,17 +474,15 @@ export function LiveTV() {
     return () => window.removeEventListener('kinora:input-action', onAction)
   }, [channelContextOpen])
 
-  const dismissChannelContext = () => {
-    const anchor = contextChannel?.anchor
+  const dismissChannelContext = (receipt: ChannelContextReceipt) => {
+    if (!occurrence.close(receipt)) return
+    const anchor = receipt.anchor
     setContextChannel(null)
     if (!anchor) return
-    window.requestAnimationFrame(() => {
-      // Outside dismissal lets the actual clicked control keep its focus.
-      if (document.activeElement === document.body && anchor.isConnected &&
-          !anchor.closest('[hidden], [inert], [aria-hidden="true"]') && !getTopOverlay()) {
-        anchor.focus({ preventScroll: true })
-      }
-    })
+    // The menu has been synchronously closed, so check the row owner rather
+    // than the now-retired active menu occurrence at the deferred focus point.
+    scheduleChannelContextFocus(anchor, () => occurrence.mayRestoreFocus(receipt),
+      () => contextRowCurrent(receipt), () => Boolean(getTopOverlay()))
   }
   const prevChannelRef = useRef<Channel | null>(null)
   const handledTuneRouteRef = useRef<string | null>(null)
@@ -564,8 +614,8 @@ export function LiveTV() {
       const bqId = group.replace('bouquet:', '')
       const targetBouquet = bouquetConfig.bouquets.find((b) => b.id === bqId)
       if (targetBouquet) {
-        const bqSet = new Set(targetBouquet.channelIds)
-        list = notHidden.filter((c) => bqSet.has(c.id))
+        const bqSet = projection ? projection.visibleIds(targetBouquet.channelIds) : new Set(targetBouquet.channelIds)
+        list = notHidden.filter(c => bqSet.has(c.id))
       } else {
         list = notHidden
       }
@@ -593,7 +643,7 @@ export function LiveTV() {
     }
 
     return list
-  }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, reminderChannelIds, bouquetConfig.bouquets, classifyGuideChannel])
+  }, [notHidden, notHiddenById, group, favIdSet, recentChannelIds, countryFilter, sourceFilter, reminderChannelIds, bouquetConfig.bouquets, classifyGuideChannel, projection])
   const programmeAt = store.programmeAt
   const schedule = store.schedule
   const filtered = useMemo(() => {
@@ -888,7 +938,7 @@ export function LiveTV() {
       dismissedProgrammeRef.current = null
     }
     if (!channelId || !channels.some((channel) => channel.id === channelId)) return
-    const channel = findChannel(channelId)
+    const channel = projection ? notHiddenById.get(channelId) : findChannel(channelId)
     if (!channel) return
     const rowKey = `${dayStart}:${channelId}`
     if (restoredChannelRef.current !== rowKey) {
@@ -914,11 +964,12 @@ export function LiveTV() {
     if (!(localSelection?.actor === selectionActor && localSelection.programmeId === programmeId && localSelection.channelId === channelId)) {
       programmeOriginRef.current = { origin: null, programmeId: programme.id, channelId: programme.channelId, actor: selectionActor, day: dayStart, grid: false, scroll: null }
     }
-    setSelection({ programme, day: dayStart, stage: 'details', actor: selectionActor })
+    setSelection({ programme, day: dayStart, stage: 'details', actor: selectionActor,
+      ...(projection ? { localChannel: channel } : {}) })
     setFocusId(programme.id)
     setFocusChannelId(channel.id)
     scrollToTime(programme.start, false)
-  }, [channels, dayStart, findChannel, params, rowH, selectionActor, store, visible])
+  }, [channels, dayStart, findChannel, params, rowH, selectionActor, store, visible, projection, notHiddenById])
 
   const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false, expected?: { identity: string; publication?: number }) => {
     const options = c.streamOptions?.length
@@ -1187,6 +1238,8 @@ export function LiveTV() {
   }, [selected, selectionActor, dayStart])
 
   const select = (p: Programme, preserveReturnFocus = false, listingDay = dayStart, gridOrigin?: HTMLButtonElement) => {
+    const localChannel = projection ? notHiddenById.get(p.channelId) : undefined
+    if (projection && !localChannel) return
     dismissedProgrammeRef.current = null
     if (!preserveReturnFocus) {
       const guide = scroller.current
@@ -1200,7 +1253,8 @@ export function LiveTV() {
       setPreviewPlacement(null)
     }
     localProgrammeSelectionRef.current = { actor: selectionActor, programmeId: p.id, channelId: p.channelId }
-    setSelection({ programme: p, day: listingDay, stage: gridOrigin ? 'preview' : 'details', actor: selectionActor })
+    setSelection({ programme: p, day: listingDay, stage: gridOrigin ? 'preview' : 'details', actor: selectionActor,
+      ...(localChannel ? { localChannel } : {}) })
     setFocusId(p.id)
     setFocusChannelId(p.channelId)
     const next = new URLSearchParams(params)
@@ -1327,7 +1381,7 @@ export function LiveTV() {
   }, [requestGuideWindow, listingsDay, followingListingsDay, guideRequestBatches, guideRequestStart])
   const countSummaryTitle = group === 'All'
     ? `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} unique ${visible.length === 1 ? 'channel' : 'channels'}${store.totalRawTvEntries > channels.length ? ` (${store.totalRawTvEntries} TV entries before filtering/deduplication)` : ''}`
-    : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${channels.length} unique ${channels.length === 1 ? 'channel' : 'channels'} total)`
+    : `Showing ${isVirtualised ? visible.length : shown.length} of ${visible.length} ${visible.length === 1 ? 'channel' : 'channels'} in ${group} (${presentationChannels.length} unique ${presentationChannels.length === 1 ? 'channel' : 'channels'} total)`
 
   const showMore = (
     !isVirtualised && more > 0 && (
@@ -1525,11 +1579,28 @@ export function LiveTV() {
   const minProgX = isVirtualised ? Math.max(0, scrollState.left - horizontalOverscanPx) : 0
   const maxProgX = isVirtualised ? scrollState.left + (scrollState.clientWidth || 1200) + horizontalOverscanPx : Number.POSITIVE_INFINITY
 
-  const selectedChannel = selected ? findChannel(selected.channelId) : undefined
+  const selectedChannel = selected ? (projection ? notHiddenById.get(selected.channelId) : findChannel(selected.channelId)) : undefined
   const selectionReadiness = selection && selectedChannel ? store.guideWindowReadiness(selection.day, selectedChannel) : 'unavailable'
   const confirmedProgramme = selection && selectedChannel && selectionReadiness === 'ready'
-    ? store.schedule(selectedChannel, selection.day).find((programme) => programme.id === selection.programme.id)
+    ? store.schedule(selectedChannel, selection.day).find(programme => programme.id === selection.programme.id &&
+      (!projection || (programme.channelId === selection.programme.channelId &&
+        programme.start === selection.programme.start && programme.stop === selection.programme.stop)))
     : undefined
+  const retiredSelection = Boolean(selection && matchingSelection &&
+    (!currentSelectionOwner || (projection && selectionReadiness === 'ready' && !confirmedProgramme)))
+  useLayoutEffect(() => {
+    if (!retiredSelection || !selection) return
+    // Do not leave a stale read-only fallback open or let a URL echo reacquire
+    // an old logical-channel selection. Never change the active tune route.
+    dismissedProgrammeRef.current = selection.programme.id
+    programmeOriginRef.current = null
+    localProgrammeSelectionRef.current = null
+    pendingSelectionReturn.current = null
+    setSelection(null)
+    const next = new URLSearchParams(params)
+    next.delete('programme')
+    setParams(next, { replace: true })
+  }, [retiredSelection, selection, params, setParams])
   // A retry may restore the regular pane without closing the parent modal.
   useLayoutEffect(() => {
     if (!selected) return
@@ -1540,7 +1611,7 @@ export function LiveTV() {
     }
   }, [selected?.id, confirmedProgramme?.id, confirmedProgramme?.artworkOrigin?.publication, programmePreview])
 
-  const panel = selected && selection && (confirmedProgramme ? (
+  const panel = !retiredSelection && selected && selection && (confirmedProgramme ? (
     <ProgrammePanel
       programme={confirmedProgramme}
       channel={selectedChannel}
@@ -1855,9 +1926,9 @@ export function LiveTV() {
     </StateBlock>
   ) : group === 'Favourites' ? (
     <StateBlock icon="heart"
-      title={visibleFavouritesExist ? 'No favourites match these filters' : favIdSet.size > 0 ? 'Saved favourite channels unavailable' : 'No favourite channels set yet'}
+      title={visibleFavouritesExist ? 'No favourites match these filters' : hasStoredFavourites ? 'Saved favourite channels unavailable' : 'No favourite channels set yet'}
       action={<button type="button" className="btn btn-ghost" onClick={() => setGroup('All')}>Show all channels</button>}>
-      {visibleFavouritesExist ? 'Clear a search or filter to see these channels.' : favIdSet.size > 0
+      {visibleFavouritesExist ? 'Clear a search or filter to see these channels.' : hasStoredFavourites
         ? 'Your choices are still saved, but none are in this profile’s visible lineup.'
         : notHidden.length > 0 ? 'Choose Edit favourites to add channels without starting playback.'
           : 'No channels are available to favourite in this profile.'}
@@ -1888,7 +1959,7 @@ export function LiveTV() {
   )
 
   // Saved choices retain their explanation if every source is disconnected.
-  const hasSavedUnavailableGroup = (group === 'Reminders' && hasReminders) || (group === 'Favourites' && favIdSet.size > 0)
+  const hasSavedUnavailableGroup = (group === 'Reminders' && hasReminders) || (group === 'Favourites' && hasStoredFavourites)
   const emptyView = channels.length === 0 && !hasSavedUnavailableGroup ? noPlaylistChannels : emptyGroupView
 
   if (isPlayingBlocked) {
@@ -2280,8 +2351,10 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
-                  disabled={membership.unavailable || membership.isBatchPending('favourites')}
+                  disabled={membership.unavailable || membership.isBatchPending('favourites') || visibleSelectedChannels.some(id => !favouriteWritable(id))}
+                  title={visibleSelectedChannels.some(id => !favouriteWritable(id)) ? heldFavouriteLabel : undefined}
                   onClick={() => {
+                    if (visibleSelectedChannels.some(id => !favouriteWritable(id) || !favouriteActionCurrent(id, favIdSet.has(id)))) return
                     const { confirmed } = membership.changeBatch('favourites', visibleSelectedChannels.map(channelRef), true)
                     const done = new Set(confirmed)
                     setSelectedChannels(current => current.filter(id => !done.has(channelRef(id))))
@@ -2293,7 +2366,10 @@ export function LiveTV() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-small"
+                  disabled={Boolean(projection)}
+                  title={projection ? 'Bulk hiding combined local channels is unavailable until exact source membership can be confirmed.' : undefined}
                   onClick={() => {
+                    if (projection) return
                     const done = new Set(visibleSelectedChannels.filter(id => userPreferences?.hideItem(channelRef(id))))
                     toast(done.size === visibleSelectedChannels.length ? `Hidden ${done.size} channels` : `Hidden ${done.size} of ${visibleSelectedChannels.length} channels. Remaining changes could not be confirmed.`)
                     setSelectedChannels(current => current.filter(id => !done.has(id)))
@@ -2503,6 +2579,7 @@ export function LiveTV() {
                 {topPadHeight > 0 && <div className="guide-spacer-top" style={{ height: topPadHeight }} aria-hidden="true" />}
                 {renderedRows.map(({ channel: c, programmes }, idx) => {
                   const fav = favIdSet.has(c.id)
+                  const favHeld = !favouriteWritable(c.id)
                   const isActiveInDock = dockPlaying && activeStream?.ref === channelRef(c.id)
                   const isTuned = c.id === playing?.id || isActiveInDock
                   const isPlaying = reallyPlaying && isActiveInDock && playbackState.status === 'playing'
@@ -2535,7 +2612,7 @@ export function LiveTV() {
                           e.stopPropagation()
                           const anchor = e.currentTarget.querySelector<HTMLButtonElement>('.guide-channel-tune')
                           anchor?.focus({ preventScroll: true })
-                          setContextChannel({ channel: c, x: e.clientX, y: e.clientY, anchor })
+                          openChannelContext({ channel: c, x: e.clientX, y: e.clientY, anchor, projection, owner: store.sourceEditOwner })
                         }}
                       >
                         {manageMode && (
@@ -2564,7 +2641,7 @@ export function LiveTV() {
                             event.stopPropagation()
                             const anchor = event.currentTarget
                             const bounds = anchor.getBoundingClientRect()
-                            setContextChannel({ channel: c, x: bounds.left + bounds.width / 2, y: bounds.bottom, anchor })
+                            openChannelContext({ channel: c, x: bounds.left + bounds.width / 2, y: bounds.bottom, anchor, projection, owner: store.sourceEditOwner })
                           }}
                           onFocus={() => {
                             setFocusChannelId(c.id)
@@ -2608,7 +2685,8 @@ export function LiveTV() {
                           {!compactCol && <span className="guide-channel-no tnum">{c.number}</span>}
                         </button>
                         {!compactCol && (
-                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={store.libraryAccess === 'unavailable' ? undefined : fav} aria-label={fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} disabled={membership.unavailable || membership.isPending('favourites', channelRef(c.id))} onClick={(event) => {
+                          <button type="button" className={`icon-btn fav-btn${fav ? ' is-fav' : ''}`} aria-pressed={store.libraryAccess === 'unavailable' ? undefined : fav} aria-label={favHeld ? heldFavouriteLabel : fav ? `Remove ${c.name} from favourites` : `Add ${c.name} to favourites`} title={favHeld ? heldFavouriteLabel : undefined} disabled={membership.unavailable || favHeld || membership.isPending('favourites', channelRef(c.id))} onClick={(event) => {
+                            if (favHeld || !favouriteActionCurrent(c.id, fav)) return
                             const result = membership.change('favourites', channelRef(c.id), !fav)
                             // The cue belongs to an admitted direct local add, not a failed write or pending server request.
                             if (result === 'saved' && !fav && event.nativeEvent.isTrusted) playFavoriteSound()
@@ -2818,7 +2896,7 @@ export function LiveTV() {
         )}
 
         <Dialog
-          open={!!selected}
+          open={!!selected && !retiredSelection}
           onClose={dismissProgramme}
           title="Programme"
           inputScope="live-guide-programme"
@@ -2856,17 +2934,28 @@ export function LiveTV() {
           onBouquetCreated={(bName) => toast(`Saved verified streams to bouquet "${bName}"`)}
         />
 
-        {contextChannel && (
+        {contextChannel && contextCurrent(contextChannel) && (
           <MediaContextMenu
+            key={contextChannel.serial}
             isOpen={Boolean(contextChannel)}
             position={{ x: contextChannel.x, y: contextChannel.y }}
-            onClose={dismissChannelContext}
+            onClose={() => dismissChannelContext(contextChannel)}
+            occurrenceCurrent={() => contextCurrent(contextChannel)}
             inputScope="live-guide-channel-context"
             itemRef={channelRef(contextChannel.channel.id)}
             title={contextChannel.channel.name}
             kind="channel"
             playUrl={contextChannel.channel.streamUrl ? `/watch/${encodeURIComponent(channelRef(contextChannel.channel.id))}` : undefined}
-            onPlayAction={contextChannel.channel.streamUrl ? () => { tune(contextChannel.channel); setContextChannel(null) } : undefined}
+            channelAuthority={contextChannel.projection ? {
+              favourite: contextChannel.projection.favouriteState(contextChannel.channel.id, library.favourites),
+              isCurrent: () => contextCurrent(contextChannel),
+              canChangeFavourite: present => contextCurrent(contextChannel) &&
+                store.canChangeHomeChannelFavourite(contextChannel.channel.id, present),
+            } : undefined}
+            onPlayAction={contextChannel.channel.streamUrl ? () => {
+              if (!contextCurrent(contextChannel)) { dismissChannelContext(contextChannel); return }
+              tune(contextChannel.channel); dismissChannelContext(contextChannel)
+            } : undefined}
           />
         )}
 
@@ -2960,7 +3049,9 @@ export function LiveTV() {
             channels={notHidden}
             favourites={favIdSet}
             owner={store.favouritesOwner}
-            onSet={(id, checked) => favouriteEditorActor === favouriteEditorProfile && notHiddenById.has(id)
+            isHeld={projection ? id => !favouriteWritable(id) : undefined}
+            onSet={(id, checked) => favouriteEditorActor === favouriteEditorProfile && notHiddenById.has(id) &&
+              favouriteWritable(id) && favouriteActionCurrent(id, favIdSet.has(id))
               ? store.setLocalFavouriteChecked(channelRef(id), checked) : 'storage'}
             onClose={() => {
               setFavouriteEditorActor(null)
@@ -3119,7 +3210,10 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
     return null
   }
   const reminded = store.library.reminders.includes(p.id)
-  const isFav = channel ? store.library.favourites.includes(channelRef(channel.id)) : false
+  const programmeFavourite = channel && store.homeChannelPreferenceProjection
+    ? store.homeChannelPreferenceProjection.favouriteState(channel.id, store.library.favourites) : undefined
+  const isFav = channel ? programmeFavourite?.present ?? store.library.favourites.includes(channelRef(channel.id)) : false
+  const programmeFavouriteHeld = programmeFavourite !== undefined && !programmeFavourite.writable
   const mins = Math.round((p.stop - p.start) / MIN)
   const existingRec = store.getRecordingForProgramme(p, channel?.id)
   const ambiguousRecording = existingRec === null
@@ -3610,9 +3704,13 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
             type="button"
             className="btn btn-ghost"
             aria-pressed={store.libraryAccess === 'unavailable' ? undefined : isFav}
-            disabled={membership.unavailable || membership.isPending('favourites', channelRef(channel.id))}
-            onClick={() => membership.change('favourites', channelRef(channel.id), !isFav,
-              isFav ? `Removed ${channel.name} from favourites` : `Added ${channel.name} to favourites`)}
+            disabled={membership.unavailable || programmeFavouriteHeld || membership.isPending('favourites', channelRef(channel.id))}
+            title={programmeFavouriteHeld ? 'Favourite belongs to another or multiple channel sources. This combined row cannot safely change it.' : undefined}
+            onClick={() => {
+              if (programmeFavouriteHeld || (programmeFavourite && !store.canChangeHomeChannelFavourite(channel.id, isFav))) return
+              membership.change('favourites', channelRef(channel.id), !isFav,
+                isFav ? `Removed ${channel.name} from favourites` : `Added ${channel.name} to favourites`)
+            }}
           >
             <Icon name={isFav ? 'check' : 'heart'} size={16} />
             {isFav ? 'Favourited' : 'Add Favourite'}

@@ -159,6 +159,31 @@ describe('Recordings action recovery', () => {
     unmount()
   })
 
+  it('discloses independent age and episode limits and their effect on saved recordings', async () => {
+    const rule: SeriesRule = {
+      id: 'retention-rule', title: 'Saved Rule', channelId: null, recordType: 'all_episodes', paddingStartMins: 1,
+      paddingEndMins: 2, retentionDays: null, keepMaxEpisodes: 3, isActive: true, createdAt: 1_799_000_000,
+    }
+    const { host, unmount } = mount({ ...storeWith([recording]), seriesRules: [rule], channels: [] })
+    const namedButton = (name: string) => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === name)!
+    try {
+      await act(async () => namedButton('Series Rules (1)').click())
+      const card = host.querySelector('[data-testid="series-rule-card-retention-rule"]')!
+      expect(card.textContent).toContain('Age retention: No age limit')
+      expect(card.textContent).toContain('Episode limit: Latest 3 unprotected completed episodes')
+      expect(card.textContent).not.toContain('Keep forever')
+      await act(async () => namedButton('Edit Rule').click())
+      const dialog = host.querySelector('[aria-label="Edit Series Recording Rule"]')!
+      expect(dialog.textContent).toContain('updated retention and episode limits can affect saved recordings')
+      expect(dialog.textContent).toContain('Protected recordings are excluded from automatic cleanup')
+      expect(dialog.textContent).not.toContain('Existing scheduled and saved recordings stay as they are')
+      expect(dialog.querySelector<HTMLInputElement>('#rule-retention')?.value).toBe('0')
+      expect(dialog.querySelector<HTMLInputElement>('#rule-keep-max')?.value).toBe('3')
+    } finally {
+      unmount()
+    }
+  })
+
   it('reports a native DVR read failure instead of a browser empty state and offers retry', async () => {
     isTauri.mockReturnValue(true)
     const store = { ...storeWith([]), dvrAvailability: 'unavailable' }

@@ -877,6 +877,48 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it('projects local favourites onto the exact current merged primary without writing another alias or tuning', async () => {
+    const second = {...playlist,id:'pl-mirror',name:'Mirror lineup'}
+    const firstId = channelId('tvg:one'), secondId='pl-mirror~tvg_3a_one'
+    const original = JSON.stringify({favourites:[`channel:${firstId}`]})
+    localStorage.setItem('kinora.library.v2',original)
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,hiddenItems:[]}))
+    for (const [sources,primary] of [[[second,playlist],secondId],[[playlist,second],firstId],[[second,playlist],secondId]] as const) {
+      native.loadSources.mockResolvedValue({sources:[...sources],guides:[],mappings:[],notice:null})
+      await mount('/live?group=Favourites')
+      expect(activeStore.channels.find(c=>c.memberIds?.includes(firstId))?.id).toBe(primary)
+      const visible = document.getElementById(`guide-row-${primary}`)!
+      expect(visible).not.toBeNull()
+      expect(document.querySelectorAll('.guide-row')).toHaveLength(1)
+      const heart=visible.querySelector<HTMLButtonElement>('.fav-btn')!
+      expect(heart.getAttribute('aria-pressed')).toBe('true')
+      expect(heart.disabled).toBe(primary!==firstId)
+      if (primary!==firstId) {
+        await click(heart)
+        await click(document.querySelector('[aria-label="Edit favourites"]')!)
+        const choice=document.querySelector<HTMLInputElement>('input[data-favourite-choice="'+primary+'"]')!
+        expect(choice.checked).toBe(true)
+        expect(choice.disabled).toBe(true)
+        await click(choice)
+        await click(button('Done'))
+      } else {
+        await click(heart)
+        expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([])
+        await navigate('/live?group=All')
+        await click(document.getElementById('guide-row-'+primary)!.querySelector('.fav-btn')!)
+      }
+      expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([`channel:${firstId}`])
+      expect(native.openStream).not.toHaveBeenCalled()
+      await unmount()
+    }
+    // A raw hidden ref follows the merged row only for read-only presentation.
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,hiddenItems:[`channel:${firstId}`]}))
+    native.loadSources.mockResolvedValue({sources:[second,playlist],guides:[],mappings:[],notice:null})
+    await mount('/live?group=Favourites')
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(0)
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([`channel:${firstId}`])
+  })
   it.each([1,4])('retries both failed later days in order only if the confirmed first day has fewer than four items (%s)',async(count)=>{
     const primary=new Date(now);primary.setHours(0,0,0,0);primary.setDate(primary.getDate()+1)
     const following=new Date(primary);following.setDate(following.getDate()+1)
@@ -1815,6 +1857,78 @@ describe('Live TV with a guide', () => {
     expect(native.dvrScheduleRecording).toHaveBeenCalledTimes(1)
     expect(native.dvrStartRecording).not.toHaveBeenCalled()
     expect(button('Schedule Recording').disabled).toBe(false)
+  })
+
+  it('projects a saved bouquet, refuses unqualified local bulk hiding and retires a hidden selected programme', async () => {
+    const second={...playlist,id:'pl-mirror',name:'Mirror lineup'}
+    const firstId=channelId('tvg:one'), primary='pl-mirror~tvg_3a_one'
+    const bouquet=JSON.stringify({version:1,hiddenCategories:[],categoryOrder:[],bouquets:[
+      {id:'fixture',name:'Fixture bouquet',channelIds:[firstId],createdAt:1,updatedAt:1}
+    ]})
+    localStorage.setItem('kinora.bouquets.v1.default',bouquet)
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,hiddenItems:[]}))
+    native.loadSources.mockResolvedValue({sources:[second,playlist],guides:[{...savedGuide,playlists:[second.id,playlist.id]}],mappings:[],notice:null})
+    await mount('/live?group=bouquet%3Afixture')
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(1)
+    const visible=document.getElementById('guide-row-'+primary)!
+    expect(visible).not.toBeNull()
+    expect(localStorage.getItem('kinora.bouquets.v1.default')).toBe(bouquet)
+    await click(document.querySelector('[aria-label="Live TV tools"]')!)
+    await click(button('Manage Channels'))
+    await click(document.querySelector('[aria-label="Select all visible channels"]')!)
+    const hide=[...document.querySelectorAll<HTMLButtonElement>('.live-manage-bar button')].find(b=>b.textContent?.trim()==='Hide')!
+    expect(hide.disabled).toBe(true)
+    await click(hide)
+    expect(activeStore.userPreferences.preferences.hiddenItems).toEqual([])
+    await click(document.querySelector('[aria-label="Live TV tools"]')!)
+    await click(button('Done Managing Channels'))
+    const programme=[...visible.querySelectorAll<HTMLButtonElement>('.prog')].find(p=>p.textContent?.includes('Current Show'))!
+    await click(programme)
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    await act(async()=>{expect(activeStore.userPreferences.hideItem(`channel:${firstId}`)).toBe(true)})
+    await settle()
+    expect(document.querySelector('.panel-title')).toBeNull()
+    expect(new URLSearchParams(locationKey.split('?')[1]).has('programme')).toBe(false)
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(localStorage.getItem('kinora.bouquets.v1.default')).toBe(bouquet)
+  })
+
+  it('refuses a retired local channel context while keeping the already active decoder unchanged', async () => {
+    const second={...playlist,id:'pl-mirror',name:'Mirror lineup'}
+    const firstId=channelId('tvg:one'), primary='pl-mirror~tvg_3a_one'
+    localStorage.setItem('kinora.library.v2',JSON.stringify({favourites:[`channel:${firstId}`]}))
+    localStorage.setItem('kinora.userPreferences.v1.default',JSON.stringify({version:1,hiddenItems:[]}))
+    native.loadSources.mockResolvedValue({sources:[second,playlist],guides:[],mappings:[],notice:null})
+    await mount('/live')
+    const current=document.getElementById('guide-row-'+primary)!
+    expect(current).not.toBeNull()
+    await click(current.querySelector('.guide-channel-tune')!)
+    const video=document.querySelector<HTMLVideoElement>('.player-video')!
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
+    await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+    const decoder=video.currentSrc
+    expect(decoder).toContain('blob:https://fixture.invalid/guide-')
+    const opened=native.openStream.mock.calls.length,closed=native.closeStream.mock.calls.length
+    await act(async()=>current.querySelector('.guide-channel')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:40,clientY:40})))
+    const favourite=document.querySelector<HTMLButtonElement>('[data-menu-item-id="favourite"]')!
+    const oldPlay=document.querySelector<HTMLButtonElement>('[data-menu-item-id="play"]')!
+    expect(favourite.disabled).toBe(true)
+    expect(favourite.textContent).toContain('another or multiple channel sources')
+    await click(favourite)
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([`channel:${firstId}`])
+    await act(async()=>{
+      expect(activeStore.userPreferences.hideItem(`channel:${firstId}`)).toBe(true)
+      // Invoke the still-mounted old action before React commits new visibility.
+      oldPlay.click()
+    })
+    await settle()
+    expect(document.getElementById('guide-row-'+primary)).toBeNull()
+    expect(document.querySelector('[data-menu-item-id="play"]')).toBeNull()
+    await click(oldPlay)
+    expect(native.openStream).toHaveBeenCalledTimes(opened)
+    expect(native.closeStream).toHaveBeenCalledTimes(closed)
+    expect(video.currentSrc).toBe(decoder)
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([`channel:${firstId}`])
   })
 
   it('keeps delayed decoding at channel scope instead of claiming the scheduled programme', async () => {

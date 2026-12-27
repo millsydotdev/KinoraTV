@@ -40,6 +40,7 @@ import { defaultTypography, sanitizeTypography, type TypographyConfig } from '..
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
 import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, playlistImportIgnored, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
 import { combineChannels } from './channel-matching'
+import { projectChannelPreferences } from '../lib/channelPreferenceProjection'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary, type AudioTrackState } from './mediaLibrary'
 import { parseSubtitleAppearanceDocument, readSubtitleAppearance, subtitleAppearanceKey, subtitleAppearanceStorageEvent } from '../lib/subtitleAppearance'
@@ -2298,6 +2299,46 @@ function useStoreValue(
     () => isKidsMode ? filterKidSafeChannels(rawChannels, true) : rawChannels,
     [rawChannels, isKidsMode],
   )
+  // Home's local membership is a read-only projection, not a replacement for
+  // the shared channel catalogue or the existing playback/search index.
+  const [committedHomePaired, setCommittedHomePaired] = useState(resumePaired)
+  useLayoutEffect(() => { setCommittedHomePaired(resumePaired) }, [resumePaired])
+  const liveHomeClient = clientSyncManager.getState()
+  const homePairedCurrent = useClientLineup && clientSync.status === 'connected' &&
+    liveHomeClient.status === 'connected' && Boolean(liveHomeClient.serverUrl && liveHomeClient.authToken) && liveHomeClient.serverUrl === clientSync.serverUrl &&
+    liveHomeClient.authToken === clientSync.authToken && liveHomeClient.channels === clientSync.channels &&
+    liveHomeClient.library === clientSync.library
+  const homeLocalCurrent = favouritesOwner === 'profile' && !committedHomePaired &&
+    !resumePairedRef.current && liveHomeClient.status === 'disconnected'
+  const homeProfileCurrent = canPublishProfileRestore() && libraryAccess === 'ready' && userPreferences.readAuthorityReady
+  const homeChannelPreferenceProjection = useMemo(() => {
+    if (demoActive || homePairedCurrent) return undefined
+    if (!homeLocalCurrent || !homeProfileCurrent) return projectChannelPreferences([], [])
+    // A merged Kids row may still contain a raw child excluded by the safety
+    // policy. Omit that entire ambiguous row rather than exposing its alias.
+    return projectChannelPreferences(filterKidSafeChannels(allChannels, isKidsMode), channels)
+  }, [demoActive, homePairedCurrent, homeLocalCurrent, homeProfileCurrent, renderedWriteOwner, allChannels, channels, isKidsMode])
+  const currentHomeProjection = useRef(homeChannelPreferenceProjection)
+  currentHomeProjection.current = homeChannelPreferenceProjection
+  const canPresentHomeChannel = (expected: NonNullable<typeof homeChannelPreferenceProjection>): boolean => {
+    // The committed preference snapshot is an occurrence receipt: a same-act
+    // hide/restore/profile change retires callbacks from the old presentation.
+    return currentHomeProjection.current === expected && !resumePairedRef.current &&
+      clientSyncManager.getState().status === 'disconnected' && canPublishProfileRestore() &&
+      userPreferences.readAuthorityCurrent()
+  }
+  const canChangeHomeChannelFavourite = (primaryId: string, expectedPresent: boolean): boolean => {
+    const projection = homeChannelPreferenceProjection
+    if (!projection || currentHomeProjection.current !== projection || resumePairedRef.current ||
+        clientSyncManager.getState().status !== 'disconnected' || !canPublishProfileRestore() ||
+        !userPreferences.readAuthorityCurrent()) return false
+    const receipt = readCurrentRealLibrary()
+    if (!receipt || receipt.status !== 'ready' || currentHomeProjection.current !== projection ||
+        resumePairedRef.current || clientSyncManager.getState().status !== 'disconnected' ||
+        !canPublishProfileRestore() || !userPreferences.readAuthorityCurrent()) return false
+    const current = projection.favouriteState(primaryId, receipt.value.favourites)
+    return current.writable && current.present === expectedPresent
+  }
   const channelIndex = useMemo(() => {
     const index = new Map<string, Channel>()
     for (const c of channels) {
@@ -4096,6 +4137,9 @@ function useStoreValue(
     ...dvrActions,
     /** The channel catalogue every screen shows: playlist channels, synced server channels, the sample set, or nothing. */
     channels,
+    homeChannelPreferenceProjection,
+    canPresentHomeChannel,
+    canChangeHomeChannelFavourite,
     /** Local imported M3U entries, including explicit radio and unclassified rows. */
     totalPlaylistEntries: playlists.reduce((total, source) => total + source.channels.length, 0),
     totalPlaylistTvEntries: playlists.length > 0 ? playlistChannels.length : 0,

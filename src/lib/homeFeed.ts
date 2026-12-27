@@ -25,6 +25,7 @@ import { PARENT_GENRES, type GenreDefinition } from '../data/genreTaxonomy'
 import { classifyMovie, classifySeries, classifyChannel } from './genreClassifier'
 import { isHomeArchiveSource } from './homeArchiveSource'
 import { canLinkRadioStation } from './radioStationLinks'
+import { projectHomeChannelMembership, type ChannelPreferenceProjection } from './channelPreferenceProjection'
 
 export type { FeaturedSlide } from './featuredSelection'
 
@@ -34,6 +35,8 @@ export interface HomeFeedInputs {
   isKidsMode: boolean
   library: Library
   channels: Channel[]
+  /** Only supplied for an exact current local profile/catalogue projection. */
+  channelPreferenceProjection?: ChannelPreferenceProjection
   findChannel: (id: string) => Channel | undefined
   programmeAt: (c: Channel, t: number) => Programme | undefined
   nextProgramme: (c: Channel, t: number) => Programme | undefined
@@ -134,6 +137,8 @@ export interface HomeFeedData {
   featuredSlides: FeaturedSlide[]
   continueWatching: ContinueWatchingItem[]
   liveChannels: LiveChannelFeedItem[]
+  /** Current safe Home channel rows, also used by the side-hub schedule. */
+  channelRows: Channel[]
   movies: MovieFeedItem[]
   series: SeriesFeedItem[]
   personalServerCounts: { movies: number; series: number }
@@ -219,9 +224,11 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
   const safeSeries = filterKidSafeTitles(allSeries, isKidsMode)
   const safeXtreamMovies = filterKidSafeXtreamTitles(xtreamCatalogue.movies, isKidsMode)
   const safeXtreamSeries = filterKidSafeXtreamTitles(xtreamCatalogue.series, isKidsMode)
-  const safeChannels = filterKidSafeChannels(channels, isKidsMode).filter(
-    (c) => !hiddenItems.includes(channelRef(c.id)),
+  const kidSafeChannels = filterKidSafeChannels(channels, isKidsMode)
+  const localMembership = inputs.channelPreferenceProjection && projectHomeChannelMembership(
+    kidSafeChannels, inputs.channelPreferenceProjection, hiddenItems, library.favourites,
   )
+  const safeChannels = localMembership?.channels ?? kidSafeChannels.filter(c => !hiddenItems.includes(channelRef(c.id)))
 
   // Tracking sets for global deduplication
   const seenRefs = new Set<string>()
@@ -244,6 +251,8 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
         ? mediaLibrary.mySources.map((s) => s.resource).filter(resource => mediaLibrary.isSourceEnabled?.(resource.id) !== false)
         : mediaLibrary.allResources.filter(resource => mediaLibrary.isSourceEnabled?.(resource.id) !== false),
     favourites: library.favourites,
+    channelPreferenceProjection: inputs.channelPreferenceProjection,
+    hiddenItems,
     timeFormat,
   })
 
@@ -725,11 +734,17 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
   )
 
   // 9. Favourite Channels (excluding channels already visible in Live TV Right Now)
-  const liveChannelIds = new Set(liveChannels.slice(0, 8).map((l) => l.channel.id))
-  const favouriteChannels = library.favourites
-    .filter((r) => r.startsWith('channel:') && !hiddenItems.includes(r))
-    .map((r) => findChannel(r.slice(8)))
-    .filter((c): c is Channel => Boolean(c) && !liveChannelIds.has(c!.id))
+  const liveChannelIds = new Set((localMembership ? liveChannels : liveChannels.slice(0, 8)).map(l => l.channel.id))
+  const localById = new Map(safeChannels.map(channel => [channel.id, channel]))
+  const favouriteChannels = localMembership
+    ? [...localMembership.favouriteIds].flatMap(id => {
+        const channel = localById.get(id)
+        return channel && !liveChannelIds.has(id) ? [channel] : []
+      })
+    : library.favourites
+      .filter((r) => r.startsWith('channel:') && !hiddenItems.includes(r))
+      .map((r) => findChannel(r.slice(8)))
+      .filter((c): c is Channel => Boolean(c) && !liveChannelIds.has(c!.id))
 
   // 10. Recommendations Engine
   const msServers = mediaServerManager.loadServers()
@@ -825,6 +840,7 @@ export function buildHomeFeed(inputs: HomeFeedInputs): HomeFeedData {
     featuredSlides,
     continueWatching: continueWatchingItems,
     liveChannels,
+    channelRows: safeChannels,
     movies: movieItems,
     series: seriesItems,
     personalServerCounts: countHomePersonalServerVideo(inputs.mediaServerItems ?? [], { demoTitles, isKidsMode }),

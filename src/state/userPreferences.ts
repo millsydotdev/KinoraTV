@@ -515,6 +515,10 @@ export function useUserPreferencesStore(profileId: string, admitLiveOwner: () =>
   const hideItem = useCallback((ref: string) => setItemHiddenChecked(ref, true), [setItemHiddenChecked])
   const unhideItem = useCallback((ref: string) => setItemHiddenChecked(ref, false), [setItemHiddenChecked])
   const data = snapshot.owner === ownerToken ? snapshot.model : initialUserPreferences
+  // The fallback model is not authority for a different or uncommitted owner.
+  const readAuthorityCurrent = () => snapshot.owner === ownerToken &&
+    current.current === snapshot && !snapshot.blocked && ownerCurrent()
+  const readAuthorityReady = readAuthorityCurrent()
   const isItemHidden = useCallback((ref: string) => data.hiddenItems.includes(ref), [data.hiddenItems])
 
   const setHomeSectionsConfig = useCallback((config: HomeSectionSetting[]): boolean => commit((canonical, effective) => {
@@ -566,6 +570,8 @@ export function useUserPreferencesStore(profileId: string, admitLiveOwner: () =>
 
   return {
     preferences: data,
+    readAuthorityReady,
+    readAuthorityCurrent,
     writerStatus,
     retryWriter: retryProfilePreferenceAuthority,
     preparePreferenceRestore, applyPreparedPreferenceRestore, verifyPreparedPreferenceRestore, publishPreparedPreferenceRestore, confirmExternallyAppliedPreparedPreferenceRestore, recoverPreparedPreferenceRestore,

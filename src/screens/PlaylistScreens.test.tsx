@@ -8,6 +8,7 @@ import type { PlaylistChannel, PlaylistReport } from '../lib/native'
 import { addressLabel, createSource, removeSource, type PlaylistSource } from '../state/playlists'
 import { restoreGuide } from '../state/guides'
 import { StoreProvider } from '../state/store'
+import { renderMountedCatalogue } from '../state/mountedCatalogue.fixture'
 import { Home } from './Home'
 import { LiveTV, ProgrammePanel } from './LiveTV'
 import type { Programme } from '../data/types'
@@ -17,7 +18,8 @@ import { Settings } from './Settings'
 import { AddSource, Sources } from './Sources'
 
 // Real screens rendered to HTML with the store seeded, so these cover what users see on each screen.
-// Click-driven flows need a DOM, which this project's test setup does not have (see the D3.1 report).
+// The real local-channel catalogue requires a mounted, committed profile owner;
+// static tests below retain server-render coverage for other screen paths.
 
 // LiveTV reads the viewport width while rendering; no DOM here, so answer "wide window".
 beforeAll(() => vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) }))
@@ -125,15 +127,15 @@ describe('Live TV catalogue', () => {
     expect(parseHtml(html).querySelector('.guide-row')).toBeNull()
   })
 
-  it('labels a real lineup by its current mode even when the sample preference is still set', () => {
-    const html = render('/live', <LiveTV />, [lineup], '*', true)
+  it('labels a real lineup by its current mode even when the sample preference is still set', async () => {
+    const html = await renderMountedCatalogue('/live', '*', <LiveTV />, [lineup], true, true)
     expect(text(html)).toContain('Toon Time')
     expect(html).not.toContain('Fictional demonstration listings')
     expect(text(html)).not.toContain('Northlight One')
   })
 
-  it('shows only playlist channels while a playlist source exists', () => {
-    const html = render('/live', <LiveTV />)
+  it('shows only playlist channels while a playlist source exists', async () => {
+    const html = await renderMountedCatalogue('/live', '*', <LiveTV />, [lineup], false, true)
     const t = text(html)
     for (const name of ['Toon Time', 'Laugh Line', 'Mystery Feed']) expect(t).toContain(name)
     expect(t).not.toContain('Northlight One')
@@ -149,27 +151,27 @@ describe('Live TV catalogue', () => {
     expect(t).not.toContain('Toon Time')
   })
 
-  it('offers each category once and filters multi-category channels into each of them', () => {
-    const all = render('/live?view=channels', <LiveTV />)
+  it('offers each category once and filters multi-category channels into each of them', async () => {
+    const all = await renderMountedCatalogue('/live?view=channels', '*', <LiveTV />, [lineup])
     expect(chips(all)).toEqual(['All', 'Favourites'])
     expect(all).toContain('Open Category Drawer')
-    expect(chips(render('/live?view=channels&group=Comedy', <LiveTV />))).toEqual(['All', 'Favourites', 'Comedy'])
-    const comedy = text(render('/live?view=channels&group=Comedy', <LiveTV />))
+    expect(chips(await renderMountedCatalogue('/live?view=channels&group=Comedy', '*', <LiveTV />, [lineup]))).toEqual(['All', 'Favourites', 'Comedy'])
+    const comedy = text(await renderMountedCatalogue('/live?view=channels&group=Comedy', '*', <LiveTV />, [lineup]))
     expect(comedy).toContain('Toon Time')
     expect(comedy).toContain('Laugh Line')
     expect(comedy).not.toContain('Mystery Feed')
     expect(comedy.split('Toon Time').length - 1).toBe(1) // listed once, not once per category
-    const none = text(render('/live?view=channels&group=Uncategorised', <LiveTV />))
+    const none = text(await renderMountedCatalogue('/live?view=channels&group=Uncategorised', '*', <LiveTV />, [lineup]))
     expect(none).toContain('Mystery Feed')
     expect(none).not.toContain('Toon Time')
   })
 
-  it('links each channel to itself, including ids built from punctuated keys', () => {
-    const links = hrefs(render('/live?view=channels', <LiveTV />)).filter((h) => h.startsWith('/live?channel='))
+  it('links each channel to itself, including ids built from punctuated keys', async () => {
+    const links = hrefs(await renderMountedCatalogue('/live?view=channels', '*', <LiveTV />, [lineup])).filter((h) => h.startsWith('/live?channel='))
     const ids = links.map((h) => new URLSearchParams(h.split('?')[1]).get('channel'))
     expect(ids).toEqual([toons.id, laughs.id, mystery.id])
     // Following the link selects that channel, not the first one.
-    const html = render(`/live?channel=${laughs.id}`, <LiveTV />)
+    const html = await renderMountedCatalogue(`/live?channel=${laughs.id}`, '*', <LiveTV />, [lineup])
     expect(html.match(/aria-current="true"/g)).toHaveLength(1)
     expect(html).toMatch(/aria-label="Watch \d+ Laugh Line" aria-current="true"/)
     expect(html).not.toContain('now watching') // chosen is not playing
@@ -199,8 +201,8 @@ describe('player for a playlist channel', () => {
 })
 
 describe('other channel screens and Sources', () => {
-  it('Home shows playlist channels without guide or live claims', () => {
-    const t = text(render('/', <Home />))
+  it('Home shows playlist channels without guide or live claims', async () => {
+    const t = text(await renderMountedCatalogue('/', '*', <Home />, [lineup], false, true))
     expect(t).toContain('Toon Time')
     expect(t).toContain('No guide information')
     expect(t).toContain('Channels come from your imported playlists')

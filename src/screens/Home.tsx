@@ -52,6 +52,7 @@ import {
 } from '../lib/homeFeed'
 import { bundledEditorialStill } from '../lib/bundledEditorialStill'
 import { featuredLiveAction, type FeaturedAction } from '../lib/featuredSelection'
+import { projectHomeChannelMembership } from '../lib/channelPreferenceProjection'
 import { useArtwork } from '../lib/useArtwork'
 import './Home.css'
 
@@ -180,11 +181,16 @@ function HomeHero({
     ? currentSlide?.logoUrl
     : null
 
+  const localFavourite = currentSlide?.kind === 'live' && store.homeChannelPreferenceProjection
+    ? store.homeChannelPreferenceProjection.favouriteState(currentSlide.id, store.library.favourites)
+    : undefined
+  const favouriteHeld = localFavourite !== undefined && !localFavourite.writable
   const inLibrary = currentSlide ? (
     currentSlide.kind === 'live'
-      ? store.library.favourites.includes(currentSlide.ref)
+      ? localFavourite?.present ?? store.library.favourites.includes(currentSlide.ref)
       : store.library.watchlist.includes(currentSlide.ref)
   ) : false
+  const heldFavouriteLabel = 'Favourite belongs to another or multiple channel sources. This combined row cannot safely change it.'
 
   return (
     <section className={`hero home-hero-cinematic${effectiveHeroArt || currentSlide?.backdropArtworkKey || currentSlide?.artworkKey ? ' has-editorial-art' : ' is-art-free'}`} aria-labelledby="hero-title" data-tour="home-featured" tabIndex={-1}>
@@ -282,19 +288,16 @@ function HomeHero({
             type="button"
             className={`home-btn-bookmark${inLibrary ? ' is-active' : ''}`}
             aria-pressed={store.libraryAccess === 'unavailable' ? undefined : inLibrary}
-            title={
-              currentSlide?.kind === 'live'
+            title={favouriteHeld ? heldFavouriteLabel : currentSlide?.kind === 'live'
                 ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
-                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
-            }
-            aria-label={
-              currentSlide?.kind === 'live'
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')}
+            aria-label={favouriteHeld ? heldFavouriteLabel : currentSlide?.kind === 'live'
                 ? (inLibrary ? 'Remove from favourites' : 'Add to favourites')
-                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')
-            }
-            disabled={membership.unavailable || !currentSlide || membership.isPending(currentSlide.kind === 'live' ? 'favourites' : 'watchlist', currentSlide.ref)}
+                : (inLibrary ? 'Remove from watchlist' : 'Add to Library')}
+            disabled={membership.unavailable || favouriteHeld || !currentSlide || membership.isPending(currentSlide.kind === 'live' ? 'favourites' : 'watchlist', currentSlide.ref)}
             onClick={() => {
-              if (!currentSlide) return
+              if (!currentSlide || favouriteHeld) return
+              if (localFavourite && !store.canChangeHomeChannelFavourite(currentSlide.id, inLibrary)) return
               const list = currentSlide.kind === 'live' ? 'favourites' : 'watchlist'
               membership.change(list, currentSlide.ref, !inLibrary, inLibrary ? `Removed from ${list}` : `Added to ${list}`)
             }}
@@ -715,6 +718,7 @@ export function Home() {
     library,
     prefs,
     channels,
+    homeChannelPreferenceProjection,
     requestGuideDay,
     guideWindowReadiness,
     findChannel,
@@ -751,11 +755,6 @@ export function Home() {
 
   const guideDay = startOfDay(now)
   const nextGuideDay = addDays(guideDay, 1)
-  useEffect(() => {
-    const ids = channels.slice(0, 16).map((c) => c.id)
-    requestGuideDay(guideDay, ids)
-    requestGuideDay(nextGuideDay, ids)
-  }, [requestGuideDay, guideDay, nextGuideDay, channels])
 
   const homeSections = useMemo(() => normalizeHomeSections(userPreferences?.preferences.homeSectionsConfig) ??
     DEFAULT_HOME_SECTIONS, [userPreferences?.preferences.homeSectionsConfig])
@@ -772,6 +771,7 @@ export function Home() {
       isKidsMode,
       library,
       channels,
+      channelPreferenceProjection: homeChannelPreferenceProjection,
       findChannel,
       programmeAt,
       nextProgramme,
@@ -798,6 +798,7 @@ export function Home() {
     isKidsMode,
     library,
     channels,
+    homeChannelPreferenceProjection,
     findChannel,
     programmeAt,
     nextProgramme,
@@ -814,9 +815,19 @@ export function Home() {
     prefs.timeFormat,
   ])
 
+  // The local Home display must not bypass its exact membership projection
+  // through the old raw fallback, schedule, or channel-count widget.
+  const homeChannels = useMemo(() => homeChannelPreferenceProjection
+    ? projectHomeChannelMembership(channels, homeChannelPreferenceProjection, userPreferences?.preferences.hiddenItems ?? [], []).channels
+    : channels, [channels, homeChannelPreferenceProjection, userPreferences?.preferences.hiddenItems])
+  useEffect(() => {
+    const ids = homeChannels.slice(0, 16).map(c => c.id)
+    requestGuideDay(guideDay, ids)
+    requestGuideDay(nextGuideDay, ids)
+  }, [requestGuideDay, guideDay, nextGuideDay, homeChannels])
   const previewChannel = useMemo(() => {
-    return feed.liveChannels[0]?.channel ?? channels[0]
-  }, [feed.liveChannels, channels])
+    return feed.liveChannels[0]?.channel ?? homeChannels[0]
+  }, [feed.liveChannels, homeChannels])
 
   // Map section IDs to renderers, strictly adhering to deduplicated feed data
   const sectionRenderers: Record<string, () => React.ReactNode> = {
@@ -1399,7 +1410,7 @@ export function Home() {
 
         <HomeSideHub
           panelRef={homeHubRef}
-          channels={channels}
+          channels={homeChannels}
           showChannelSchedule={homeHubScheduleVisible(homeSections)}
           channelScheduleSize={homeHubScheduleSize(homeSections)}
           activityVisibility={normalizeHomeHubActivityVisibility(userPreferences?.preferences.homeHubActivityVisibility)}
@@ -1407,7 +1418,7 @@ export function Home() {
           previewChannel={previewChannel}
           totalMovies={(demoTitles ? movies.length : 0) + providerCatalogue.movies.length + (localCatalogue?.movies?.length || 0) + feed.personalServerCounts.movies + currentStalkerTitleCount}
           totalSeries={(demoTitles ? series.length : 0) + providerCatalogue.series.length + (localCatalogue?.series?.length || 0) + feed.personalServerCounts.series}
-          totalChannels={channels.length || (demoTitles ? 45 : 0)}
+          totalChannels={homeChannels.length || (demoTitles ? 45 : 0)}
           storageText={
             storageSummary && storageSummary.totalDiskBytes > 0
               ? storageSummary.availableDiskBytes >= 1024 ** 4

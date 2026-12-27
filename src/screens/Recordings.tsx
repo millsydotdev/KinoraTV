@@ -697,7 +697,8 @@ function RecordingsView() {
                     </div>
                     <div className="recording-meta" style={{ marginTop: '10px' }}>
                       <span>Padding: -{rule.paddingStartMins}m / +{rule.paddingEndMins}m</span>
-                      <span>Retention: {rule.retentionDays ? `${rule.retentionDays} days` : 'Keep forever'}</span>
+                      <span>Age retention: {rule.retentionDays ? `${rule.retentionDays} days` : 'No age limit'}</span>
+                      <span>Episode limit: {rule.keepMaxEpisodes ? `Latest ${rule.keepMaxEpisodes} unprotected completed episodes` : 'Unlimited'}</span>
                     </div>
                   </div>
                   <div className="recording-actions">
@@ -1004,7 +1005,7 @@ function RecordingsView() {
             </div>
 
             <div className="series-rule-field">
-              <label htmlFor="rule-retention">Keep Recordings For (Days, 0 = Forever)</label>
+              <label htmlFor="rule-retention">Keep Recordings For (Days, 0 = No Age Limit)</label>
               <input
                 id="rule-retention"
                 type="number"
@@ -1015,7 +1016,8 @@ function RecordingsView() {
               />
             </div>
 
-            {editingRule && <p>Changes apply to future matches. Existing scheduled and saved recordings stay as they are.</p>}
+            <p>Age retention, episode limits and storage quota can remove eligible unprotected saved recordings. Protected recordings are excluded from automatic cleanup.</p>
+            {editingRule && <p>Matching and padding changes apply to future matches. Existing scheduled recordings keep their current schedule, but updated retention and episode limits can affect saved recordings.</p>}
             {ruleSaveError && <p role="alert">Could not save the series rule. Your changes are still here. Try saving again.</p>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
               <button type="button" className="btn btn-ghost" disabled={ruleSubmitting} onClick={closeRuleForm}>

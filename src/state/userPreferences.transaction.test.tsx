@@ -31,6 +31,26 @@ afterEach(async () => {
 })
 
 describe('live profile preference mutation authority', () => {
+  it('does not qualify fallback preferences during owner hydration, and refuses an unconfirmed owner', async()=>{
+    localStorage.setItem(key,JSON.stringify({version:1,hiddenItems:['channel:first']}))
+    localStorage.setItem(peer,JSON.stringify({version:1,hiddenItems:['channel:guest']}))
+    const renders: Array<{id:string;ready:boolean;hidden:string[]}>=[]
+    function ReadProbe({id}:{id:string}){
+      const owner=useMemo(()=>({}),[id])
+      const state=useUserPreferencesStore(id,admitFixture,owner)
+      renders.push({id,ready:state.readAuthorityReady,hidden:[...state.preferences.hiddenItems]})
+      return null
+    }
+    await act(async()=>root.render(<ReadProbe id="default"/>))
+    expect(renders.at(-1)).toMatchObject({id:'default',ready:true,hidden:['channel:first']})
+    await act(async()=>root.render(<ReadProbe id="guest"/>))
+    expect(renders.some(row=>row.id==='guest'&&!row.ready)).toBe(true)
+    expect(renders.filter(row=>row.id==='guest'&&row.ready).every(row=>row.hidden[0]==='channel:guest')).toBe(true)
+    expect(renders.at(-1)).toMatchObject({id:'guest',ready:true,hidden:['channel:guest']})
+    localStorage.setItem(key,'{"version":0}')
+    await act(async()=>root.render(<ReadProbe id="default"/>))
+    expect(renders.at(-1)).toMatchObject({id:'default',ready:false})
+  })
   it('preserves a different effective legacy layout and raw unrelated fields across Activity, rating, navigation, visibility and server edits', async () => {
     const canonical = [{ id: 'continue-watching', title: 'Canonical rail', visible: false, order: 2 }]
     const legacy = [{ id: 'trending-popular', title: 'Legacy films', visible: true, order: 1 }]

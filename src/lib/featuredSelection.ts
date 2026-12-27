@@ -8,6 +8,7 @@ import { clock } from './time'
 import { categoryLabel } from '../state/playlists'
 import type { MediaResource } from '../data/personalLibrary'
 import { isImgurUrl } from './mediaUrl'
+import { projectHomeChannelMembership, type ChannelPreferenceProjection } from './channelPreferenceProjection'
 import { displayClassificationForTitle, type TitleClassificationDisplay } from './titleClassification'
 
 import { isExactStalkerPoster, currentStalkerVodEntry, type StalkerVodEntry } from './stalker'
@@ -92,6 +93,8 @@ export interface FeaturedSelectionInputs {
   stalkerVodItems?: StalkerVodEntry[]
   mediaLibrary?: MediaResource[]
   favourites?: string[]
+  hiddenItems?: string[]
+  channelPreferenceProjection?: ChannelPreferenceProjection
   timeFormat?: '12h' | '24h'
 }
 
@@ -277,7 +280,13 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
 
   // B. Live TV Candidate Scoring and Category Balancing
   // shortcut: Home scores the first 100 live channels; all channels remain browsable in Live TV.
-  const safeChannels = filterKidSafeChannels(channels.slice(0, 100), isKidsMode)
+  const localMembership = inputs.channelPreferenceProjection && projectHomeChannelMembership(
+    filterKidSafeChannels(channels, isKidsMode), inputs.channelPreferenceProjection, inputs.hiddenItems ?? [], favourites,
+  )
+  const safeChannels = localMembership ? localMembership.channels.slice(0, 100)
+    : filterKidSafeChannels(channels.slice(0, 100), isKidsMode)
+  const isFavouriteChannel = (id: string) => localMembership
+    ? localMembership.favouriteIds.has(id) : favSet.has(channelRef(id))
   interface LiveCandidate {
     channel: Channel
     programme?: Programme
@@ -297,14 +306,14 @@ export function selectFeaturedSlides(inputs: FeaturedSelectionInputs): FeaturedS
     let score = 0
     if (isActivelyAiring) {
       if (hasGenuineProgrammeArt(p)) score += 50
-      if (favSet.has(channelRef(c.id))) score += 40
+      if (isFavouriteChannel(c.id)) score += 40
       if (p.desc && p.desc.trim().length > 15) score += 15
       const remainingSeconds = p.stop - now
       if (remainingSeconds >= 900) score += 10 // at least 15 mins left
       liveCandidates.push({ channel: c, programme: p, score, category })
     } else {
       // Fallback candidate if no active programme: score based on channel mark and favourite
-      if (favSet.has(channelRef(c.id))) score += 30
+      if (isFavouriteChannel(c.id)) score += 30
       if (c.mark.tone && c.mark.text) score += 15
       liveCandidates.push({ channel: c, programme: undefined, score, category })
     }

@@ -6,6 +6,7 @@ import { useStore } from '../state/store'
 import { ArtworkDiagnosticsModal } from './ArtworkDiagnosticsModal'
 import { ContextMenu, type ContextMenuItem } from './design-system/ContextMenu'
 import { useMenuClipboardAction } from '../lib/useMenuClipboardAction'
+import { guardChannelContextAction } from '../lib/channelContextOccurrence'
 
 export interface MediaContextMenuProps {
   isOpen: boolean
@@ -19,6 +20,13 @@ export interface MediaContextMenuProps {
   onPlayAction?: () => void
   onDetailsAction?: () => void
   inputScope?: 'live-guide-channel-context'
+  occurrenceCurrent?: () => boolean
+  /** Exact open-time local logical row occurrence, supplied only by LiveTV. */
+  channelAuthority?: {
+    favourite: { present: boolean; writable: boolean }
+    isCurrent: () => boolean
+    canChangeFavourite: (present: boolean) => boolean
+  }
   resourceActions?: {
     inLibrary: boolean
     isFavourite: boolean
@@ -44,6 +52,8 @@ export function MediaContextMenu({
   onPlayAction,
   onDetailsAction,
   inputScope,
+  occurrenceCurrent,
+  channelAuthority,
   resourceActions,
 }: MediaContextMenuProps) {
   const store = useStore()
@@ -54,7 +64,8 @@ export function MediaContextMenu({
   const clipboard=useMenuClipboardAction(JSON.stringify([location.key,itemRef,title,kind,playUrl,detailUrl,resourceActions?.copyAddress]),isOpen)
   const [diagOpen, setDiagOpen] = useState(false)
   const inWatchlist = store.library.watchlist.includes(itemRef)
-  const isFavourite = store.library.favourites.includes(itemRef)
+  const isFavourite = channelAuthority?.favourite.present ?? store.library.favourites.includes(itemRef)
+  const favouriteHeld = channelAuthority !== undefined && !channelAuthority.favourite.writable
   const isWatched = store.library.watched.includes(itemRef)
   const savedProgress = store.library.progress[itemRef]
   const items: (ContextMenuItem | 'separator')[] = []
@@ -109,11 +120,14 @@ export function MediaContextMenu({
         inWatchlist ? `Removed “${title}” from Watchlist` : `Added “${title}” to Watchlist`, inWatchlist),
     }, {
       id: 'favourite',
-      label: isFavourite ? 'Remove from Favourites' : 'Add to Favourites',
+      label: favouriteHeld ? 'Favourite belongs to another or multiple channel sources' : isFavourite ? 'Remove from Favourites' : 'Add to Favourites',
       icon: 'heart',
-      disabled: membership.unavailable || membership.isPending('favourites', itemRef),
-      run: () => membership.change('favourites', itemRef, !isFavourite,
-        isFavourite ? `Removed “${title}” from Favourites` : `Added “${title}” to Favourites`, isFavourite),
+      disabled: membership.unavailable || favouriteHeld || membership.isPending('favourites', itemRef),
+      run: () => {
+        if (favouriteHeld || (channelAuthority && !channelAuthority.canChangeFavourite(isFavourite))) return
+        membership.change('favourites', itemRef, !isFavourite,
+          isFavourite ? `Removed “${title}” from Favourites` : `Added “${title}” to Favourites`, isFavourite)
+      },
     })
     if (kind !== 'channel') {
       items.push({
@@ -182,6 +196,7 @@ export function MediaContextMenu({
     destructive: true,
     run: () => {
       if (!store.userPreferences?.hideItem(itemRef)) { toast('Visibility change could not be confirmed.'); return }
+      if (channelAuthority) { toast(`Hidden “${title}” from recommendations`); return }
       toast(`Hidden “${title}” from recommendations`, {
         label: 'Undo',
         run: () => { if (!store.userPreferences?.unhideItem(itemRef)) toast('Visibility undo could not be confirmed.') },
@@ -195,7 +210,9 @@ export function MediaContextMenu({
         open={isOpen && !diagOpen}
         x={position.x}
         y={position.y}
-        items={items}
+        items={occurrenceCurrent ? items.map(item => item === 'separator' ? item : {
+          ...item, run: guardChannelContextAction(occurrenceCurrent, onClose, item.run),
+        }) : items}
         inputScope={inputScope}
         mediaCardLabel={kind === 'resource' ? `Options for ${title}` : undefined}
         onClose={onClose}
