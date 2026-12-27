@@ -1424,7 +1424,10 @@ describe('Live TV with a guide', () => {
       const receipt = committed
       if (!receipt) return false
       const store = receipt.store
-      for (let index = 0; index < count; index++) {
+      // Paged requests admit the new tail last. Test that tail first so
+      // pending flushes do not repeatedly walk the previously settled prefix.
+      // A successful receipt still verifies every current card.
+      for (let index = count - 1; index >= 0; index--) {
         const id = channelId(`tvg:cards-${index}`)
         const channel = store.findChannel(id)
         const ready = channel?.id === id && store.guideWindowReadiness(today,channel) === 'ready' &&
@@ -1435,7 +1438,8 @@ describe('Live TV with a guide', () => {
       return true
     }
     const settlePage = (count: number) => async (fixture: GuideFixture) => {
-      for (let remaining = 10; !pageReady(count,fixture) && remaining > 0; remaining--) {
+      let ready = pageReady(count,fixture)
+      for (let remaining = 10; !ready && remaining > 0; remaining--) {
         assertFixtureCurrent(fixture)
         await act(async () => {
           assertFixtureCurrent(fixture)
@@ -1443,8 +1447,12 @@ describe('Live TV with a guide', () => {
           assertFixtureCurrent(fixture)
         })
         assertFixtureCurrent(fixture)
+        ready = pageReady(count,fixture)
       }
-      expect(pageReady(count,fixture), `all ${count} exact card owners settled for both days`).toBe(true)
+      // Use the successful synchronous scan of this same committed receipt,
+      // rather than repeating every checked owner before the assertion.
+      assertFixtureCurrent(fixture)
+      expect(ready, `all ${count} exact card owners settled for both days`).toBe(true)
     }
     const fixture = await mount('/live?view=channels&guideDay=2', false, false, [], settlePage(120), PageProbe)
     const nextPage = async (count: number) => {

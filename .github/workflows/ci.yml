@@ -76,7 +76,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Additional authored receiver and recording checks are sequential;
     # preserve every per-check deadline and allow exact evidence upload.
-    timeout-minutes: 60
+    # Preserve the original 60-minute job budget. The three new required
+    # Settings ownership modes add 240 + 120 + 90 seconds, plus three
+    # 10-second kill reserves: exactly eight additional minutes of work.
+    timeout-minutes: 68
     permissions:
       contents: read
     steps:

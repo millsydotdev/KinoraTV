@@ -220,6 +220,7 @@
 .appearance-foundation-preview { display: flex; align-items: center; gap: 12px; padding-top: 6px; }
 .appearance-foundation-preview-panel { display: grid; gap: 8px; max-width: 440px; padding: 14px; border: 1px solid var(--line); background: var(--surface-2); }
 .appearance-foundation-preview-panel p { margin: 0; color: var(--text-2); }
+.appearance-foundation-preview-action { pointer-events: none; cursor: default; }
 .appearance-preview-chip { padding: 8px 12px; border: 1px solid var(--line); background: var(--surface-2); font-size: 0.8125rem; }
 .appearance-preview-art { width: 48px; aspect-ratio: 2 / 3; background: linear-gradient(145deg, var(--accent), var(--surface-3)); }
 @media (max-width: 700px) {
@@ -874,6 +875,8 @@
 .material-preview-sample { display: grid; gap: 6px; min-width: min(100%, 220px); }
 .material-preview-sample > span { color: var(--text-2); font-size: .7rem; }
 .material-preview-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Illustrative material swatches share the action styling, not native action ownership. */
+.material-preview-controls .ds-btn { pointer-events: none; cursor: default; }
 
 /* Fallback / responsive rules */
 .settings-mobile-group-label { display: grid; gap: 4px; }

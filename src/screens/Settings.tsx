@@ -3,7 +3,7 @@ import { extraSettingLinks } from './settings/SettingsSearchCatalog'
 import { FEATURE_FLAGS, useFeatureFlag } from '../lib/featureFlags'
 import { formatStorageBytes as formatBytesHelper } from '../lib/storageBytes'
 import { interfaceSoundCategories, isSoundFeedbackAvailable } from '../lib/soundEffects'
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import type { InputAction, InputSourceKind } from '../lib/inputManager'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -37,7 +37,6 @@ import { useLocalMedia } from '../state/localMedia'
 import { ProfilePermissionError, useProfiles } from '../state/profiles'
 import { useSubtitleAppearance } from '../state/useSubtitleAppearance'
 import { Input } from '../components/design-system/Input'
-import { Button } from '../components/design-system/Button'
 import { DropdownSelect } from '../components/design-system/DropdownSelect'
 import { EncryptedBackupModal } from '../components/EncryptedBackupModal'
 import { RemoteControlModal } from '../components/RemoteControlModal'
@@ -1323,7 +1322,17 @@ function AppearanceSection({
             })
             const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
-              <span className="appearance-preview" data-material-style={spatial ? 'optical' : 'solid'} aria-hidden="true" style={{ ...preview.tokens, ...material.tokens } as CSSProperties}>
+              <span
+                className="appearance-preview"
+                data-material-style={spatial ? 'optical' : 'solid'}
+                aria-hidden="true"
+                ref={(node) => {
+                  // React attaches this ref during commit, before paint. Batch the
+                  // full resolver output rather than serializing the inline style
+                  // attribute separately for every generated material variable.
+                  if (node) applyInlineAppearanceTokens(node, { ...preview.tokens, ...material.tokens })
+                }}
+              >
                 <span className="appearance-preview-nav material-surface" data-material-surface="sidebar">
                   <Icon name="home" size={14} /><Icon name="live" size={14} /><Icon name="film" size={14} />
                 </span>
@@ -1530,11 +1539,11 @@ function AppearanceSection({
             <small>System reduced-motion preference always takes priority.</small>
           </label>
         </div>
-        <div className="appearance-foundation-preview" aria-label="Live geometry and typography preview">
+        <div className="appearance-foundation-preview" role="group" aria-label="Live geometry and typography preview" aria-describedby="geometry-typography-preview-explanation">
           <div className="appearance-foundation-preview-panel" style={{ borderRadius: 'var(--geometry-radius-floating-panel)' }}>
             <strong className="type-section-title">Cinema, shaped around you</strong>
-            <p className="type-supporting">A live preview of your text settings and nested surface corners.</p>
-            <button type="button" className="btn btn-primary">Preview action</button>
+            <p className="type-supporting" id="geometry-typography-preview-explanation">A live preview of your text settings and nested surface corners. The action style is illustrative and performs no action.</p>
+            <span className="btn btn-primary appearance-foundation-preview-action" aria-hidden="true">Preview action</span>
           </div>
           <span className="appearance-preview-chip" style={{ borderRadius: 'var(--geometry-radius-control)' }}>Control</span>
           <span className="appearance-preview-art" style={{ borderRadius: 'var(--geometry-radius-artwork)' }} aria-hidden="true" />
@@ -1768,13 +1777,17 @@ function AppearanceSection({
               document.getElementById('material-surface')?.focus()
             }}>Clear all overrides</button>
           </div>
-          <div className="settings-material-previews" aria-label="Material previews on contrasting backdrops">
+          <p className="settings-appearance-value" id="material-preview-explanation">Illustrative material previews only; the action styles shown here do not open media.</p>
+          <div className="settings-material-previews" role="group" aria-label="Material previews on contrasting backdrops" aria-describedby="material-preview-explanation">
             {(['bright', 'dark', 'complex'] as const).map((scene) => <div className={`material-preview-backdrop ${scene}`} key={scene}>
               <span>{scene === 'bright' ? 'Bright artwork' : scene === 'dark' ? 'Dark artwork' : 'Detailed scene'}</span>
               <div className="material-surface material-preview-sample" data-material-surface={materialSurface}>
                 <strong>{MATERIAL_SURFACES[materialSurface][1]}</strong>
                 <span>Illustrative film · 2026</span>
-                <div className="material-preview-controls"><Button size="small" variant="primary">Play</Button><Button size="small" variant="secondary">Details</Button></div>
+                <div className="material-preview-controls" aria-hidden="true">
+                  <span className="ds-btn ds-btn-primary ds-btn-small"><span className="ds-btn-label">Play</span></span>
+                  <span className="ds-btn ds-btn-secondary ds-btn-small"><span className="ds-btn-label">Details</span></span>
+                </div>
               </div>
             </div>)}
           </div>

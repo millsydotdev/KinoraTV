@@ -17,6 +17,33 @@ status=0
 # required job succeeds only when every checker passes, with original CI intact.
 KINORA_202_ROOT="$KINORA_VISUAL_ROOT" KINORA_202_EVIDENCE="$KINORA_VISUAL_EVIDENCE/settings" \
   timeout 240 "$VISUAL_NODE" scripts/e2e/settings-search-visual.cdp.mjs || status=1
+# #202 real ordered route ownership, subtitle persistence, and compact keyboard
+# travel each qualify their own Chromium context/font/build. The existing CDP
+# acceptance and other deadlines are unchanged; no missing mode counts as pass.
+mkdir -p "$KINORA_VISUAL_EVIDENCE/settings/ownership"
+for mode in groups subtitles compact-keys; do
+  subtitle=''; compact=''; cap=240
+  case "$mode" in
+    subtitles) subtitle=candidate; cap=120 ;;
+    compact-keys) compact=1; cap=90 ;;
+  esac
+  mode_log="$KINORA_VISUAL_EVIDENCE/settings/ownership/$mode.txt"
+  mode_status=0
+  KINORA_APP_ROOT="$KINORA_VISUAL_ROOT" KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+    KINORA_202_DIST_MANIFEST="$KINORA_VISUAL_EVIDENCE/dist-SHA256SUMS.txt" \
+    KINORA_202_SUBTITLE_REGISTRY="$subtitle" KINORA_202_GROUP_SELECT_KEYS="$compact" \
+    timeout --kill-after=10 "$cap" "$VISUAL_NODE" scripts/e2e/settings-category-ownership.browser.mjs \
+    > "$mode_log" 2>&1 || mode_status=$?
+  mode_result=failed
+  case "$mode_status" in
+    0) mode_result=success ;;
+    124) mode_result=timeout ;;
+    137) mode_result=killed-or-timeout ;;
+  esac
+  printf '\nmode=%s cap_seconds=%s kill_after_seconds=10 exit_status=%s result=%s\n' \
+    "$mode" "$cap" "$mode_status" "$mode_result" >> "$mode_log" || status=1
+  if (( mode_status != 0 )); then status=1; fi
+done
 "$VISUAL_NODE" node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4213 --strictPort &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT

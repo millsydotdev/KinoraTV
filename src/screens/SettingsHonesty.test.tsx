@@ -8,6 +8,8 @@ import { ProfilePreferenceFeedback } from '../components/ProfilePreferenceFeedba
 import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
+import { classicMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial } from '../lib/material'
+import { resolveAppearance } from '../lib/theme'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings, SETTING_DIRECT_LINKS } from './Settings'
@@ -266,9 +268,14 @@ async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner 
 // Appearance. The real Settings routes do not consume LocalMediaProvider
 // there (StorageSection does); omit unrelated library/index/storage work,
 // not any profile authority or screen under test.
-async function renderAppearanceSearchRoute(fixture: ReturnType<typeof captureSearchFixture>) {
+async function renderAppearanceSearchRoute(
+  fixture: ReturnType<typeof captureSearchFixture>,
+  initialSection: 'privacy' | 'appearance' = 'privacy',
+  settleInitial = true,
+) {
+  const initialPath = '/settings/' + initialSection
   await fixture.run(() => fixture.root.render(
-    <MemoryRouter initialEntries={['/settings/privacy']}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <ProfileProvider>
         <ToastProvider>
           <StoreProvider>
@@ -281,8 +288,8 @@ async function renderAppearanceSearchRoute(fixture: ReturnType<typeof captureSea
       </ProfileProvider>
     </MemoryRouter>,
   ))
-  await fixture.settle()
-  expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/privacy')
+  if (settleInitial) await fixture.settle()
+  expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe(initialPath)
 }
 
 // The old two settle() calls supplied up to ten React act turns. Wait for
@@ -2307,19 +2314,53 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     'resolves every indexed %s setting in its real mounted owner', async (section) => {
       const entries = SETTING_DIRECT_LINKS.filter(link => link.section === section)
       const fixture = captureSearchFixture()
-      await renderSettingsLocalMediaFlow('/settings/' + section, false, false, fixture)
-      await fixture.settle()
+      let committedAppearanceOwner: HTMLElement | null = null
+      if (section === 'appearance') {
+        // The full inventory has no Storage, Library or Sources route. Reuse
+        // the same real Profile/Store/Toast/Settings mount as Appearance search.
+        await renderAppearanceSearchRoute(fixture, 'appearance', false)
+        const readyOwner = () => {
+          fixture.check()
+          if (fixture.host.querySelector('[data-testid="settings-location"]')?.textContent !== '/settings/appearance') return null
+          const owners = fixture.host.querySelectorAll<HTMLElement>('.settings-center-col[role="region"][aria-label="Appearance"]')
+          const owner = owners[0]
+          if (owners.length !== 1 || !owner?.isConnected || owner.closest('[inert]')) return null
+          const mountedIds = new Set([...owner.querySelectorAll<HTMLElement>('[id]')].map(node => node.id))
+          return entries.every(entry => mountedIds.has(entry.rowId) ||
+            (!!entry.fallbackRowId && mountedIds.has(entry.fallbackRowId))) ? owner : null
+        }
+        // At most the same ten post-render act turns as the prior mount and
+        // settle pair. Require the exact committed owner again after a final
+        // act; do not mistake an earlier route's DOM for the current inventory.
+        for (let turn = 0; turn < 10; turn++) {
+          const before = readyOwner()
+          await fixture.run(() => Promise.resolve())
+          if (before && readyOwner() === before) {
+            committedAppearanceOwner = before
+            break
+          }
+        }
+      } else {
+        await renderSettingsLocalMediaFlow('/settings/' + section, false, false, fixture)
+        await fixture.settle()
+      }
+      fixture.check()
       const owner = fixture.host.querySelector('.settings-center-col')!
       expect(owner).not.toBeNull()
       const ids = [...owner.querySelectorAll<HTMLElement>('[id]')].map(node => node.id)
+      const idCounts = new Map<string, number>()
+      for (const id of ids) idCounts.set(id, (idCounts.get(id) ?? 0) + 1)
+      const catalogueCounts = new Map<string, number>()
+      for (const link of SETTING_DIRECT_LINKS) catalogueCounts.set(link.rowId, (catalogueCounts.get(link.rowId) ?? 0) + 1)
+      const entryIds = new Set(entries.map(entry => entry.rowId))
       const problems: string[] = []
       for (const entry of entries) {
         if (!entry.label.trim() || !entry.keywords.trim() ||
             !(entry.description?.trim() || entry.defaultValue?.trim() || entry.dependency?.trim())) problems.push(entry.rowId + ': missing searchable metadata')
-        if (SETTING_DIRECT_LINKS.filter(link => link.rowId === entry.rowId).length !== 1) problems.push(entry.rowId + ': duplicate catalogue identity')
-        const count = ids.filter(id => id === entry.rowId).length
+        if (catalogueCounts.get(entry.rowId) !== 1) problems.push(entry.rowId + ': duplicate catalogue identity')
+        const count = idCounts.get(entry.rowId) ?? 0
         if (count > 1) problems.push(entry.rowId + ': duplicate mounted identity')
-        if (count === 0 && (!entry.fallbackRowId || ids.filter(id => id === entry.fallbackRowId).length !== 1)) problems.push(entry.rowId + ': no mounted setting or declared prerequisite')
+        if (count === 0 && (!entry.fallbackRowId || idCounts.get(entry.fallbackRowId) !== 1)) problems.push(entry.rowId + ': no mounted setting or declared prerequisite')
       }
       // Inverse inventory: real actionable rows must be indexed either by
       // their row identity or by actual child controls. Dynamic private
@@ -2335,12 +2376,18 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         const recordKind = row.dataset.settingRecordKind
         if (recordKind) {
           const anchor = collectionOwners[recordKind]
-          if (!anchor || !entries.some(link => link.rowId === anchor) || !ids.includes(anchor)) problems.push(recordKind + ': collection owner missing')
-        } else if (!entries.some(link => link.rowId === row.id || [...row.querySelectorAll<HTMLElement>('[id]')].some(node => node.id === link.rowId))) {
+          if (!anchor || !entryIds.has(anchor) || !idCounts.has(anchor)) problems.push(recordKind + ': collection owner missing')
+        } else if (!entryIds.has(row.id) && ![...row.querySelectorAll<HTMLElement>('[id]')].some(node => entryIds.has(node.id))) {
           problems.push((row.id || row.querySelector('.set-title')?.textContent || '(anonymous row)') + ': actionable mounted row missing from index')
         }
       }
       expect(problems).toEqual([])
+      if (section === 'appearance') {
+        expect(committedAppearanceOwner).toBe(owner)
+        expect(native.getLocalLibraries).not.toHaveBeenCalled()
+        expect(native.getLocalMediaCatalogue).not.toHaveBeenCalled()
+        expect(native.getStorageVolumesInfo).not.toHaveBeenCalled()
+      }
     },
   )
 
@@ -3016,6 +3063,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await renderSettingsLocalMediaFlow('/settings/appearance')
     const labels = ['Global text scale', 'Heading scale', 'Supporting text scale', 'Text line height', 'Accent intensity']
     for (const label of labels) expect(document.querySelector(`input[aria-label="${label}"]`)?.getAttribute('data-native-range-keys')).toBe('true')
+    const preview = document.querySelector<HTMLElement>('.appearance-foundation-preview')!
+    expect(preview.getAttribute('role')).toBe('group')
+    expect(preview.getAttribute('aria-label')).toBe('Live geometry and typography preview')
+    expect(document.getElementById(preview.getAttribute('aria-describedby')!)?.textContent).toContain('performs no action')
+    expect(preview.querySelector('button,a[href],input,select,textarea,[role="button"],[tabindex]')).toBeNull()
+    const sample = preview.querySelector<HTMLElement>('.appearance-foundation-preview-action')!
+    expect([sample.tagName, sample.tabIndex, sample.getAttribute('aria-hidden'), sample.textContent]).toEqual(['SPAN', -1, 'true', 'Preview action'])
+    expect(sample.classList.contains('btn-primary')).toBe(true)
     const nav = document.querySelector<HTMLInputElement>('#accent-role-navigationSelection')!
     const content = document.querySelector<HTMLInputElement>('#accent-role-contentSelection')!
     expect(nav.getAttribute('data-native-range-keys')).toBe('true')
@@ -3276,6 +3331,32 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     localStorage.setItem('kinora.prefs.v2', primary)
     localStorage.setItem('kinora.prefs.v2.material-peer', peer)
     await renderAppearanceRoute()
+    const spatialPreview = document.querySelector<HTMLElement>('.appearance-product-preset.is-spatial .appearance-preview')!
+    const classicPreview = document.querySelector<HTMLElement>('.appearance-product-preset.is-classic .appearance-preview')!
+    expect(spatialPreview).not.toBeNull()
+    expect(classicPreview).not.toBeNull()
+    const environment = readMaterialEnvironment(defaultPrefs.reduceTransparency)
+    const spatialTheme = resolveAppearance({ theme: 'slate', accent: defaultPrefs.accent,
+      customAccent: defaultPrefs.customAccent, appearance: defaultPrefs.appearance }).tokens
+    const classicTheme = resolveAppearance({ theme: 'dark', accent: 'red', customAccent: '#e50d24',
+      appearance: { secondaryAccentMode: 'inherited' } }).tokens
+    const classicTokens = { ...classicTheme, ...resolveMaterial({ ...classicMaterial,
+      values: { ...classicMaterial.values, tier: material.values.tier } }, environment).tokens }
+    const expectPreview = (node: HTMLElement, tokens: Record<string, string>, unrelated = 0) => {
+      // The real DOM must retain the full declaration count and representative
+      // global, requested/effective and late-surface values. Avoid thousands of
+      // repeated per-property reads in this interaction test.
+      expect(node.style.length).toBe(Object.keys(tokens).length + unrelated)
+      for (const name of ['--accent', '--bg', '--material-blur-global', '--material-sidebar-opacity',
+        '--material-sidebar-opacity-effective', '--material-task-filter-effective', '--material-controlCentre-ambient-effective']) {
+        expect(node.style.getPropertyValue(name)).toBe(tokens[name])
+      }
+    }
+    const initialSpatial = { ...spatialTheme, ...resolveMaterial(material, environment).tokens }
+    expectPreview(spatialPreview, initialSpatial)
+    expectPreview(classicPreview, classicTokens)
+    const unchangedClassicStyle = classicPreview.getAttribute('style')
+    spatialPreview.style.setProperty('--test-unrelated-preview-token', 'retained', 'important')
     const disclosure = document.querySelector<HTMLDetailsElement>('#set-material-glass')!
     disclosure.open = true
     const advanced = disclosure.querySelectorAll<HTMLDetailsElement>('.settings-material-advanced')
@@ -3298,6 +3379,16 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(opacity.value).toBe('72')
     expect(disclosure.textContent).toContain('Requested surface performance tier: solid; effective: solid.')
     await changeSelect(preset, 'frosted')
+    const frostedSpatial = { ...spatialTheme, ...resolveMaterial({ ...material, preset: 'frosted',
+      values: { ...materialPresetValues('frosted'), tier: material.values.tier } }, environment).tokens }
+    expect(frostedSpatial['--material-blur-global']).not.toBe(initialSpatial['--material-blur-global'])
+    expect(document.querySelector('.appearance-product-preset.is-spatial .appearance-preview')).toBe(spatialPreview)
+    expect(document.querySelector('.appearance-product-preset.is-classic .appearance-preview')).toBe(classicPreview)
+    expectPreview(spatialPreview, frostedSpatial, 1)
+    expect(spatialPreview.style.getPropertyValue('--test-unrelated-preview-token')).toBe('retained')
+    expect(spatialPreview.style.getPropertyPriority('--test-unrelated-preview-token')).toBe('important')
+    expectPreview(classicPreview, classicTokens)
+    expect(classicPreview.getAttribute('style')).toBe(unchangedClassicStyle)
     expect(tint.value).toBe('45')
     expect(opacity.value).toBe('72')
     expect(stored()).toEqual(material)
@@ -3331,6 +3422,20 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
   it('keeps the requested performance tier separate from coordinated appearance presets', async () => {
     await renderAppearanceRoute()
+    // Material comparison is a visual sample, not a second playback surface.
+    const previews = document.querySelector<HTMLElement>('.settings-material-previews')!
+    expect(previews.getAttribute('role')).toBe('group')
+    expect(document.getElementById(previews.getAttribute('aria-describedby')!)?.textContent).toContain('do not open media')
+    const swatches = [...previews.querySelectorAll<HTMLElement>('.material-preview-controls')]
+    expect(swatches).toHaveLength(3)
+    for (const swatch of swatches) {
+      expect(swatch.getAttribute('aria-hidden')).toBe('true')
+      expect(swatch.querySelector('button,a[href],input,select,textarea,[role="button"],[tabindex]')).toBeNull()
+      const examples = [...swatch.querySelectorAll<HTMLElement>('.ds-btn')]
+      expect(examples.map(example => [example.tagName, example.tabIndex, example.textContent])).toEqual([['SPAN', -1, 'Play'], ['SPAN', -1, 'Details']])
+      expect(examples[0]?.classList.contains('ds-btn-primary')).toBe(true)
+      expect(examples[1]?.classList.contains('ds-btn-secondary')).toBe(true)
+    }
     const tier = document.querySelector<HTMLSelectElement>('#material-performance-tier')!
     expect(tier.closest('label')?.textContent?.startsWith('Performance tier')).toBe(true)
     const classic = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-classic')!
