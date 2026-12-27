@@ -13,6 +13,7 @@ import importlib.metadata
 import json
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,10 +99,10 @@ PROBE = r"""({side,variant}) => {
    const buttons=[...group.querySelectorAll(':scope > [role="tab"]')];
    const name=group.getAttribute('aria-label')||'';
    return {name,rect:bounds(group),label:group.getAttribute('aria-label'),direction:getComputedStyle(group).direction,
-     items:buttons.map(button=>{const s=getComputedStyle(button),icon=button.querySelector('svg'),text=button.querySelector('span:not([aria-hidden])');
+     items:buttons.map(button=>{const s=getComputedStyle(button),icon=button.querySelector('svg'),text=button.querySelector(':scope > span:not([aria-hidden])');
        return {label:button.innerText.trim(),selected:button.getAttribute('aria-selected')==='true',disabled:button.disabled,
          tabIndex:button.tabIndex,rect:bounds(button),fontFamily:s.fontFamily,fontSize:s.fontSize,fontWeight:s.fontWeight,lineHeight:s.lineHeight,
-         textRect:text?bounds(text):null,icon:icon?bounds(icon):null,role:button.getAttribute('role')};}),
+         textRect:text?bounds(text):null,textLabel:text?.textContent.trim()??null,icon:icon?bounds(icon):null,role:button.getAttribute('role')};}),
      rendererHostReady:group.hasAttribute('data-glass-ready'),rendererReady:false,
      canvas:[]};
  });
@@ -122,6 +123,10 @@ PROBE = r"""({side,variant}) => {
  const animations=root?[...document.getAnimations({subtree:true})].filter(a=>a.effect?.target&&root.contains(a.effect.target)).map(a=>({state:a.playState,time:Number(a.currentTime)})):[];
  return {found:!!root,variant:root?.getAttribute(side==='official'?'data-tabbar-variant':'data-tabbar-variant'),
    root:root?bounds(root):null,groups,groupRecords,panels,
+   isolated:!!root&&root.parentElement?.id==='root'&&root.parentElement.parentElement===document.body&&
+     !document.querySelector('header,footer,nav')&&[...document.body.children].every(n=>n.id==='root'||['SCRIPT','STYLE','LINK'].includes(n.tagName)),
+   backdrop:{body:getComputedStyle(document.body).backgroundColor,root:root?getComputedStyle(root).backgroundColor:null},
+   fontFaces:[...document.fonts].map(f=>({family:f.family,status:f.status})),
    theme:document.documentElement.dataset[side==='official'?'theme':'theme']||'',
    dir:document.documentElement.dir||'ltr',viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},
    fontsLoaded:document.fonts.status==='loaded',animations,rendererObservation:{navigation:observation?.navigation,drawCalls:observation?.drawCalls||0,composites:observation?.composites?.length||0,errors:observation?.errors||[]},
@@ -134,8 +139,46 @@ def head(repo: Path) -> str:
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
 
 
+# Exact demo and renderer source identities; only new comparison entry files
+# are allowed in the reference working copy. Never patch the upstream demos.
+REFERENCE_BLOBS={
+    'src/docs/demos/glass-tab-bar-basic.tsx':'e23bc19d3723edc64fb4721cafefbc9f99f21693',
+    'src/docs/demos/glass-tab-bar-lens.tsx':'e606b2fe4cc7ea218ff6a87e1c6661005264d7da',
+    'src/components/liquid-glass/glass-tab-bar.tsx':'541decfd1f2a3f9177de5bbed534df3413bee9f5',
+    'src/styles.css':'174d0ac0a4d59ccee3ab6fcdb829e9ebb2f5af9a',
+}
+
+def reference_clean(repo):
+    if head(repo)!=PINNED_OFFICIAL:return False
+    if subprocess.run(["git","-C",str(repo),"diff","--quiet","HEAD","--"]).returncode!=0:return False
+    return all(subprocess.check_output(["git","-C",str(repo),"hash-object",path],text=True).strip()==blob for path,blob in REFERENCE_BLOBS.items())
+
+
 def close_rect(a, b, epsilon=0.5):
     return bool(a and b and all(abs(a[key] - b[key]) < epsilon for key in ("x", "y", "width", "height")))
+
+
+# Browser-level routing is not an OS network namespace. Keep the exact
+# per-page HTTP and WebSocket routes separate and fail on blocked attempts.
+def admitted_websocket(url, origin):
+    candidate=urlsplit(url)
+    return (candidate.scheme == "ws" and origin.scheme == "http" and
+            candidate.netloc == origin.netloc and candidate.hostname == "127.0.0.1" and
+            candidate.username is None and candidate.password is None)
+
+
+def clean_observer_receipt(receipt, expected_url):
+    return (isinstance(receipt,dict) and receipt.get("navigation") == expected_url and
+            receipt.get("currentNavigation") == expected_url and receipt.get("errors") == [])
+
+
+# Read independently after actual screenshots. Do not substitute the earlier
+# sample or invent an empty list when the instrument/owner is unavailable.
+OBSERVER_RECEIPT = r"""() => {
+ const observation=window.__tabbarRenderObservation;
+ return {navigation:observation?.navigation??null,currentNavigation:location.href,
+   errors:Array.isArray(observation?.errors)?[...observation.errors]:null};
+}"""
 
 
 def main():
@@ -170,6 +213,8 @@ def main():
       "expectedGeistFontSha256":GEIST_FONT_SHA256,"geistOflSha256":ofl_sha,"expectedGeistOflSha256":GEIST_OFL_SHA256}
     if official != PINNED_OFFICIAL or args.official_sha != PINNED_OFFICIAL:
         report["reason"] = "reference checkout does not match the exact pinned upstream commit"
+    elif not reference_clean(args.official_repo):
+        report["reason"]="pinned actual reference demo or tracked renderer source changed"
     elif lock_sha != PINNED_OFFICIAL_LOCK_SHA256:
         report["reason"] = "official pnpm lockfile does not match the verified pinned digest"
     elif playwright_version != PINNED_PLAYWRIGHT:
@@ -179,7 +224,7 @@ def main():
     elif kinora != args.kinora_sha:
         report["reason"] = "declared Kinora source identity does not match checkout"
     else:
-        params = f"variant={args.variant}&theme={args.theme}"
+        params = f"variant={args.variant}&theme={args.theme}&palette=reference"
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(chromium_sandbox=True)
@@ -187,13 +232,43 @@ def main():
                                               color_scheme=args.theme, reduced_motion="reduce", service_workers="block", locale="en-US")
                 pages = {}
                 page_errors_by_side={}
+                routes_by_side={}
+                font_responses_by_side={}
+                expected_urls={}
                 for side, base in (("official", args.official_url), ("kinora", args.kinora_url)):
                     page = context.new_page()
                     errors=[]
+                    traffic={"httpErrors":[],"requestFailures":[],"blockedExternal":[],"blockedWebSockets":[]}
+                    routes_by_side[side]=traffic
+                    font_responses=[]
+                    font_responses_by_side[side]=font_responses
+                    origin=urlsplit(base)
+                    if origin.scheme!='http' or origin.hostname!='127.0.0.1' or origin.username or origin.password:
+                        raise RuntimeError('comparison origin must be exact loopback HTTP')
+                    def guard(route,expected=origin,record=traffic):
+                        u=urlsplit(route.request.url)
+                        if (u.scheme,u.netloc)!=(expected.scheme,expected.netloc):
+                            record["blockedExternal"].append({"url":route.request.url,"type":route.request.resource_type})
+                            route.abort()
+                        else:route.continue_()
+                    page.route('**/*',guard)
+                    def guard_websocket(socket,expected=origin,record=traffic):
+                        if admitted_websocket(socket.url,expected):
+                            socket.connect_to_server()
+                        else:
+                            record["blockedWebSockets"].append({"url":socket.url,"type":"websocket"})
+                            socket.close(code=1008,reason="comparison origin refused")
+                    page.route_web_socket('**/*',guard_websocket)
+                    def response(receipt,record=traffic,fonts=font_responses):
+                        if receipt.status>=400:record["httpErrors"].append({"url":receipt.url,"status":receipt.status,"type":receipt.request.resource_type})
+                        if urlsplit(receipt.url).path=='/parity-fonts/geist-latin-variable.woff2':fonts.append(receipt)
+                    page.on("response",response)
+                    page.on("requestfailed",lambda request,record=traffic:record["requestFailures"].append({"url":request.url,"type":request.resource_type,"failure":request.failure}))
                     page.on("pageerror",lambda error,target=errors:target.append(str(error)))
-                    page.on("console",lambda msg,target=errors:target.append(f"console: {msg.text}") if msg.type=="error" else None)
+                    page.on("console",lambda msg,target=errors:target.append({"console":msg.text,"location":msg.location}) if msg.type=="error" else None)
                     page_errors_by_side[side]=errors
                     expected_url=f"{base}?{params}"
+                    expected_urls[side]=expected_url
                     page.add_init_script(INIT_OBSERVER)
                     page.goto(expected_url, wait_until="networkidle", timeout=60000)
                     if page.url != expected_url: raise RuntimeError(f"navigation guard failed: expected {expected_url}, observed {page.url}")
@@ -201,6 +276,9 @@ def main():
                     page.wait_for_timeout(1000)
                     sample = page.evaluate(PROBE, {"side": side, "variant": args.variant})
                     if sample.get("rendererObservation",{}).get("navigation")!=expected_url:raise RuntimeError(f"instrumentation navigation identity mismatch for {side}")
+                    sample["observerBeforeCapture"]=page.evaluate(OBSERVER_RECEIPT)
+                    sample["traffic"]=traffic
+                    sample["fontReceipts"]=[{"url":f.url,"status":f.status,"sha256":hashlib.sha256(f.body()).hexdigest()} for f in font_responses if f.status==200]
                     report["pages"][side] = sample
                     pages[side] = page
                 left, right = report["pages"]["official"], report["pages"]["kinora"]
@@ -222,11 +300,13 @@ def main():
                     [item["label"] for item in left_groups[i]["items"] if item["selected"]] == [expected["selected"][name]] ==
                     [item["label"] for item in right_groups[i]["items"] if item["selected"]]
                     for i, name in enumerate(expected["groups"]))
-                group_geometry = group_names and all(close_rect(left_groups[i]["rect"], right_groups[i]["rect"])
+                def contained(rect,outer):
+                    return bool(rect and outer and rect["x"]>=outer["x"]-.5 and rect["y"]>=outer["y"]-.5 and rect["x"]+rect["width"]<=outer["x"]+outer["width"]+.5 and rect["y"]+rect["height"]<=outer["y"]+outer["height"]+.5)
+                group_geometry = group_names and all(contained(left_groups[i]["rect"],left["root"]) and contained(right_groups[i]["rect"],right["root"]) and close_rect(left_groups[i]["rect"], right_groups[i]["rect"])
                                                        for i in range(len(left_groups)))
                 item_geometry = group_names and all(
                     len(left_groups[i]["items"]) == len(right_groups[i]["items"]) and
-                    all(close_rect(a["rect"], b["rect"]) and close_rect(a["icon"], b["icon"]) and close_rect(a["textRect"], b["textRect"])
+                    all(a["textLabel"]==b["textLabel"]==a["label"] and close_rect(a["rect"], b["rect"]) and close_rect(a["icon"], b["icon"]) and close_rect(a["textRect"], b["textRect"])
                         for a, b in zip(left_groups[i]["items"], right_groups[i]["items"]))
                     for i in range(len(left_groups)))
                 font_metrics = group_names and all(
@@ -239,10 +319,12 @@ def main():
                 motion = all(not sample["animations"] or all(a["state"] != "running" for a in sample["animations"])
                              for sample in (left, right))
                 ready = left["ready"]
-                no_page_errors=not left["pageErrors"] and not right["pageErrors"] and not left["rendererObservation"]["errors"] and not right["rendererObservation"]["errors"]
+                no_page_errors=not left["pageErrors"] and not right["pageErrors"] and not left["rendererObservation"]["errors"] and not right["rendererObservation"]["errors"] and all(clean_observer_receipt(report["pages"][side]["observerBeforeCapture"],expected_urls[side]) for side in pages) and all(not entries for sample in (left,right) for entries in sample["traffic"].values())
+                isolated=left["isolated"] and right["isolated"] and close_rect(left["root"],right["root"]) and left["backdrop"]==right["backdrop"] and left["backdrop"]["body"]==left["backdrop"]["root"]
+                same_font=all(len(sample["fontReceipts"])==1 and sample["fontReceipts"][0]["sha256"]==GEIST_FONT_SHA256 and any(face["family"].strip('"\'').lower()==family and face["status"]=="loaded" for face in sample["fontFaces"]) for sample,family in ((left,"geist"),(right,"paritygeist")))
                 report["checks"] = {"exactLabels": items_exact, "defaultSelected": selected_exact,
                                      "groupGeometry": group_geometry, "itemIconAndTextGeometry": item_geometry,
-                                     "fontMetrics": font_metrics, "panelAssociationContent": panels,
+                                     "fontMetrics": font_metrics, "pinnedActualFont": same_font, "isolatedMatchedBackdrop":isolated, "panelAssociationContent": panels,
                                      "sameViewportDprTheme": dims and left["theme"] == right["theme"] == args.theme,
                                      "motionSettled": motion, "upstreamGlassReady": ready,
                                      "noPageErrorsOrObserverErrors": no_page_errors,
@@ -253,10 +335,22 @@ def main():
                     args.output.mkdir(parents=True, exist_ok=True)
                     for side, page in pages.items():
                         path = args.output / f"tab-bar-{args.variant}-{args.theme}-{args.width}-{side}.png"
-                        page.screenshot(path=str(path), animations="disabled")
+                        page.screenshot(path=str(path), animations="allow")
                         report["screenshots"].append({"side": side, "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+                        report["pages"][side]["observerAfterCapture"]=page.evaluate(OBSERVER_RECEIPT)
                     report["status"] = "rendered-for-human-review"
                     report["reason"] = "actual browser captures retained; every mismatch requires review, no parity verdict"
+                # Keep all error observations through the actual capture, including
+                # a late failed response or console error. Never whitelist 422;
+                # prior reports did not retain its resource URL.
+                for side,page in pages.items():
+                    report["pages"][side]["observerTerminal"]=page.evaluate(OBSERVER_RECEIPT)
+                report["checks"]["noPageErrorsOrObserverErrors"] = no_page_errors and all(
+                    not page_errors_by_side[side] and all(not entries for entries in routes_by_side[side].values()) and
+                    clean_observer_receipt(report["pages"][side]["observerTerminal"],expected_urls[side]) and
+                    (not ready or clean_observer_receipt(report["pages"][side].get("observerAfterCapture"),expected_urls[side]))
+                    for side in pages)
+                report["checks"]["referenceSourceUnchanged"]=reference_clean(args.official_repo)
                 context.close()
                 browser.close()
         except Exception as error:

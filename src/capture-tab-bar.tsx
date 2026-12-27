@@ -64,7 +64,7 @@ function TabBar({ items, label, mode, id, showPanels = false }: {
           aria-selected={active} aria-controls={showPanels ? `${id}-panel-${item.value}` : undefined}
           tabIndex={active ? 0 : -1} disabled={item.disabled} className="kinora-tabbar-item"
           onClick={() => choose(item)} onFocus={() => choose(item)}>
-          <span className="kinora-tabbar-icon">{item.icon === 'mail'
+          <span className="kinora-tabbar-icon" aria-hidden="true">{item.icon === 'mail'
             ? <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="m4 7 8 6 8-6" /></svg>
             : <Icon name={item.icon} size={28} />}</span>
           <span className="kinora-tabbar-label">{item.label}</span>
@@ -88,15 +88,15 @@ function GridBackdrop() {
   return <div aria-hidden="true" className="kinora-tabbar-grid">{cells}</div>
 }
 
-export function TabBarComparison({ mode = 'basic' }: { mode?: ComparisonMode }) {
+export function TabBarComparison({ mode = 'basic', palette = 'kinora' }: { mode?: ComparisonMode; palette?: 'kinora' | 'reference' }) {
   const id = useId().replace(/:/g, '')
-  if (mode === 'basic') return <main className="tabbar-stage tabbar-stage--basic" data-tabbar-variant="basic">
+  if (mode === 'basic') return <main className="tabbar-stage tabbar-stage--basic" data-tabbar-variant="basic" data-tabbar-palette={palette}>
     <section className="tabbar-basic-demo" aria-label="Music library tab bar example">
       <GridBackdrop />
       <TabBar id={`${id}-music`} items={musicItems} label="Music library" mode="basic" showPanels />
     </section>
   </main>
-  return <main className="tabbar-stage tabbar-stage--lens" data-tabbar-variant="lens">
+  return <main className="tabbar-stage tabbar-stage--lens" data-tabbar-variant="lens" data-tabbar-palette={palette}>
     <section className="tabbar-lens-demo" aria-label="Frosted and liquid lens tab bars">
       <TabBar id={`${id}-frosted`} items={lensItems} label="Frosted lens" mode="frosted" />
       <TabBar id={`${id}-liquid`} items={lensItems} label="Liquid lens" mode="liquid" />
@@ -108,5 +108,7 @@ const params = new URLSearchParams(location.search)
 const mode = params.get('variant') === 'lens' ? 'lens' : 'basic'
 document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light'
 document.documentElement.dir = params.get('dir') === 'rtl' ? 'rtl' : 'ltr'
+const palette = params.get('palette') === 'reference' ? 'reference' : 'kinora'
+document.documentElement.dataset.tabbarCapturePalette = palette
 const root = document.getElementById('root')
-if (root) createRoot(root).render(<TabBarComparison mode={mode} />)
+if (root) createRoot(root).render(<TabBarComparison mode={mode} palette={palette} />)

@@ -1,11 +1,9 @@
 .tabbar-stage {
-  position: fixed;
-  inset-block-start: 406.53125px;
-  inset-inline-start: calc(50vw - 254.5px);
+  position: relative;
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  inline-size: 758px;
+  inline-size: min(758px,100%);
   block-size: 360px;
   overflow: visible;
   color: var(--text-primary);
@@ -69,7 +67,7 @@
   background: var(--nav-selected-fill);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 18%, transparent), 0 1px 3px color-mix(in srgb, var(--scrim, #000) 12%, transparent);
   pointer-events: none;
-  transform: translateX(calc(var(--tabbar-index) * (100% + (100% - 16px) / var(--tabbar-count))));
+  transform: translateX(calc(var(--tabbar-index) * (100% - 8px)));
   transition: transform 220ms cubic-bezier(.2,.75,.2,1);
 }
 .kinora-tabbar-wrap--liquid .kinora-tabbar-lens { background: color-mix(in srgb, var(--nav-selected-fill) 72%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 36%, transparent), 0 2px 8px color-mix(in srgb, var(--scrim, #000) 18%, transparent); }
@@ -77,14 +75,14 @@
   position: relative;
   z-index: 2;
   display: flex;
-  flex: 1 0 calc((100% - 16px) / var(--tabbar-count));
+  flex: 1 1 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 1px;
   box-sizing: border-box;
   min-inline-size: 0;
-  max-inline-size: calc((100% - 16px) / var(--tabbar-count));
+  max-inline-size: none;
   min-block-size: 44px;
   margin: 0;
   padding: 1px 2px 0;
@@ -92,7 +90,7 @@
   border-radius: 999px;
   color: var(--text-primary);
   background: transparent;
-  font: 600 10px/12px var(--font, system-ui, sans-serif);
+  font: 600 10px/12px var(--tabbar-font, var(--font, system-ui, sans-serif));
   letter-spacing: .01em;
   text-align: center;
   white-space: nowrap;
@@ -106,7 +104,7 @@
 .kinora-tabbar-label { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .kinora-tabbar-panel { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tabbar-lens-demo { display: flex; flex-direction: column; align-items: center; gap: 56px; padding-block: 56px; inline-size: min(100%, 576px); }
-:root[dir='rtl'] .kinora-tabbar-lens { inset-inline-start: auto; inset-inline-end: 4px; transform: translateX(calc(var(--tabbar-index) * (-100% - (100% - 16px) / var(--tabbar-count)))); }
+:root[dir='rtl'] .kinora-tabbar-lens { transform: translateX(calc(var(--tabbar-index) * (8px - 100%))); }
 @media (prefers-reduced-motion: reduce) { .kinora-tabbar-lens { transition: none; } }
 @media (prefers-reduced-transparency: reduce) { .kinora-tabbar { background: var(--surface-elevated); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (forced-colors: active) {
@@ -117,7 +115,7 @@
   .kinora-tabbar-item:disabled { color: GrayText; }
   .kinora-tabbar-item:focus-visible { outline-color: Highlight; }
 }
-@media (max-width: 820px) { .tabbar-stage { inset-inline-start: 16px; inline-size: calc(100vw - 32px); } }
+
 @media (max-width: 375px) { .kinora-tabbar-wrap { inline-size: min(360px, calc(100vw - 24px)); } .kinora-tabbar-item { font-size: 9px; } }
 @font-face {
   font-family: ParityGeist;
@@ -128,3 +126,77 @@
 }
 .tabbar-stage,
 html { font-family: ParityGeist, system-ui, sans-serif; }
+
+/* Phase-one comparison palette, off by default. No production Appearance
+   variables or real tab bars are overwritten. Both specimens sit on the
+   reference's actual stage token in an otherwise empty document. */
+html[data-tabbar-capture-palette],html[data-tabbar-capture-palette] body,
+html[data-tabbar-capture-palette] #root{margin:0;min-height:100vh}
+html[data-tabbar-capture-palette] #root{display:grid;place-items:center}
+html[data-tabbar-capture-palette='reference']{
+  --tabbar-stage-color:#ececee;
+  --tabbar-palette-ink:#171717;
+  --tabbar-palette-accent:#0055b3;
+  --tabbar-palette-surface:#fff;
+  --tabbar-palette-rim:rgb(0 0 0 / .10);
+  --tabbar-palette-selection:color-mix(in srgb,var(--tabbar-palette-surface) 64%,var(--tabbar-stage-color));
+  --tabbar-font:ParityGeist,system-ui,sans-serif;
+}
+html[data-tabbar-capture-palette='reference'][data-theme='dark']{
+  --tabbar-stage-color:#121315;
+  --tabbar-palette-ink:#fff;
+  --tabbar-palette-accent:#7ac0ff;
+  --tabbar-palette-surface:#171717;
+  --tabbar-palette-rim:rgb(255 255 255 / .15);
+  --tabbar-palette-selection:color-mix(in srgb,var(--tabbar-palette-ink) 12%,var(--tabbar-palette-surface));
+}
+html[data-tabbar-capture-palette='reference'] body,
+html[data-tabbar-capture-palette='reference'] #root,
+:root[data-theme] .tabbar-stage[data-tabbar-palette='reference']{background:var(--tabbar-stage-color)}
+.tabbar-stage[data-tabbar-palette='reference']{
+  --text-primary:var(--tabbar-palette-ink);
+  --nav-selected-ink:var(--tabbar-palette-accent);
+  --nav-selected-fill:var(--tabbar-palette-selection);
+  font-family:var(--tabbar-font);
+}
+.tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar{
+  background:color-mix(in srgb,var(--tabbar-palette-surface) 70%,transparent);
+  box-shadow:inset 0 0 0 1px var(--tabbar-palette-rim),inset 0 1px 0 color-mix(in srgb,var(--tabbar-palette-ink) 6%,transparent),0 4px 14px color-mix(in srgb,var(--scrim,#000) 12%,transparent);
+  overflow:visible;
+  -webkit-font-smoothing:antialiased;
+}
+.tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-lens{
+  border-color:var(--tabbar-palette-rim);
+  background:var(--nav-selected-fill);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--tabbar-palette-surface) 80%,transparent),0 1px 3px color-mix(in srgb,var(--scrim,#000) 10%,transparent);
+}
+.tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-wrap--liquid .kinora-tabbar-lens{
+  background:color-mix(in srgb,var(--nav-selected-fill) 80%,transparent);
+  backdrop-filter:blur(8px) saturate(1.15);
+}
+.tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-icon svg{stroke-width:1.75}
+@media(prefers-reduced-transparency:reduce){
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar,
+  .tabbar-stage[data-tabbar-palette='reference'] :is(.kinora-tabbar-wrap--frosted,.kinora-tabbar-wrap--liquid) .kinora-tabbar{
+    background:var(--tabbar-palette-surface);backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-lens,
+  .tabbar-stage[data-tabbar-palette='reference'] :is(.kinora-tabbar-wrap--frosted,.kinora-tabbar-wrap--liquid) .kinora-tabbar-lens{
+    background:var(--nav-selected-fill);backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+}
+@media(forced-colors:active){
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar,
+  .tabbar-stage[data-tabbar-palette='reference'] :is(.kinora-tabbar-wrap--frosted,.kinora-tabbar-wrap--liquid) .kinora-tabbar{
+    forced-color-adjust:none;background:Canvas;color:ButtonText;box-shadow:inset 0 0 0 1px CanvasText;
+    backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-lens,
+  .tabbar-stage[data-tabbar-palette='reference'] :is(.kinora-tabbar-wrap--frosted,.kinora-tabbar-wrap--liquid) .kinora-tabbar-lens{
+    background:Highlight;border-color:Highlight;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;
+  }
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-item{color:ButtonText}
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-item[aria-selected='true']{color:HighlightText}
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-item:disabled{color:GrayText;opacity:1}
+  .tabbar-stage[data-tabbar-palette='reference'] .kinora-tabbar-item:focus-visible{outline-color:Highlight}
+}

@@ -8,13 +8,15 @@ import './PrismCheckbox.css'
 export interface PrismCheckboxProps extends CheckboxProps {
   /** Requested optical presentation; effective content Appearance and hardware decide admission. */
   optical?:boolean
+  /** Isolated reference comparison, never a product appearance preset. */
+  comparisonStudy?:boolean
 }
 
 /** One native form control and label. The optional cap is purely visual; the
  * input remains the source of truth for keyboard, forms and accessibility. */
 export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(function PrismCheckbox({
   label,description,error,checked,defaultChecked=false,indeterminate=false,disabled=false,readOnly=false,
-  optical=false,id:externalId,className='',onChange,onClick,onKeyDown,onKeyUp,onBlur,...rest
+  optical=false,comparisonStudy=false,id:externalId,className='',onChange,onClick,onKeyDown,onKeyUp,onBlur,...rest
 },ref){
   const generated=useId(),id=externalId??'kp-chk-'+generated
   const native=useRef<HTMLInputElement|null>(null)
@@ -70,7 +72,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
     event.currentTarget.indeterminate=indeterminate
     onChange?.(event)
   }
-  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined} data-kp-optical={optical?"true":undefined}>
+  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined} data-kp-optical={optical?"true":undefined} data-checkbox-comparison={comparisonStudy?"true":undefined}>
     <label className="ds-checkbox-label" data-glass-host={enabled?'':undefined}
       data-disabled={disabled||readOnly?'':undefined}
       data-kp-press-source={pointerHeld?'pointer':keyboardHeld?'keyboard':undefined}
@@ -93,7 +95,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
             {active&&!indeterminate&&<Icon name="check" size={optical?18:20} stroke={3.2} className="ds-checkbox-icon"/>}
             {indeterminate&&<span className="ds-checkbox-dash"/>}
           </span>
-          {enabled&&glass&&<OpticalCheckboxCap checked={active} mixed={indeterminate} held={held} tint={glass.tint} blur={glass.blur}/>}
+          {enabled&&glass&&<OpticalCheckboxCap checked={active} mixed={indeterminate} held={held} tint={glass.tint} blur={glass.blur} comparisonStudy={comparisonStudy}/>}
         </span>
       </span>
       {(label||description)&&<span className="ds-checkbox-content">

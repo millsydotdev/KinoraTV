@@ -46,6 +46,20 @@ class SettleTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'material receipt arrived after deadline'):
             self.harness([{'ready':True}],clock=[0,0,0,8.01])
 
+    def test_failed_shape_preserves_bounded_diagnostic_without_any_full_sample(self):
+        page,scene,trigger,panel=Mock(),Mock(),Mock(),Mock()
+        trace=[]
+        report={'kind':'reference-shape-probe-only','settled':False,'reason':'deadline','frames':7,
+                'readyFrames':0,'longestStable':0,'elapsedMs':7990,'changedCounts':{'canvas':7},
+                'samples':[{'frame':7,'ready':False,'changed':['canvas']}]}
+        scene.evaluate.return_value=report
+        with patch.object(op.time,'monotonic',return_value=0),patch.object(op,'snapshot') as full:
+            with self.assertRaisesRegex(AssertionError,'shape did not settle'):
+                op.settle_capture(page,scene,trigger,panel,True,False,'open','official',trace)
+            full.assert_not_called()
+        self.assertEqual(trace,[report])
+        self.assertEqual(scene.evaluate.call_args.args[1]['budgetMs'],8000)
+
     def test_probe_has_no_raster_authority_and_uses_native_frames(self):
         self.assertIn('if(arg.probe)painted={width:canvas.width,height:canvas.height,rect:r}',op.SNAPSHOT)
         self.assertIn('cancelAnimationFrame(raf)',op.PROBE)
@@ -53,6 +67,9 @@ class SettleTest(unittest.TestCase):
         self.assertIn('stable>=2',op.PROBE)
         self.assertIn('panelVisible&&value.canvas',op.PROBE)
         self.assertIn('data-glass-card-shadow',op.PROBE)
+        self.assertIn('if(retained.length>7)retained.splice(1,1)',op.PROBE)
+        self.assertIn("receipt(false,'owner-or-probe-error')",op.PROBE)
+        self.assertIn('const key=JSON.stringify(value)',op.PROBE)
 
 
 if __name__=='__main__':

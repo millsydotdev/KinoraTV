@@ -169,31 +169,53 @@ def readiness(value,opened,official,forced):
 # It has NO authority to admit a capture: the full raster gate below is unchanged.
 PROBE = r"""async (el,arg)=>{
  const sample=(SNAPSHOT_SOURCE);
- const deadline=performance.now()+arg.budgetMs;
- let previous=null,stable=0;
+ const started=performance.now(),deadline=started+arg.budgetMs;
+ let previous=null,priorFields=null,stable=0,frames=0,readyFrames=0,longestStable=0;
+ const retained=[],changedCounts={};
+ const receipt=(settled,reason)=>({kind:'reference-shape-probe-only',settled,reason,frames,readyFrames,longestStable,elapsedMs:Math.round(performance.now()-started),changedCounts,samples:retained});
  while(performance.now()<deadline){
-   const value=sample(el,{...arg,probe:true});
-   const ready=value.expanded==='true'&&value.panelVisible&&value.canvas&&!value.officialFallback&&value.officialListOpacity==='1'&&!value.officialArriving;
+   let value;
+   try{value=sample(el,{...arg,probe:true})}catch{return receipt(false,'owner-or-probe-error')}
+   const ready=!!(value.expanded==='true'&&value.panelVisible&&value.canvas&&!value.officialFallback&&value.officialListOpacity==='1'&&!value.officialArriving);
    const key=JSON.stringify(value);
    stable=ready&&key===previous?stable+1:0;
+   // Diagnostic detail only. Compare every original field exactly and keep
+   // the existing admission predicate; no rounding or ignored keys.
+   const fields=Object.fromEntries(Object.entries(value).map(([k,v])=>[k,JSON.stringify(v)]));
+   const changed=Object.keys(fields).filter(k=>!priorFields||fields[k]!==priorFields[k]);
+   for(const k of changed)changedCounts[k]=Math.min(1000000,(changedCounts[k]??0)+1);
+   priorFields=fields;
+   frames++;if(ready)readyFrames++;
+   longestStable=Math.max(longestStable,stable);
+   retained.push({frame:frames,elapsedMs:Math.round(performance.now()-started),ready,stable,changed,
+     expanded:value.expanded,panelVisible:value.panelVisible,panel:value.panel,trigger:value.trigger,canvas:value.canvas,
+     shadow:value.probeShadow,layer:value.layerStyle,fallback:value.officialFallback,arriving:value.officialArriving,listOpacity:value.officialListOpacity});
+   if(retained.length>7)retained.splice(1,1);
    previous=ready?key:null;
-   if(stable>=2)return true;
+   if(stable>=2)return receipt(true,'settled');
    const remaining=deadline-performance.now();
-   if(remaining<=0)return false;
+   if(remaining<=0)return receipt(false,'deadline');
    const frame=await new Promise(resolve=>{
      let timer;
      const raf=requestAnimationFrame(()=>{clearTimeout(timer);resolve(true)});
      timer=setTimeout(()=>{cancelAnimationFrame(raf);resolve(false)},remaining);
    });
-   if(!frame)return false;
+   if(!frame)return receipt(false,'frame-deadline');
  }
- return false;
+ return receipt(false,'deadline');
 }""".replace('SNAPSHOT_SOURCE',SNAPSHOT)
 
-def wait_reference_shape(scene,trigger,panel,deadline):
+def wait_reference_shape(scene,trigger,panel,deadline,material_trace=None):
     remaining=deadline-time.monotonic()
     if remaining<=0:return False
-    return scene.evaluate(PROBE,{'trigger':trigger,'panel':panel,'official':True,'budgetMs':remaining*1000})
+    result=scene.evaluate(PROBE,{'trigger':trigger,'panel':panel,'official':True,'budgetMs':remaining*1000})
+    assert isinstance(result,dict) and result.get('kind')=='reference-shape-probe-only' and type(result.get('settled')) is bool,'invalid reference shape diagnostic'
+    if material_trace is not None:
+        # Retain a bounded first/latest diagnostic even when NO full raster
+        # observation was possible. Explicitly distinct from full samples.
+        material_trace.append(result)
+        if len(material_trace)>12:del material_trace[1]
+    return result['settled']
 
 def settle_capture(page,scene,trigger,panel,official,forced,state,case,material_trace=None):
     opened=panel is not None
@@ -206,7 +228,7 @@ def settle_capture(page,scene,trigger,panel,official,forced,state,case,material_
     while stable<2:
         assert time.monotonic()<deadline,f'{case} {state}: actual material/geometry did not settle'
         if needs_probe:
-            assert wait_reference_shape(scene,trigger,panel,deadline),f'{case} {state}: actual reference shape did not settle'
+            assert wait_reference_shape(scene,trigger,panel,deadline,material_trace),f'{case} {state}: actual reference shape did not settle'
             assert time.monotonic()<deadline,'shape witness arrived after deadline'
             previous=None;stable=0;needs_probe=False
         value=snapshot(scene,trigger,panel,official)

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
-import { checkboxBoundaryInk,checkboxSatinBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish } from './OpticalCheckboxCap'
+import { checkboxBoundaryInk,checkboxSatinBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish,checkboxComparisonCapDimensions,observeCheckboxPalette } from './OpticalCheckboxCap'
 import { contrast } from '../../lib/theme'
 import { pressedLens,stepSpring,refractedSampleSurface } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -208,4 +208,40 @@ test('the native check retains its weight at both sizes and a held lens stays cl
     act(() => root.unmount())
     host.remove()
   }
+})
+
+test('reference study is explicit, retains one native label and only changes comparison optical extent',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<PrismCheckbox optical comparisonStudy label="Remember this device" defaultChecked/>))
+    const input=host.querySelector('input')!
+    expect(input.checked).toBe(true)
+    expect(input.labels?.length).toBe(1)
+    expect(host.querySelector('.kp-checkbox')?.getAttribute('data-checkbox-comparison')).toBe('true')
+    expect(checkboxComparisonCapDimensions.rest.w).toBeLessThan(checkboxCapDimensions.rest.w)
+    expect(checkboxComparisonCapDimensions.held.h-checkboxComparisonCapDimensions.rest.h).toBeGreaterThan(checkboxComparisonCapDimensions.held.w-checkboxComparisonCapDimensions.rest.w)
+    act(()=>root.render(<PrismCheckbox optical label="Ordinary"/>))
+    expect(host.querySelector('.kp-checkbox')?.hasAttribute('data-checkbox-comparison')).toBe(false)
+    expect(host.querySelector('input')?.labels?.length).toBe(1)
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('same connected checkbox owner resolves actual comparison palette and returns to ordinary roles', async()=>{
+  const owner=document.createElement('div');owner.id='checkbox-palette-owner-test'
+  const styles=document.createElement('style')
+  styles.textContent=`#checkbox-palette-owner-test{--surface-input:#111111;--role-primary-action:#207060;--role-primary-action-ink:#ffffff;--glass-surface:#20242a;--text-secondary:#c0c0c0;--text-primary:#ffffff}#checkbox-palette-owner-test[data-checkbox-comparison="true"]{--role-primary-action:#3291ff}`
+  document.head.append(styles);document.body.append(owner)
+  const fills:string[]=[]
+  const disconnect=observeCheckboxPalette(owner,next=>{if(next)fills.push(next.fill)})
+  try{
+    expect(getComputedStyle(owner).getPropertyValue('--role-primary-action').trim()).toBe('#207060')
+    expect(fills.at(-1)).toBe('#207060')
+    owner.setAttribute('data-checkbox-comparison','true')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(getComputedStyle(owner).getPropertyValue('--role-primary-action').trim()).toBe('#3291ff')
+    expect(fills.at(-1)).toBe('#3291ff')
+    owner.removeAttribute('data-checkbox-comparison')
+    await new Promise(resolve=>setTimeout(resolve,0))
+    expect(fills.at(-1)).toBe('#207060')
+  }finally{disconnect();owner.remove();styles.remove()}
 })

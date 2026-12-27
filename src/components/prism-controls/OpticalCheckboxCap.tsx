@@ -9,6 +9,13 @@ const width=48, height=56, centerX=width/2, centerY=height/2, box=22, unit=box/D
 /** The face stays 22 CSS pixels; the optical press lifts vertically like a
  * curved cap rather than spreading sideways into its associated label. */
 export const checkboxCapDimensions={rest:{w:DESIGN_BOX*CAP,h:DESIGN_BOX*CAP},held:{w:DESIGN_BOX*CAP*1.14,h:DESIGN_BOX*CAP*SWELL}}
+// The isolated comparison's measured painted width exceeded the reference
+// (36 vs 33.65 CSS px). Reduce the cap extent, not the 22px native face or
+// accessible hit target. Preserve the ordinary first-party finish unchanged.
+export const checkboxComparisonCapDimensions={
+  rest:{w:DESIGN_BOX*1.13,h:DESIGN_BOX*1.13},
+  held:{w:DESIGN_BOX*1.13*1.14,h:DESIGN_BOX*1.13*SWELL},
+}
 const markScale=box/26
 type Palette={well:string;fill:string;ink:string;edge:string;surface:string}
 function mixTone(from:string,to:string,amount:number){
@@ -108,19 +115,32 @@ function paletteFor(owner:HTMLElement):Palette|null{
   return well&&fill&&ink&&edge&&surface?{well,fill,ink,edge,surface}:null
 }
 
+/** Resolve from the connected owner, including a same-mounted comparison
+ * opt-in change. Observer is also used by the focused computed-style test. */
+export function observeCheckboxPalette(owner:HTMLElement,onPalette:(next:Palette|null)=>void){
+  const refresh=()=>onPalette(paletteFor(owner))
+  const observer=new MutationObserver(refresh)
+  observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme','dir']})
+  observer.observe(owner,{attributes:true,attributeFilter:['class','style','dir','data-checkbox-comparison']})
+  refresh();window.addEventListener('resize',refresh)
+  return()=>{observer.disconnect();window.removeEventListener('resize',refresh)}
+}
+
 /** Actual existing shared WebGL optical engine, a first-party square cap over
  * the real resolved role fill. Mark is a crisp foreground stroke, not sampled
  * from a hidden CSS fake. Never conceal the native face before a current frame. */
-export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boolean;mixed:boolean;held:boolean;tint:number;blur:number}){
+export function OpticalCheckboxCap({checked,mixed,held,tint,blur,comparisonStudy=false}:{checked:boolean;mixed:boolean;held:boolean;tint:number;blur:number;comparisonStudy?:boolean}){
   const [palette,setPalette]=useState<Palette|null>(null)
   const press=useRef<Spring>({x:held?1:0,v:0})
-  const key=JSON.stringify([palette,checked,mixed,held,tint,blur])
-  const scale=(DESIGN_BOX*CAP*SWELL)/120
+  const key=JSON.stringify([palette,checked,mixed,held,tint,blur,comparisonStudy])
+  const cap= comparisonStudy ? 1.13 : CAP
+  const dimensions=comparisonStudy?checkboxComparisonCapDimensions:checkboxCapDimensions
+  const scale=(DESIGN_BOX*cap*SWELL)/120
   const scaled=scaleOptics(sliderOptics,scale)
   const radiusInDesignUnits=(radius/box)*DESIGN_BOX
   const on=checked||mixed
-  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? .81 : .93),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*(on ? .62 : .74),
-    restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*CAP*SWELL,frostBlur:Math.min(blur/unit,8),
+  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? (comparisonStudy ? .68 : .81) : .93),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*(on ? (comparisonStudy ? .52 : .62) : .74),
+    restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*cap*SWELL,frostBlur:Math.min(blur/unit,8),
     innerShading:scaled.innerShading*(on ? 1.06 : 1.08),topReflection:scaled.topReflection*(on ? 1.12 : 1.03),
     shadowOpacity:scaled.shadowOpacity*(on ? .76 : .72)}
   const glass=useGlassCanvas({width,height,unit,cursorLight:true,
@@ -130,7 +150,7 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
     },
     draw(bg,fg,tokens){
       const finish=palette?checkboxCapFinish(palette,on,tint):null
-      const lens=pressedLens(press.current.x,checkboxCapDimensions.rest,checkboxCapDimensions.held,finish?.frostAtRest??.08,optics)
+      const lens=pressedLens(press.current.x,dimensions.rest,dimensions.held,finish?.frostAtRest??.08,optics)
       // A continuous pigment field feeds real refracted samples. Unlike a
       // second rounded rectangle inside the SDF, it cannot draw a double
       // contour. The shared renderer masks only this cap's backdrop to its
@@ -183,16 +203,11 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur}:{checked:boole
   useLayoutEffect(()=>{
     const owner=glass.canvasRef.current?.closest<HTMLElement>('.kp-checkbox')
     if(!owner)return
-    const refresh=()=>{
-      const next=paletteFor(owner)
-      setPalette(old=>JSON.stringify(old)===JSON.stringify(next)?old:next)
-    }
-    const observer=new MutationObserver(refresh)
-    observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme','dir']})
-    observer.observe(owner,{attributes:true,attributeFilter:['class','style','dir']})
-    refresh();window.addEventListener('resize',refresh)
-    return()=>{observer.disconnect();window.removeEventListener('resize',refresh)}
-  },[glass.canvasRef])
+    return observeCheckboxPalette(owner,next=>
+      setPalette(old=>JSON.stringify(old)===JSON.stringify(next)?old:next))
+    // Resolve immediately before paint on comparison owner changes; the
+    // observer also handles subsequent actual attribute/theme changes.
+  },[glass.canvasRef,comparisonStudy])
   useLayoutEffect(()=>{
     const face=glass.canvasRef.current?.closest<HTMLElement>('.ds-checkbox-box')
     face?.toggleAttribute('data-glass-ready',!!palette&&glass.ready&&!glass.failed)

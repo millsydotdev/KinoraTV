@@ -77,3 +77,18 @@ test('RTL ArrowRight follows the RTL visual order', () => {
     document.documentElement.dir = previous
   }
 })
+
+test('reference palette is explicit and decorative icon never owns the label geometry', () => {
+  const container=document.body.appendChild(document.createElement('div'))
+  const root=createRoot(container)
+  try {
+    act(()=>root.render(<TabBarComparison mode="lens" />))
+    expect(container.querySelector('main')?.dataset.tabbarPalette).toBe('kinora')
+    act(()=>root.render(<TabBarComparison mode="lens" palette="reference" />))
+    expect(container.querySelector('main')?.dataset.tabbarPalette).toBe('reference')
+    for(const item of container.querySelectorAll('[role="tab"]')){
+      expect(item.querySelector(':scope > span[aria-hidden="true"] svg')).not.toBeNull()
+      expect(item.querySelector(':scope > span:not([aria-hidden])')?.textContent).toBe(item.textContent)
+    }
+  } finally { act(()=>root.unmount()); container.remove() }
+})

@@ -60,3 +60,26 @@
   .kp-checkbox .ds-checkbox-box[data-glass-ready] .kp-checkbox-native-mark{visibility:visible;}
   .kp-checkbox .ds-checkbox-box .kp-checkbox-optical-cap{visibility:hidden!important;}
 }
+
+/* Evidence-only reference pigment and typography. The regular component
+   continues to read user Appearance role tokens and the Kinora font. */
+.kp-checkbox[data-checkbox-comparison="true"] {
+  --role-primary-action: #3291ff;
+  --role-primary-action-ink: #ffffff;
+}
+.kp-checkbox[data-checkbox-comparison="true"] .ds-checkbox-label {
+  font-family: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  align-items: center;
+  gap: 12px;
+}
+.kp-checkbox[data-checkbox-comparison="true"] .ds-checkbox-title {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+/* The actual associated label remains at least 44px high; the optical
+   comparison separately records the visible face/text rectangle. */

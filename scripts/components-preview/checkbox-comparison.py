@@ -53,7 +53,7 @@ def assert_cap_inside_label(capture, state, xs, ys):
             f'{state} opaque cap outside native label on {axis}: {low}..{high} vs {label}')
 
 
-def crop_actual(page,wrapper,name):
+def crop_actual(page,wrapper,name,press=None):
     page.wait_for_timeout(250)
     wrapper.scroll_into_view_if_needed()
     pinned=wrapper.element_handle()
@@ -62,19 +62,26 @@ def crop_actual(page,wrapper,name):
     state=name.rsplit('-',1)[-1]
     # Pin actual DOM objects once; never re-resolve a replacement canvas or
     # input during capture. Bind full RGBA as well as the opaque source mask.
-    canvas=pinned.query_selector('canvas') if kinora else None
-    input_element=pinned.query_selector('input[type=checkbox]') if kinora else None
-    if kinora:assert input_element is not None, 'actual native checkbox unavailable'
-    pin={'canvas':canvas,'input':input_element} if kinora else None
+    canvas=pinned.query_selector('canvas')
+    selector='input[type=checkbox]' if kinora else '[role=checkbox]'
+    input_element=pinned.query_selector(selector)
+    assert input_element is not None, 'actual checkbox control unavailable'
+    pin={'canvas':canvas,'input':input_element,'selector':selector,'kinora':kinora,'press':press}
     # Preserve the actual rendered pixels, not a synthetic mask. The canvas
     # backing is read only to measure its painted footprint, never to edit it.
     measure="""(e,pin)=>{
       if(!e.isConnected||e.ownerDocument!==document)throw Error('capture wrapper retired');
       const face=e.querySelector('.ds-checkbox-box')||e.querySelector('[role=checkbox]')||e;
       const c=e.querySelector('canvas'),style=c&&getComputedStyle(c),cr=c?.getBoundingClientRect();
-      const input=e.querySelector('input[type=checkbox]');
-      if(pin&&(e.querySelectorAll('input[type=checkbox]').length!==1||input!==pin.input||!input.isConnected||e.querySelectorAll('canvas').length!==(pin.canvas?1:0)||c!==pin.canvas))throw Error('capture owner changed');
+      const input=e.querySelector(pin.selector);
+      if(e.querySelectorAll(pin.selector).length!==1||input!==pin.input||!input.isConnected||e.querySelectorAll('canvas').length!==(pin.canvas?1:0)||c!==pin.canvas)throw Error('capture owner changed');
       const r=face.getBoundingClientRect(),fs=getComputedStyle(face),wr=e.getBoundingClientRect();
+      const text=e.querySelector(pin.kinora?'.ds-checkbox-title':'label');
+      if(!text||!text.isConnected)throw Error('actual visual label unavailable');
+      const tr=text.getBoundingClientRect();
+      if(tr.width<=0||tr.height<=0)throw Error('actual visual label empty');
+      const visualRect={left:Math.min(r.left,tr.left),top:Math.min(r.top,tr.top),right:Math.max(r.right,tr.right),bottom:Math.max(r.bottom,tr.bottom)};
+      const ts=getComputedStyle(text),textReceipt={rect:{x:tr.x,y:tr.y,width:tr.width,height:tr.height},fontFamily:ts.fontFamily,fontSize:ts.fontSize,fontWeight:ts.fontWeight,lineHeight:ts.lineHeight};
       const ring=fs.outlineStyle!=='none'?Math.max(0,parseFloat(fs.outlineWidth)||0)+Math.max(0,parseFloat(fs.outlineOffset)||0):0;
       let painted=null,alpha=null,opaqueSource=null;
       if(c&&style.visibility!=='hidden'&&style.display!=='none'&&c.width>0&&c.height>0&&cr.width>0&&cr.height>0){
@@ -109,30 +116,31 @@ def crop_actual(page,wrapper,name):
         }catch{}
       }
       return {painted,alpha,opaqueSource,face:{left:r.left-ring,top:r.top-ring,right:r.right+ring,bottom:r.bottom+ring},
-        wrapperRect:{x:wr.x,y:wr.y,width:wr.width,height:wr.height},
-        ownerState:pin?{checked:input.checked,indeterminate:input.indeterminate,pressSource:e.getAttribute('data-kp-press-source'),focused:input===document.activeElement,faceReady:face.hasAttribute('data-glass-ready'),capReady:c?.getAttribute('data-glass-ready')??null}:null};
+        wrapperRect:{x:wr.x,y:wr.y,width:wr.width,height:wr.height},visualRect,textReceipt,
+        ownerState:{checked:pin.kinora?input.checked:input.getAttribute('aria-checked')==='true',indeterminate:pin.kinora?input.indeterminate:input.getAttribute('aria-checked')==='mixed',pressSource:e.getAttribute('data-kp-press-source'),focused:input===document.activeElement,faceReady:face.hasAttribute('data-glass-ready'),capReady:c?.getAttribute('data-glass-ready')??null,pressReceipt:pin.press?pin.press.snapshot():null}};
     }"""
     def check_owner(bounds):
-        if not kinora:return
         owner=bounds['ownerState']
         assert owner and owner['checked']==(state=='checked') and not owner['indeterminate'], f'capture owner checked state differs: {owner}'
-        if state=='pressed':assert owner['pressSource']=='pointer', f'capture lost actual primary pointer: {owner}'
-        elif state in ('unchecked','checked','focus'):assert owner['pressSource'] is None, f'capture retained an unrelated press: {owner}'
+        if state=='focus':assert owner['focused'] is True, 'exact capture lost actual keyboard focus'
+        if state=='pressed':
+            receipt=owner['pressReceipt']
+            assert receipt and receipt['active'] and receipt['down'] and receipt['down']['trusted'] and receipt['down']['inside'] and not receipt['up'] and not receipt['cancelled'], 'actual current trusted press receipt lost'
+        if kinora and state=='pressed':assert owner['pressSource']=='pointer', f'capture lost actual primary pointer: {owner}'
+        elif kinora and state in ('unchecked','checked','focus'):assert owner['pressSource'] is None, f'capture retained an unrelated press: {owner}'
     def read_bounds():
         bounds=pinned.evaluate(measure,pin)
         check_owner(bounds)
         source=bounds['opaqueSource']
         if source is not None:
             encoded=source.pop('frameBytes')
-            if kinora:
-                assert isinstance(encoded,str), 'actual current RGBA source unavailable'
-                raw=base64.b64decode(encoded,validate=True)
-                assert len(raw)==source['width']*source['height']*4, 'actual current RGBA dimensions changed'
-                source['frameSha256']=hashlib.sha256(raw).hexdigest()
-            else:source['frameSha256']=None
+            assert isinstance(encoded,str), 'actual current RGBA source unavailable'
+            raw=base64.b64decode(encoded,validate=True)
+            assert len(raw)==source['width']*source['height']*4, 'actual current RGBA dimensions changed'
+            source['frameSha256']=hashlib.sha256(raw).hexdigest()
         return bounds
     bounds=read_bounds()
-    bound_to_frame=kinora and state in ('unchecked','checked','pressed','focus') and bounds['opaqueSource'] is not None
+    bound_to_frame=state in ('unchecked','checked','pressed','focus') and bounds['opaqueSource'] is not None
     if bound_to_frame:
         # Wait for actual consecutive identical current optical frames, not
         # an arbitrary extra delay. Take exactly one screenshot, after the
@@ -149,7 +157,9 @@ def crop_actual(page,wrapper,name):
             bounds=current
     rect=bounds['wrapperRect']
     assert rect['width']>0 and rect['height']>0
-    areas=[{'left':rect['x'],'top':rect['y'],'right':rect['x']+rect['width'],'bottom':rect['y']+rect['height']},bounds['face']]
+    areas=[bounds['visualRect'],bounds['face']]
+    # A 44px associated hit target is evidence, not a visual face. Exclude
+    # unused hit-area padding and neighboring card dividers from the crop.
     if bounds['painted']:areas.append(bounds['painted'])
     # Union the actual control, visible outline and painted canvas. No
     # surplus vertical margin that captures an unrelated neighboring row.
@@ -157,12 +167,11 @@ def crop_actual(page,wrapper,name):
     # The single actual screenshot must be bracketed by identical current
     # owner, full RGBA frame, alpha/opaque mask, wrapper and face. No stale
     # resting mask can support a held footprint or held radial probe.
-    if kinora:
-        current=read_bounds()
-        if bound_to_frame:
-            assert current==bounds, f'{state} optical frame or owner changed across actual screenshot'
-        else:
-            assert current['ownerState']==bounds['ownerState'] and current['wrapperRect']==bounds['wrapperRect'] and current['face']==bounds['face'], f'{state} native capture owner or geometry changed'
+    current=read_bounds()
+    if bound_to_frame:
+        assert current==bounds, f'{state} optical frame or owner changed across actual screenshot'
+    else:
+        assert all(current[key]==bounds[key] for key in ('ownerState','wrapperRect','face','visualRect','textReceipt')), f'{state} native capture owner or geometry changed'
     with Image.open(full) as img:
         x=math.floor(min(a['left'] for a in areas));y=math.floor(min(a['top'] for a in areas))
         xr=math.ceil(max(a['right'] for a in areas));yb=math.ceil(max(a['bottom'] for a in areas))
@@ -391,19 +400,52 @@ def case(browser,scheme,forced,which):
         click_target=wrapper if which=='kinora' else control
         click_target.scroll_into_view_if_needed();rect=click_target.bounding_box();assert rect
         x=rect['x']+rect['width']/2;y=rect['y']+rect['height']/2
+        # Observe actual trusted pointer events on the exact connected target.
+        # No injected event or simulated pressed style can qualify this receipt.
+        target=click_target.element_handle();assert target
+        press=target.evaluate_handle("""target=>{
+          let down=null,up=null,cancelled=false,active=false;
+          const controller=new AbortController();
+          const read=e=>({trusted:e.isTrusted,inside:e.composedPath().includes(target),id:e.pointerId,primary:e.isPrimary,button:e.button});
+          const observe=e=>{
+            const row=read(e);
+            if(e.type==='pointerdown'&&row.inside){
+              if(down||!row.trusted||!row.primary||row.button!==0){cancelled=true;active=false;return}
+              down=row;active=true;return
+            }
+            if(!down||row.id!==down.id)return;
+            if(e.type==='pointercancel'||!target.isConnected){cancelled=true;active=false;return}
+            if(e.type==='pointerup'){up=row;active=false;if(!row.inside||!row.trusted||!row.primary||row.button!==0)cancelled=true}
+          };
+          for(const event of ['pointerdown','pointerup','pointercancel'])document.addEventListener(event,observe,{capture:true,signal:controller.signal});
+          return {snapshot:()=>({down,up,cancelled,active:active&&target.isConnected}),stop:()=>controller.abort()}
+        }""")
         page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled'
         if which=='kinora':assert wrapper.get_attribute('data-kp-press-source')=='pointer','actual primary pointer hold not owned'
         record['opticalPressed']=optical_receipt(page,which,control,wrapper,forced)
-        record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed')
+        record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed',press)
         page.mouse.up();wait_checked(page,control,True,'actual pointer release')
+        record['trustedPress']=press.evaluate('p=>{const result=p.snapshot();p.stop();return result}')
+        held_receipt=record['captures']['pressed']['ownerState']['pressReceipt']
+        release=record['trustedPress']
+        assert release['down']==held_receipt['down'] and release['up'] and release['up']['id']==release['down']['id'] and release['up']['trusted'] and release['up']['inside'] and not release['active'] and not release['cancelled'], 'actual matching trusted release missing'
         record['functional']=True
         def optical_ready(receipt):
             visible=receipt.get('canvasVisibility')!='hidden' and receipt.get('canvasDisplay')!='none' and (receipt.get('canvasWidth') or 0)>2 and (receipt.get('canvasHeight') or 0)>2
             return visible and ((receipt.get('resized') and receipt.get('painted')) if which=='official' else (receipt.get('faceReady') and receipt.get('capReady')=='true'))
-        record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if all(optical_ready(record[key]) for key in ('opticalUnchecked','opticalChecked','opticalPressed')) and all(record['captures'][key]['alpha'] for key in ('unchecked','checked','pressed')) else 'fallback or readiness incomplete')
+        record['visualEvidenceType']='forced-colors accessibility state' if forced else ('optical-ready' if all(optical_ready(record[key]) for key in ('opticalUnchecked','opticalChecked','opticalPressed')) and all(record['captures'][key]['alpha'] and record['captures'][key]['currentFrameBound'] for key in ('unchecked','checked','pressed')) else 'fallback or readiness incomplete')
         if not forced and record['visualEvidenceType']=='optical-ready':
             rest=record['captures']['unchecked']['alpha'];held=record['captures']['pressed']['alpha']
             record['measuredPressFootprint']={'rest':[rest['right']-rest['left'],rest['bottom']-rest['top']], 'held':[held['right']-held['left'],held['bottom']-held['top']]}
+            # Both optical renderers must provide a distinct current pressed
+            # frame rather than a stable resting image during pointer hold.
+            rest_frame=record['captures']['unchecked']['opaqueSource']['frameSha256']
+            held_frame=record['captures']['pressed']['opaqueSource']['frameSha256']
+            rest_size=record['measuredPressFootprint']['rest'];held_size=record['measuredPressFootprint']['held']
+            held_verified=bool(rest_frame and held_frame and rest_frame!=held_frame and
+                all(h>=r for r,h in zip(rest_size,held_size)) and any(h>r for r,h in zip(rest_size,held_size)))
+            record['heldOpticalFrameVerified']=held_verified
+            assert held_verified, 'held optical evidence incomplete: no distinct expanded current pressed frame'
             if which=='kinora':
                 assert record['measuredPressFootprint']['held'][0]>record['measuredPressFootprint']['rest'][0] and record['measuredPressFootprint']['held'][1]>record['measuredPressFootprint']['rest'][1], f'held cap did not expand: {record["measuredPressFootprint"]}'
                 # Measure the actual fully painted lens separately from its

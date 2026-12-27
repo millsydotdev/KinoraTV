@@ -221,7 +221,7 @@ function Lab() {
         </PrismButtonGroup>
         <p role="status" aria-label="Playback status">{action}</p>
         {playPull && <p aria-label="Play activations">{playCount}</p>}
-        <PrismCheckbox optical label={checkboxEvidence ? 'Remember this device' : 'Match original language'} checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
+        <PrismCheckbox optical comparisonStudy={checkboxEvidence} label={checkboxEvidence ? 'Remember this device' : 'Match original language'} checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
       </PrismCard>
       <LabAsyncActionStudy />

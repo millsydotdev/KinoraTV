@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/components-preview-tab-bar.yml'
       - 'scripts/components-preview/official-tab-bar-reference-route.tsx'
+      - 'scripts/components-preview/official-tab-bar-reference.html'
+      - 'scripts/components-preview/official-tab-bar-reference.config.ts'
       - 'scripts/components-preview/tab-bar-comparison-gate.py'
       - 'src/capture-tab-bar.tsx'
       - 'src/capture-tab-bar.test.tsx'
@@ -82,7 +84,12 @@ jobs:
           test "$(sha256sum .comparison-reference/pnpm-lock.yaml | cut -d' ' -f1)" = 51f170397f43fab52961677eb168f26cf3fc68092ba579f0965fce5e02689893
           test "$(sha256sum public/parity-fonts/geist-latin-variable.woff2 | cut -d' ' -f1)" = d1be403247b5ee7cb136b88a600508b6a6f5ffd8076c26d34547624fb16818ee
           test "$(sha256sum public/parity-fonts/OFL-1.1.txt | cut -d' ' -f1)" = 6a873c900f584109b13ae0aaf81d6e3cf0a68751a216b03f7b6c68d547057bb4
-          cp scripts/components-preview/official-tab-bar-reference-route.tsx '.comparison-reference/src/routes/{-$locale}/capture-tab-bar-reference.tsx'
+          cp scripts/components-preview/official-tab-bar-reference-route.tsx .comparison-reference/src/capture-tab-bar-reference.tsx
+          cp scripts/components-preview/official-tab-bar-reference.html .comparison-reference/capture-tab-bar-reference.html
+          cp scripts/components-preview/official-tab-bar-reference.config.ts .comparison-reference/capture-tab-bar-reference.config.ts
+          mkdir -p .comparison-reference/public/parity-fonts
+          cp public/parity-fonts/geist-latin-variable.woff2 public/parity-fonts/OFL-1.1.txt .comparison-reference/public/parity-fonts/
+          git -C .comparison-reference diff --exit-code
           (cd .comparison-reference && corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts)
           python -m pip install --disable-pip-version-check playwright==1.62.0
           python -m playwright install --with-deps chromium
@@ -96,12 +103,12 @@ jobs:
           set -euo pipefail
           npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-tab-bar.log" 2>&1 &
           kinora=$!
-          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-tab-bar.log" 2>&1 &
+          (cd .comparison-reference && corepack pnpm@10.8.1 exec vite --config capture-tab-bar-reference.config.ts --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-tab-bar.log" 2>&1 &
           official=$!
           trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
           ready=false
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:4201/capture-tab-bar.html >/dev/null && curl -fsS 'http://127.0.0.1:4202/capture-tab-bar-reference?variant=basic' >/dev/null; then ready=true; break; fi
+            if curl -fsS http://127.0.0.1:4201/capture-tab-bar.html >/dev/null && curl -fsS 'http://127.0.0.1:4202/capture-tab-bar-reference.html?variant=basic' >/dev/null; then ready=true; break; fi
             sleep 1
           done
           test "$ready" = true
@@ -109,7 +116,7 @@ jobs:
           python -B -m unittest scripts.components-preview.test_renderer_readiness
           python -B scripts/components-preview/tab-bar-comparison-gate.py \
             --official-repo .comparison-reference --kinora-repo . \
-            --official-url 'http://127.0.0.1:4202/capture-tab-bar-reference' \
+            --official-url 'http://127.0.0.1:4202/capture-tab-bar-reference.html' \
             --kinora-url 'http://127.0.0.1:4201/capture-tab-bar.html' \
             --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" \
             --variant "$VARIANT" --theme "$THEME" --width "$WIDTH" --height "$HEIGHT" \
