@@ -828,17 +828,28 @@ impl GuideStore {
                             && opt_ok(&p.episode, xmltv::MAX_EPISODE_CHARS)
                             && p.ratings.as_ref().is_none_or(|ratings| {
                                 let rating_text_ok = |s: &str, max: usize| {
-                                    text_ok(s, max) && s.trim() == s && !s.chars().any(|ch| ch.is_control() || ch == '\u{feff}')
+                                    text_ok(s, max)
+                                        && s.trim() == s
+                                        && !s.chars().any(|ch| ch.is_control() || ch == '\u{feff}')
                                 };
                                 ratings.len() <= xmltv::MAX_PROGRAMME_RATINGS
                                     && ratings.iter().all(|r| {
                                         rating_text_ok(&r.value, xmltv::MAX_RATING_CHARS)
-                                            && rating_text_ok(&r.system, xmltv::MAX_RATING_SYSTEM_CHARS)
+                                            && rating_text_ok(
+                                                &r.system,
+                                                xmltv::MAX_RATING_SYSTEM_CHARS,
+                                            )
                                     })
-                                    && ratings.iter().enumerate().all(|(i, rating)| !ratings[..i].contains(rating))
+                                    && ratings
+                                        .iter()
+                                        .enumerate()
+                                        .all(|(i, rating)| !ratings[..i].contains(rating))
                                     && match ratings.first() {
-                                        Some(first) => p.rating.as_deref() == Some(first.value.as_ref())
-                                            && p.rating_system.as_deref() == Some(first.system.as_ref()),
+                                        Some(first) => {
+                                            p.rating.as_deref() == Some(first.value.as_ref())
+                                                && p.rating_system.as_deref()
+                                                    == Some(first.system.as_ref())
+                                        }
                                         None => p.rating.is_none() && p.rating_system.is_none(),
                                     }
                             })
@@ -2854,11 +2865,22 @@ mod tests {
         let cold = GuideStore::new(Some(tmp.0.clone()));
         assert!(cold.load("gd-a").unwrap().is_some());
         let answer = ask(&cold, &["one.uk"], NOW, NOW + HOUR);
-        assert_eq!(answer.programmes[0].programme.ratings.as_ref().unwrap()[1].value.as_ref(), "PG-13");
-        assert_eq!(good["guide"]["schedules"][0][0]["ratings"], serde_json::json!([]));
+        assert_eq!(
+            answer.programmes[0].programme.ratings.as_ref().unwrap()[1]
+                .value
+                .as_ref(),
+            "PG-13"
+        );
+        assert_eq!(
+            good["guide"]["schedules"][0][0]["ratings"],
+            serde_json::json!([])
+        );
 
         let mut legacy = good.clone();
-        legacy["guide"]["schedules"][0][1].as_object_mut().unwrap().remove("ratings");
+        legacy["guide"]["schedules"][0][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("ratings");
         fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
         let old = GuideStore::new(Some(tmp.0.clone()));
         assert!(old.load("gd-a").unwrap().is_some());
@@ -2882,7 +2904,10 @@ mod tests {
             let mut bad = good.clone();
             bad["guide"]["schedules"][0][1]["ratings"] = ratings;
             fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
-            assert!(GuideStore::new(Some(tmp.0.clone())).load("gd-a").unwrap().is_none());
+            assert!(GuideStore::new(Some(tmp.0.clone()))
+                .load("gd-a")
+                .unwrap()
+                .is_none());
         }
     }
 

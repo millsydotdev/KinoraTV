@@ -83,7 +83,9 @@ pub struct ProgrammeRating {
     pub system: Box<str>,
 }
 
-fn deserialize_rating_string<'de, D, const MAX: usize>(deserializer: D) -> Result<Box<str>, D::Error>
+fn deserialize_rating_string<'de, D, const MAX: usize>(
+    deserializer: D,
+) -> Result<Box<str>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -92,7 +94,10 @@ where
         type Value = Box<str>;
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "nonempty exact rating text with at most {MAX} characters")
+            write!(
+                f,
+                "nonempty exact rating text with at most {MAX} characters"
+            )
         }
 
         fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
@@ -574,7 +579,7 @@ fn rating_text(raw: &str, max: usize) -> Option<String> {
     (!value.is_empty()
         && value.chars().count() <= max
         && !value.chars().any(|ch| ch.is_control() || ch == '\u{feff}'))
-        .then(|| value.to_owned())
+    .then(|| value.to_owned())
 }
 
 /// `xmltv_ns` episode numbers are zero-based `season.episode.part`, each optionally `n/total`.
@@ -1182,9 +1187,10 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                                         let system =
                                             current_rating_system.as_deref().unwrap_or("unknown");
                                         if p.ratings.len() < MAX_PROGRAMME_RATINGS
-                                            && !p.ratings.iter().any(|(s, v)| {
-                                                s.as_str() == system && v == &value
-                                            })
+                                            && !p
+                                                .ratings
+                                                .iter()
+                                                .any(|(s, v)| s.as_str() == system && v == &value)
                                         {
                                             if p.ratings.is_empty() {
                                                 p.rating = Some(value.clone());
@@ -1593,11 +1599,22 @@ mod tests {
         assert_eq!(s[0].rating_system.as_deref(), Some("BBFC"));
         assert_eq!(
             s[0].ratings.as_deref(),
-            Some(&[
-                ProgrammeRating { value: "15".into(), system: "BBFC".into() },
-                ProgrammeRating { value: "PG-13".into(), system: "MPAA".into() },
-                ProgrammeRating { value: "TV-14".into(), system: "US TV Parental Guidelines".into() },
-            ][..])
+            Some(
+                &[
+                    ProgrammeRating {
+                        value: "15".into(),
+                        system: "BBFC".into()
+                    },
+                    ProgrammeRating {
+                        value: "PG-13".into(),
+                        system: "MPAA".into()
+                    },
+                    ProgrammeRating {
+                        value: "TV-14".into(),
+                        system: "US TV Parental Guidelines".into()
+                    },
+                ][..]
+            )
         );
         assert_eq!(s[0].is_new, Some(true));
         assert_eq!(s[0].is_repeat, None);
@@ -1617,10 +1634,12 @@ mod tests {
         assert_eq!(s[1].rating_system.as_deref(), Some("unknown"));
         assert_eq!(
             s[1].ratings.as_deref(),
-            Some(&[ProgrammeRating {
-                value: "12".into(),
-                system: "unknown".into(),
-            }][..])
+            Some(
+                &[ProgrammeRating {
+                    value: "12".into(),
+                    system: "unknown".into(),
+                }][..]
+            )
         );
         assert_eq!(s[1].credits, None);
     }
@@ -1630,7 +1649,9 @@ mod tests {
         let ratings: String = (0..12)
             .map(|n| format!(r#"<rating system="S{n}"><value>{n}</value></rating>"#))
             .collect();
-        let g = guide(&format!(r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>{ratings}</programme>"#));
+        let g = guide(&format!(
+            r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>{ratings}</programme>"#
+        ));
         let p = &g.schedules[0][0];
         let pairs = p.ratings.as_deref().unwrap();
         assert_eq!(pairs.len(), MAX_PROGRAMME_RATINGS);
@@ -1647,7 +1668,8 @@ mod tests {
         let exact = "x".repeat(MAX_RATING_CHARS);
         let over = format!("{exact} x");
         let huge = format!("PG{}x", " ".repeat(20_000));
-        let g = guide(&format!(r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>
+        let g = guide(&format!(
+            r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>
             <rating system="MPAA"><value>{over}</value></rating>
             <rating system="MPAA"><value>PG&#x7f;13</value></rating>
             <rating system="MPAA"><value>&#xfeff;PG</value></rating>
@@ -1655,7 +1677,8 @@ mod tests {
             <rating system="Fixture"><value>{exact}</value></rating>
             <rating system="&#xfeff;MPAA"><value>PG</value></rating>
             <rating system="MPAA"><value> PG-13 </value></rating>
-            </programme>"#));
+            </programme>"#
+        ));
         let p = &g.schedules[0][0];
         let pairs = p.ratings.as_deref().unwrap();
         assert_eq!(pairs.len(), 3);
