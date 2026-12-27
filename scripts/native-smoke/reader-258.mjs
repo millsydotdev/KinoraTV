@@ -109,7 +109,7 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   }catch(error){if(!['ENOENT','ESRCH'].includes(error?.code))throw error}
  }
  assert.equal(processes.length,1,'Exactly one actual selected native process required')
- const report={revision:expected,tree:git('rev-parse','HEAD^{tree}'),binarySHA,process:processes[0],scope:'Linux WebKit computed accessible roles/names, not AT speech or hardware',fixtures:{},accessibility:[],focusCycles:[],checks:[],shots:[],failure:null}
+ const report={revision:expected,tree:git('rev-parse','HEAD^{tree}'),binarySHA,process:processes[0],scope:'Linux WebKit computed accessible roles/names, not AT speech or hardware',fixtures:{},accessibility:[],focusCycles:[],focusFailures:[],checks:[],shots:[],failure:null}
  const reportFile=path.join(root,'evidence','reader-258-native.json')
  const pass=(label,details={})=>{report.checks.push({label,...details});ok('reader258 '+label,true)}
  const shot=async name=>{const file=await capture('reader-258-'+name+'.png');report.shots.push({name:path.basename(file),sha256:sha(fs.readFileSync(file))})}
@@ -145,7 +145,9 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   await semantics(closeButton,'button','Close reader')
   if(heading)await semantics(paragraph,'heading',heading)
   const focus=await auditReaderFocus({
-   assert,start:()=>js('return ('+installReaderFocusProbe.toString()+')(document.querySelector(arguments[0]))',dialog),
+   assert,allowGtkShiftAlias:true,
+   onFailure:details=>report.focusFailures.push({label,heading:heading??null,...details}),
+   start:()=>js('return ('+installReaderFocusProbe.toString()+')(document.querySelector(arguments[0]))',dialog),
    read:()=>js('return ('+readReaderFocusProbe.toString()+')()'),
    dispose:()=>js('return ('+disposeReaderFocusProbe.toString()+')()'),
    step:shift=>shift?shiftTab():pressKey('\uE004'),
