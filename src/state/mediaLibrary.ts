@@ -65,6 +65,20 @@ export interface AudioTrackState {
   lyrics?: string
 }
 
+// Music track provider labels are display credit, not an owner identifier.
+// Use the exact source identity already used by decoder replay (id + address)
+// for history/queue membership, not a bare catalogue ID. These private keys
+// are transient comparisons only; never publish or persist them separately.
+function audioMembershipKey(track: AudioTrackState): string {
+  return track.mediaType === 'music'
+    ? JSON.stringify(['music', track.id, track.streamUrl])
+    : JSON.stringify(['other', track.id])
+}
+
+function sameAudioMembership(a: AudioTrackState, b: AudioTrackState): boolean {
+  return audioMembershipKey(a) === audioMembershipKey(b)
+}
+
 export interface QueuedMusicReplay {
   profileId: string
   trackId: string
@@ -550,13 +564,13 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setCurrentAudio((prev) => {
       if (!mayPlay(track) || (imported && importedAudioOccurrence.current !== track)) return prev
       const previous = prev?.track
-      if (prev && previous && !isImportedRadio(previous) && !previous.podcastPreview && previous.id !== track.id &&
+      if (prev && previous && !isImportedRadio(previous) && !previous.podcastPreview && !sameAudioMembership(previous, track) &&
           (previous.mediaType !== 'music' || heardMusicOccurrences.current.has(prev.occurrence))) {
-        setAudioHistory((hist) => [previous, ...hist.filter((h) => h.id !== previous.id)].slice(0, 25))
+        setAudioHistory((hist) => [previous, ...hist.filter((h) => !sameAudioMembership(h, previous))].slice(0, 25))
       }
       // An explicit duplicate queue occurrence can reuse the same active decoder.
       if (prev && previous?.mediaType === 'music' && track.mediaType === 'music' &&
-          previous.id === track.id && previous.streamUrl === track.streamUrl) {
+          sameAudioMembership(previous, track)) {
         return { track, occurrence: prev.occurrence }
       }
       return { track, occurrence }
@@ -608,8 +622,8 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     const [first, ...remaining] = sequence
     if (!first || sequence.some(track=>isImportedRadio(track)||track.podcastPreview)) return
     // Put the selected album first without discarding unrelated upcoming media.
-    const sequenceIds = new Set(sequence.map((track) => track.id))
-    updateAudioQueue((queue) => [...remaining, ...queue.filter((track) => !sequenceIds.has(track.id))],true)
+    const sequenceKeys = new Set(sequence.map(audioMembershipKey))
+    updateAudioQueue((queue) => [...remaining, ...queue.filter((track) => !sequenceKeys.has(audioMembershipKey(track)))],true)
     playAudio(first)
   }, [playAudio, updateAudioQueue])
 
@@ -625,7 +639,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
         }
         // Identical source identity is not the same as this selected queue occurrence.
         const sameMusicSource = activeAudio?.mediaType === 'music' && nextTrack.mediaType === 'music' &&
-          activeAudio.id === nextTrack.id && activeAudio.streamUrl === nextTrack.streamUrl
+          sameAudioMembership(activeAudio, nextTrack)
         selectAudio(nextTrack, sameMusicSource)
       }
       return rest
@@ -642,8 +656,8 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
         const occurrence = {}
         setCurrentAudio((selection) => {
           const cur = selection?.track
-          if (cur && !isImportedRadio(cur) && cur.id !== prevTrack.id) {
-            updateAudioQueue((q) => [cur, ...q.filter((item) => item.id !== cur.id)])
+          if (cur && !isImportedRadio(cur) && !sameAudioMembership(cur, prevTrack)) {
+            updateAudioQueue((q) => [cur, ...q.filter((item) => !sameAudioMembership(item, cur))])
           }
           return { track: prevTrack, occurrence }
         })

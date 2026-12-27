@@ -22,6 +22,7 @@ The configured defaults differ as follows. Verify actual runtime paths and mode 
 |---|---|---|---|
 | **Bundle Identifier** | `io.github.millsydotdev.kinora` | `io.github.millsydotdev.kinora.staging` | `io.github.millsydotdev.kinora` |
 | **Product Name** | `Kinora` | `Kinora Staging` | `Kinora` |
+| **Packaged main executable basename** | Not an installed package | `kinora-staging` | `kinora` |
 | **Window Title** | `Kinora` | `Kinora [Staging]` | `Kinora` |
 | **Data Directory (Linux)** | `~/.local/share/io.github.millsydotdev.kinora/` or browser storage | `~/.local/share/io.github.millsydotdev.kinora.staging/` | `~/.local/share/io.github.millsydotdev.kinora/` |
 | **Data Directory (macOS)** | `~/Library/Application Support/io.github.millsydotdev.kinora/` | `~/Library/Application Support/io.github.millsydotdev.kinora.staging/` | `~/Library/Application Support/io.github.millsydotdev.kinora/` |
@@ -46,14 +47,16 @@ npm run tauri:dev:staging
 npm run tauri:build:staging -- --no-sign
 ```
 
-Only an authorized signing runner may omit `--no-sign`. The staging overlay changes `beforeBuildCommand`, not `beforeDevCommand`; native hot reload does not establish the staging Web mode. The Linux x64 wrapper prepares checksum-pinned speech assets using curl, tar, CMake and a C/C++ toolchain; missing dependencies or cache/network access are blockers.
+Only an authorized signing runner may omit `--no-sign`. The staging overlay changes both `beforeBuildCommand` and `beforeDevCommand`, explicitly selecting Vite staging mode. The actual native hot-reload mode still requires runtime verification. The Linux x64 wrapper prepares checksum-pinned speech assets using curl, tar, CMake and a C/C++ toolchain; missing dependencies or cache/network access are blockers.
 
 ### Staging Configuration File
 
 Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inherits base security, CSP, and window properties from `tauri.conf.json`, overriding:
 
 - `productName`: "Kinora Staging"
+- `mainBinaryName`: "kinora-staging" (packaged main binary; the Cargo target remains `kinora`)
 - `identifier`: "io.github.millsydotdev.kinora.staging"
+- `build.beforeDevCommand`: "npm run dev -- --mode staging"
 - `build.beforeBuildCommand`: "npm run build:staging"
 - `app.windows[0].title`: "Kinora [Staging]"
 - `plugins.updater.endpoints`: `["https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json"]`
@@ -130,7 +133,7 @@ Verify the following expected staging identity against the actual package:
    - Verify actual build mode is Staging; do not infer it from the bundle ID.
    - Active data directory displays `~/.local/share/io.github.millsydotdev.kinora.staging/`.
 3. **Desktop Entry**:
-   - The Linux desktop launcher is named `Kinora Staging.desktop` with `Name=Kinora Staging`.
+   - The Linux desktop launcher must have `Name=Kinora Staging` and target the packaged `kinora-staging` executable, not production’s `kinora`. Inspect the real launcher filename, Exec and Icon from the package. Distinct main executables do not prove all package paths can coexist; installed coexistence and upgrade behavior remain separate runtime checks.
 
 ### Runtime Verification in Isolated Environment
 

@@ -57,7 +57,8 @@ export function PersonalServerCatalogue({ kind, owner }: { kind: 'movie' | 'seri
     isKidsMode,
     watched: library.watched,
     hideWatched: isMovies && prefs.hideWatched,
-  }), [unavailable, kind, owner, items, servers, options, isKidsMode, library.watched, isMovies, prefs.hideWatched])
+    showMediaRatings: prefs.showMediaRatings,
+  }), [unavailable, kind, owner, items, servers, options, isKidsMode, library.watched, isMovies, prefs.hideWatched, prefs.showMediaRatings])
   const count = groups.reduce((sum, group) => sum + group.rows.length, 0)
   const locationLabel = selected?.label ?? 'all personal servers'
 

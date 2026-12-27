@@ -523,8 +523,8 @@ function MoviesLanding() {
   const personalResults = useMemo(() => includePersonalResults ? pickPersonalVideoResults({
     kind: 'movie', local: localCatalogue.movies, items: mediaServerMovies, servers: mediaServers,
     query: normalizedQuery, sort, isKidsMode, watched: library.watched, hideWatched: prefs.hideWatched,
-    year,
-  }) : [], [includePersonalResults, localCatalogue.movies, mediaServerMovies, mediaServers, normalizedQuery, sort, isKidsMode, library.watched, year, prefs.hideWatched])
+    year, showMediaRatings: prefs.showMediaRatings,
+  }) : [], [includePersonalResults, localCatalogue.movies, mediaServerMovies, mediaServers, normalizedQuery, sort, isKidsMode, library.watched, year, prefs.hideWatched, prefs.showMediaRatings])
   const hasPersonalResults = personalResults.length > 0
 
   const sourceName = (id: string) => store.xtreamSources.find((s) => s.id === id)?.name ?? 'Provider'

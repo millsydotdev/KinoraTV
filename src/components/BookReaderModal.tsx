@@ -228,7 +228,8 @@ export function BookReaderModal({
     setCurrentPage(page)
     setParagraphIndex(paragraph)
     setBookmarks(saved?.bookmarks ?? [])
-    setReaderStatus('')
+    // A just-opened local edition's success announcement belongs to its file
+    // generation and must survive this automatic position restoration.
   }
   useLayoutEffect(() => {
     if (isOpen) restoreProgress()
@@ -388,9 +389,9 @@ export function BookReaderModal({
   const handleOpenLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (!file) return
+    if (!file || !isOpen || !sameOwner()) return
     const generation = ++localFileGeneration.current
-    const isCurrent = () => generation === localFileGeneration.current
+    const isCurrent = () => generation === localFileGeneration.current && sameOwner()
     setLoadingFile(true)
     setLoadError(null)
     setReaderStatus('')
@@ -406,6 +407,7 @@ export function BookReaderModal({
     } catch (err) {
       if (!isCurrent()) return
       const msg = err instanceof Error ? err.message : 'Could not parse selected book file.'
+      setReaderStatus('')
       setLoadError(msg)
     } finally {
       if (isCurrent()) setLoadingFile(false)
@@ -537,6 +539,8 @@ export function BookReaderModal({
 
   const closeReader = () => {
     localFileGeneration.current += 1
+    setLoadingFile(false)
+    setReaderStatus('')
     const surface = readerSurfaceRef.current
     if (surface && document.fullscreenElement === surface) void document.exitFullscreen?.().catch(() => {}).finally(onClose)
     else onClose()
@@ -665,11 +669,11 @@ export function BookReaderModal({
       {shelfAdmission && loadedBook?.id === shelfAdmission.bookId && (
         <p className="book-reader-admission-notice" role="status">{shelfAdmission.message}</p>
       )}
-      <div className="book-reader-status" role="status">{readerStatus}</div>
+      <div className="book-reader-status" role="status">{loadingFile ? 'Opening local book…' : readerStatus}</div>
       {progressIssue && <div className="book-reader-status">
         <span role="alert">{progressIssue}</span>{' '}
         <button type="button" className="book-reader-tool-btn" disabled={progressSession.current?.receipt.status === 'blocked'} onClick={() => persistProgress(bookmarks, true)}>Retry saving progress</button>{' '}
-        <button type="button" className="book-reader-tool-btn" onClick={() => { if (progressViewCurrent()) restoreProgress() }}>Reload saved progress (discard unsaved position)</button>
+        <button type="button" className="book-reader-tool-btn" onClick={() => { if (progressViewCurrent()) { setReaderStatus(''); restoreProgress() } }}>Reload saved progress (discard unsaved position)</button>
       </div>}
       {readerAppearance.error && <div className="book-reader-status">
         <span role="status">{readerAppearance.error}</span>{' '}
@@ -876,11 +880,11 @@ export function BookReaderModal({
               This catalogue entry is a directory portal rather than an inline text file. Open a downloaded CBZ, EPUB, PDF, plain text, Markdown, or HTML file from your device to read it inside Kinora with saved progress and bookmarks.
             </p>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' }}>
-              <button type="button" className="btn btn-primary" onClick={() => fileInputRef.current?.click()}>
+              <button type="button" className="btn btn-primary" disabled={loadingFile} onClick={() => fileInputRef.current?.click()}>
                 <Icon name="folder" size={16} />
                 <span>Open Local Book (.cbz, .epub, .pdf, .txt)</span>
               </button>
-              <button type="button" className="btn btn-secondary" onClick={() => setUseSamplePreview(true)}>
+              <button type="button" className="btn btn-secondary" onClick={() => { setReaderStatus(''); setUseSamplePreview(true) }}>
                 <span>Preview Reader Typography</span>
               </button>
             </div>

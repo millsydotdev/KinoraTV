@@ -60,8 +60,8 @@ for (const group of testPlan.groups) {
   accepted &&= outcome.accepted
   save()
 }
-// Preserve all pre-existing Node suites, even if a Vitest partition failed.
-const material = run(['--test', '--test-concurrency=1', 'scripts/material-role-register.node-test.mjs', 'scripts/generate-changelog.node-test.cjs', 'scripts/draft-changelog.node-test.cjs', 'scripts/android-update-verifier.node-test.cjs', 'scripts/operator-preflight.node-test.mjs', 'scripts/native-smoke/control-readiness.test.mjs'], { stdio: 'inherit' })
+// Preserve the exact Node suites, even if a Vitest partition failed.
+const material = run(['--test', '--test-concurrency=1', ...testPlan.nodeSuiteFiles], { stdio: 'inherit' })
 record.priorNodeSuites = { exit: material.status, signal: material.signal, accepted: material.status === 0 }
 record.accepted = accepted && record.priorNodeSuites.accepted
 record.completedAt = new Date().toISOString()

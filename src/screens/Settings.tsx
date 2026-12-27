@@ -317,7 +317,18 @@ function revealSelectedSettingResult(popup: HTMLDivElement) {
 function SettingsSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const navigate = useNavigate()
   const listId = useId()
-  const [activeIndex, setActiveIndex] = useState(-1)
+  // Selection belongs to this search instance and its committed query.
+  // Retire it during the query render, not from a later passive effect that
+  // can erase a keyboard selection made against the already-visible list.
+  const [selection, setSelection] = useState({ query: value, index: -1 })
+  if (selection.query !== value) setSelection({ query: value, index: -1 })
+  const activeIndex = selection.query === value ? selection.index : -1
+  const selectIndex = (next: number | ((index: number) => number)) => {
+    setSelection(previous => ({
+      query: value,
+      index: typeof next === 'function' ? next(previous.query === value ? previous.index : -1) : next,
+    }))
+  }
   const [popupOpen, setPopupOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -328,7 +339,6 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
     return Number(b.label.toLowerCase() === query) - Number(a.label.toLowerCase() === query)
   }) : []
 
-  useEffect(() => setActiveIndex(-1), [value])
   const showPopup = popupOpen && words.length > 0
   useLayoutEffect(() => {
     const popup = scrollRef.current
@@ -389,10 +399,10 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown' && matches.length) {
             event.preventDefault()
-            setActiveIndex((index) => index < matches.length - 1 ? index + 1 : 0)
+            selectIndex((index) => index < matches.length - 1 ? index + 1 : 0)
           } else if (event.key === 'ArrowUp' && matches.length) {
             event.preventDefault()
-            setActiveIndex((index) => index > 0 ? index - 1 : matches.length - 1)
+            selectIndex((index) => index > 0 ? index - 1 : matches.length - 1)
           } else if (event.key === 'Enter' && matches.length) {
             event.preventDefault()
             openMatch(activeIndex >= 0 ? activeIndex : 0)
@@ -429,7 +439,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
                     aria-label={match.label}
                     aria-description={settingDescription(match)}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => setActiveIndex(index)}
+                    onMouseEnter={() => selectIndex(index)}
                     onClick={() => openMatch(index)}
                   >
                     <span className="settings-search-result-body">

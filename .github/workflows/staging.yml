@@ -51,6 +51,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify staging policy and artifact receipts
+        run: node --test scripts/staging-artifacts.node-test.cjs
+
       - name: Execute Quality Gate
         run: bash scripts/quality-gate.sh
 
@@ -115,54 +118,61 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Tauri Staging Package
+      - name: Build Unsigned Tauri Staging Package
+        if: github.event_name != 'workflow_dispatch' || inputs.dry_run != false
+        shell: bash
+        run: npm run tauri:build:staging -- --target ${{ matrix.target }} --no-sign
+
+      - name: Build Signed Tauri Staging Package
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || secrets.TAURI_SIGNING_KEY_PASSWORD }}
         shell: bash
         run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npm run tauri:build:staging -- --target ${{ matrix.target }}
-          else
-            npm run tauri:build:staging -- --target ${{ matrix.target }} --no-sign
-          fi
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          npm run tauri:build:staging -- --target ${{ matrix.target }}
 
-      - name: Generate SHA-256 Checksums (Linux / macOS)
-        if: runner.os != 'Windows'
+      - name: Verify and collect platform artifacts
+        env:
+          STAGING_SIGNING_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && 'signed' || 'unsigned' }}
         shell: bash
-        run: |
-          cd src-tauri/target/${{ matrix.target }}/release/bundle
-          find . -type f \( \( -name "*Kinora*" -o -name "*kinora*" \) -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.dmg" -o -name "*.tar.gz" -o -name "*.zip" \) \) -exec sha256sum {} + > SHA256SUMS-staging-${{ matrix.platform }}.txt
-          cat SHA256SUMS-staging-${{ matrix.platform }}.txt
-
-      - name: Generate SHA-256 Checksums (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Set-Location -Path "src-tauri/target/${{ matrix.target }}/release/bundle"
-          $files = Get-ChildItem -Recurse -File -Include "*.exe", "*.msi", "*.zip"
-          $hashes = foreach ($f in $files) {
-            $h = Get-FileHash -Path $f.FullName -Algorithm SHA256
-            "$($h.Hash.ToLower())  $($f.Name)"
-          }
-          $hashes | Out-File -Encoding ascii -FilePath "SHA256SUMS-staging-${{ matrix.platform }}.txt"
-          Get-Content "SHA256SUMS-staging-${{ matrix.platform }}.txt"
+        run: node scripts/staging-artifacts.cjs collect "src-tauri/target/${{ matrix.target }}/release/bundle" staging-platform "${{ matrix.platform }}" "$STAGING_SIGNING_MODE"
 
       - name: Upload Platform Staging Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kinora-staging-${{ matrix.platform }}
-          path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/**
-            !src-tauri/target/${{ matrix.target }}/release/bundle/**/build
+          name: kinora-staging-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
+          path: staging-platform/
           if-no-files-found: error
           retention-days: 14
 
+  verify-staging:
+    name: Verify all four platform artifacts
+    needs: build-staging
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download staging artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: kinora-staging-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: staging-artifacts
+      - name: Verify platform receipts and consolidation
+        env:
+          STAGING_SIGNING_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && 'signed' || 'unsigned' }}
+        run: |
+          node scripts/staging-artifacts.cjs consolidate staging-artifacts staging-dist "$STAGING_SIGNING_MODE"
+          node scripts/staging-artifacts.cjs hashes staging-dist
+
   publish-staging:
     name: Publish Staging Release
-    needs: build-staging
-    if: (inputs.dry_run != true) && needs.build-staging.result == 'success'
+    needs: verify-staging
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && needs.verify-staging.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -186,18 +196,15 @@ jobs:
       - name: Download all staging artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: kinora-staging-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: staging-artifacts
 
       - name: Consolidate Staging Artifacts and Checksums
         run: |
-          mkdir -p staging-dist
-          find staging-artifacts -type f -name "SHA256SUMS-staging-*.txt" -exec cat {} + > staging-dist/SHA256SUMS-staging.txt
-          find staging-artifacts -type f \( -name "*Kinora*" -o -name "*kinora*" \) -a \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage*" -o -name "*.dmg" -o -name "*.exe*" -o -name "*.msi*" -o -name "*.tar.gz*" -o -name "*.zip*" \) -exec cp {} staging-dist/ \;
-          if find staging-dist -maxdepth 1 -type f -name "*.sig" | grep -q .; then
-            node scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest
-          else
-            echo "Unsigned staging build: skipping staging-latest/latest.json updater manifest."
-          fi
+          node scripts/staging-artifacts.cjs consolidate staging-artifacts staging-dist signed
+          node scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest
+          node scripts/staging-artifacts.cjs verify-latest staging-dist
+          node scripts/staging-artifacts.cjs hashes staging-dist
           echo "=== Consolidated Staging Distribution Contents ==="
           ls -la staging-dist
           cat staging-dist/SHA256SUMS-staging.txt

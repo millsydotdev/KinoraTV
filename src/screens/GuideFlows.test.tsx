@@ -5,7 +5,7 @@
 // clock-change test is deterministic (this file runs in its own process).
 process.env.TZ = 'Europe/London'
 
-import { act, type ReactNode } from 'react'
+import { act, useLayoutEffect, type ComponentType, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -134,20 +134,24 @@ function TaskProbe() {
   const { tasks } = useBackgroundTasks()
   return <output data-recording-tasks hidden>{JSON.stringify(tasks)}</output>
 }
-async function mount(path: string, withProfile = false, withTasks = false, initialGuides: guideMatching.GuideSource[] = []) {
+type GuideFixture = {root: Root; host: HTMLDivElement}
+async function mount(path: string, withProfile = false, withTasks = false, initialGuides: guideMatching.GuideSource[] = [],
+  afterCommit: (fixture: GuideFixture) => Promise<void> = settle, CommittedProbe?: ComponentType<{fixture: GuideFixture}>) {
   host = document.createElement('div')
   document.body.append(host)
-  root = createRoot(host)
+  const fixture = { root: createRoot(host), host }
+  root = fixture.root
   const Wrapper = withProfile ? ProfileProvider : ({ children }: { children: ReactNode }) => children
   const Tasks = withTasks ? BackgroundTaskProvider : ({ children }: { children: ReactNode }) => children
   await act(async () => {
-    root!.render(
+    fixture.root.render(
       <MemoryRouter initialEntries={[path]}><Wrapper>
         <StoreProvider initialGuides={initialGuides}>
           <Tasks><ToastProvider>
             {withTasks && <TaskProbe />}
             {withProfile && <RecordingProfileProbe />}
             <Navigator />
+            {CommittedProbe && <CommittedProbe fixture={fixture} />}
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/recordings" element={<Recordings />} />
@@ -165,7 +169,8 @@ async function mount(path: string, withProfile = false, withTasks = false, initi
       </Wrapper></MemoryRouter>,
     )
   })
-  await settle()
+  await afterCommit(fixture)
+  return fixture
 }
 async function unmount() {
   if (!root) return
@@ -1390,23 +1395,102 @@ describe('Live TV with a guide', () => {
       show(`Current Schedule ${i}`, -10, 10),
       show(`Next Schedule ${i}`, 10, 20),
     ] }]))
-    await mount('/live?view=channels&guideDay=2')
-    const card = (index: number) => [...document.querySelectorAll('.channel-card')].find((el) =>
-      el.querySelector('.channel-wordmark')?.textContent === `Schedule Channel ${String(index).padStart(3, '0')}`)
     const calls = () => native.guideProgrammes.mock.calls as [GuideQuery[], number, number][]
-    const queried = (id: string) => calls().some(([queries]) => queries.some(q => q.ids.includes(id)))
-    expect(document.querySelectorAll('.channel-card')).toHaveLength(120)
-    expect(card(119)?.textContent).toContain('Current Schedule 119')
-    expect(card(119)?.textContent).toContain('Next Schedule 119')
-    expect(queried('cards-120')).toBe(false)
-    await click(document.querySelector('.live-more')!)
-    expect(document.querySelectorAll('.channel-card')).toHaveLength(240)
-    expect(card(239)?.textContent).toContain('Current Schedule 239')
-    expect(card(239)?.textContent).toContain('Next Schedule 239')
-    expect(queried('cards-244')).toBe(false)
-    await click(document.querySelector('.live-more')!)
-    expect(card(244)?.textContent).toContain('Current Schedule 244')
-    expect(card(244)?.textContent).toContain('Next Schedule 244')
+    const today = new Date(now).setHours(0, 0, 0, 0)
+    const tomorrow = new Date(now).setHours(24, 0, 0, 0)
+    // Dedicated test-local layout receipt; the suite Navigator publishes
+    // during render and is not a committed owner for this readiness assertion.
+    let committed: {fixture: GuideFixture; store: ReturnType<typeof useStore>} | null = null
+    function PageProbe({fixture}: {fixture: GuideFixture}) {
+      const store = useStore()
+      useLayoutEffect(() => {
+        const receipt = {fixture, store}
+        committed = receipt
+        return () => { if (committed === receipt) committed = null }
+      }, [fixture, store])
+      return null
+    }
+    // Wait for the actual committed per-member readiness from both days, not
+    // a fixed number of no-op React acts. Retain the same maximum ten extra
+    // flushes, never proceed with pending/unavailable/failed receipts.
+    const assertFixtureCurrent = (fixture: GuideFixture) => {
+      if (root !== fixture.root || host !== fixture.host || !fixture.host.isConnected ||
+          (committed !== null && committed.fixture !== fixture)) {
+        throw new Error('Paged Guide fixture retired before readiness/action.')
+      }
+    }
+    const pageReady = (count: number, fixture: GuideFixture) => {
+      assertFixtureCurrent(fixture)
+      const receipt = committed
+      if (!receipt) return false
+      const store = receipt.store
+      for (let index = 0; index < count; index++) {
+        const id = channelId(`tvg:cards-${index}`)
+        const channel = store.findChannel(id)
+        const ready = channel?.id === id && store.guideWindowReadiness(today,channel) === 'ready' &&
+          store.guideWindowReadiness(tomorrow,channel) === 'ready'
+        assertFixtureCurrent(fixture)
+        if (committed !== receipt || !ready) return false
+      }
+      return true
+    }
+    const settlePage = (count: number) => async (fixture: GuideFixture) => {
+      for (let remaining = 10; !pageReady(count,fixture) && remaining > 0; remaining--) {
+        assertFixtureCurrent(fixture)
+        await act(async () => {
+          assertFixtureCurrent(fixture)
+          await Promise.resolve()
+          assertFixtureCurrent(fixture)
+        })
+        assertFixtureCurrent(fixture)
+      }
+      expect(pageReady(count,fixture), `all ${count} exact card owners settled for both days`).toBe(true)
+    }
+    const fixture = await mount('/live?view=channels&guideDay=2', false, false, [], settlePage(120), PageProbe)
+    const nextPage = async (count: number) => {
+      assertFixtureCurrent(fixture)
+      const more = fixture.host.querySelector<HTMLElement>('.live-more')
+      expect(more).not.toBeNull()
+      await act(async () => {
+        assertFixtureCurrent(fixture)
+        expect(more!.isConnected && fixture.host.contains(more)).toBe(true)
+        more!.click()
+      })
+      assertFixtureCurrent(fixture)
+      await settlePage(count)(fixture)
+      assertFixtureCurrent(fixture)
+    }
+    const verifyPage = (count: number) => {
+      assertFixtureCurrent(fixture)
+      // One real mounted DOM inventory per page. The old helper walked all
+      // cards and queried each wordmark separately for every tail assertion
+      // (1,210+ redundant selector walks for the three pages).
+      const cards = fixture.host.querySelectorAll<HTMLElement>('.channel-card')
+      expect(cards).toHaveLength(count)
+      const index = count - 1
+      const tail = cards[index]!
+      expect(tail.querySelector('.channel-wordmark')?.textContent).toBe(`Schedule Channel ${String(index).padStart(3, '0')}`)
+      const rendered = tail.textContent
+      expect(rendered).toContain(`Current Schedule ${index}`)
+      expect(rendered).toContain(`Next Schedule ${index}`)
+
+      // For each actual day, every admitted card must be covered and no
+      // future page ID may appear early. Do not infer coverage from the tail.
+      const expected = new Set(Array.from({length:count},(_,id)=>`cards-${id}`))
+      const byDay = new Map([[today,new Set<string>()],[tomorrow,new Set<string>()]])
+      for (const [queries, from] of calls()) {
+        const ids = byDay.get(from)
+        expect(ids).toBeDefined()
+        for (const query of queries) for (const id of query.ids) ids!.add(id)
+      }
+      for (const ids of byDay.values()) expect(ids).toEqual(expected)
+      assertFixtureCurrent(fixture)
+    }
+    verifyPage(120)
+    await nextPage(240)
+    verifyPage(240)
+    await nextPage(245)
+    verifyPage(245)
     expect(native.openStream).not.toHaveBeenCalled()
     for (const [queries, from] of calls()) {
       expect(queries.flatMap(q => q.ids).length).toBeLessThanOrEqual(100)

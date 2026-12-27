@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { localMovieRef, localSeriesRef, mediaServerMovieRef, mediaServerSeriesRef } from '../data/refs'
 import { isExternalItemKidSafe, isMediaServerItemKidSafe } from '../lib/kidsMode'
+import { classificationDisplayLabel, displayClassificationForMediaServer } from '../lib/titleClassification'
 import type { MediaServerConfig, MediaServerItem } from '../lib/mediaServer'
 import type { LocalMovie, LocalSeries } from '../lib/native'
 import { Icon } from './Icon'
@@ -22,7 +23,7 @@ type VideoResult = {
 type ResultGroup = { label: string; rows: VideoResult[] }
 
 export function pickPersonalVideoResults({
-  kind, local, items, servers, query, sort, year = 'All', isKidsMode, watched, hideWatched,
+  kind, local, items, servers, query, sort, year = 'All', isKidsMode, watched, hideWatched, showMediaRatings,
 }: {
   kind: 'movie' | 'series'
   local: readonly (LocalMovie | LocalSeries)[]
@@ -34,10 +35,11 @@ export function pickPersonalVideoResults({
   isKidsMode: boolean
   watched: readonly string[]
   hideWatched: boolean
+  showMediaRatings: boolean
 }): ResultGroup[] {
   const path = kind === 'movie' ? '/movies/' : '/series/'
   const watchedRefs = new Set(watched)
-  const sourceNames = new Map(servers.map(server => [server.id, server.name]))
+  const sourceById = new Map(servers.map(server => [server.id, server]))
   const matches = (title: string, itemYear?: number | null, edition?: string | null) =>
     (year === 'All' || String(itemYear) === year) &&
     (!query || title.toLowerCase().includes(query) || Boolean(edition?.toLowerCase().includes(query)))
@@ -74,16 +76,18 @@ export function pickPersonalVideoResults({
     }]
   }).sort(compare)
   const serverRows = items.flatMap(item => {
-    if (item.kind !== kind || !sourceNames.has(item.serverId) || !matches(item.title, item.year)) return []
+    const source = sourceById.get(item.serverId)
+    if (item.kind !== kind || !source || source.serverType !== item.serverType || !matches(item.title, item.year)) return []
     if (isKidsMode && !isMediaServerItemKidSafe(item)) return []
     const routeId = 'ms:' + item.serverId + ':' + item.id
     const ref = kind === 'movie' ? mediaServerMovieRef(item.serverId, item.id) : mediaServerSeriesRef(item.serverId, item.id)
     const isWatched = watchedRefs.has(ref)
     if (hideWatched && isWatched) return []
+    const classification = showMediaRatings ? displayClassificationForMediaServer(item.sourceClassification) : null
     return [{
       ref, to: path + encodeURIComponent(routeId), title: item.title, year: item.year, watched: isWatched,
       art: item.posterUrl ?? undefined,
-      line: [item.year, sourceNames.get(item.serverId) || 'Media server', item.serverType.toUpperCase()].filter(Boolean).join(' · '),
+      line: [item.year, source.name || 'Media server', item.serverType.toUpperCase(), classification ? classificationDisplayLabel(classification) : null].filter(Boolean).join(' · '),
     }]
   }).sort(compare)
   return [

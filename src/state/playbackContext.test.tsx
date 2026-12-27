@@ -11,6 +11,7 @@ import {
   type UniversalPlaybackContextValue,
 } from './playbackContext'
 import { dispatchKinoraCommand } from '../lib/commands'
+import { executeVoiceAction } from '../lib/voiceCommand'
 import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
 import { StoreProvider } from './store'
 import { ProfileProvider, useProfiles } from './profiles'
@@ -121,6 +122,47 @@ describe('Universal PlaybackContext', () => {
       for(const [key,raw] of [[storageKey,previousCalibration],['kinora.profiles.v1',previousRegistry],['kinora.active_profile.v1',previousActive]] as const)
         if(raw===null)localStorage.removeItem(key);else localStorage.setItem(key,raw)
     }
+  })
+
+  it('typed pause and resume refuse idle/unattached/retired decoders and accept only current attached transport requests',async()=>{
+    // StoreProvider already mounts PlaybackProvider. Use the one real dock
+    // and command authority, not a nested second idle provider/listener.
+    await act(async()=>root.render(<StoreProvider><TestConsumer/></StoreProvider>))
+    const voice=(command:'pause'|'play')=>executeVoiceAction({type:'playback',command},()=>{})
+    expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+    await act(async()=>{ currentContext?.playStream({ref:'movie:voice-owned',title:'Owned stream',streamUrl:'http://kstream.localhost/voice-owned.mp4',isLive:false}) })
+    expect(currentContext?.telemetryReady).toBe(false)
+    const video=currentContext!.videoRef.current!
+    let paused=false
+    Object.defineProperty(video,'paused',{configurable:true,get:()=>paused})
+    const pause=vi.spyOn(video,'pause').mockImplementation(()=>{paused=true;video.dispatchEvent(new Event('pause'))})
+    const play=vi.spyOn(video,'play').mockImplementation(async()=>{paused=false;video.dispatchEvent(new Event('playing'))})
+    pause.mockClear();play.mockClear()
+    expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+    expect(pause).not.toHaveBeenCalled();expect(play).not.toHaveBeenCalled()
+    Object.defineProperty(video,'currentSrc',{configurable:true,get:()=> 'http://kstream.localhost/voice-owned.mp4'})
+    Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    await act(async()=>{video.dispatchEvent(new Event('loadstart'));video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'))})
+    expect(currentContext?.telemetryReady).toBe(true)
+    pause.mockClear();play.mockClear()
+    await act(async()=>{expect(voice('pause')).toBe(true);expect(voice('pause')).toBe(true)})
+    expect(pause).toHaveBeenCalledTimes(1);expect(paused).toBe(true)
+    await act(async()=>{expect(voice('play')).toBe(true);expect(voice('play')).toBe(true)})
+    expect(play).toHaveBeenCalledTimes(1);expect(paused).toBe(false)
+    // Async refusal is not a playback success. The existing engine must expose
+    // its paused state and recovery hint after accepting the transport request.
+    await act(async()=>expect(voice('pause')).toBe(true))
+    play.mockRejectedValueOnce(new Error('Decoder refused start'))
+    await act(async()=>expect(voice('play')).toBe(true))
+    expect(currentContext?.playbackState).toMatchObject({status:'paused',message:'Press Play to start.'})
+    expect(paused).toBe(true)
+    const writes=[pause.mock.calls.length,play.mock.calls.length]
+    // A reused node with another source is no longer that admitted attachment.
+    Object.defineProperty(video,'currentSrc',{configurable:true,get:()=> 'http://kstream.localhost/foreign.mp4'})
+    expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+    expect([pause.mock.calls.length,play.mock.calls.length]).toEqual(writes)
+    await act(async()=>currentContext?.stopPlayback())
+    expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
   })
 
   it('routes absolute remote seek once to the active seekable decoder', async () => {

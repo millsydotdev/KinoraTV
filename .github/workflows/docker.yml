@@ -105,6 +105,22 @@ jobs:
           fi
           echo "Kinora Server container verified successfully for version ${{ steps.ver.outputs.version }}."
 
+      # Scan the same runner-local tag used by the health check, not a registry
+      # fallback. Later publishing builds again; this does not establish that
+      # any published digest or other architecture was scanned.
+      - name: Scan locally verified Kinora Server image for vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          scan-type: image
+          image-ref: kinora-server:verify
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
       - name: Log in to GitHub Container Registry
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.push_images == true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

@@ -73,3 +73,22 @@ test('observed contention-sensitive screen suites are serialized without omittin
   assert.equal(new Set(result.groups.map(group => group.name)).size, result.groups.length)
   assert.deepEqual(result.groups.flatMap(group => group.files).sort(), result.files)
 })
+
+test('ordinary frontend plans both release-contract Node suites exactly once, outside Vitest discovery', () => {
+  const nodeSuites = [
+    'scripts/material-role-register.node-test.mjs',
+    'scripts/generate-changelog.node-test.cjs',
+    'scripts/draft-changelog.node-test.cjs',
+    'scripts/android-update-verifier.node-test.cjs',
+    'scripts/operator-preflight.node-test.mjs',
+    'scripts/native-smoke/control-readiness.test.mjs',
+    'scripts/staging-artifacts.node-test.cjs',
+    'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
+  ].sort()
+  const result = plan(root, listing)
+  assert.deepEqual(result.nodeSuiteFiles, nodeSuites)
+  for (const file of nodeSuites) {
+    assert.ok(!result.groups.some(group => group.files.includes(file)), file)
+    assert.throws(() => plan(root, [...listing, { file }]), /Node-only suite unexpectedly discovered/)
+  }
+})

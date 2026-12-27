@@ -157,6 +157,29 @@ describe('Kinora Central Application Command Dispatcher', () => {
     window.removeEventListener('kinora:command', domListener)
   })
 
+  it('treats explicit refusal as unavailable while preserving legacy void and accepted handlers', () => {
+    const command = { type: 'pausePlayback', source: 'voice' } as const
+    const observer = vi.fn()
+    window.addEventListener('kinora:command:pausePlayback', observer)
+    const legacy = vi.fn(() => {})
+    const unregLegacy = registerCommandHandler('pausePlayback', legacy)
+    const unregRefused = registerCommandHandler('pausePlayback', () => false)
+    try {
+      expect(dispatchKinoraCommand(command, { requireHandler: true })).toBe(false)
+      expect(legacy).toHaveBeenCalledTimes(1)
+      expect(observer).not.toHaveBeenCalled()
+      unregRefused()
+      expect(dispatchKinoraCommand(command, { requireHandler: true })).toBe(true)
+      const unregAccepted = registerCommandHandler('pausePlayback', () => true)
+      try { expect(dispatchKinoraCommand(command, { requireHandler: true })).toBe(true) }
+      finally { unregAccepted() }
+      expect(observer).toHaveBeenCalledTimes(2)
+    } finally {
+      unregRefused(); unregLegacy()
+      window.removeEventListener('kinora:command:pausePlayback', observer)
+    }
+  })
+
   it('safely handles errors thrown inside command listeners', () => {
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const faultyHandler = vi.fn(() => {

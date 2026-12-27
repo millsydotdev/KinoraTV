@@ -95,6 +95,67 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  function openingStatus() {
+    return container.querySelector('.book-reader-status[role="status"]')
+  }
+
+  function openFileActions() {
+    return [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .filter((button) => button.title.startsWith('Open a local') || button.textContent?.startsWith('Open Local Book ('))
+  }
+
+  async function chooseHeldText(name: string, text: string) {
+    const file = new File([text], name + '.txt', { type: 'text/plain' })
+    const bytes = await file.arrayBuffer()
+    let resolve!: (bytes: ArrayBuffer) => void
+    let reject!: (error: Error) => void
+    const pending = new Promise<ArrayBuffer>((ok, fail) => { resolve = ok; reject = fail })
+    vi.spyOn(file, 'arrayBuffer').mockReturnValueOnce(pending)
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
+    return {
+      resolve: () => act(async () => resolve(bytes)),
+      reject: (message: string) => act(async () => reject(new Error(message))),
+    }
+  }
+
+  it.each(['success', 'failure'])('announces local book opening until the actual file read completes with %s', async (outcome) => {
+    await act(async () => root.render(<BookReaderModal isOpen onClose={() => {}} title="Owned empty reader" />))
+    expect(openFileActions()).toHaveLength(2)
+    const held = await chooseHeldText('Selected edition', 'Selected text from the file.')
+    expect(openingStatus()?.textContent).toBe('Opening local book…')
+    expect(openFileActions().map((button) => button.disabled)).toEqual([true, true])
+    if (outcome === 'success') {
+      await held.resolve()
+      // The real parser still awaits SHA-256 edition identity after the bytes.
+      await vi.waitFor(async () => { await act(async () => {}); expect(openingStatus()?.textContent).toBe('Opened "Selected edition" (TXT)') })
+      expect(container.querySelector('[aria-label="Reading content"]')?.textContent).toContain('Selected text from the file.')
+      expect(container.textContent).not.toContain('No Book File Loaded')
+      expect(openFileActions().map((button) => button.disabled)).toEqual([false])
+    } else {
+      await held.reject('Selected file could not be read.')
+      expect(openingStatus()?.textContent).toBe('')
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe('Selected file could not be read.')
+      expect(openFileActions().map((button) => button.disabled)).toEqual([false, false])
+    }
+  })
+
+  it.each(['success', 'failure'])('keeps the replacement loading announcement when a retired file ends with %s', async (outcome) => {
+    await openReader()
+    const old = await chooseHeldText('Retired edition', 'Retired file contents.')
+    const replacement = await chooseHeldText('Replacement edition', 'Replacement file contents.')
+    if (outcome === 'success') await old.resolve()
+    else await old.reject('Retired file failed.')
+    expect(openingStatus()?.textContent).toBe('Opening local book…')
+    expect(openFileActions().map((button) => button.disabled)).toEqual([true])
+    expect(container.textContent).not.toMatch(/Retired edition|Retired file failed|Retired file contents/)
+    await replacement.resolve()
+    await vi.waitFor(async () => { await act(async () => {}); expect(openingStatus()?.textContent).toBe('Opened "Replacement edition" (TXT)') })
+    expect(container.textContent).toContain('Replacement file contents.')
+    expect(openFileActions().map((button) => button.disabled)).toEqual([false])
+  })
+
   it.each(['success', 'failure'])('ignores a %s from a local file selected in a previous reader session', async (outcome) => {
     const first = { id: 'txt:first-reader', title: 'First reader', author: 'Author', format: 'txt' as const, chapters }
     const second = { id: 'txt:second-reader', title: 'Second reader', author: 'Author', format: 'txt' as const, chapters }
@@ -114,10 +175,12 @@ describe('Book reader keyboard and modal behavior', () => {
     const openFile = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.title.startsWith('Open a local'))
     expect(openFile()?.disabled).toBe(true)
+    expect(openingStatus()?.textContent).toBe('Opening local book…')
 
     await render(false)
     await render(true, second)
     expect(openFile()?.disabled).toBe(false)
+    expect(openingStatus()?.textContent).toBe('')
     await act(async () => {
       if (outcome === 'success') release(staleBytes)
       else fail(new Error('Old session file failed.'))
@@ -125,6 +188,7 @@ describe('Book reader keyboard and modal behavior', () => {
     const contents = container.querySelector('dialog[aria-label="Reading: Second reader"]')
     expect(contents?.textContent).toContain('First chapter text.')
     expect(contents?.textContent).not.toMatch(/Stale edition|Old session file failed/)
+    expect(openingStatus()?.textContent).toBe('')
     expect(openFile()?.disabled).toBe(false)
     expect(localStorage.getItem('kinora.reading_progress.v1') ?? '').not.toContain('Stale edition')
   })

@@ -588,8 +588,8 @@ function SeriesBrowseLanding() {
   const includePersonalResults = (activeTab === 'browse' || activeTab === 'a-z') && category === 'All' && provider === 'All' && !selectedGenre
   const personalResults = useMemo(() => includePersonalResults ? pickPersonalVideoResults({
     kind: 'series', local: localCatalogue.series, items: mediaServerSeries, servers: mediaServers,
-    query: normalizedQuery, sort, isKidsMode, watched: library.watched, hideWatched: false,
-  }) : [], [includePersonalResults, localCatalogue.series, mediaServerSeries, mediaServers, normalizedQuery, sort, isKidsMode, library.watched])
+    query: normalizedQuery, sort, isKidsMode, watched: library.watched, hideWatched: false, showMediaRatings: store.prefs.showMediaRatings,
+  }) : [], [includePersonalResults, localCatalogue.series, mediaServerSeries, mediaServers, normalizedQuery, sort, isKidsMode, library.watched, store.prefs.showMediaRatings])
   const hasPersonalResults = personalResults.length > 0
 
   const sourceName = (id: string) => sourceNames[id] ?? 'Provider'

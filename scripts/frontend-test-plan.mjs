@@ -1,6 +1,18 @@
 // Exact full-inventory partition and reporter verification. No timeout/retry changes.
 import path from 'node:path'
 
+// Exact Node-only inventory carried by the ordinary frontend suite.
+export const NODE_SUITE_FILES = Object.freeze([
+  'scripts/material-role-register.node-test.mjs',
+  'scripts/generate-changelog.node-test.cjs',
+  'scripts/draft-changelog.node-test.cjs',
+  'scripts/android-update-verifier.node-test.cjs',
+  'scripts/operator-preflight.node-test.mjs',
+  'scripts/native-smoke/control-readiness.test.mjs',
+  'scripts/staging-artifacts.node-test.cjs',
+  'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
+])
+
 export const SERIAL_FILES = Object.freeze([
   'src/screens/Setup.test.tsx',
   'src/screens/GuideFlows.test.tsx',
@@ -48,6 +60,11 @@ export function plan(root, listing, workers = 2) {
     throw new Error('Frontend test workers must be 1 or 2')
   }
   const files = unique(listing.map((item) => normalizeFile(root, item.file)), 'Vitest discovery')
+  const nodeSuiteFiles = unique(NODE_SUITE_FILES, 'Node suite inventory')
+  const nodeSuiteSet = new Set(nodeSuiteFiles)
+  if (files.some((file) => nodeSuiteSet.has(file))) {
+    throw new Error('Node-only suite unexpectedly discovered by Vitest')
+  }
   const critical = new Set(SERIAL_FILES)
   const serial = files.filter((file) => critical.has(file))
   const regular = files.filter((file) => !critical.has(file))
@@ -59,7 +76,7 @@ export function plan(root, listing, workers = 2) {
   ]
   const union = unique(groups.flatMap((group) => group.files), 'test partition')
   if (JSON.stringify(union) !== JSON.stringify(files)) throw new Error('Test partition is incomplete')
-  return { files, groups }
+  return { files, groups, nodeSuiteFiles }
 }
 
 export function verifyReport(root, expected, report) {

@@ -85,6 +85,13 @@ test('staging development and build select their own frontend mode and isolated 
   assert.equal(staging.identifier, production.identifier + '.staging');
   assert.equal(production.productName, 'Kinora');
   assert.equal(staging.productName, 'Kinora Staging');
+  // The desktop launchers must not target the same installed executable.
+  const cargo = fs.readFileSync(path.join(root, 'src-tauri/Cargo.toml'), 'utf8');
+  assert.match(cargo, /^default-run = "kinora"$/m);
+  assert.match(cargo, /\[\[bin\]\]\s*name = "kinora"\s*path = "src\/main.rs"/m);
+  assert.equal(production.mainBinaryName ?? 'kinora', 'kinora');
+  assert.equal(staging.mainBinaryName, 'kinora-staging');
+  assert.notEqual(staging.mainBinaryName, production.mainBinaryName ?? 'kinora');
   assert.equal(production.app.windows[0].title, 'Kinora');
   assert.equal(staging.app.windows[0].title, 'Kinora [Staging]');
   assert.equal(pkg.scripts.dev, 'vite');

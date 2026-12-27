@@ -2691,9 +2691,16 @@ function useStoreValue(
         for (const id of members) {
           const member = allChannelsById.get(id)
           if (!member) continue
+          // A checked member already has the exact current day receipt;
+          // scope is needed only for an unchecked member's loading label.
+          // Avoid rebuilding guide candidate arrays for every ready card on
+          // both current/next lookups during unrelated batch publications.
+          if (checked?.has(id)) {
+            if (days.get(day)?.has(id)) covered = true
+            continue
+          }
           const scope = guideScope(member)
-          if (!checked?.has(id) && (scope.importing || scope.pendingCacheIds.some((guide) => restoringGuideIds.has(guide)) || scope.owners.length > 0)) return 'loading'
-          if (checked?.has(id) && days.get(day)?.has(id)) covered = true
+          if (scope.importing || scope.pendingCacheIds.some((guide) => restoringGuideIds.has(guide)) || scope.owners.length > 0) return 'loading'
         }
         return covered ? 'ready' : 'unavailable'
       },

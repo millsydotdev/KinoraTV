@@ -298,6 +298,74 @@ let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
     expect(currentLib.audioQueue).toEqual([old])
   })
 
+  const sameRawIdTrack = (name: string, id = 'shared-provider-raw-id'): AudioTrackState => ({
+    id, name, provider: 'Authored source', streamUrl: 'https://fixture.invalid/' + name + '.wav', mediaType: 'music',
+  })
+
+  it('Previous restores acknowledged Music from a different source sharing the raw ID and preserves unrelated Up Next rows', async () => {
+    const a = sameRawIdTrack('A'), b = sameRawIdTrack('B'), c = sameRawIdTrack('C')
+    const unrelated = sameRawIdTrack('unrelated', 'unrelated-id')
+    const duplicateB = { ...b, name: 'Same source queued occurrence' }
+    await act(async () => currentLib.playAudio(a))
+    const occurrenceA = currentLib.musicHistoryOccurrence!
+    await act(async () => currentLib.reportMusicHistoryPlayback(occurrenceA))
+    await act(async () => currentLib.playAudio({ ...a }))
+    expect(currentLib.musicHistoryOccurrence).toBe(occurrenceA)
+    await act(async () => currentLib.playAudio(b))
+    const occurrenceB = currentLib.musicHistoryOccurrence!
+    expect(occurrenceB).not.toBe(occurrenceA)
+    await act(async () => {
+      currentLib.reportMusicHistoryPlayback(occurrenceB)
+      currentLib.addToQueue(c); currentLib.addToQueue(unrelated); currentLib.addToQueue(duplicateB)
+    })
+    expect(currentLib.audioHistory).toEqual([a])
+    await act(async () => currentLib.playPreviousTrack())
+    expect(currentLib.currentAudio).toEqual(a)
+    expect(currentLib.musicHistoryOccurrence).not.toBe(occurrenceA)
+    expect(currentLib.audioHistory).toEqual([])
+    expect(currentLib.audioQueue).toEqual([b, c, unrelated])
+    expect(currentLib.audioQueue[0]).toBe(b)
+    expect(currentLib.audioQueue[1]).toBe(c)
+    expect(currentLib.audioQueue[2]).toBe(unrelated)
+  })
+
+  it('History deduplicates only an acknowledged exact Music source, not colliding IDs', async () => {
+    const a = sameRawIdTrack('A'), b = sameRawIdTrack('B'), c = sameRawIdTrack('C')
+    const refused = sameRawIdTrack('refused')
+    const playAndAcknowledge = async (track: AudioTrackState) => {
+      await act(async () => currentLib.playAudio(track))
+      await act(async () => currentLib.reportMusicHistoryPlayback(currentLib.musicHistoryOccurrence!))
+    }
+    await playAndAcknowledge(a)
+    await playAndAcknowledge(b)
+    await playAndAcknowledge(c)
+    await playAndAcknowledge(a)
+    await act(async () => currentLib.playAudio(refused))
+    const retired = currentLib.musicHistoryOccurrence!
+    await act(async () => currentLib.playAudio(b))
+    await act(async () => currentLib.reportMusicHistoryPlayback(retired))
+    expect(currentLib.audioHistory).toEqual([a, c, b])
+    expect(currentLib.audioHistory).not.toContain(refused)
+    expect(currentLib.audioQueue).toEqual([])
+  })
+
+  it('Music sequence deduplication preserves same raw ID sibling sources and other media', async () => {
+    const a = sameRawIdTrack('A'), b = sameRawIdTrack('B'), c = sameRawIdTrack('C')
+    const unrelated = sameRawIdTrack('unrelated', 'unrelated-id')
+    const duplicateA = { ...a, name: 'Same source A' }, duplicateB = { ...b, name: 'Same source B' }
+    const otherMedia: AudioTrackState = { ...a, mediaType: 'audiobook', name: 'Other media' }
+    await act(async () => {
+      currentLib.addToQueue(c); currentLib.addToQueue(duplicateA)
+      currentLib.addToQueue(unrelated); currentLib.addToQueue(duplicateB); currentLib.addToQueue(otherMedia)
+    })
+    await act(async () => currentLib.playAudioSequence([a, b]))
+    expect(currentLib.currentAudio).toBe(a)
+    expect(currentLib.audioQueue).toEqual([b, c, unrelated, otherMedia])
+    expect(currentLib.audioQueue[1]).toBe(c)
+    expect(currentLib.audioQueue[2]).toBe(unrelated)
+    expect(currentLib.audioQueue[3]).toBe(otherMedia)
+  })
+
   it('signals only an actual same-source Music queue selection and leaves repeat policy intact', async () => {
     const first: AudioTrackState = {
       id: 'track-one', name: 'First', provider: 'Local', streamUrl: 'https://music.example/one.ogg', mediaType: 'music',

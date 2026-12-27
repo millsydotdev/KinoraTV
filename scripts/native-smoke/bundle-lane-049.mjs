@@ -7,6 +7,7 @@ import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {physicalPackageBinary,assertLauncherIdentity} from './bundle-lane-049-identity.mjs'
 
 const deadline=performance.now()+330_000
 const remaining=()=>{const ms=Math.floor(deadline-performance.now());assert.ok(ms>0,'overall native operator deadline expired');return ms}
@@ -75,11 +76,11 @@ const prodEndpoint='https://github.com/millsydotdev/KinoraTV/releases/latest/dow
 const stageEndpoint='https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json'
 const prodData=path.join(data,prodId),stageData=path.join(data,stageId)
 const descriptor={
- production:{identifier:prodId,name:'Kinora',title:'Kinora',environment:'Production',packageName:'kinora',wrongEndpoint:stageEndpoint},
- staging:{identifier:stageId,name:'Kinora Staging',title:'Kinora [Staging]',environment:'Staging',packageName:'kinora-staging',wrongEndpoint:prodEndpoint}
+ production:{identifier:prodId,name:'Kinora',title:'Kinora',environment:'Production',packageName:'kinora',binaryName:'kinora',wrongEndpoint:stageEndpoint},
+ staging:{identifier:stageId,name:'Kinora Staging',title:'Kinora [Staging]',environment:'Staging',packageName:'kinora-staging',binaryName:'kinora-staging',wrongEndpoint:prodEndpoint}
 }
 const report={head,tree,version,scope:'Actual unpacked unsigned Linux Debian packages; native WebDriver and X11 window. No installed-system, signature, physical-device or cross-platform claim.',isolation:{...isolation,hostNetworkNamespace:hostNet,hostPidNamespace:hostPid,overallLimitSeconds:330},network:{interfaces:net.map(link=>link.ifname),defaultIPv4:false,defaultIPv6:false},source:{},packages:{},launches:[],headless:[],failure:null}
-for(const file of ['src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
+for(const file of ['src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/bundle-lane-049-identity.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
  const bytes=fs.readFileSync(file);assert.equal(sha(bytes),sha(execFileSync('git',['show',head+':'+file])));report.source[file]=sha(bytes)
 }
 function fileTree(root){
@@ -112,21 +113,18 @@ function extract(lane){
  assert.equal(fields.Package,def.packageName);assert.equal(fields.Version,version)
  assert.equal(fields.Architecture,exec('dpkg',['--print-architecture']))
  exec('dpkg-deb',['--extract',input,root])
- const binary=fs.realpathSync(path.join(root,'usr/bin/kinora'))
- assert.ok(binary.startsWith(root+'/')&&fs.statSync(binary).isFile())
- fs.accessSync(binary,fs.constants.X_OK)
+ const binary=physicalPackageBinary(root,def.binaryName)
  const desktopFiles=findFiles(path.join(root,'usr/share/applications'),'.desktop')
  assert.equal(desktopFiles.length,1)
  const desktop=fs.readFileSync(desktopFiles[0],'utf8')
  const section=desktop.split(/\r?\n/).filter(line=>line&&!line.startsWith('#'))
  const field=key=>section.find(line=>line.startsWith(key+'='))?.slice(key.length+1)
  assert.equal(field('Name'),def.name)
- assert.equal(path.basename(field('Exec')?.trim().split(/\s+/)[0]?.replace(/^"|"$/g,'')??''),'kinora')
  const icon=field('Icon')
- assert.ok(icon)
+ assertLauncherIdentity(field('Exec'),icon,def.binaryName)
  const icons=findFiles(path.join(root,'usr/share/icons'),'.png').filter(file=>path.basename(file,'.png')===icon)
  assert.ok(icons.length>0,'declared package launcher icon must exist')
- report.packages[lane]={sha256:expected[lane],fields,executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName:field('Name'),launcherExec:field('Exec'),icon,iconSha256:icons.map(file=>shaFile(file))}
+ report.packages[lane]={sha256:expected[lane],fields,executable:path.relative(root,binary),executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName:field('Name'),launcherExec:field('Exec'),icon,iconSha256:icons.map(file=>shaFile(file))}
  return binary
 }
 const W='http://127.0.0.1:4444'
@@ -226,6 +224,7 @@ try{
  assert.equal(probe,false,'a preexisting native driver is not allowed')
  const prod=extract('production'),stage=extract('staging')
  assert.notEqual(report.packages.production.launcher,report.packages.staging.launcher)
+ assert.notEqual(report.packages.production.executable,report.packages.staging.executable)
  assert.notEqual(report.packages.production.executableSha256,report.packages.staging.executableSha256)
  const p=randomUUID(),s=randomUUID()
  await launch('production',prod,'production-first',null,p)

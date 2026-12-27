@@ -68,7 +68,10 @@ complete terminal receipt before returning success.
 
 Inside this environment it uses new HOME, XDG data/config/cache/state/runtime
 paths and the dedicated display/session bus for child processes. It checks actual Debian
-package/version/architecture, differing launchers and executables, installed
+package/version/architecture, differing launcher paths and main executable paths (production `usr/bin/kinora`,
+staging `usr/bin/kinora-staging`) and hashes, each launcher targeting its own
+main executable (exact bare name or /usr/bin/<name>, never an alternate directory or
+symlink), exact matching Tauri Icon name, installed
 launcher icon bytes, and the real native X11 title bound to the exact
 extracted executable's process rather than a browser title. Actual native
 app_info and About must agree on product name, exact current SHA/version,
@@ -97,7 +100,8 @@ hashes. If any prerequisite, window title, package name/icon, actual native
 receipt, sentinel, or cleanup condition fails, the row remains unverified.
 Also run the existing version guard, strict Rust tests/Clippy and complete
 hosted quality matrix. An unsigned unpacked Linux package does not prove
-signature validity, OS installation/updater behavior, Windows/macOS/Android,
+signature validity, OS installation/updater behavior (including secondary
+package-path coexistence), Windows/macOS/Android,
 physical devices, or staging publication. Those remain their own gates.
 
 For the staging development command, the maintained configuration test

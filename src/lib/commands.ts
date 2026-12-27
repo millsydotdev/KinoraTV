@@ -44,7 +44,9 @@ export interface KinoraCommand<K extends CommandType = CommandType> {
   timestamp?: number
 }
 
-type CommandHandler<K extends CommandType = CommandType> = (cmd: KinoraCommand<K>) => void
+// Returning false explicitly refuses a typed command. A legacy void return
+// still acknowledges dispatch; an accepted request is not a completion receipt.
+type CommandHandler<K extends CommandType = CommandType> = (cmd: KinoraCommand<K>) => void | boolean
 
 const handlers = new Map<CommandType, Set<CommandHandler<any>>>()
 
@@ -88,13 +90,17 @@ export function dispatchKinoraCommand<K extends CommandType>(
   if (bucket && bucket.size > 0) {
     bucket.forEach((fn) => {
       try {
-        fn(stamped)
+        if (fn(stamped) === false) succeeded = false
       } catch (err) {
         succeeded = false
         console.error(`Error in command handler for ${command.type}:`, err)
       }
     })
   }
+
+  // A guarded command refused by its typed authority must not fall through
+  // to an unqualified DOM listener as an apparently accepted action.
+  if (options.requireHandler && !succeeded) return false
 
   // 2. Dispatch DOM custom event for decoupled listeners
   if (typeof window !== 'undefined') {

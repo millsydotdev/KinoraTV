@@ -1196,6 +1196,25 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, [playback.telemetryReady,speedOwner.attempt,speedProfile,speedOwnershipCurrent,applyOwnedSpeed])
 
+  // Typed voice/API requests require an admitted actual media attachment.
+  // Reuse the existing exact stream/attempt/decoder/profile ownership fence;
+  // the audio-only player has a separate transport and is not claimed here.
+  // true acknowledges the request (or an already-achieved desired mode), not
+  // completion: the stream playback hook reports asynchronous play refusal.
+  useLayoutEffect(() => {
+    const requestPaused = (desired: boolean): boolean => {
+      const video = videoRef.current
+      if (!speedOwner.stream || !speedOwner.attempt || !speedOwnershipCurrent() ||
+          !video?.isConnected || video.readyState < 1 || !video.currentSrc ||
+          (!speedOwner.stream.isLive && vodProfileRef.current !== speedOwner.profile.id)) return false
+      if (video.paused !== desired) playbackRef.current.togglePlay()
+      return true
+    }
+    const unregPause = registerCommandHandler('pausePlayback', () => requestPaused(true))
+    const unregResume = registerCommandHandler('resumePlayback', () => requestPaused(false))
+    return () => { unregPause(); unregResume() }
+  }, [speedOwner, speedOwnershipCurrent])
+
   // Listen to central application commands for playback
   useEffect(() => {
     const unregPlay = registerCommandHandler('playMedia', (cmd) => {
@@ -1212,14 +1231,6 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const unregToggle = registerCommandHandler('togglePlayback', () => {
       playbackRef.current.togglePlay()
-    })
-
-    const unregPause = registerCommandHandler('pausePlayback', () => {
-      pause()
-    })
-
-    const unregResume = registerCommandHandler('resumePlayback', () => {
-      play()
     })
 
     const unregVol = registerCommandHandler('setVolume', (cmd) => {
@@ -1278,8 +1289,6 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     return () => {
       unregPlay()
       unregToggle()
-      unregPause()
-      unregResume()
       unregVol()
       unregVolumeDelta()
       unregMute()
@@ -1290,7 +1299,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('kinora:remote_seek_delta', onRemoteSeekDelta)
       window.removeEventListener('kinora:remote_volume_delta', onRemoteVolDelta)
     }
-  }, [playStream, play, pause, stopPlayback, seek, seekDelta])
+  }, [playStream, stopPlayback, seek, seekDelta])
 
   // Broadcast playback state to companion remote servers (immediate on state change, throttled on time ticks)
   const lastRemoteBroadcastRef = useRef<{ at: number; sig: string }>({ at: 0, sig: '' })

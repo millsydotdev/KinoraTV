@@ -58,8 +58,46 @@ let root: Root | null = null
 let host: HTMLDivElement | null = null
 let rootAttributes: [string, string][] = []
 const heldChannelReads = new Set<(response: Response) => void>()
+// A Vitest deadline rejects the test runner, not the executing async body.
+// Track outstanding acts for search journeys so teardown retires their exact
+// fixture before a late continuation can act on the next mounted document.
+const searchFixtureActs = new Set<Promise<unknown>>()
+function captureSearchFixture() {
+  const ownedRoot = root
+  const ownedHost = host
+  if (!ownedRoot || !ownedHost) throw new Error('Settings search fixture is not mounted')
+  const check = () => {
+    if (root !== ownedRoot || host !== ownedHost || !ownedHost.isConnected) {
+      throw new Error('Settings search fixture retired')
+    }
+  }
+  const run = async (callback: () => unknown) => {
+    check()
+    const operation = Promise.resolve(act(async () => {
+      check()
+      await callback()
+    }))
+    searchFixtureActs.add(operation)
+    try {
+      await operation
+      check()
+    } finally {
+      searchFixtureActs.delete(operation)
+    }
+  }
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await run(() => Promise.resolve())
+  }
+  return { root: ownedRoot, host: ownedHost, check, run, settle }
+}
+
+function assertSearchFixtureIdle() {
+  if (searchFixtureActs.size !== 0) throw new Error('Retired Settings search acts remain pending')
+}
 
 beforeEach(() => {
+  // Refuse to mount over a timed-out cleanup, even if its hook also expired.
+  assertSearchFixtureIdle()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.clearAllMocks()
   rootAttributes = Array.from(document.documentElement.attributes, ({ name, value }) => [name, value])
@@ -119,12 +157,13 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+function retireSettingsFixture() {
   // Unmount synchronously and release this test's held reads before the next
   // test can create a new root. Never leave an awaited cleanup touching the
   // mutable suite-level root/host after a failed or timed-out assertion.
   const ownedRoot = root
   const ownedHost = host
+  const ownedSearchActs = [...searchFixtureActs]
   root = null
   host = null
   try {
@@ -149,6 +188,14 @@ afterEach(() => {
       vi.unstubAllGlobals()
     }
   }
+  return ownedSearchActs
+}
+
+afterEach(async () => {
+  // All shared mutation is complete synchronously. A late continuation has
+  // no cleanup authority over a successor, even if this hook times out.
+  await Promise.allSettled(retireSettingsFixture())
+  assertSearchFixtureIdle()
 })
 
 const settle = async () => {
@@ -182,8 +229,8 @@ async function readSelectedFixture(input: HTMLInputElement) {
 
 function SettingsVoiceOwnerProbe() { useVoiceAndAgentOwner(); return null }
 
-async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner = false, strict = false) {
-  await act(async () => {
+async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner = false, strict = false, fixture?: ReturnType<typeof captureSearchFixture>) {
+  const render = async () => {
     const tree = (
       <MemoryRouter initialEntries={[initialPath]}>
         <ProfileProvider>
@@ -203,9 +250,61 @@ async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner 
         </ProfileProvider>
       </MemoryRouter>
     )
-    root!.render(strict?<StrictMode>{tree}</StrictMode>:tree)
-  })
-  await settle()
+    if (fixture) fixture.root.render(strict?<StrictMode>{tree}</StrictMode>:tree)
+    else root!.render(strict?<StrictMode>{tree}</StrictMode>:tree)
+  }
+  if (fixture) {
+    await fixture.run(render)
+    await fixture.settle()
+  } else {
+    await act(render)
+    await settle()
+  }
+}
+
+// These read-only search cases start in Privacy and navigate only to
+// Appearance. The real Settings routes do not consume LocalMediaProvider
+// there (StorageSection does); omit unrelated library/index/storage work,
+// not any profile authority or screen under test.
+async function renderAppearanceSearchRoute(fixture: ReturnType<typeof captureSearchFixture>) {
+  await fixture.run(() => fixture.root.render(
+    <MemoryRouter initialEntries={['/settings/privacy']}>
+      <ProfileProvider>
+        <ToastProvider>
+          <StoreProvider>
+            <SettingsLocationProbe />
+            <Routes>
+              <Route path="/settings/:section" element={<Settings />} />
+            </Routes>
+          </StoreProvider>
+        </ToastProvider>
+      </ProfileProvider>
+    </MemoryRouter>,
+  ))
+  await fixture.settle()
+  expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/privacy')
+}
+
+// The old two settle() calls supplied up to ten React act turns. Wait for
+// the actual route and focused, revealed Appearance target instead. Keep
+// the same maximum, and one final act after readiness to flush its effects.
+async function settleAppearanceSearchTarget(fixture: ReturnType<typeof captureSearchFixture>, rowId: string) {
+  const ready = () => {
+    fixture.check()
+    const target = fixture.host.querySelector<HTMLElement>('#' + rowId)
+    return fixture.host.querySelector('[data-testid="settings-location"]')?.textContent ===
+      '/settings/appearance?highlight=' + rowId &&
+      !!target && document.activeElement === target && !target.closest('[inert]') &&
+      !target.closest('details:not([open])')
+  }
+  for (let turn = 0; turn < 10; turn++) {
+    const wasReady = ready()
+    await fixture.run(() => Promise.resolve())
+    if (wasReady && ready()) return
+  }
+  // No readiness by the old maximum is a real assertion failure; keep
+  // the detailed route/focus/disclosure checks in the caller as well.
+  expect(ready()).toBe(true)
 }
 
 // Appearance-only checks do not navigate to storage, Library or Sources.
@@ -275,6 +374,50 @@ function SettingsLocationProbe() {
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
+
+  it('retires held search acts and restores globals before admitting a successor fixture', async () => {
+    const fixture = captureSearchFixture()
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let nextActions = 0
+    const globalKey = 'KINORA_SETTINGS_RETIREMENT_TEST'
+    const originalGlobal = Reflect.get(globalThis, globalKey)
+    vi.stubGlobal(globalKey, 'retiring fixture')
+    const attr = 'data-settings-retirement-test'
+    const originalAttr = document.documentElement.getAttribute(attr)
+    document.documentElement.setAttribute(attr, 'retiring fixture')
+    const continuation = fixture.run(() => held).then(() => fixture.run(() => { nextActions++ }))
+    try {
+      expect(searchFixtureActs.size).toBe(1)
+      const pending = retireSettingsFixture()
+      expect(fixture.host.isConnected).toBe(false)
+      expect(root).toBeNull()
+      expect(host).toBeNull()
+      expect(document.documentElement.getAttribute(attr)).toBe(originalAttr)
+      expect(Reflect.get(globalThis, globalKey)).toBe(originalGlobal)
+      expect(pending).toHaveLength(1)
+      expect(() => assertSearchFixtureIdle()).toThrow('Retired Settings search acts remain pending')
+      release()
+      await expect(continuation).rejects.toThrow('Settings search fixture retired')
+      await Promise.allSettled(pending)
+      assertSearchFixtureIdle()
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+      vi.stubGlobal(globalKey, 'successor fixture')
+      document.documentElement.setAttribute(attr, 'successor fixture')
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await Promise.resolve()
+      expect(nextActions).toBe(0)
+      expect(host.isConnected).toBe(true)
+      expect(document.documentElement.getAttribute(attr)).toBe('successor fixture')
+      expect(Reflect.get(globalThis, globalKey)).toBe('successor fixture')
+    } finally {
+      release()
+      // The registered per-test teardown owns any admitted successor.
+    }
+  })
+
   it.each(['throw after mutation','one denied readback','newer bytes win'] as const)('rolls back only exact attempted plaintext library bytes after %s',async(mode)=>{
     const key='kinora.library.v2', peer=key+'.attempt-fixture'
     localStorage.setItem('kinora.profiles.v1',JSON.stringify(['default','attempt-fixture'].map(id=>({id,name:id,avatarColor:'#e50914',avatarIcon:'user',isKids:false,createdAt:1}))))
@@ -1879,11 +2022,12 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   }, 20_000)
 
   it('finds the configured household PIN without changing PIN slots or the active profile', async () => {
+    const fixture = captureSearchFixture()
     // Authored legacy PIN, never emitted in assertion diagnostics. Merely
     // opening Settings/search must not migrate it or alter the secure slot.
     localStorage.setItem('kinora.parental_pin.v1', '8306')
-    await act(async () => {
-      root!.render(
+    await fixture.run(async () => {
+      fixture.root.render(
         <MemoryRouter initialEntries={['/settings/appearance']}>
           <ToastProvider><ProfileProvider><StoreProvider>
             <SettingsLocationProbe />
@@ -1892,19 +2036,25 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         </MemoryRouter>
       )
     })
-    await settle()
-    const input=document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
+    await fixture.settle()
+    const input=fixture.host.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')!
     expect(input).not.toBeNull()
     const keys=['kinora.parental_pin.v1','kinora.parental_pin_secure.v1','kinora.active_profile.v1','kinora.profiles.v1']
     const before=keys.map(key=>localStorage.getItem(key))
-    await act(async () => {
+    const scope=input.closest('.settings-search')!
+    await fixture.run(async () => {
+      input.focus()
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
       input.dispatchEvent(new Event('input',{bubbles:true}))
     })
-    expect([...document.querySelectorAll('.settings-search-result')].map(result=>result.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
-    await act(async()=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})))
-    await settle()
-    const target=document.getElementById('set-parental-lock-pin')
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    const listbox=scope.querySelector('[role="listbox"]')!
+    expect(input.getAttribute('aria-controls')).toBe(listbox.id)
+    expect([...listbox.querySelectorAll('.settings-search-result')].map(result=>result.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
+    await fixture.run(async()=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})))
+    await fixture.settle()
+    const target=fixture.host.querySelector<HTMLElement>('#' + 'set-parental-lock-pin')
     expect(document.activeElement).toBe(target)
     expect(target?.textContent).toContain('Household PIN protection is configured for switching from a Kids profile to an adult profile.')
     expect(document.querySelector('dialog[open]')).toBeNull()
@@ -1912,8 +2062,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   })
 
   it('groups sections and opens the exact matching setting by keyboard without losing route state when cleared', async () => {
-    await act(async () => {
-      root!.render(
+    const fixture = captureSearchFixture()
+    await fixture.run(async () => {
+      fixture.root.render(
         <MemoryRouter initialEntries={['/settings/appearance']}>
           <ToastProvider>
             <StoreProvider>
@@ -1926,67 +2077,101 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
         </MemoryRouter>
       )
     })
-    await settle()
+    await fixture.settle()
 
-    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Personal')
-    expect([...document.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Media')
-    const input = document.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
+    expect([...fixture.host.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Personal')
+    expect([...fixture.host.querySelectorAll('.settings-nav-group h3')].map((heading) => heading.textContent)).toContain('Media')
+    const input = fixture.host.querySelector<HTMLInputElement>('.settings-nav-col input[aria-label="Find a setting"]')
     expect(input).not.toBeNull()
+    const scope=input!.closest('.settings-search')!
+    const query=async(value:string)=>{
+      expect(input!.isConnected).toBe(true)
+      await fixture.run(async()=>{
+        input!.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value)
+        input!.dispatchEvent(new Event('input',{bubbles:true}))
+      })
+      expect(document.activeElement).toBe(input)
+      expect(input!.value).toBe(value)
+    }
+    const press=async(key:string)=>{
+      expect(document.activeElement).toBe(input)
+      await fixture.run(async()=>input!.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})))
+    }
+    const ownResults=()=>{
+      const listbox=scope.querySelector('[role="listbox"]')
+      expect(input!.getAttribute('aria-expanded')).toBe('true')
+      expect(listbox).not.toBeNull()
+      expect(input!.getAttribute('aria-controls')).toBe(listbox!.id)
+      return [...listbox!.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+    }
     const protectedKeys=['kinora.profiles.v1','kinora.active_profile.v1','kinora.prefs.v2','kinora.parental_pin.v1','kinora.parental_pin_secure.v1']
     const ownerBefore=protectedKeys.map(key=>localStorage.getItem(key))
     const assertUnchanged=()=>expect(protectedKeys.every((key,index)=>localStorage.getItem(key)===ownerBefore[index])).toBe(true)
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'parental lockout')
-      input!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await query('parental lockout')
 
-    const results = [...document.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
+    const results = ownResults()
     expect(results.map(button=>button.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
     const result=results[0]
     expect(result?.textContent).toContain('User Profile')
     expect(result?.tabIndex).toBe(-1)
-    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+    expect(input!.getAttribute('aria-activedescendant')).toBeNull()
+    await press('ArrowUp')
+    expect(document.activeElement).toBe(input)
     expect(input!.getAttribute('aria-activedescendant')).toBe(result?.id)
-    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    await settle()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-parental-lock-pin')
-    expect(document.activeElement).toBe(document.getElementById('set-parental-lock-pin'))
-    expect(document.getElementById('set-parental-lock-pin')?.textContent).toContain('Individual profile PINs and Kids content restrictions still apply.')
+    expect(result?.getAttribute('aria-selected')).toBe('true')
+    await press('ArrowDown')
+    expect(input!.getAttribute('aria-activedescendant')).toBe(result?.id)
+    // Change the query with the old selection still active, then navigate
+    // immediately on the newly rendered results (no extra settle/wait).
+    await query('add household profile')
+    const other = ownResults()[0]!
+    expect(other.getAttribute('aria-label')).toBe('Add household profile')
+    expect(other.getAttribute('aria-selected')).toBe('false')
+    expect(input!.getAttribute('aria-activedescendant')).toBeNull()
+    await press('ArrowDown')
+    expect(input!.getAttribute('aria-activedescendant')).toBe(other.id)
+    expect(other.getAttribute('aria-selected')).toBe('true')
+    // Returning to an identical query is a new occurrence, not a restored
+    // index. The pre-existing exact PIN route and focus assertions follow.
+    await query('parental lockout')
+    const returned = ownResults()[0]!
+    expect(returned.getAttribute('aria-label')).toBe('Parental Lock PIN')
+    expect(returned.getAttribute('aria-selected')).toBe('false')
+    expect(input!.getAttribute('aria-activedescendant')).toBeNull()
+    await press('ArrowUp')
+    expect(input!.getAttribute('aria-activedescendant')).toBe(returned.id)
+    expect(returned.getAttribute('aria-selected')).toBe('true')
+    await press('Enter')
+    await fixture.settle()
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-parental-lock-pin')
+    expect(document.activeElement).toBe(fixture.host.querySelector<HTMLElement>('#' + 'set-parental-lock-pin'))
+    expect(fixture.host.querySelector<HTMLElement>('#' + 'set-parental-lock-pin')?.textContent).toContain('Individual profile PINs and Kids content restrictions still apply.')
     expect(document.querySelector('dialog[open]')).toBeNull()
     assertUnchanged()
 
     // Creating a household member is a different action and must not appear
     // as a PIN shortcut or open either dialog by merely searching.
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'add household profile')
-      input!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const addResult=document.querySelector<HTMLButtonElement>('.settings-search-result')
+    await query('add household profile')
+    const addResult=ownResults()[0]
     expect(addResult?.getAttribute('aria-label')).toBe('Add household profile')
     expect(addResult?.getAttribute('aria-description')).not.toMatch(/parental|PIN/i)
-    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    await settle()
-    expect(document.getElementById('set-add-household-profile')).not.toBeNull()
-    expect(document.activeElement).toBe(document.getElementById('set-add-household-profile'))
+    await press('Enter')
+    await fixture.settle()
+    expect(fixture.host.querySelector<HTMLElement>('#' + 'set-add-household-profile')).not.toBeNull()
+    expect(document.activeElement).toBe(fixture.host.querySelector<HTMLElement>('#' + 'set-add-household-profile'))
     expect(document.querySelector('dialog[open]')).toBeNull()
     assertUnchanged()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '')
-      input!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'no such control')
-      input!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(document.querySelector('.settings-search-results [role="status"]')?.textContent).toBe('No matching settings.')
-    await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await query('')
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    await query('no such control')
+    expect(scope.querySelector('.settings-search-results [role="status"]')?.textContent).toBe('No matching settings.')
+    await press('Escape')
     expect(input?.value).toBe('')
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
 
-    const settingCases = [
+    const settingCases: ReadonlyArray<readonly [string, string, string, string]> = [
       ['restore', 'Restore from backup', 'data', 'set-restore-from-backup'],
       ['diagnostic report', 'Diagnostic report', 'data', 'set-diagnostic-report'],
       ['privacy and security information', 'Privacy and security information', 'privacy', 'set-privacy'],
@@ -1997,28 +2182,25 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       ['import portable configuration', 'Import Settings', 'data', 'set-import-settings'],
       ['reset profile preferences to defaults', 'Reset all settings', 'data', 'set-reset-all-settings'],
     ]
-    for (const [query, label, section, rowId] of settingCases) {
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
-        input!.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-      const result = document.querySelector<HTMLButtonElement>('.settings-search-result')
+    for (const [term, label, section, rowId] of settingCases) {
+      await query(term)
+      const result = ownResults()[0]
       expect(result?.getAttribute('aria-label')).toBe(label)
       expect(result?.getAttribute('aria-description')).toBeTruthy()
-      await act(async () => input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-      await settle()
-      expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
+      await press('Enter')
+      await fixture.settle()
+      expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
       expect(document.activeElement?.id).toBe(rowId)
     }
 
-    const mobileSection = document.querySelector<HTMLSelectElement>('select[aria-label="Settings category"]')!
-    await act(async () => {
+    const mobileSection = fixture.host.querySelector<HTMLSelectElement>('select[aria-label="Settings category"]')!
+    await fixture.run(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(mobileSection, 'storage')
       mobileSection.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    await settle()
+    await fixture.settle()
     expect(mobileSection.value).toBe('storage')
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/storage')
   }, 20_000)
 
   it.each([
@@ -2031,11 +2213,12 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     ['copy confirmation sound level', 'Copy confirmation sound level', 'audio', 'set-interface-sound-confirm', 'Default: 0%.', 'desktop'],
     ['recording retention days', 'Recording retention', 'dvr', 'set-recording-retention', 'requires the Kinora desktop app', 'mobile'],
   ])('finds the exact indexed setting for %s and exposes its context without changing it', async (query, label, section, rowId, info, surface) => {
-    await renderSettingsLocalMediaFlow('/settings/privacy')
-    const scope = document.querySelector(surface === 'mobile' ? '.settings-mobile-nav' : '.settings-nav-col')!
+    const fixture = captureSearchFixture()
+    await renderSettingsLocalMediaFlow('/settings/privacy', false, false, fixture)
+    const scope = fixture.host.querySelector(surface === 'mobile' ? '.settings-mobile-nav' : '.settings-nav-col')!
     const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
     expect(input).not.toBeNull()
-    await act(async () => {
+    await fixture.run(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
@@ -2045,13 +2228,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(result!.getAttribute('aria-description')).toContain(info)
     expect(result!.querySelector('.settings-search-result-summary')?.textContent).toContain(info)
     // The category navigation and item results are driven by the same search.
-    expect(document.querySelector(`.settings-mobile-section-select option[value="${section}"]`)).not.toBeNull()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/privacy')
+    expect(fixture.host.querySelector(`.settings-mobile-section-select option[value="${section}"]`)).not.toBeNull()
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/privacy')
     const before = localStorage.getItem('kinora.prefs.v2')
-    await act(async () => result!.click())
-    await settle()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
-    const target = document.getElementById(rowId)
+    await fixture.run(async () => result!.click())
+    await fixture.settle()
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${rowId}`)
+    const target = fixture.host.querySelector<HTMLElement>('#' + rowId)
     expect(document.activeElement).toBe(target)
     expect(target?.closest('[inert]')).toBeNull()
     if (rowId === 'set-interface-sound-confirm') expect(target?.closest('details')?.open).toBe(true)
@@ -2071,13 +2254,18 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     ['navigation density', 'Navigation density', 'appearance', 'settings-navigation-density', null],
     ['native scan library', 'Scan Library', 'storage', 'set-scan-library', 'set-local-folders'],
   ])('finds advanced and conditional setting %s without activation', async (query, label, section, rowId, fallback) => {
-    await renderSettingsLocalMediaFlow('/settings/privacy')
-    const scope = document.querySelector('.settings-nav-col')!
+    const fixture = captureSearchFixture()
+    const appearanceOnly = section === 'appearance'
+    if (appearanceOnly) await renderAppearanceSearchRoute(fixture)
+    else await renderSettingsLocalMediaFlow('/settings/privacy', false, false, fixture)
+    const scope = fixture.host.querySelector('.settings-nav-col')!
     const input = scope.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
-    await act(async () => {
+    await fixture.run(async () => {
+      if (appearanceOnly) input.focus()
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    if (appearanceOnly) expect(document.activeElement).toBe(input)
     const result = Array.from(scope.querySelectorAll<HTMLButtonElement>('.settings-search-result')).find((button) => button.getAttribute('aria-label') === label)
     expect(result).toBeDefined()
     expect(result!.getAttribute('aria-description')).toBeTruthy()
@@ -2086,20 +2274,28 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const voiceBefore = localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)
     if (query === 'surface blur') {
       expect(scope.querySelector('.settings-search-result')).toBe(result)
-      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-    } else await act(async () => result!.click())
-    await settle()
-    await settle()
-    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${fallback ?? rowId}${fallback ? `&requested=${rowId}` : ''}`)
-    const target = document.getElementById(fallback ?? rowId)
+      await fixture.run(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    } else await fixture.run(async () => result!.click())
+    if (appearanceOnly) await settleAppearanceSearchTarget(fixture, rowId)
+    else {
+      await fixture.settle()
+      await fixture.settle()
+    }
+    expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe(`/settings/${section}?highlight=${fallback ?? rowId}${fallback ? `&requested=${rowId}` : ''}`)
+    const target = fixture.host.querySelector<HTMLElement>('#' + (fallback ?? rowId))
     expect(target).not.toBeNull()
     expect(document.activeElement).toBe(target)
     expect(target?.closest('[inert]')).toBeNull()
-    if (fallback) expect(document.querySelector('[role="status"]')?.textContent).toContain(`${label} is not currently available`)
+    if (fallback) expect(fixture.host.querySelector('[role="status"]')?.textContent).toContain(`${label} is not currently available`)
     if (rowId === 'material-surface-blur') expect(target?.closest('details')?.open).toBe(true)
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
     expect(localStorage.getItem('kinora.kids_curfew.v1')).toBe(curfewBefore)
     expect(localStorage.getItem(AI_VOICE_CONFIG_STORAGE_KEY)).toBe(voiceBefore)
+    if (appearanceOnly) {
+      expect(native.getLocalLibraries).not.toHaveBeenCalled()
+      expect(native.getLocalMediaCatalogue).not.toHaveBeenCalled()
+      expect(native.getStorageVolumesInfo).not.toHaveBeenCalled()
+    }
     expect(native.setPlatformMode).not.toHaveBeenCalled()
     expect(native.startRemoteServer).not.toHaveBeenCalled()
   })
@@ -2110,9 +2306,10 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
   it.each([...new Set(SETTING_DIRECT_LINKS.map(link => link.section))])(
     'resolves every indexed %s setting in its real mounted owner', async (section) => {
       const entries = SETTING_DIRECT_LINKS.filter(link => link.section === section)
-      await renderSettingsLocalMediaFlow('/settings/' + section)
-      await settle()
-      const owner = document.querySelector('.settings-center-col')!
+      const fixture = captureSearchFixture()
+      await renderSettingsLocalMediaFlow('/settings/' + section, false, false, fixture)
+      await fixture.settle()
+      const owner = fixture.host.querySelector('.settings-center-col')!
       expect(owner).not.toBeNull()
       const ids = [...owner.querySelectorAll<HTMLElement>('[id]')].map(node => node.id)
       const problems: string[] = []
