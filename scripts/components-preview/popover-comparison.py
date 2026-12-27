@@ -90,6 +90,10 @@ SNAPSHOT=r"""(el,arg)=>{
    const resized=canvas.width===expectedWidth&&canvas.height===expectedHeight&&expectedWidth>2&&expectedHeight>2&&!(canvas.width===300&&canvas.height===150);
    if(resized&&r.width>0&&r.height>0&&s.visibility==='visible'&&s.display!=='none'&&Number(s.opacity)>.001&&
       (panel?panel.hasAttribute('data-glass-tone')&&!panel.hasAttribute('data-glass-off'):trigger.hasAttribute('data-glass-ready'))){
+     // A probe is only an admission hint. Never read pixels, acquire a
+     // context, encode a PNG or present its output as a material sample.
+     if(arg.probe)painted={width:canvas.width,height:canvas.height,rect:r};
+     else {
      const ctx=canvas.getContext('2d');
      if(ctx){
        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
@@ -105,6 +109,7 @@ SNAPSHOT=r"""(el,arg)=>{
        if(count)painted={width:canvas.width,height:canvas.height,alphaCount:count,opaqueCount:opaque,interiorAlphaCount:interior,
          extent:{left:r.left+x0*r.width/canvas.width,right:r.left+x1*r.width/canvas.width,top:r.top+y0*r.height/canvas.height,bottom:r.top+y1*r.height/canvas.height,width:(x1-x0)*r.width/canvas.width,height:(y1-y0)*r.height/canvas.height},
          png:canvas.toDataURL('image/png')};
+     }
      }
    }
  }
@@ -126,6 +131,7 @@ SNAPSHOT=r"""(el,arg)=>{
  const referenceShadow=panel?.querySelector(':scope > [data-glass-card-shadow]');
  return {scene:box(scene),trigger:box(trigger),triggerPaint:paintBox(trigger),panel:panel?box(panel):null,panelPaint:panel?paintBox(panel):null,
    referenceShadowPaint:referenceShadow&&Number(getComputedStyle(referenceShadow).opacity)>0?paintBox(referenceShadow):null,
+   ...(arg.probe?{probeShadow:referenceShadow?{rect:box(referenceShadow),inset:getComputedStyle(referenceShadow).inset,radius:getComputedStyle(referenceShadow).borderRadius,opacity:getComputedStyle(referenceShadow).opacity}:null}:{}),
    labels,layerStyle,panelStyle,targetStyle,ownership,focusVisible:trigger.matches(':focus-visible'),
    triggerVisible:visible(trigger),panelVisible:panel?visible(panel):null,
    active:active===trigger?'trigger':activeInPanel?'panel':active===document.body||active===root?'document':'outside',
@@ -158,17 +164,55 @@ def readiness(value,opened,official,forced):
         return value['kinoraMaterial']=='popover' and value['kinoraPositioned']=='true' and value['kinoraState']=='open' and value['layerStyle']['opacity']=='1' and value['layerStyle']['visibility']=='visible' and (forced or value['layerStyle']['backdrop'] not in ('none',''))
     return value['targetStyle']['visibility']=='visible' and value['targetStyle']['opacity']=='1'
 
-def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case,typography=None,material_trace=None):
+# Observe only real in-page rAFs. A lightweight stable DOM/shape witness
+# prevents expensive GPU readback from competing with the reference morph.
+# It has NO authority to admit a capture: the full raster gate below is unchanged.
+PROBE = r"""async (el,arg)=>{
+ const sample=(SNAPSHOT_SOURCE);
+ const deadline=performance.now()+arg.budgetMs;
+ let previous=null,stable=0;
+ while(performance.now()<deadline){
+   const value=sample(el,{...arg,probe:true});
+   const ready=value.expanded==='true'&&value.panelVisible&&value.canvas&&!value.officialFallback&&value.officialListOpacity==='1'&&!value.officialArriving;
+   const key=JSON.stringify(value);
+   stable=ready&&key===previous?stable+1:0;
+   previous=ready?key:null;
+   if(stable>=2)return true;
+   const remaining=deadline-performance.now();
+   if(remaining<=0)return false;
+   const frame=await new Promise(resolve=>{
+     let timer;
+     const raf=requestAnimationFrame(()=>{clearTimeout(timer);resolve(true)});
+     timer=setTimeout(()=>{cancelAnimationFrame(raf);resolve(false)},remaining);
+   });
+   if(!frame)return false;
+ }
+ return false;
+}""".replace('SNAPSHOT_SOURCE',SNAPSHOT)
+
+def wait_reference_shape(scene,trigger,panel,deadline):
+    remaining=deadline-time.monotonic()
+    if remaining<=0:return False
+    return scene.evaluate(PROBE,{'trigger':trigger,'panel':panel,'official':True,'budgetMs':remaining*1000})
+
+def settle_capture(page,scene,trigger,panel,official,forced,state,case,material_trace=None):
     opened=panel is not None
-    # Require three consecutive actual stable observations before capturing
-    # once; never choose a prettier screenshot from repeated attempts.
+    # The only authoritative samples remain the three original full,
+    # byte-exact actual snapshots, within the same eight-second deadline.
     deadline=time.monotonic()+8
     previous=None;stable=0
+    use_probe=official and opened and not forced
+    needs_probe=use_probe
     while stable<2:
         assert time.monotonic()<deadline,f'{case} {state}: actual material/geometry did not settle'
+        if needs_probe:
+            assert wait_reference_shape(scene,trigger,panel,deadline),f'{case} {state}: actual reference shape did not settle'
+            assert time.monotonic()<deadline,'shape witness arrived after deadline'
+            previous=None;stable=0;needs_probe=False
         value=snapshot(scene,trigger,panel,official)
         assert time.monotonic()<deadline,'material receipt arrived after deadline'
         ready=readiness(value,opened,official,forced)
+        changed=previous is not None and value!=previous
         if ready:
             stable=stable+1 if value==previous else 0
         else:stable=0
@@ -180,7 +224,16 @@ def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,sta
             material_trace.append(row)
             if len(material_trace)>12:del material_trace[1]
         previous=value
-        if stable<2:page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
+        if use_probe and (not ready or changed):
+            # A changed full sample retires the cheap witness immediately.
+            # Do not replace any full sample with a geometry-only probe.
+            needs_probe=True
+        if stable<2 and not needs_probe:page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
+    return value
+
+def capture(page,scene,trigger,panel,official,forced,width,height,scheme,out,state,case,typography=None,material_trace=None):
+    opened=panel is not None
+    value=settle_capture(page,scene,trigger,panel,official,forced,state,case,material_trace)
     assert value['document']['forced']==forced
     assert value['document']['schemeDark']==(scheme=='dark'),'actual browser color scheme differs'
     assert scheme in value['document']['colorScheme'].split(),'actual computed root color scheme differs'

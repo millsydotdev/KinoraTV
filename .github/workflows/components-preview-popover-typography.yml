@@ -16,6 +16,7 @@ on:
       - '.nvmrc'
       - 'vite.config.ts'
       - 'scripts/components-preview/popover-comparison.py'
+      - 'scripts/components-preview/popover-stabilization.test.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
       - 'src/components/design-system/**'
@@ -90,6 +91,7 @@ jobs:
       - name: Verify exact source fonts and pure evidence guard
         run: |
           "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-typography.test.py
+          "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-stabilization.test.py
       - name: Compare controlled repository-TTF glyphs and current raster with no network interface
         shell: bash
         run: |

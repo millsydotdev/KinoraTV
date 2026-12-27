@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/components-preview-popover.yml'
       - 'scripts/components-preview/popover-comparison.py'
+      - 'scripts/components-preview/popover-stabilization.test.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
       - 'src/components/design-system/**'
@@ -77,6 +78,9 @@ jobs:
           "$python" -m venv "$RUNNER_TEMP/popover-review"
           "$RUNNER_TEMP/popover-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/popover-preflight/python-install.log"
           "$RUNNER_TEMP/popover-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/popover-preflight/browser-install.log"
+      - name: Verify passive official morph stabilization guard
+        run: |
+          "$RUNNER_TEMP/popover-review/bin/python" scripts/components-preview/popover-stabilization.test.py
       - name: Compare genuine official and first-party controls
         shell: bash
         run: |
