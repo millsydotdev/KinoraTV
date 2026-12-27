@@ -12,6 +12,7 @@ import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider, type XtreamSource, type XtreamTitle } from '../state/store'
 import { Player } from './Player'
 import { mediaServerManager, type MediaServerItem, type MediaServerPlaybackSession } from '../lib/mediaServer'
+import { NATIVE_HLS_STARTUP_SEEK_GRACE_MS } from '../lib/nativeHlsStartupSeek'
 
 const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn(), dvrGetConfig: vi.fn(), dvrStartRecording: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
@@ -277,6 +278,189 @@ it('uses a small startup HLS gap padding only for native Linux WebKit and restor
   expect(next).not.toBe(first)
   expect((next.config as {skipBufferHolePadding?:number}).skipBufferHolePadding).toBe(.001)
   expect(first.destroyed).toBe(true)
+})
+
+// Authored mounted IPC/decoder boundary, not a native WebKit runtime.
+// The hosted operator still requires genuine owned advancing decoder events.
+async function mountNativeStuckStartup() {
+  const bridge = await import('../lib/native')
+  vi.spyOn(bridge, 'inNativeShell').mockReturnValue(true)
+  vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')
+  await mount(watch(one.id))
+  const player = latest(), node = video()
+  const decoder = { ready: 1, seeking: true, paused: false, time: .081 }
+  const clockWrite = vi.fn()
+  Object.defineProperties(node, {
+    readyState: { configurable: true, get: () => decoder.ready },
+    seeking: { configurable: true, get: () => decoder.seeking },
+    paused: { configurable: true, get: () => decoder.paused },
+    currentTime: { configurable: true, get: () => decoder.time, set: clockWrite },
+    videoWidth: { configurable: true, value: 640 },
+    buffered: { configurable: true, value: { length: 1, start: () => .08, end: () => 4.005333 } },
+  })
+  await act(async () => player.emit('hlsManifestParsed'))
+  await media('loadedmetadata')
+  const gap = () => act(async () => player.emit(FakeHls.Events.ERROR, {
+    fatal: false, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'bufferSeekOverHole',
+  }))
+  return { player, node, decoder, clockWrite, gap }
+}
+
+it('recovers the exact current native startup once, admits new decoder metadata and never manufactures a seek or playback receipt', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const play = vi.mocked(HTMLMediaElement.prototype.play)
+    let rejectRetiredPlay!: (error: Error) => void
+    play.mockReturnValueOnce(new Promise<void>((_resolve, reject) => { rejectRetiredPlay = reject }))
+    const { player, node, decoder, clockWrite, gap } = await mountNativeStuckStartup()
+    const oldSource = node.currentSrc
+    const initialPlayCalls = play.mock.calls.length
+    player.recoverMediaError.mockImplementation(() => {
+      // Simulate only the vendor MSE reattachment, not successful playback.
+      node.setAttribute('src', 'blob:https://fixture.invalid/recovered')
+      decoder.ready = 0; decoder.paused = true; decoder.seeking = false
+    })
+    await gap()
+    await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS - 1) })
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(latest()).toBe(player)
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(node.currentSrc).not.toBe(oldSource)
+    expect(control('Play, unavailable until the stream loads')?.hasAttribute('disabled')).toBe(true)
+    expect(control('Pause')).toBeNull()
+    expect(clockWrite).not.toHaveBeenCalled()
+    expect(play.mock.calls.length).toBe(initialPlayCalls)
+    expect(live()).toBe(false)
+    // The old attachment's pending play rejection cannot change the new
+    // recovery's state or disarm its deadline.
+    await act(async () => { rejectRetiredPlay(new DOMException('retired play', 'NotAllowedError')); await Promise.resolve() })
+    expect(text()).toContain('Recovering stalled video startup')
+    expect(live()).toBe(false)
+    const replacementSource = node.currentSrc
+    // Even the same HLS instance can deliver a queued manifest while the
+    // replacement is attached but has not yet admitted current metadata.
+    await act(async () => player.emit('hlsManifestParsed'))
+    expect(play.mock.calls.length).toBe(initialPlayCalls)
+    // A late old attachment event must not admit metadata, state, or a play
+    // retry. The replacement source has not delivered its own metadata yet.
+    node.setAttribute('src', oldSource)
+    decoder.ready = 3; decoder.seeking = false; decoder.paused = false
+    await media('loadedmetadata'); await media('playing'); await media('timeupdate')
+    await act(async () => player.emit('hlsManifestParsed'))
+    expect(play.mock.calls.length).toBe(initialPlayCalls)
+    expect(live()).toBe(false)
+    expect(text()).toContain('Recovering stalled video startup')
+    node.setAttribute('src', replacementSource)
+    decoder.ready = 1; decoder.paused = true
+    await media('loadedmetadata')
+    expect(play.mock.calls.length).toBe(initialPlayCalls + 1)
+    expect(live()).toBe(false)
+    decoder.paused = false; decoder.ready = 3; decoder.time = .3
+    await media('playing')
+    expect(live()).toBe(true)
+    expect((player.config as { skipBufferHolePadding: number }).skipBufferHolePadding).toBe(.1)
+    expect(clockWrite).not.toHaveBeenCalled()
+    // Success is not permission to admit the retired source again. A queued
+    // old manifest and metadata/pause/waiting events cannot disturb playback.
+    node.setAttribute('src', oldSource)
+    decoder.ready = 3; decoder.paused = false
+    await media('loadedmetadata'); await media('waiting')
+    await act(async () => player.emit('hlsManifestParsed'))
+    decoder.paused = true
+    await media('pause')
+    expect(play.mock.calls.length).toBe(initialPlayCalls + 1)
+    expect(live()).toBe(true)
+    node.setAttribute('src', replacementSource)
+    decoder.paused = false
+    await media('loadedmetadata')
+    await gap()
+    await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
+    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['user-pause', 'retired-route'] as const)('does not recover a pending native startup after %s', async scenario => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const { player, decoder, gap } = await mountNativeStuckStartup()
+    await gap()
+    if (scenario === 'user-pause') {
+      await media('waiting')
+      vi.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => { decoder.paused = true })
+      const pause = control('Pause')
+      expect(pause).not.toBeNull()
+      await click(pause!)
+      await media('pause')
+      expect(decoder.paused).toBe(true)
+    } else {
+      await act(async () => go(watch(two.id)))
+      await settle()
+      expect(latest()).not.toBe(player)
+      expect(player.destroyed).toBe(true)
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS + 1) })
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('denies recovery immediately when immutable caller admission retires before effect cleanup', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const bridge = await import('../lib/native')
+    vi.spyOn(bridge, 'inNativeShell').mockReturnValue(true)
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')
+    let current = true
+    const admission = { streamUrl: UPSTREAM, ref: 'channel:fixture', profileId: 'fixture', profileEpoch: 1, isCurrent: () => current }
+    function Probe() {
+      const ref = useRef<HTMLVideoElement>(null)
+      useStreamPlayback(UPSTREAM, ref, undefined, undefined, true, admission)
+      return <video className="player-video" ref={ref} />
+    }
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    await act(async () => root.render(<Probe />)); await settle()
+    const player = latest(), node = video()
+    Object.defineProperties(node, {
+      readyState: { configurable: true, value: 1 },
+      seeking: { configurable: true, value: true },
+      paused: { configurable: true, value: false },
+      currentTime: { configurable: true, value: .081 },
+      videoWidth: { configurable: true, value: 640 },
+      buffered: { configurable: true, value: { length: 1, start: () => .08, end: () => 12.08 } },
+    })
+    await act(async () => player.emit('hlsManifestParsed'))
+    await media('loadedmetadata')
+    await act(async () => player.emit(FakeHls.Events.ERROR, {
+      fatal: false, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'bufferSeekOverHole',
+    }))
+    current = false // synchronous profile/ref retirement, no rerender or cleanup yet
+    expect(player.destroyed).toBe(false)
+    await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
+    await act(async () => player.emit(FakeHls.Events.ERROR, {
+      fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'fixture',
+    }))
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
+    expect(player.destroyed).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('does not extend the original native startup watchdog when one vendor recovery still cannot play', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    const { player, gap } = await mountNativeStuckStartup()
+    const elapsed = START_TIMEOUT_MS / 2
+    await act(async () => { await vi.advanceTimersByTimeAsync(elapsed) })
+    await media('waiting')
+    await gap()
+    await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
+    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS - elapsed - NATIVE_HLS_STARTUP_SEEK_GRACE_MS + 1) })
+    expect(text()).toContain('did not start within 30 seconds')
+    expect(player.destroyed).toBe(true)
+    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
 })
 
 it.each([
@@ -699,6 +883,8 @@ describe('technical source evidence and unknown device output', () => {
     first.levels=[Object.assign({height:720},{width:1280,bitrate:2_000_000,videoCodec:'avc1.640028'})]
     first.currentLevel=0
     await act(async()=>first.emit('hlsManifestParsed'))
+    // This source-evidence fixture has no decoded duration/progress sample.
+    Object.defineProperty(video(),'duration',{configurable:true,value:Number.NaN})
     await media('playing')
     const key=(key:string)=>act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true})))
     const metric=(label:string)=>Array.from(host.querySelectorAll('dt')).find(el=>el.textContent===label)?.nextElementSibling?.textContent
@@ -714,7 +900,7 @@ describe('technical source evidence and unknown device output', () => {
     await act(async()=>go(watch(one.id)))
     await settle()
     expect(host.querySelector('[data-testid="media-server-source-evidence"]')).toBeNull()
-    expect(stop).toHaveBeenCalledWith(session,expect.any(Number))
+    expect(stop).toHaveBeenCalledExactlyOnceWith(session,null)
   })
 
   it('reports mounted media-server playback only through the current decoded session and not a queued old source',async()=>{
@@ -725,7 +911,7 @@ describe('technical source evidence and unknown device output', () => {
     vi.spyOn(mediaServerManager,'getCatalogueAccessIssue').mockReturnValue(null)
     const session:MediaServerPlaybackSession={serverId:owner.id,serverType:owner.serverType,itemId:item.id,playSessionId:'fixture-session',mediaSourceId:'source-a',streamUrl:'https://media.fixture.invalid/videos/fixture-film/master.m3u8?MediaSourceId=source-a',playMethod:'transcode'}
     vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
-    vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue(undefined)
+    const stop=vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue(undefined)
     const progress=vi.spyOn(mediaServerManager,'reportProgress').mockResolvedValue(undefined)
     await mount(`/watch/${encodeURIComponent('movie:ms:'+owner.id+':'+item.id)}`)
     const v=video()
@@ -751,6 +937,8 @@ describe('technical source evidence and unknown device output', () => {
     expect(progress).toHaveBeenLastCalledWith(session,{positionMs:60000,durationMs:100000,isPaused:false,isCompleted:false})
     await act(async()=>go(watch(one.id)))
     await settle()
+    // The last admitted measurement, not a reused decoder or invented zero.
+    expect(stop).toHaveBeenCalledExactlyOnceWith(session,60000)
     const after=progress.mock.calls.length
     await media('timeupdate')
     expect(progress).toHaveBeenCalledTimes(after)
@@ -1751,11 +1939,23 @@ describe('direct DVR recording recovery', () => {
 describe('VOD seekability', () => {
   beforeEach(useNativeDvrFixture)
 
+  function authoredDvrDecoder() {
+    const el = video()
+    expect(latest().source).toBe('kstream://localhost/dvr/seek-test/playlist.m3u8')
+    expect(latest().media).toBe(el)
+    expect(el.currentSrc).toBe(el.src)
+    expect(el.currentSrc).not.toBe('')
+    // Happy DOM does not decode media. Supply finite metadata for this exact
+    // authored attachment; the saved recording duration is not a decoder read.
+    Object.defineProperty(el, 'duration', { configurable: true, value: 3600 })
+    return el
+  }
+
   it('previews elapsed time using only the slider rail without seeking or faking a frame', async () => {
     native.dvrGetRecordings.mockResolvedValue([recording])
     await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])
+    const el = authoredDvrDecoder()
     await media('loadedmetadata')
-    const el = video()
     Object.defineProperty(el, 'seekable', {
       configurable: true,
       value: { length: 1, start: () => 0, end: () => 3600 },
@@ -1777,10 +1977,12 @@ describe('VOD seekability', () => {
   it('hides VOD seek controls until the media exposes a seekable range', async () => {
     native.dvrGetRecordings.mockResolvedValue([recording])
     await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])
+    const el = authoredDvrDecoder()
+    Object.defineProperty(el, 'seekable', { configurable: true, value: { length: 0 } })
     await media('loadedmetadata')
     expect(document.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
     let currentTime = 0
-    Object.defineProperty(video(), 'currentTime', {
+    Object.defineProperty(el, 'currentTime', {
       configurable: true,
       get: () => currentTime,
       set: (value: number) => { currentTime = value },
@@ -1788,10 +1990,19 @@ describe('VOD seekability', () => {
     ;(window as unknown as { __kinoraPlayback: { seek: (to: number) => void } }).__kinoraPlayback.seek(30)
     expect(currentTime).toBe(0)
 
-    Object.defineProperty(video(), 'seekable', {
+    const attachedSource = el.currentSrc
+    let currentSource = 'blob:https://fixture.invalid/retired'
+    Object.defineProperty(el, 'currentSrc', { configurable: true, get: () => currentSource })
+    Object.defineProperty(el, 'seekable', {
       configurable: true,
       value: { length: 1, start: () => 0, end: () => 3600 },
     })
+    // A range exposed by a retired attachment still cannot enable a seek.
+    await media('progress')
+    expect(document.querySelector('[data-testid="vod-dual-timeline"]')).toBeNull()
+    ;(window as unknown as { __kinoraPlayback: { seek: (to: number) => void } }).__kinoraPlayback.seek(30)
+    expect(currentTime).toBe(0)
+    currentSource = attachedSource
     await media('progress')
     expect(document.querySelector('[data-testid="vod-dual-timeline"]')).not.toBeNull()
     expect(control('Back 10 seconds')).not.toBeNull()

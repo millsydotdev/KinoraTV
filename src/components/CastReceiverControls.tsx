@@ -44,8 +44,9 @@ export function CastVolumeControls({session,setVolume,toggleMute}:{
     return <div className="cast-volume-slider">
       <span className="faint">Receiver volume and mute are unknown.</span>
       {session.device.renderingControlUrl&&<>
-        <input className="input" type="number" min={0} max={100} step={1} value={requested} placeholder="0–100" onChange={event=>setRequested(event.target.value)} aria-label="Requested receiver volume"/>
-        <button type="button" className="btn btn-secondary btn-small" disabled={!valid||session.commandPending} onClick={()=>setVolume(Number(requested))}>Request volume</button>
+        <input className="input" type="number" min={0} max={100} step={1} value={requested} readOnly={Boolean(session.commandPending)} placeholder="0–100" onChange={event=>setRequested(event.target.value)} aria-label="Requested receiver volume"/>
+        <button type="button" className="btn btn-secondary btn-small" disabled={!valid&&!session.commandPending} aria-disabled={session.commandPending || !valid} onClick={()=>{ if(valid&&!session.commandPending) setVolume(Number(requested)) }}>Request volume</button>
+        <span className="sr-only" role="status">{session.commandPending ? 'Receiver request pending.' : ''}</span>
       </>}
     </div>
   }

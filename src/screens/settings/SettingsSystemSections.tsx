@@ -29,6 +29,7 @@ import {
   reduceUpdateCheckResult,
   saveAutoCheckEnabled,
   savePendingUpdateVersion,
+  UPDATE_RECEIPT_WARNING,
   saveUpdateChannel,
   validUpdateCommit,
   type UpdateChannel,
@@ -490,19 +491,19 @@ function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
         })
       }, upd.manifestUrl, expectedVersion, expectedCommit, allowPrereleases)
       if (res.success && res.restartRequired === true && res.installedVersion === expectedVersion && res.installedBuildCommit === expectedCommit) {
-        savePendingUpdateVersion({ kind: upd.sameVersionRefresh ? 'build' : 'version', version: expectedVersion, commit: expectedCommit })
+        const receiptSaved = savePendingUpdateVersion({ kind: upd.sameVersionRefresh ? 'build' : 'version', version: expectedVersion, commit: expectedCommit })
         recordUpdateHistory({
           fromVersion: upd.currentVersion,
           toVersion: expectedVersion,
           stage: 'restartRequired',
-          note: 'Verified and installed via Tauri updater; restart required.',
+          note: receiptSaved ? 'Verified and installed via Tauri updater; restart required.' : UPDATE_RECEIPT_WARNING,
         })
-        toast('Update verified and installed. Restart Kinora to apply.')
+        toast(receiptSaved ? 'Update verified and installed. Restart Kinora to apply.' : UPDATE_RECEIPT_WARNING)
         setLocalUpd((prev) => ({
           ...prev,
           stage: 'restartRequired',
           signatureVerified: true,
-          message: 'Update installed. Restart Kinora to apply the new version.',
+          message: receiptSaved ? 'Update installed. Restart Kinora to apply the new version.' : UPDATE_RECEIPT_WARNING,
         }))
       } else {
         const err = res.error ?? (res.success ? 'Installation receipt did not match the selected release.' : 'Unknown installation error.')

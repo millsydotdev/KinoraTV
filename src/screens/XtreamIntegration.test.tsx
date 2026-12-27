@@ -192,6 +192,57 @@ describe('Xtream Codes IPTV Provider Integration', () => {
     }
   })
 
+  it('explains a refused saved-provider reconnect and retries without replacing its peers', async () => {
+    const source: SavedXtreamSource = { id: 'xt-retry-a', name: 'Fixture Provider A', addedAt: 1000, lastSuccess: 1000,
+      movies: 0, series: 0, liveChannels: 0, hasLive: false, hasVod: false, hasSeries: false,
+      hasEpg: false, hasCatchup: false, status: null, expDate: null, enabled: true }
+    const peer = { ...source, id: 'xt-retry-b', name: 'Fixture Provider B' }
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], xtreamSources: [source, peer], notice: null })
+    const prepared = { sourceId: source.id, movies: 1, series: 1, liveChannels: 2, liveCategories: 2,
+      vodCategories: 1, seriesCategories: 1, hasEpg: true, hasCatchup: true, status: 'Active', expDate: null }
+    mockNative.prepareXtreamSource.mockResolvedValueOnce({ ...prepared, token: 'a'.repeat(32) })
+      .mockResolvedValueOnce({ ...prepared, token: 'b'.repeat(32) })
+    mockNative.commitPreparedXtreamSource.mockRejectedValueOnce(new IngestError('cancelled', 'Provider setup was not committed.'))
+      .mockResolvedValueOnce({ source: { ...source, lastSuccess: 2000, movies: 1, series: 1, liveChannels: 2 }, catalogue: sampleCatalogue })
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([{ id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 }]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+    let store!: ReturnType<typeof useStore>
+    await act(async () => root.render(<MemoryRouter initialEntries={['/sources/add?kind=xtream&source=' + source.id]}>
+      <ProfileProvider><StoreProvider><ToastProvider><TestInspector onStore={value => { store = value }} />
+        <Routes><Route path="/sources/add" element={<AddSource />} /><Route path="/sources" element={<Sources />} /></Routes>
+      </ToastProvider></StoreProvider></ProfileProvider></MemoryRouter>))
+    await act(async () => {})
+    const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes(label))!
+    const fill = async () => act(async () => {
+      const fields: [string, string][] = [['input[type="url"]', 'https://fixture.example'], ['input[autocomplete="username"]', 'fixture-user'], ['input[type="password"]', 'fixture-password']]
+      for (const [selector, value] of fields) {
+        const field = host.querySelector(selector)
+        if (!(field instanceof HTMLInputElement)) throw new Error(`Missing reconnect input: ${selector}`)
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })
+    const review = async () => {
+      await fill()
+      await act(async () => button('Reconnect & Refresh').click())
+      await act(async () => button('Continue').click())
+      await act(async () => button('Add Provider Source').click())
+    }
+    await review()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('No changes were saved by this reconnect. Enter your login again to retry.')
+    expect(store.xtreamSources.map(row => row.id)).toEqual([source.id, peer.id])
+    expect(store.xtreamSources.find(row => row.id === source.id)?.lastSuccess).toBe(1000)
+    expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
+    expect(host.textContent).not.toContain('Reconnected Fixture Provider A')
+    await review()
+    expect(mockNative.commitPreparedXtreamSource).toHaveBeenCalledTimes(2)
+    expect(store.xtreamSources.find(row => row.id === source.id)?.lastSuccess).toBe(2000)
+    expect(store.xtreamSources.find(row => row.id === peer.id)?.lastSuccess).toBe(1000)
+    expect(host.textContent).toContain('Reconnected Fixture Provider A')
+  })
+
   it('tests connection and reports provider capabilities honestly', async () => {
     mockNative.testXtreamConnection.mockResolvedValue(sampleReport)
 

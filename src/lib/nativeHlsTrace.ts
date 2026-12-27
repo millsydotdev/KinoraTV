@@ -4,7 +4,7 @@ export const NATIVE_HLS_TRACE_EVENTS = [
   'MEDIA_ATTACHED','MANIFEST_PARSED','LEVEL_LOADED','FRAG_LOADING','FRAG_LOADED',
   'FRAG_PARSED','FRAG_BUFFERED','BUFFER_APPENDED','BUFFER_FLUSHED','ERROR',
 ] as const
-type TraceEvent = typeof NATIVE_HLS_TRACE_EVENTS[number]
+type TraceEvent = typeof NATIVE_HLS_TRACE_EVENTS[number] | 'STARTUP_SEEK_RECOVERY'
 type TraceRange = [number,number]
 type TraceMedia=Pick<HTMLMediaElement,'currentTime'|'readyState'|'networkState'|'paused'|'seeking'|'buffered'|'seekable'>
 export interface NativeHlsTraceRecord {
@@ -46,7 +46,7 @@ function traceRanges(ranges:TimeRanges):TraceRange[] {
 }
 
 export function projectNativeHlsTrace(event:unknown,data:unknown,media:TraceMedia):NativeHlsTraceRecord|null {
-  if(typeof event!=='string'||!(NATIVE_HLS_TRACE_EVENTS as readonly string[]).includes(event))return null
+  if(typeof event!=='string'||(!(NATIVE_HLS_TRACE_EVENTS as readonly string[]).includes(event)&&event!=='STARTUP_SEEK_RECOVERY'))return null
   const raw=object(data),frag=object(raw.frag),stats=object(raw.stats??frag.stats)
   const record:NativeHlsTraceRecord={
     event:event as TraceEvent,time:bounded(media.currentTime,0,MAX_TIME),

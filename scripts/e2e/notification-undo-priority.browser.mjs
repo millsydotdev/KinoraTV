@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { captureOverlayFonts } from './overlay-204-browser-fonts.mjs'
 import { createOverlayAssetLedger } from './overlay-204-browser-assets.mjs'
+import { assertNoticeCapturedBoundary } from './overlay-204-notice-gesture.mjs'
 
 const origin = new URL(process.env.KINORA_E2E_ORIGIN).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -104,7 +105,10 @@ try {
     const bell=page.getByRole('button',{name:/^Notifications and reminders,/})
     const drawer=page.getByRole('dialog',{name:'Notification Center',exact:true})
     const close=named('Close notification center',drawer)
-    const historyUndo=named('Undo',drawer.locator('.ds-notif-item').filter({hasText:message}).first())
+    // ToastProvider publishes the exact Kinora title; the drawer exposes that
+    // receipt in its accessible name, not just a generic action label.
+    const historyUndoName='Undo: Kinora: '+message
+    const historyUndo=named(historyUndoName,drawer.locator('.ds-notif-item').filter({hasText:message}))
     const red=process.env.KINORA_204_EXPECT_DUPLICATE==='1'
     const backdropRed=process.env.KINORA_204_NOTICE_BACKDROP_RED==='1'
     const ownerAbaRed=process.env.KINORA_204_NOTICE_OWNER_ABA_RED
@@ -134,15 +138,26 @@ try {
       await activate(bell)
       await drawer.waitFor()
       await historyUndo.waitFor()
+      assert.equal(await historyUndo.count(),1,'exactly one contextual history Undo for this receipt')
+      assert.equal(await named(historyUndoName,drawer).count(),1,'drawer has no ambiguous contextual Undo')
+      assert.equal(await transient.getByRole('button',{name:'Undo',exact:true,includeHidden:true}).count(),1,'one exact transient Undo DOM identity for this receipt')
       await measureDrawer()
       assert.ok(await close.evaluate(el=>el===document.activeElement))
       const visible=[]
-      for(const button of await page.getByRole('button',{name:'Undo',exact:true}).all()){
-        if(await button.isVisible())visible.push(await button.evaluate(node=>Boolean(node.closest('.ds-toast-stack'))))
+      for(const button of await page.getByRole('button',{name:/^Undo(?::|$)/}).all()){
+        if(await button.isVisible())visible.push(await button.evaluate(node=>({
+          owner:node.closest('.ds-toast-stack')?'transient':node.closest('.ds-notif-drawer')?'history':'foreign',
+          name:node.getAttribute('aria-label')??node.textContent?.trim(),
+        })))
       }
       const duplicate=red||!touch
       assert.equal(await floatUndo.isVisible(),duplicate,'modal transient Undo visibility')
       assert.equal(visible.length,duplicate?2:1,'only the in-drawer Undo should be available on compact view')
+      assert.deepEqual(visible.sort((a,b)=>a.owner.localeCompare(b.owner)),[
+        {owner:'history',name:historyUndoName},
+        ...(duplicate?[{owner:'transient',name:'Undo'}]:[]),
+      ],'exact history and transient action ownership, without foreign or duplicate Undo controls')
+      report.undoVisibility=visible
       assert.ok(await historyUndo.evaluate(button=>{
         const r=button.getBoundingClientRect()
         return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
@@ -210,39 +225,88 @@ try {
         report.notificationAuthority.push({phase,receiptSha256:sha(beforeNotificationBytes),unread,bell:beforeBell,drawerBadge:retained?expectedBadge:null,unchanged:true})
       }
       await checkNotificationAuthority('before-physical-gesture',true)
-      const points=await drawer.evaluate(el=>{
-        const backdrop=el.closest('.ds-notif-backdrop'),r=el.getBoundingClientRect()
-        const x=Math.floor(r.left+r.width/2),y=Math.floor(r.top)-2,innerY=Math.ceil(r.top)+3
-        if(!backdrop||y<0||document.elementFromPoint(x,y)!==backdrop||!el.contains(document.elementFromPoint(x,innerY)))
-          throw Error('No actual Notification Center backdrop-to-drawer boundary')
+      const points=await drawer.evaluate(async(el,touch)=>{
+        const backdrop=el.closest('.ds-notif-backdrop')
+        if(!backdrop||el.parentElement!==backdrop)throw Error('No exact physical Notification Center owner')
+        // A visible locator can precede the native drawer entrance settling.
+        // Observe the actual finite animations, then two real frames; do not
+        // inject CSS, reposition the drawer or repeat a failed touch.
+        await Promise.all([el,backdrop].flatMap(node=>node.getAnimations())
+          .filter(animation=>Number.isFinite(animation.effect?.getComputedTiming().endTime))
+          .map(animation=>animation.finished.catch(()=>{})))
+        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+        const rect=node=>{const r=node.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]}
+        await frame()
+        const before=[...rect(el),...rect(backdrop)]
+        await frame()
+        const after=[...rect(el),...rect(backdrop)]
+        const settled=el.isConnected&&backdrop.isConnected&&el.parentElement===backdrop&&
+          before.every((value,i)=>Number.isFinite(value)&&Math.abs(value-after[i])<=.01)
+        if(!settled)throw Error('Actual drawer/backdrop geometry did not settle before input')
+        const r=el.getBoundingClientRect(),scrim=backdrop.getBoundingClientRect()
+        const x=Math.floor(r.left+r.width/2)
+        // A 2px start next to an interactive sheet can be retargeted by
+        // native touch adjustment. Start farther outside but still cross
+        // only 10–11px, within the unchanged 12px product movement slop.
+        const y=Math.floor(r.top)-(touch?8:2),innerY=Math.ceil(r.top)+(touch?2:3)
+        const boundarySpan=innerY-y
+        if(y<0||boundarySpan<=0||boundarySpan>12||document.elementFromPoint(x,y)!==backdrop||
+            !el.contains(document.elementFromPoint(x,innerY)))throw Error('No actual Notification Center backdrop-to-drawer boundary within tap slop')
+        // A fresh outside tap and an interposed-owner ABA do not need to be
+        // near the sheet edge. Use the same physical scrim with a clear
+        // interior contact region, not a touch adjusted to drawer content.
+        const positive={x,y:touch?Math.floor((Math.max(scrim.top,visualViewport?.offsetTop??0)+r.top)/2):y}
+        if(touch){
+          for(const dx of [-16,0,16])for(const dy of [-16,0,16]){
+            if(document.elementFromPoint(positive.x+dx,positive.y+dy)!==backdrop)throw Error('No isolated actual interior scrim contact region')
+          }
+        }
         const trace=window.ownedNotice204=[]
         window.ownedNotice204Drawer=el
         window.ownedNotice204Backdrop=backdrop
-        for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture','click'])document.addEventListener(type,event=>{
-          const hit=document.elementFromPoint(event.clientX,event.clientY)
+        const describe=node=>node instanceof Element?{tag:node.tagName,role:node.getAttribute('role'),id:node.id.slice(0,120),
+          classes:[...node.classList].slice(0,12),backdrop:node===backdrop,drawer:node===el,inDrawer:el.contains(node)}:
+          {tag:node===document?'#document':node===window?'#window':'#other',backdrop:false,drawer:false,inDrawer:false}
+        const hasCapture=(node,id)=>node instanceof Element&&Number.isSafeInteger(id)&&id>=0&&node.hasPointerCapture(id)
+        for(const type of ['pointerdown','gotpointercapture','pointermove','pointerup','pointercancel','lostpointercapture','click'])document.addEventListener(type,event=>{
+          const hit=document.elementFromPoint(event.clientX,event.clientY),eventPath=event.composedPath(),id=event.pointerId??null
           if(trace.length>=100)throw Error('Notification gesture trace too large')
-          trace.push({type,trusted:event.isTrusted,pointerType:event.pointerType??null,pointerId:event.pointerId??null,
-            targetBackdrop:event.target===backdrop,hitBackdrop:hit===backdrop,hitDrawer:el.contains(hit),x:event.clientX,y:event.clientY})
+          trace.push({type,trusted:event.isTrusted,pointerType:event.pointerType??null,pointerId:id,
+            targetBackdrop:event.target===backdrop,hitBackdrop:hit===backdrop,hitDrawer:el.contains(hit),x:event.clientX,y:event.clientY,detail:event.detail??0,
+            button:event.button,primary:event.isPrimary??null,observedAt:performance.now(),
+            ownerCurrent:el.isConnected&&backdrop.isConnected&&el.parentElement===backdrop&&
+              document.querySelectorAll('.ds-notif-backdrop').length===1&&document.querySelector('.ds-notif-backdrop')===backdrop&&
+              document.querySelectorAll('.ds-notif-drawer[aria-label="Notification Center"]').length===1&&document.querySelector('.ds-notif-drawer[aria-label="Notification Center"]')===el,
+            target:describe(event.target),hit:describe(hit),targetPath:eventPath.slice(0,16).map(describe),
+            pathStartsAtTarget:eventPath[0]===event.target,pathIncludesBackdrop:eventPath.includes(backdrop),pathIncludesDrawer:eventPath.includes(el),
+            capture:{backdrop:hasCapture(backdrop,id),drawer:hasCapture(el,id),target:hasCapture(event.target,id),
+              pathOwners:eventPath.filter(node=>hasCapture(node,id)).map(describe)}})
         },true)
-        return {x,y,innerY}
-      })
+        return {x,y,innerY,boundarySpan,positive,settled,drawerTop:r.top,scrimTop:scrim.top}
+      },touch)
+      report.backdrop={points,captured:[],retained:await drawer.isVisible()}
       let cdp
       const trace=()=>page.evaluate(()=>window.ownedNotice204)
       const waitClick=()=>page.waitForFunction(()=>window.ownedNotice204.some(e=>e.type==='click'&&e.trusted),undefined,{timeout:2500})
       if(touch){
         cdp=await context.newCDPSession(page)
-        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
-        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:points.x,y:points.innerY,id:1,radiusX:1,radiusY:1}]})
-        await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-        await waitClick()
-        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-        const captured=await trace()
+        let captured
+        try{
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:points.x,y:points.innerY,id:1,radiusX:1,radiusY:1}]})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+          await waitClick()
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        }finally{
+          captured=await trace()
+          report.backdrop={points,captured,retained:await drawer.isVisible()}
+        }
         const down=captured.find(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitBackdrop)
         const up=captured.find(e=>e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.targetBackdrop&&e.hitDrawer)
         const click=captured.find(e=>e.type==='click'&&e.trusted&&e.targetBackdrop)
-        report.backdrop={points,captured,retained:await drawer.isVisible()}
         assert.ok(down&&up&&click&&down.pointerId===up.pointerId&&down.pointerId===click.pointerId,
           'Require actual touch capture crossing inside the drawer before its trusted click, not a synthetic event')
+        report.backdrop.captureWitness=assertNoticeCapturedBoundary(captured,points)
         if(backdropRed){
           assert.equal(report.backdrop.retained,false,'RED requires observed improper dismissal from the actual captured-inside touch')
           await drawer.waitFor({state:'hidden'})
@@ -287,7 +351,7 @@ try {
                 window.ownedNotice204.push({type:'stack-aba-'+kind,trusted:false,targetBackdrop:true})
               },{once:true})
             },kind)
-            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.positive.x,y:points.positive.y,id:1,radiusX:1,radiusY:1}]})
             await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
             await waitClick()
             await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
@@ -315,7 +379,7 @@ try {
           }
           if(!ownerAbaRed){
             await page.evaluate(()=>{window.ownedNotice204.length=0})
-            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.x,y:points.y,id:1,radiusX:1,radiusY:1}]})
+            await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:points.positive.x,y:points.positive.y,id:1,radiusX:1,radiusY:1}]})
             await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
           }
         }

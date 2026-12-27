@@ -27,6 +27,8 @@ describe('opt-in native HLS smoke trace',()=>{
     expect(projectNativeHlsTrace('ERROR',{type:'mediaError',reason:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media'})
     expect(projectNativeHlsTrace('ERROR',{type:'mediaError',details:'bufferSeekOverHole',reason:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media',detail:'buffer-seek-over-hole'})
     expect(projectNativeHlsTrace('ERROR',{type:'mediaError',details:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media'})
+    expect(projectNativeHlsTrace('STARTUP_SEEK_RECOVERY',{url:secret},media)).toMatchObject({event:'STARTUP_SEEK_RECOVERY',time:.18,ready:1,seeking:true})
+    expect(JSON.stringify(projectNativeHlsTrace('STARTUP_SEEK_RECOVERY',{url:secret},media))).not.toContain('SECRET')
     expect(projectNativeHlsTrace(secret,{},media)).toBeNull()
     expect(projectNativeHlsTrace('FRAG_LOADING',{frag:{level:Infinity,sn:'initSegment',cc:-1,start:NaN,duration:-1},stats:{loaded:1e50}},media)?.fragment).toEqual({level:undefined,sn:undefined,cc:undefined,start:undefined,duration:undefined,bytes:undefined})
   })

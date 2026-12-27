@@ -10,7 +10,9 @@ export interface OpmlFeedEntry {
 }
 
 const MAX_OPML_BYTES = 2 * 1024 * 1024
-const MAX_OPML_FEEDS = 100
+const MAX_OPML_FEEDS = 1000
+
+export class OpmlFeedLimitError extends Error {}
 
 function escapeXml(text: string): string {
   return text
@@ -58,7 +60,6 @@ export function parseOpmlFeeds(xml: string): OpmlFeedEntry[] {
   let match: RegExpExecArray | null
 
   while ((match = outlineRegex.exec(xml)) !== null) {
-    if (results.length >= MAX_OPML_FEEDS) break
     const attrs = match[1] ?? ''
     const urlMatch = /\bxmlUrl\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
     const rawUrl = unescapeXml((urlMatch?.[1] ?? urlMatch?.[2] ?? '').trim())
@@ -67,6 +68,7 @@ export function parseOpmlFeeds(xml: string): OpmlFeedEntry[] {
     const titleMatch = /\b(?:title|text)\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
     const rawTitle = unescapeXml((titleMatch?.[1] ?? titleMatch?.[2] ?? '').trim())
 
+    if (results.length >= MAX_OPML_FEEDS) throw new OpmlFeedLimitError('This OPML file contains more than 1,000 feeds. Split it into smaller files and retry.')
     seen.add(rawUrl)
     results.push({
       title: rawTitle || rawUrl,

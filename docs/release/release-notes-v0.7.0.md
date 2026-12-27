@@ -30,3 +30,5 @@ This development branch targets Kinora 0.7.0. The backlog and UI work are ongoin
   Release publication and feature completion require separate verification and owner approval.
 - **Structured changelog transaction and review workflow:** Reviewed, version-bound change fragments feed the offline app history and release documents through the same generator.
   Output staging, file flushing, writer exclusion and conflict-aware retry preserve pending inputs until the authoritative database and derived documents are committed. Version validation and CI remain read-only; source-delta counts cannot claim completed features.
+- **Require Visual Acceptance in Promotion Readiness:** Promotion readiness now requires the exact CI attempt to include a successful visual acceptance job.
+  A focused workflow regression test covers missing, duplicate, skipped and failed visual jobs. Hosted visual and native acceptance remain required for each candidate.

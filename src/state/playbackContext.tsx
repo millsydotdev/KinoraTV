@@ -22,6 +22,7 @@ import {
   useStreamPlayback,
   type PlaybackState,
   type PlaybackPipeline,
+  type PlaybackProgressAdmission,
   type Tracks,
 } from '../lib/playback'
 import { registerCommandHandler } from '../lib/commands'
@@ -268,7 +269,26 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [activeStream, setActiveStream] = useState<ActiveStreamItem | null>(null)
   const activeStreamRef = useRef<ActiveStreamItem | null>(null)
   const vodProfileRef = useRef<string | null>(null)
+  const progressAdmissionRef=useRef<PlaybackProgressAdmission|null>(null)
+  const profileAuthorityRef=useRef({getProfileOwnershipSnapshot,isProfileOwnershipCurrent})
+  profileAuthorityRef.current={getProfileOwnershipSnapshot,isProfileOwnershipCurrent}
   activeStreamRef.current = activeStream
+  const captureProgressAdmission=useCallback((item:ActiveStreamItem):PlaybackProgressAdmission=>{
+    const profileId=item.isLive?null:storeRef.current.activeProfile.id
+    const snapshot=profileAuthorityRef.current.getProfileOwnershipSnapshot()
+    const profileEpoch=profileId===null?null:snapshot?.epoch??null
+    const admission:PlaybackProgressAdmission={streamUrl:item.streamUrl,ref:item.ref,profileId,profileEpoch,isCurrent:()=>{
+      const stream=activeStreamRef.current
+      if(progressAdmissionRef.current!==admission||!stream||stream.ref!==admission.ref||stream.streamUrl!==admission.streamUrl||
+          Boolean(stream.isLive)!==(profileId===null))return false
+      if(profileId===null)return true
+      const authority=profileAuthorityRef.current
+      if(vodProfileRef.current!==profileId||storeRef.current.activeProfile.id!==profileId||!authority.isProfileOwnershipCurrent())return false
+      const now=authority.getProfileOwnershipSnapshot()
+      return now===null?profileId==='default'&&profileEpoch===null:now.profileId===profileId&&now.epoch===profileEpoch
+    }}
+    return admission
+  },[])
 
   const [pipMode, setPipMode] = useState<PipMode>(() => {
     return pathname.startsWith('/watch/') ? 'fullscreen' : 'hidden'
@@ -401,9 +421,14 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     combinedPrefs,
     historyObservation,
     Boolean(activeStream?.isLive),
+    progressAdmissionRef.current??undefined,
   )
   const playbackRef = useRef(playback)
   playbackRef.current = playback
+  const progressOwnerCurrent=useCallback((admission:PlaybackProgressAdmission|null,stream:ActiveStreamItem,video:HTMLVideoElement,reporter:typeof playback)=>{
+    return !!admission&&reporter.progressAdmission===admission&&admission.isCurrent()&&activeStreamRef.current===stream&&videoRef.current===video&&
+      playbackRef.current.telemetryOwner===reporter.telemetryOwner
+  },[])
 
   // The Guide starts with no <video>; Player can pre-mount one from its
   // route. Bind calibration to the committed persistent node and its real
@@ -537,7 +562,11 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const prev = activeStreamRef.current
     const nextOwner = item.isLive ? null : storeRef.current.activeProfile.id
-    const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref && vodProfileRef.current === nextOwner)
+    const isSameStream = Boolean(prev && prev.streamUrl === item.streamUrl && prev.ref === item.ref &&
+      Boolean(prev.isLive)===Boolean(item.isLive)&&vodProfileRef.current === nextOwner && progressAdmissionRef.current?.isCurrent())
+    // Retire the old owner synchronously, before React commits or another
+    // event/explicit seek can see the newly selected ref on the old decoder.
+    if(!isSameStream)progressAdmissionRef.current=captureProgressAdmission(item)
     vodProfileRef.current = nextOwner
 
     setActiveStream((curr) => {
@@ -577,13 +606,15 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       setPictureSettings(DEFAULT_PICTURE_SETTINGS)
       setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
     }
-  }, [clearTimers])
+  }, [clearTimers,captureProgressAdmission])
 
   const stopPlayback = useCallback(() => {
     const stream = activeStreamRef.current
-    const dur = durationRef.current
-    const cur = currentTimeRef.current
-    if (stream && !stream.isLive && dur > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
+    const video=videoRef.current,reporter=playbackRef.current,admission=progressAdmissionRef.current
+    const sample=stream&&!stream.isLive&&video&&progressOwnerCurrent(admission,stream,video,reporter)
+      ?reporter.readOwnedProgress?.(video):null
+    const dur=sample?.duration??0,cur=sample?.position??0
+    if (stream && !stream.isLive && video && sample && progressOwnerCurrent(admission,stream,video,reporter)) {
       const progress = Math.max(0, Math.min(100, (cur / dur) * 100))
       if (isFeatureEnabled('traktScrobble')) {
         const owner = storeRef.current.activeProfile.id
@@ -595,16 +626,15 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       }
       const msRef = parseMediaServerRef(stream.ref)
       if (msRef) {
-        const owner=storeRef.current.activeProfile.id, reporter=playbackRef.current
         reporter.reportMediaServerProgress?.({...msRef,streamUrl:stream.streamUrl,isCurrent:()=>
-          activeStreamRef.current===stream && vodProfileRef.current===owner && storeRef.current.activeProfile.id===owner &&
-          playbackRef.current.telemetryOwner===reporter.telemetryOwner},true)
+          progressOwnerCurrent(admission,stream,video,reporter)},true)
       }
     }
     artworkEngine.setPlaybackActive(false)
     clearTimers()
     const empty = new Set<string>()
     attemptedServersRef.current = empty
+    progressAdmissionRef.current=null
     activeStreamRef.current = null
     vodProfileRef.current = null
     lastScrobbleRef.current = null
@@ -630,32 +660,29 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setAspectRatio('auto')
     setPictureSettings(DEFAULT_PICTURE_SETTINGS)
     setAudioEnhancerSettingsState(DEFAULT_AUDIO_SETTINGS)
-  }, [clearTimers, store.activeProfile.id])
+  }, [clearTimers, store.activeProfile.id,progressOwnerCurrent])
 
   useLayoutEffect(() => {
     const stream = activeStreamRef.current
-    if (!stream || stream.isLive || vodProfileRef.current === store.activeProfile.id) return
+    if (!stream || stream.isLive || (vodProfileRef.current === store.activeProfile.id&&progressAdmissionRef.current?.isCurrent())) return
     // A retained decoder belongs to the profile that opened it. New activity
     // must come from an explicit Play/Resume by the new profile.
     videoRef.current?.pause()
     stopPlayback()
-  }, [store.activeProfile.id, stopPlayback])
+  }, [store.activeProfile.id,speedProfileEpoch,stopPlayback])
 
   const selectServer = useCallback((serverId: string) => {
-    setActiveStream((prev) => {
-      if (!prev) return null
-      const matches = prev.streamOptions?.filter((o) => o.id === serverId) ?? []
-      const variant = matches.length === 1 ? matches[0] : undefined
-      if (!variant || !variant.streamUrl) return prev
-      const next = {
-        ...prev,
-        selectedServerId: serverId,
-        streamUrl: variant.streamUrl,
-      }
-      activeStreamRef.current = next
-      return next
-    })
-  }, [])
+    const prev=activeStreamRef.current
+    if(!prev)return
+    const matches = prev.streamOptions?.filter((o) => o.id === serverId) ?? []
+    const variant = matches.length === 1 ? matches[0] : undefined
+    if (!variant || !variant.streamUrl || (prev.selectedServerId===serverId&&prev.streamUrl===variant.streamUrl)) return
+    const next = {...prev,selectedServerId:serverId,streamUrl:variant.streamUrl}
+    // Changing source is an admission boundary even within one title.
+    progressAdmissionRef.current=captureProgressAdmission(next)
+    activeStreamRef.current=next
+    setActiveStream(next)
+  }, [captureProgressAdmission])
 
   const dismissFallbackNotice = useCallback(() => {
     setFallbackNotice(null)
@@ -870,7 +897,13 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     const onTimeUpdate = () => {
-      const nextTime = el.currentTime
+      const stream=activeStreamRef.current,admission=progressAdmissionRef.current,reporter=playbackRef.current
+      const owns=()=>!!stream&&progressOwnerCurrent(admission,stream,el,reporter)
+      const owned=stream&&!stream.isLive&&owns()?reporter.readOwnedProgress?.(el):null
+      // A persistent video element can still expose the previous decoder's
+      // measurements while the next source is being attached.
+      if(!stream||!owns()||(!stream.isLive&&!owned))return
+      const nextTime = owned?.position??el.currentTime
       currentTimeRef.current = nextTime
       setCurrentTime(nextTime)
 
@@ -879,7 +912,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         if (loopCheck.shouldSeek) {
           try {
             traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'ab-loop',loopCheck.seekTarget)
-            el.currentTime = loopCheck.seekTarget
+            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el)))el.currentTime = loopCheck.seekTarget
           } catch {
             // Ignore seek errors
           }
@@ -890,7 +923,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         if (activeCut) {
           try {
             traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'edl-skip',activeCut.endSec + 0.05)
-            el.currentTime = activeCut.endSec + 0.05
+            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el)))el.currentTime = activeCut.endSec + 0.05
           } catch {
             // Ignore seek errors
           }
@@ -902,20 +935,16 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         lastCurrentTimeRef.current = nextTime
         markStallRecovered()
       }
-      const stream = activeStreamRef.current
-      if (stream?.ref && !stream.isLive && el.duration > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
+      if (stream.ref && !stream.isLive && owned && owns()) {
         const pos = Math.floor(nextTime)
-        const dur = Math.floor(el.duration)
+        const dur = Math.floor(owned.duration)
         if (pos > 0 && pos % 5 === 0 && pos !== lastSavedProgressSecRef.current) {
           lastSavedProgressSecRef.current = pos
           storeRef.current.setProgress(stream.ref, pos, dur)
           if (pos % 15 === 0) {
             const msRef = parseMediaServerRef(stream.ref)
             if (msRef) {
-              const owner=storeRef.current.activeProfile.id, reporter=playbackRef.current
-              reporter.reportMediaServerProgress?.({...msRef,streamUrl:stream.streamUrl,isCurrent:()=>
-                activeStreamRef.current===stream && vodProfileRef.current===owner && storeRef.current.activeProfile.id===owner &&
-                playbackRef.current.telemetryOwner===reporter.telemetryOwner})
+              reporter.reportMediaServerProgress?.({...msRef,streamUrl:stream.streamUrl,isCurrent:owns})
             }
           }
         }
@@ -930,17 +959,26 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       setTimeshiftOffsetSecs(lag > 4 ? lag : 0)
     }
 
+    const currentMetadata=()=>{
+      const stream=activeStreamRef.current,admission=progressAdmissionRef.current,reporter=playbackRef.current
+      if(!stream)return null
+      const owns=()=>progressOwnerCurrent(admission,stream,el,reporter)
+      if(!owns())return null
+      const metadata=stream.isLive?{duration:el.duration||0,seekable:false}:reporter.readOwnedMetadata?.(el)
+      return metadata&&owns()?{stream,metadata,owns}:null
+    }
     const onLoadedMetadata = () => {
-      const dur = el.duration || 0
-      durationRef.current = dur
-      setDuration(dur)
-      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      const current=currentMetadata()
+      if(!current)return
+      const {stream,metadata,owns}=current
+      durationRef.current = metadata.duration
+      setDuration(metadata.duration)
+      setIsSeekable(metadata.seekable)
       syncLivePosition()
-      const stream = activeStreamRef.current
-      if (stream?.position && stream.position > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
+      if (!stream.isLive && stream.position && stream.position > 0 && owns()) {
         try {
           traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'resume',stream.position)
-          el.currentTime = stream.position
+          if(owns()&&playbackRef.current.readOwnedMetadata?.(el)&&owns())el.currentTime = stream.position
         } catch {
           // Ignore if seeking is not immediately available
         }
@@ -948,20 +986,23 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     }
 
     const onDurationChange = () => {
-      const dur = el.duration || 0
-      durationRef.current = dur
-      setDuration(dur)
-      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      const current=currentMetadata()
+      if(!current)return
+      durationRef.current = current.metadata.duration
+      setDuration(current.metadata.duration)
+      setIsSeekable(current.metadata.seekable)
       syncLivePosition()
     }
 
     const onSeekableChange = () => {
-      setIsSeekable(!activeStreamRef.current?.isLive && el.seekable.length > 0)
+      const current=currentMetadata()
+      if(!current){if(!activeStreamRef.current?.isLive)setIsSeekable(false);return}
+      setIsSeekable(current.metadata.seekable)
       syncLivePosition()
     }
 
     const onPlaying = () => {
-      if (el.paused || el.seeking || !Number.isFinite(el.currentTime)) return
+      if (!currentMetadata()||el.paused || el.seeking || !Number.isFinite(el.currentTime)) return
       const stalled=stallOwnerRef.current
       if (stalled && (!exactStallOwner(stalled)||el.currentTime-stalled.at<=0.05)) return
       markStallRecovered()
@@ -976,7 +1017,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
     const onWaitingOrStalled = () => {
       const stream=activeStreamRef.current,current=playbackRef.current
-      if (el.paused||el.seeking||!stream||!el.currentSrc||!Number.isFinite(el.currentTime)||
+      if (!currentMetadata()||el.paused||el.seeking||!stream||!el.currentSrc||!Number.isFinite(el.currentTime)||
           !current.telemetryOwner||!current.telemetryStateCurrent||
           !['playing','buffering'].includes(current.state.status)) return
       const pending=stallOwnerRef.current
@@ -1023,7 +1064,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       el.removeEventListener('waiting', onWaitingOrStalled)
       el.removeEventListener('stalled', onWaitingOrStalled)
     }
-  }, [activeStream !== null])
+  }, [activeStream !== null,playback.telemetryOwner,progressOwnerCurrent])
 
   const play = useCallback(() => {
     const v = videoRef.current
@@ -1036,25 +1077,30 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const seek = useCallback((toSecs: number) => {
-    const v = videoRef.current
-    const owner = activeStreamRef.current
-    if (!v || (owner && !owner.isLive && (v.seekable.length === 0 || vodProfileRef.current !== storeRef.current.activeProfile.id))) return
-    const target = Math.max(0, toSecs)
+    const v=videoRef.current,stream=activeStreamRef.current,admission=progressAdmissionRef.current,reporter=playbackRef.current
+    if(!v||!stream||!Number.isFinite(toSecs))return
+    const owns=()=>progressOwnerCurrent(admission,stream,v,reporter)
+    if(!owns())return
+    const metadata=stream.isLive?null:reporter.readOwnedMetadata?.(v)
+    if(!stream.isLive&&(!metadata?.seekable||!owns()))return
+    const target = Math.max(0, metadata ? Math.min(toSecs,metadata.duration) : toSecs)
     try {
       traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'user-seek',target)
+      if(!owns()||(!stream.isLive&&!reporter.readOwnedMetadata?.(v)?.seekable)||!owns())return
       v.currentTime = target
+      const confirmed=stream.isLive?null:reporter.readOwnedMetadata?.(v)
+      if(!owns()||(!stream.isLive&&!confirmed))return
       currentTimeRef.current = target
       setCurrentTime(target)
-      const stream = activeStreamRef.current
-      if (stream?.ref && !stream.isLive) {
+      if (stream.ref && !stream.isLive && confirmed && owns()) {
         const pos = Math.floor(target)
         lastSavedProgressSecRef.current = pos
-        storeRef.current.setProgress(stream.ref, pos, Math.floor(v.duration || durationRef.current || 0))
+        storeRef.current.setProgress(stream.ref, pos, Math.floor(confirmed.duration))
       }
     } catch {
       // Ignore if seeking fails
     }
-  }, [])
+  }, [progressOwnerCurrent])
 
   const seekDelta = useCallback((deltaSecs: number) => {
     const v = videoRef.current
@@ -1327,16 +1373,18 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   // Trakt scrobbling on start/pause transitions
   useEffect(() => {
-    if (!activeStream || activeStream.isLive || duration <= 0 || vodProfileRef.current !== store.activeProfile.id) return
+    const video=videoRef.current,admission=progressAdmissionRef.current,reporter=playbackRef.current
+    if (!activeStream || activeStream.isLive || !video||!progressOwnerCurrent(admission,activeStream,video,reporter)) return
     if (!isFeatureEnabled('traktScrobble')) return
-
-    const progress = Math.max(0, Math.min(100, (currentTime / duration) * 100))
+    const sample=reporter.readOwnedProgress?.(video)
+    if(!sample||!progressOwnerCurrent(admission,activeStream,video,reporter))return
+    const progress = Math.max(0, Math.min(100, (sample.position / sample.duration) * 100))
     const status = playback.state.status
     const owner = store.activeProfile.id
     const ownerProbe = store.importTraktWatchedChecked
     const payload = canonicalTraktScrobble(activeStream.ref, progress)
     if (!payload || !ownerProbe([], owner)) return
-    const isCurrent = () => ownerProbe([], owner) && activeStreamRef.current?.ref === activeStream.ref
+    const isCurrent = () => ownerProbe([], owner) && progressOwnerCurrent(admission,activeStream,video,reporter)
 
     if (status === 'playing') {
       const last = lastScrobbleRef.current
@@ -1352,7 +1400,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         void scrobbleMedia('pause', payload, owner, isCurrent)
       }
     }
-  }, [activeStream, playback.state.status, currentTime, duration, store.activeProfile.id])
+  }, [activeStream, playback.state.status, currentTime, duration, store.activeProfile.id,progressOwnerCurrent])
 
   const streamOptionsList = activeStream?.streamOptions ?? EMPTY_STREAM_OPTIONS
   const selectedServerId = activeStream?.selectedServerId ?? null

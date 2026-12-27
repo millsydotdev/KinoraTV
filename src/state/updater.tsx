@@ -12,6 +12,7 @@ import {
   saveAutoCheckEnabled,
   saveDismissedUpdateVersion,
   savePendingUpdateVersion,
+  UPDATE_RECEIPT_WARNING,
   saveUpdateChannel,
   shouldShowUpdateNotification,
   updateDismissalKey,
@@ -472,7 +473,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
       if (res.success && res.restartRequired === true && res.installedVersion && res.installedVersion === expectedVersion && res.installedBuildCommit === expectedCommit) {
         const installedVer = res.installedVersion
-        savePendingUpdateVersion({
+        const receiptSaved = savePendingUpdateVersion({
           kind: state.sameVersionRefresh ? 'build' : 'version',
           version: installedVer,
           commit: expectedCommit,
@@ -481,19 +482,19 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           fromVersion: state.currentVersion,
           toVersion: installedVer,
           stage: 'restartRequired',
-          note: 'Verified Minisign signature and installed via Tauri updater; restart required.',
+          note: receiptSaved ? 'Verified Minisign signature and installed via Tauri updater; restart required.' : UPDATE_RECEIPT_WARNING,
         })
         setState((prev) => ({
           ...prev,
           stage: 'restartRequired',
           signatureVerified: true,
-          message: `Kinora v${installedVer} verified and installed. Restart Kinora to complete the upgrade.`,
+          message: receiptSaved ? `Kinora v${installedVer} verified and installed. Restart Kinora to complete the upgrade.` : UPDATE_RECEIPT_WARNING,
         }))
         notificationsRef.current.push(
           'Update ready to apply',
-          `Kinora v${installedVer} verified and installed. Restart to complete the upgrade.`,
+          receiptSaved ? `Kinora v${installedVer} verified and installed. Restart to complete the upgrade.` : UPDATE_RECEIPT_WARNING,
           {
-            level: 'success',
+            level: receiptSaved ? 'success' : 'warning',
             category: 'system',
             duration: 9000,
             dedupeKey: `update-restart:${JSON.stringify([installedVer, state.buildCommit ?? null])}`,

@@ -74,7 +74,7 @@ test('observed contention-sensitive screen suites are serialized without omittin
   assert.deepEqual(result.groups.flatMap(group => group.files).sort(), result.files)
 })
 
-test('ordinary frontend plans both release-contract Node suites exactly once, outside Vitest discovery', () => {
+test('ordinary frontend plans the exact Node suite inventory once, including Reader focus and Notice gesture, outside Vitest discovery', () => {
   const nodeSuites = [
     'scripts/material-role-register.node-test.mjs',
     'scripts/generate-changelog.node-test.cjs',
@@ -84,6 +84,8 @@ test('ordinary frontend plans both release-contract Node suites exactly once, ou
     'scripts/native-smoke/control-readiness.test.mjs',
     'scripts/staging-artifacts.node-test.cjs',
     'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
+    'scripts/e2e/fixtures/reader-focus-observer.test.mjs',
+    'scripts/e2e/overlay-204-notice-gesture.test.mjs',
   ].sort()
   const result = plan(root, listing)
   assert.deepEqual(result.nodeSuiteFiles, nodeSuites)

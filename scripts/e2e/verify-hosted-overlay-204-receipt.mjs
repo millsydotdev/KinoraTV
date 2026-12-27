@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { inflateSync } from 'node:zlib'
+import { assertNoticeCapturedBoundary } from './overlay-204-notice-gesture.mjs'
 
 const mode=process.argv[2]
 assert.ok(['priority','resize','material','gesture','notice-1440','notice-390'].includes(mode))
@@ -292,6 +293,10 @@ if(mode==='priority'){
   assert.equal(report.ownerAbaRed,null)
   verifyFont(report.fonts)
   verifyLedger(report.assetAuthority)
+  assert.deepEqual(report.undoVisibility,[
+    {owner:'history',name:'Undo: Kinora: Removed Big Buck Bunny from Watch later together'},
+    ...(!touch?[{owner:'transient',name:'Undo'}]:[]),
+  ],'Required exact contextual and transient Undo ownership')
   assert.ok(Array.isArray(report.drawerGeometry)&&report.drawerGeometry.length>=2)
   for(const geometry of report.drawerGeometry){
     const v=geometry.viewport,r=geometry.rect
@@ -319,6 +324,7 @@ if(mode==='priority'){
   if(touch){
     assert.equal(report.backdrop.retained,true)
     requireGesture(report.backdrop.captured,'touch',[ownedHit,e=>owner(e)&&e.hitDrawer===true,owner])
+    assert.deepEqual(report.backdrop.captureWitness,assertNoticeCapturedBoundary(report.backdrop.captured,report.backdrop.points))
     assert.deepEqual(report.backdrop.aba.map(r=>[r.kind,r.retained]),[['child',true],['foreign',true]])
     for(const {kind,records} of report.backdrop.aba)
       requireGesture(records,'touch',[ownedHit,ownedHit,owner],e=>e.type==='stack-aba-'+kind&&owner(e))

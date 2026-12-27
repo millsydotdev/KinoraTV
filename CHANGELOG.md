@@ -23,6 +23,7 @@ This development branch targets Kinora 0.7.0. The backlog and UI work are ongoin
 ### Developer and Infrastructure Improvements
 - **Development Version Target:** Development now targets 0.7.0; the existing stable release and main branch are unchanged.
 - **Structured changelog transaction and review workflow:** Reviewed, version-bound change fragments feed the offline app history and release documents through the same generator.
+- **Require Visual Acceptance in Promotion Readiness:** Promotion readiness now requires the exact CI attempt to include a successful visual acceptance job.
 
 ---
 

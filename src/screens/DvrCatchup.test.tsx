@@ -334,7 +334,7 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
   })
 
   it('does not offer recording controls for sample guide channels without a source', async () => {
-    const { host, unmount } = mount('/live')
+    const { host, unmount } = mount('/live?q=Northlight%20One')
 
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50))

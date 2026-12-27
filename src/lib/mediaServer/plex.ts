@@ -17,6 +17,7 @@ import { musicCatalogueId, readMusicLibraryPages, type MediaServerMusicTrack } f
 import { mediaServerFetch, readPlexVideoLibraryPages, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
+  admitPlaybackStopPosition,
   qualifiedPlexMediaUrl,
   readSourceClassification,
   type MediaServerConnectionTest,
@@ -384,10 +385,17 @@ export class PlexAdapter {
   /**
    * Stops a Plex timeline session and terminates any active Universal Transcoder session.
    */
-  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0, ownsTimeline: () => boolean = () => true): Promise<void> {
-    if (ownsTimeline()) {
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs: number | null = null, ownsTimeline: () => boolean = () => true): Promise<void> {
+    const position=admitPlaybackStopPosition(positionMs)
+    // Plex documents time as the current playback offset, but no failed/no-
+    // progress terminal equivalent. Never send an invented zero or assume an
+    // omitted time is non-destructive. Retire local ownership regardless and
+    // still terminate the exact transcode nonce below. Unknown direct remote
+    // timeline completion remains unconfirmed (no server Session.Id receipt).
+    // https://developer.plex.tv/pms/#tag/Media-Provider/operation/reportTimeline
+    if (position!==null && ownsTimeline()) {
       try {
-        await this.writeTimeline(session.itemId, 'stopped', Math.round(positionMs))
+        await this.writeTimeline(session.itemId, 'stopped', Math.round(position))
       } catch {
         // Non-fatal
       }

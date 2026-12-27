@@ -276,6 +276,35 @@ describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
     expect(nativeMocks.restartApp).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['throws', 'ignores'] as const)('warns when receipt storage %s the write', async (failure) => {
+    nativeMocks.checkForUpdates.mockResolvedValueOnce(SIGNED_AVAILABLE)
+    nativeMocks.installUpdate.mockResolvedValueOnce({
+      success: true, restartRequired: true, installedVersion: '0.6.5', installedBuildCommit: 'abcdef12',
+    })
+    await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
+    await clickButton('Manual Check')
+    const storage = localStorage
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key === UPDATE_PENDING_VERSION_KEY) {
+          if (failure === 'throws') throw new Error('Storage unavailable')
+          return
+        }
+        storage.setItem(key, value)
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    })
+    try {
+      await clickButton('Download & Install')
+      expect(textOf('stage')).toBe('restartRequired')
+      expect(textOf('message')).toContain('could not be saved')
+      expect(storage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps installed version intact and records failure history when installation fails', async () => {
     nativeMocks.checkForUpdates.mockResolvedValueOnce(SIGNED_AVAILABLE)
     nativeMocks.installUpdate.mockResolvedValueOnce({

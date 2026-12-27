@@ -186,13 +186,17 @@ export function loadPendingUpdateVersion(): PendingUpdate | null {
   const raw = readPendingUpdateRaw()
   return raw === null ? null : parsePendingUpdate(raw)
 }
-export function savePendingUpdateVersion(version: PendingUpdate | null): void {
-  if (typeof localStorage === 'undefined') return
+export const UPDATE_RECEIPT_WARNING = 'The update is installed, but its restart receipt could not be saved. Restart Kinora and check the version in About.'
+
+export function savePendingUpdateVersion(version: PendingUpdate | null): boolean {
   try {
-    if (!version) localStorage.removeItem(UPDATE_PENDING_VERSION_KEY)
-    else localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify(version))
+    if (typeof localStorage === 'undefined') return false
+    const expected = version ? JSON.stringify(version) : null
+    if (expected === null) localStorage.removeItem(UPDATE_PENDING_VERSION_KEY)
+    else localStorage.setItem(UPDATE_PENDING_VERSION_KEY, expected)
+    return localStorage.getItem(UPDATE_PENDING_VERSION_KEY) === expected
   } catch {
-    // Storage quota safety
+    return false
   }
 }
 

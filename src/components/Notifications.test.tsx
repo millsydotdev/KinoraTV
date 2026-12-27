@@ -13,6 +13,7 @@ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 let root: Root
 let host: HTMLDivElement
 let actionRuns = 0
+let actionTitles: string[] = []
 
 function Harness() {
   const toast = useToast()
@@ -22,6 +23,11 @@ function Harness() {
       <button id="open-center" onClick={notifications.openCenter}>Open center</button>
       <button id="send-toast" onClick={() => toast('Saved settings', { label: 'Undo', run: () => { actionRuns += 1 } })}>Send toast</button>
       <button id="send-standard-action" onClick={() => notifications.push('Kinora', 'Action message', { duration: 1000, inAppOnly: true, action: { label: 'Undo', run: () => { actionRuns += 1 } } })}>Send action</button>
+      <button id="send-pair" onClick={() => {
+        for (const title of ['First import', 'Second import']) {
+          notifications.push(title, 'Import completed', { inAppOnly: true, action: { label: 'Undo', run: () => { actionRuns += 1; actionTitles.push(title) } } })
+        }
+      }}>Send pair</button>
       <button id="send-inline" onClick={() => toast('Bookshelf session only; saved files kept', { silent: true, level: 'warning' })}>Record inline outcome</button>
       <button id="send-pausable" onClick={() => notifications.push('Kinora', 'Temporary message', { duration: 1000, inAppOnly: true })}>Send temporary</button>
     </>
@@ -31,6 +37,7 @@ function Harness() {
 beforeEach(() => {
   localStorage.clear()
   actionRuns = 0
+  actionTitles = []
   vi.useFakeTimers()
   host = document.createElement('div')
   document.body.append(host)
@@ -53,6 +60,40 @@ async function renderProviders() {
 }
 
 describe('unified toast and notification provider', () => {
+
+  it('names notification actions with their receipt and runs only the chosen action', async () => {
+    await renderProviders()
+    await act(async () => host.querySelector<HTMLButtonElement>('#send-pair')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('#open-center')!.click())
+    const drawer = host.querySelector('[role="dialog"]')!
+    const actions = [...drawer.querySelectorAll<HTMLButtonElement>('.ds-notif-item-action')]
+    expect(actions.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Undo: Second import: Import completed', 'Undo: First import: Import completed',
+    ])
+    await act(async () => actions[0]!.click())
+    expect(actionRuns).toBe(1)
+    expect(actionTitles).toEqual(['Second import'])
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('names each notification dismissal with its actual receipt', async () => {
+    localStorage.setItem('kinora.notifications.v1', JSON.stringify([
+      { id: 'one', category: 'library', level: 'info', title: 'Import', message: 'First file', timestamp: 400, read: false },
+      { id: 'two', category: 'library', level: 'info', title: 'Import', message: 'Second file', timestamp: 300, read: false },
+    ]))
+    await renderProviders()
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async () => { opener.focus(); opener.click() })
+    const drawer = host.querySelector('[role="dialog"]')!
+    const dismiss = [...drawer.querySelectorAll<HTMLButtonElement>('.ds-notif-item-dismiss')]
+    expect(dismiss.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Dismiss notification: Import: First file', 'Dismiss notification: Import: Second file',
+    ])
+    await act(async () => { dismiss[0]!.focus(); dismiss[0]!.click() })
+    expect(document.activeElement).toBe(dismiss[1])
+    expect(drawer.querySelectorAll('.ds-notif-item-dismiss')).toHaveLength(1)
+  })
+
   it('stores a legacy toast once and delivers it only in the in-app live region', async () => {
     await renderProviders()
     await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())
@@ -601,7 +642,7 @@ describe('unified toast and notification provider', () => {
     await act(async () => filter.click())
     const dismiss = (title: string) => [...drawer.querySelectorAll('li')]
       .find((row) => row.querySelector('.ds-notif-item-title')?.textContent === title)!
-      .querySelector<HTMLButtonElement>('[aria-label="Dismiss notification"]')!
+      .querySelector<HTMLButtonElement>('.ds-notif-item-dismiss')!
     const close = drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
     const clickFocused = async (button: HTMLButtonElement) => {
       button.focus()

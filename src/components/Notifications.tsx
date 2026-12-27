@@ -1,6 +1,6 @@
 import { getTopOverlay } from '../lib/overlayFocus'
 import { useBackdropDismiss } from '../lib/useBackdropDismiss'
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { APP_VERSION } from '../lib/native'
 import { useOptionalUIState } from '../state/uiState'
@@ -64,41 +64,63 @@ const STORAGE_KEY = 'kinora.notifications.v1'
 
 export const NotificationContext = createContext<NotificationContextType | null>(null)
 
-export function NotificationProvider({ children }: { children: ReactNode }) {
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) {
-        const parsed = JSON.parse(saved) as AppNotification[]
-        if (Array.isArray(parsed)) {
-          return parsed.filter((n) => {
-            const match = typeof n?.message === 'string' && n.message.match(/up to date \(v([^)]+)\)/i)
-            return !match || match[1] === APP_VERSION
-          }).map((n) => ({ ...n, action: undefined }))
-        }
-      }
-    } catch {
-      // Storage unavailable
-    }
-    return [
-      {
-        id: 'notif-welcome',
-        category: 'system',
-        level: 'info',
-        title: 'Welcome to Kinora',
-        message: 'Your personal media platform is ready. Press ? for keyboard shortcuts.',
-        timestamp: Date.now() - 3600000,
-        read: false,
-      },
-    ]
-  })
+const historyUnavailable = 'Saved notifications are unavailable. New notifications will only appear in this session.'
+const historyChanged = 'Saved notifications changed elsewhere. Reopen the app to reload them.'
+const historyUnverified = 'Could not verify the change. Reopen the app to check saved notifications.'
+const historyRefused = 'Could not save notification changes. Check storage and try again.'
 
+function loadHistory(): { raw: string | null | undefined; items: AppNotification[] } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw === null) {
+      return { raw, items: [{
+        id: 'notif-welcome', category: 'system', level: 'info', title: 'Welcome to Kinora',
+        message: 'Your personal media platform is ready. Press ? for keyboard shortcuts.',
+        timestamp: Date.now() - 3600000, read: false,
+      }] }
+    }
+    const items = JSON.parse(raw) as AppNotification[]
+    if (Array.isArray(items) && items.every(n =>
+      typeof n?.id === 'string' && typeof n.title === 'string' && typeof n.message === 'string' &&
+      typeof n.read === 'boolean' && Number.isFinite(n.timestamp) &&
+      ['info', 'success', 'warning', 'error'].includes(n.level) &&
+      ['playback', 'sources', 'epg', 'library', 'system'].includes(n.category))) {
+      return { raw, items: items.filter(n => {
+        const match = n.message.match(/up to date \(v([^)]+)\)/i)
+        return !match || match[1] === APP_VERSION
+      }).map(n => ({ ...n, action: undefined })) }
+    }
+  } catch {}
+  return { raw: undefined, items: [] }
+}
+
+function saveHistory(before: string | null | undefined, items: AppNotification[]) {
+  if (before === undefined) return { error: historyUnavailable }
+  let attempted = false
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== before) return { error: historyChanged }
+    const raw = JSON.stringify(items.slice(0, 50).map(({ action, transientKey, dismissible, dismissFocus, ...receipt }) => receipt))
+    attempted = true
+    try { localStorage.setItem(STORAGE_KEY, raw) } catch {}
+    const after = localStorage.getItem(STORAGE_KEY)
+    if (after === raw) return { raw }
+    return { error: after === before ? historyRefused : historyChanged }
+  } catch {
+    return { error: attempted ? historyUnverified : historyRefused }
+  }
+}
+
+export function NotificationProvider({ children }: { children: ReactNode }) {
+  const [initial] = useState(loadHistory)
+  const savedHistory = useRef(initial.raw)
+  const [notifications, setNotifications] = useState(initial.items)
+  const [historyError, setHistoryError] = useState(initial.raw === undefined ? historyUnavailable : '')
+  const [historyStatus, setHistoryStatus] = useState('')
   const [toasts, setToasts] = useState<AppNotification[]>([])
   const [isCenterOpen, setIsCenterOpen] = useState(false)
   const timers = useRef(new Map<string, { timer: number | null; deadline: number; remaining: number; pausedBy: Set<ToastPauseReason> }>())
   const consumedActions = useRef(new Set<string>())
   const notificationsRef = useRef<AppNotification[]>(notifications)
-  notificationsRef.current = notifications
   const toastsRef = useRef<AppNotification[]>(toasts)
   toastsRef.current = toasts
 
@@ -111,14 +133,25 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     entry.timer = window.setTimeout(() => dismissToast(id), remaining)
   }, [])
 
-  // Sync notifications to storage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications.slice(0, 50).map(({ transientKey, dismissible, dismissFocus, ...receipt }) => receipt)))
-    } catch {
-      // Ignore storage errors
+  const publishHistory = useCallback((items: AppNotification[], confirmation?: string) => {
+    const result = saveHistory(savedHistory.current, items)
+    if (result.raw === undefined) {
+      setHistoryError(result.error)
+      setHistoryStatus('')
+      if (confirmation !== undefined) return false
+    } else {
+      savedHistory.current = result.raw
+      setHistoryError('')
+      setHistoryStatus(confirmation ?? '')
     }
-  }, [notifications])
+    notificationsRef.current = items
+    setNotifications(items)
+    return true
+  }, [])
+
+  useEffect(() => {
+    if (savedHistory.current === null && notificationsRef.current === initial.items) publishHistory(initial.items)
+  }, [initial, publishHistory])
 
   const dismissToast = useCallback((id: string) => {
     const entry = timers.current.get(id)
@@ -191,12 +224,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         dismissFocus: options?.dismissFocus,
       }
 
-      setNotifications((prev) => {
-        const filtered = dedupeKey ? prev.filter((item) => item.dedupeKey !== dedupeKey) : prev
-        const next = [notif, ...filtered.slice(0, 49)]
-        notificationsRef.current = next
-        return next
-      })
+      const previous = notificationsRef.current
+      const filtered = dedupeKey ? previous.filter((item) => item.dedupeKey !== dedupeKey) : previous
+      publishHistory([notif, ...filtered.slice(0, 49)])
 
       if (!options?.silent) {
         const duration = options?.duration ?? 4500
@@ -247,7 +277,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [scheduleDismiss],
+    [scheduleDismiss, publishHistory],
   )
 
   const runAction = useCallback((id: string) => {
@@ -256,32 +286,36 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       toastsRef.current.find((n) => n.id === id)
     if (!notification?.action || typeof notification.action.run !== 'function' || consumedActions.current.has(id)) return
     consumedActions.current.add(id)
-    setNotifications((prev) => {
-      const next = prev.map((n) => n.id === id ? { ...n, action: undefined } : n)
-      notificationsRef.current = next
-      return next
-    })
+    const next = notificationsRef.current.map((n) => n.id === id ? { ...n, action: undefined } : n)
+    notificationsRef.current = next
+    setNotifications(next)
     dismissToast(id)
     notification.action.run()
   }, [dismissToast])
 
   const markRead = useCallback((id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
-  }, [])
+    const items = notificationsRef.current
+    if (!items.some(n => n.id === id && !n.read)) return false
+    return publishHistory(items.map(n => n.id === id ? { ...n, read: true } : n), 'Notification marked as read.')
+  }, [publishHistory])
 
   const markAllRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-  }, [])
+    return publishHistory(notificationsRef.current.map(n => ({ ...n, read: true })), 'All notifications marked as read.')
+  }, [publishHistory])
 
   const clear = useCallback((id: string) => {
+    const items = notificationsRef.current
+    const next = items.filter(n => n.id !== id)
+    if (next.length === items.length || !publishHistory(next, 'Notification dismissed.')) return false
     dismissToast(id)
-    setNotifications((prev) => prev.filter((n) => n.id !== id))
-  }, [dismissToast])
+    return true
+  }, [dismissToast, publishHistory])
 
   const clearAll = useCallback(() => {
+    if (!publishHistory([], 'Notifications cleared.')) return false
     for (const id of timers.current.keys()) dismissToast(id)
-    setNotifications([])
-  }, [dismissToast])
+    return true
+  }, [dismissToast, publishHistory])
 
   const dismissByKey = useCallback((dedupeKey: string) => {
     const key = dedupeKey.trim()
@@ -305,7 +339,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  const closeCenter = useCallback(() => setIsCenterOpen(false), [])
+  const closeCenter = useCallback(() => {
+    setHistoryStatus('')
+    setIsCenterOpen(false)
+  }, [])
 
   const unreadCount = notifications.filter((n) => !n.read).length
 
@@ -405,6 +442,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         open={isCenterOpen}
         onClose={closeCenter}
         notifications={notifications}
+        historyError={historyError}
+        historyStatus={historyStatus}
         onMarkRead={markRead}
         onMarkAllRead={markAllRead}
         onClear={clear}
@@ -446,6 +485,8 @@ function NotificationCenterDrawer({
   open,
   onClose,
   notifications,
+  historyError,
+  historyStatus,
   onMarkRead,
   onMarkAllRead,
   onClear,
@@ -455,13 +496,16 @@ function NotificationCenterDrawer({
   open: boolean
   onClose: () => void
   notifications: AppNotification[]
-  onMarkRead: (id: string) => void
+  historyError: string
+  historyStatus: string
+  onMarkRead: (id: string) => boolean
   onMarkAllRead: () => void
-  onClear: (id: string) => void
-  onClearAll: () => void
+  onClear: (id: string) => boolean
+  onClearAll: () => boolean
   onAction: (id: string) => void
 }) {
   const [filter, setFilter] = useState<NotificationCategory | 'all'>('all')
+  const errorId = useId()
   const drawerRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
@@ -559,6 +603,7 @@ function NotificationCenterDrawer({
   const filtered = filter === 'all' ? notifications : notifications.filter((n) => n.category === filter)
 
   function dismissNotification(id: string, button: HTMLButtonElement) {
+    if (!onClear(id)) return
     // Move focus before removing the current control. Only rendered rows belong
     // to the active category, so the target cannot come from a hidden filter.
     if (document.activeElement === button) {
@@ -568,7 +613,6 @@ function NotificationCenterDrawer({
       const target = next ?? previous ?? closeRef.current
       target?.focus()
     }
-    onClear(id)
   }
 
   const levelIcon: Record<NotificationLevel, IconName> = {
@@ -588,6 +632,7 @@ function NotificationCenterDrawer({
         ref={drawerRef}
         role="dialog"
         aria-label="Notification Center"
+        aria-describedby={historyError ? errorId : undefined}
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
       >
@@ -618,8 +663,7 @@ function NotificationCenterDrawer({
                 Mark all read
               </button>
               <button type="button" className="ds-notif-text-btn" onClick={(event) => {
-                if (document.activeElement === event.currentTarget) closeRef.current?.focus()
-                onClearAll()
+                if (onClearAll() && document.activeElement === event.currentTarget) closeRef.current?.focus()
               }}>
                 Clear all
               </button>
@@ -643,7 +687,9 @@ function NotificationCenterDrawer({
         </div>
 
         <div className="ds-notif-body">
-          {filtered.length === 0 ? (
+          {historyError && <p id={errorId} className="field-error" role="alert">{historyError}</p>}
+          <span className="sr-only" role="status">{historyStatus}</span>
+          {filtered.length === 0 && historyError ? null : filtered.length === 0 ? (
             <div className="ds-notif-empty">
               <Icon name="bell" size={28} />
               <strong>All caught up</strong>
@@ -678,10 +724,9 @@ function NotificationCenterDrawer({
                             aria-label={`Mark notification read: ${n.title}: ${n.message}`}
                             onClick={(event) => {
                               event.stopPropagation()
-                              if (document.activeElement === event.currentTarget) {
+                              if (onMarkRead(n.id) && document.activeElement === event.currentTarget) {
                                 event.currentTarget.closest('li')?.querySelector<HTMLButtonElement>('.ds-notif-item-dismiss')?.focus()
                               }
-                              onMarkRead(n.id)
                             }}>
                             Mark read
                           </button>
@@ -690,6 +735,7 @@ function NotificationCenterDrawer({
                           <button
                             type="button"
                             className="ds-notif-item-action"
+                            aria-label={`${n.action.label}: ${n.title}: ${n.message}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               onAction(n.id)
@@ -705,7 +751,7 @@ function NotificationCenterDrawer({
                   <button
                     type="button"
                     className="ds-notif-item-dismiss"
-                    aria-label="Dismiss notification"
+                    aria-label={`Dismiss notification: ${n.title}: ${n.message}`}
                     onClick={(e) => {
                       e.stopPropagation()
                       dismissNotification(n.id, e.currentTarget)

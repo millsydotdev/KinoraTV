@@ -42,6 +42,7 @@ function safeDecode(raw: string): string {
 export function PersistentPlayerDock() {
   const [touchControlsOpen, setTouchControlsOpen] = useState(false)
   const [localCorner, setLocalCorner] = useState<WidgetCorner>('bottom-right')
+  const [cornerAnnouncement, setCornerAnnouncement] = useState('')
   const [localSize, setLocalSize] = useState<WidgetSize>('standard')
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null)
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null)
@@ -118,11 +119,9 @@ export function PersistentPlayerDock() {
   const size: WidgetSize = uiState?.layout.pipSize ?? localSize
 
   const handleCycleCorner = () => {
-    if (uiState) {
-      uiState.cycleWidgetCorner('pip-player')
-    } else {
-      setLocalCorner((prev) => nextWidgetCorner(prev))
-    }
+    const next = uiState ? uiState.cycleWidgetCorner('pip-player') : nextWidgetCorner(corner)
+    if (!uiState) setLocalCorner(next)
+    setCornerAnnouncement(`Player moved to ${next.replace('-', ' ')}.`)
   }
 
   const handleToggleSize = () => {
@@ -134,6 +133,7 @@ export function PersistentPlayerDock() {
   }
 
   const handleSetCorner = (next: WidgetCorner) => {
+    setCornerAnnouncement('')
     if (uiState) uiState.setWidgetCorner('pip-player', next)
     else setLocalCorner(next)
   }
@@ -382,6 +382,7 @@ export function PersistentPlayerDock() {
       />
 
       {/* Persistent status overlay in docked mode so loading/error states never look like a dead black box */}
+      <span className="sr-only" role="status" data-testid="dock-corner-status">{cornerAnnouncement}</span>
       {pipMode === 'docked' && (isLoading || isError || isEnded) && (
         <div className="pip-status-overlay" role="status" aria-live="polite">
           {activeStream?.channel && <ChannelMark channel={activeStream.channel} size={32} />}

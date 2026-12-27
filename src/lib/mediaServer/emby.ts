@@ -17,6 +17,7 @@ import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPa
 import { readPlaybackSourceEvidence, type MediaServerPlaybackSourceEvidence } from './playbackSourceEvidence'
 import {
   extractTicksChapters,
+  admitPlaybackStopPosition,
   readSourceClassification,
   ticksServerArtworkUrl,
   type MediaServerConnectionTest,
@@ -448,8 +449,9 @@ export class EmbyAdapter {
   /**
    * Reports playback stopped and terminates any active Emby server-side transcode.
    */
-  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0, isCurrent: () => boolean = () => true): Promise<void> {
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs: number | null = null, isCurrent: () => boolean = () => true): Promise<void> {
     if (!isCurrent()) return
+    const position=admitPlaybackStopPosition(positionMs)
     try {
       await mediaServerFetch(`${this.baseUrl}/Sessions/Playing/Stopped`, {
         method: 'POST',
@@ -458,7 +460,10 @@ export class EmbyAdapter {
           ItemId: session.itemId,
           MediaSourceId: session.mediaSourceId ?? session.itemId,
           PlaySessionId: session.playSessionId,
-          PositionTicks: Math.round(positionMs * 10_000),
+          // Emby's PlaybackStopInfo explicitly supports Failed and nullable
+          // PositionTicks. An unmeasured stop is a failed admission, not zero.
+          // https://dev.emby.media/reference/pluginapi/MediaBrowser.Model.Session.PlaybackStopInfo.html
+          ...(position===null?{Failed:true}:{PositionTicks:Math.round(position*10000)}),
         }),
       })
     } catch {

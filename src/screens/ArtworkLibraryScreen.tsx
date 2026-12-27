@@ -520,6 +520,7 @@ function ArtworkUploadModal({
     return Boolean(modalActive.current && opened && live && live.profileId === opened.profileId && live.epoch === opened.epoch &&
       store.activeProfile.id === openedForProfile.current && live.profileId === openedForProfile.current && !isKidsMode && isProfileStoreMutationAllowed())
   }
+  useEffect(() => { if (!ownerCurrent()) onClose() })
   const localOwnerCurrent = ownerCurrent()
   const localReadCurrent = () => inNativeShell() && ownerCurrent() && librariesStatus === 'ready' &&
     catalogueStatus === 'ready' && catalogueHasReceipt && isIndexReceiptCurrent(catalogueRevision, librariesRevision)
@@ -565,6 +566,8 @@ function ArtworkUploadModal({
   const [customTitle, setCustomTitle] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  // Do not commit stale owner content while the close effect retires its state.
+  if (!ownerCurrent()) return null
   const storageStatus = readCustomArtworkStorage().status
 
   const isCatalogueTarget = targetKind !== 'custom' && targetKind !== 'channel'
@@ -640,12 +643,13 @@ function ArtworkUploadModal({
   }
 
   const handleFileChange = async (file: File) => {
+    if (!ownerCurrent()) return
     const generation = ++imageSelectionGeneration.current
     setErrorMsg(null)
     setIsProcessing(true)
     try {
       const processed = await validateAndProcessImageFile(file)
-      if (generation !== imageSelectionGeneration.current) return
+      if (generation !== imageSelectionGeneration.current || !ownerCurrent()) return
       setFileData({
         ...processed,
         fileName: file.name,
@@ -664,13 +668,13 @@ function ArtworkUploadModal({
         setTargetKind('movie')
       }
     } catch (err) {
-      if (generation === imageSelectionGeneration.current) {
+      if (generation === imageSelectionGeneration.current && ownerCurrent()) {
         // A refused selection must not leave the previous preview savable.
         setFileData(null)
         setErrorMsg((err as Error).message || 'Invalid image file.')
       }
     } finally {
-      if (generation === imageSelectionGeneration.current) setIsProcessing(false)
+      if (generation === imageSelectionGeneration.current && ownerCurrent()) setIsProcessing(false)
     }
   }
 

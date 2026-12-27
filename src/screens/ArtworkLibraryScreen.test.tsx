@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider } from '../state/store'
-import { ProfileProvider } from '../state/profiles'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { ArtworkLibraryScreen } from './ArtworkLibraryScreen'
 import { clearCustomArtworksForTesting, hydrateCustomArtworkFromIDB, listCustomArtworks, readCustomArtworkStorage, saveCustomArtwork } from '../state/customArtwork'
@@ -25,6 +25,14 @@ function setInputValue(input: HTMLInputElement, value: string): void {
   setter?.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
   input.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function SwitchArtworkTestProfile() {
+  const { switchProfile, activeProfile } = useProfiles()
+  return <>
+    <output data-testid="artwork-active-profile">{activeProfile.id}</output>
+    <button type="button" onClick={() => switchProfile('peer')}>Switch test profile</button>
+  </>
 }
 
 describe('ArtworkLibraryScreen persistence and failure handling', () => {
@@ -75,7 +83,7 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
       root.render(
         <MemoryRouter>
           <ToastProvider>
-            <ProfileProvider><StoreProvider {...seeds}>
+            <ProfileProvider><SwitchArtworkTestProfile /><StoreProvider {...seeds}>
               <ArtworkLibraryScreen />
             </StoreProvider></ProfileProvider>
           </ToastProvider>
@@ -434,4 +442,51 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     expect(host.querySelectorAll('.artwork-card')).toHaveLength(0)
     expect(listCustomArtworks()).toHaveLength(0)
   })
+  it.each(['failure', 'success'] as const)('retires a previous profile image %s after switching profiles', async (outcome) => {
+    seedProfileRegistryFixture('peer')
+    await mount({ initialDemo: true })
+    await click(buttonContaining('Upload & Assign Artwork'))
+    let decoding!: () => void
+    let started!: () => void
+    const decodeStarted = new Promise<void>(resolve => { started = resolve })
+    class PendingImage {
+      naturalWidth = 256
+      naturalHeight = 256
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      set src(_value: string) {
+        decoding = () => outcome === 'failure' ? this.onerror?.() : this.onload?.()
+        started()
+      }
+    }
+    Object.defineProperty(window, 'Image', { value: PendingImage, configurable: true })
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [makeDisposablePng()], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await decodeStarted
+    })
+    expect(host.querySelector('[data-testid="artwork-active-profile"]')?.textContent).toBe('default')
+    expect(host.querySelector('.artwork-modal-backdrop')).not.toBeNull()
+    await click(buttonContaining('Switch test profile'))
+    // The old owner disappears before the held decoder resolves, not as a consequence of its callback.
+    expect(host.querySelector('[data-testid="artwork-active-profile"]')?.textContent).toBe('peer')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('peer')
+    expect(host.querySelector('.artwork-modal-backdrop')).toBeNull()
+    expect(listCustomArtworks()).toHaveLength(0)
+    let peerRecord!: ReturnType<typeof saveCustomArtwork>
+    await act(async () => {
+      peerRecord = saveCustomArtwork({contentId:'channel:peer-fixture',title:'Peer channel',artworkType:'channel-logo',
+        aspectRatio:'1:1',dataUrl:'data:image/png;base64,'+TINY_PNG_BASE64,fileName:'peer.png',fileSize:12,width:2,height:2,mimeType:'image/png'})
+    })
+    const peerBytes = localStorage.getItem('kinora.custom_artwork.v1')
+    expect(peerBytes).not.toBeNull()
+    await act(async () => { decoding() })
+    expect(host.querySelector('[data-testid="artwork-active-profile"]')?.textContent).toBe('peer')
+    expect(host.querySelector('.artwork-modal-backdrop')).toBeNull()
+    expect(host.querySelector('.artwork-modal-error')).toBeNull()
+    expect(localStorage.getItem('kinora.custom_artwork.v1')).toBe(peerBytes)
+    expect(listCustomArtworks()).toEqual([peerRecord])
+  })
+
 })

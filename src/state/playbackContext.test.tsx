@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useEffect } from 'react'
+import { act, useEffect, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -13,9 +13,10 @@ import {
 import { dispatchKinoraCommand } from '../lib/commands'
 import { executeVoiceAction } from '../lib/voiceCommand'
 import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
-import { StoreProvider } from './store'
+import { StoreProvider, useStore } from './store'
 import { ProfileProvider, useProfiles } from './profiles'
 import * as native from '../lib/native'
+import { mediaServerManager } from '../lib/mediaServer'
 import { AudioEnhancer } from '../lib/audioEnhancer'
 import { calibrationOwnerKey, calibrationStorageKey } from '../lib/playerCalibration'
 import { seedProfileRegistryFixture } from './profileRegistry.fixture'
@@ -46,10 +47,17 @@ describe('Universal PlaybackContext', () => {
     await act(async () => { currentContext?.playStream({ref,streamUrl,title:ref,isLive}) })
     const video = currentContext?.videoRef.current
     if (!video) throw new Error('No owned decoder')
+    // The hook itself must attach the requested source. Happy DOM does not
+    // decode it; model the fresh load transition before metadata, including
+    // when a different owner reuses the exact same URL.
+    expect(video.src).toBe(streamUrl)
+    let ready=0
     Object.defineProperty(video,'currentSrc',{configurable:true,get:()=>streamUrl})
-    Object.defineProperty(video,'readyState',{configurable:true,get:()=>2})
+    Object.defineProperty(video,'readyState',{configurable:true,get:()=>ready})
     Object.defineProperty(video,'paused',{configurable:true,get:()=>false})
     await act(async () => {
+      video.dispatchEvent(new Event('loadstart'))
+      ready=2
       video.dispatchEvent(new Event('loadedmetadata'))
       video.dispatchEvent(new Event('playing'))
     })
@@ -71,6 +79,265 @@ describe('Universal PlaybackContext', () => {
     })
     host.remove()
     vi.restoreAllMocks()
+  })
+
+  it('does not save the previous decoder position to the newly selected title',async()=>{
+    let currentStore:ReturnType<typeof useStore>|null=null
+    function ProgressProbe(){
+      const store=useStore()
+      useEffect(()=>{currentStore=store})
+      return <TestConsumer />
+    }
+    await act(async()=>root.render(<StoreProvider><PlaybackProvider><ProgressProbe/></PlaybackProvider></StoreProvider>))
+    const video=await openRateDecoder('movie:fixture-a','a')
+    let source='http://kstream.localhost/stream-a.mp4'
+    let position=15
+    Object.defineProperties(video,{
+      currentSrc:{configurable:true,get:()=>source},
+      currentTime:{configurable:true,get:()=>position,set:(v:number)=>{position=v}},
+      duration:{configurable:true,get:()=>100},
+    })
+    await act(async()=>currentContext?.playStream({ref:'movie:fixture-b',streamUrl:'http://kstream.localhost/stream-b.mp4',title:'B',isLive:false}))
+    const progress=vi.spyOn(currentStore!,'setProgress')
+    await act(async()=>video.dispatchEvent(new Event('timeupdate')))
+    expect(progress).not.toHaveBeenCalled()
+    source='http://kstream.localhost/stream-b.mp4'
+    position=20
+    await act(async()=>{
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('playing'))
+      video.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(progress).toHaveBeenCalledWith('movie:fixture-b',20,100)
+    progress.mockRestore()
+  })
+
+  it('stops a Plex session with its last owned decoder position after the element changes source',async()=>{
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const session={serverId:'plex-fixture',serverType:'plex' as const,itemId:'a',playSessionId:'session-a',
+      streamUrl:'https://fixture.invalid/a.mp4',playMethod:'direct' as const}
+    vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
+    const stop=vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue()
+    await act(async()=>root.render(<StoreProvider><PlaybackProvider><TestConsumer/></PlaybackProvider></StoreProvider>))
+    await act(async()=>currentContext?.playStream({ref:'movie:ms:plex-fixture:a',streamUrl:'mediaserver://plex-fixture/a',title:'A',isLive:false}))
+    const video=currentContext!.videoRef.current!
+    let source=session.streamUrl,position=30
+    Object.defineProperties(video,{
+      currentSrc:{configurable:true,get:()=>source},currentTime:{configurable:true,get:()=>position,set:(v:number)=>{position=v}},
+      duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>2},paused:{configurable:true,get:()=>false},
+    })
+    await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'));video.dispatchEvent(new Event('timeupdate'))})
+    source='https://fixture.invalid/b.mp4'
+    position=99
+    await act(async()=>currentContext?.stopPlayback())
+    expect(stop).toHaveBeenCalledWith(session,30000)
+  })
+
+  it('retires a same-URL different-ref decoder synchronously and requires a fresh direct load before progress or seek',async()=>{
+    let currentStore:ReturnType<typeof useStore>|null=null
+    const observedStores=new WeakSet<ReturnType<typeof useStore>>()
+    const progress=vi.fn<(...args:Parameters<ReturnType<typeof useStore>['setProgress']>)=>void>()
+    const snapshot=()=>currentStore?.library.progress
+    function ProgressProbe(){
+      const store=useStore()
+      useLayoutEffect(()=>{
+        currentStore=store
+        if(observedStores.has(store))return
+        observedStores.add(store)
+        // StoreProvider publishes a fresh context object after a real write.
+        // Observe every actual exposed writer and call through, never replace
+        // its ownership or persistence semantics with a mocked result.
+        const write=store.setProgress
+        vi.spyOn(store,'setProgress').mockImplementation((...args)=>{
+          progress(...args)
+          return write(...args)
+        })
+      },[store])
+      return <TestConsumer/>
+    }
+    await act(async()=>root.render(<StoreProvider><PlaybackProvider><ProgressProbe/></PlaybackProvider></StoreProvider>))
+    const video=await openRateDecoder('movie:shared-a','shared')
+    const url='http://kstream.localhost/stream-shared.mp4'
+    let position=15,ready=2
+    const writes:number[]=[]
+    Object.defineProperties(video,{
+      currentTime:{configurable:true,get:()=>position,set:(value:number)=>{writes.push(value);position=value}},
+      duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>ready},
+      seekable:{configurable:true,get:()=>({length:1,start:()=>0,end:()=>100})},
+    })
+    await act(async()=>video.dispatchEvent(new Event('timeupdate')))
+    expect(progress).toHaveBeenCalledWith('movie:shared-a',15,100)
+    expect(snapshot()?.['movie:shared-a']).toMatchObject({pos:15,dur:100})
+    progress.mockClear()
+    await act(async()=>{
+      currentContext?.playStream({ref:'movie:shared-b',streamUrl:url,title:'B',isLive:false})
+      // Before React flushes, both calls still have the old persistent element.
+      currentContext?.seek(55)
+      video.dispatchEvent(new Event('timeupdate'))
+      expect(writes).toEqual([])
+      expect(progress).not.toHaveBeenCalled()
+    })
+    expect(currentContext?.telemetryReady).toBe(false)
+    await act(async()=>{
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('playing'))
+      video.dispatchEvent(new Event('timeupdate'))
+      currentContext?.seek(60)
+    })
+    expect(progress).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+    expect(snapshot()?.['movie:shared-b']).toBeUndefined()
+    expect(video.src).toBe(url)
+    ready=0
+    await act(async()=>video.dispatchEvent(new Event('loadstart')))
+    ready=2;position=20
+    await act(async()=>{
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('playing'))
+      video.dispatchEvent(new Event('timeupdate'))
+    })
+    expect(progress).toHaveBeenCalledWith('movie:shared-b',20,100)
+    expect(snapshot()?.['movie:shared-b']).toMatchObject({pos:20,dur:100})
+    await act(async()=>currentContext?.seek(35))
+    expect(writes).toEqual([35])
+    expect(progress).toHaveBeenCalledWith('movie:shared-b',35,100)
+    expect(snapshot()?.['movie:shared-b']).toMatchObject({pos:35,dur:100})
+    expect(snapshot()?.['movie:shared-a']).toMatchObject({pos:15,dur:100})
+    expect(progress.mock.calls.every(call=>call[0]==='movie:shared-b')).toBe(true)
+  })
+
+  it('retires same-URL same-ref VOD on a real profile ownership handoff before React flush',async()=>{
+    const registry=localStorage.getItem('kinora.profiles.v1'),active=localStorage.getItem('kinora.active_profile.v1')
+    seedProfileRegistryFixture('guest')
+    let profile:ReturnType<typeof useProfiles>|undefined,currentStore:ReturnType<typeof useStore>|null=null
+    function ProgressProbe(){profile=useProfiles();const store=useStore();useEffect(()=>{currentStore=store});return <TestConsumer/>}
+    try{
+      await act(async()=>root.render(<ProfileProvider><StoreProvider><PlaybackProvider><ProgressProbe/></PlaybackProvider></StoreProvider></ProfileProvider>))
+      const video=await openRateDecoder('movie:profile-shared','profile-shared')
+      const url='http://kstream.localhost/stream-profile-shared.mp4'
+      let position=15,ready=2
+      const writes:number[]=[]
+      Object.defineProperties(video,{currentTime:{configurable:true,get:()=>position,set:(v:number)=>{writes.push(v);position=v}},
+        duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>ready},
+        seekable:{configurable:true,get:()=>({length:1,start:()=>0,end:()=>100})}})
+      const oldProgress=vi.spyOn(currentStore!,'setProgress')
+      await act(async()=>{
+        await profile?.switchProfile('guest')
+        expect(profile?.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        currentContext?.seek(90)
+        video.dispatchEvent(new Event('timeupdate'))
+        expect(oldProgress).not.toHaveBeenCalled()
+        expect(writes).toEqual([])
+      })
+      expect(currentContext?.activeStream).toBeNull()
+      await act(async()=>currentContext?.playStream({ref:'movie:profile-shared',streamUrl:url,title:'Guest title',isLive:false}))
+      const nextVideo=currentContext!.videoRef.current!
+      // The persistent node may be detached on explicit stop. Either way, a
+      // retained old element is not newly owned simply because URL/ref match.
+      if(nextVideo!==video){
+        Object.defineProperties(nextVideo,{currentSrc:{configurable:true,get:()=>url},
+          currentTime:{configurable:true,get:()=>position,set:(v:number)=>{writes.push(v);position=v}},
+          duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>ready},
+          paused:{configurable:true,get:()=>false},seekable:{configurable:true,get:()=>({length:1,start:()=>0,end:()=>100})}})
+      }
+      const guestProgress=vi.spyOn(currentStore!,'setProgress')
+      await act(async()=>{nextVideo.dispatchEvent(new Event('timeupdate'));currentContext?.seek(90)})
+      expect(guestProgress).not.toHaveBeenCalled()
+      expect(writes).toEqual([])
+      ready=0
+      await act(async()=>nextVideo.dispatchEvent(new Event('loadstart')))
+      ready=2;position=20
+      await act(async()=>{nextVideo.dispatchEvent(new Event('loadedmetadata'));nextVideo.dispatchEvent(new Event('playing'));nextVideo.dispatchEvent(new Event('timeupdate'))})
+      expect((currentStore as ReturnType<typeof useStore>|null)?.activeProfile.id).toBe('guest')
+      expect(guestProgress).toHaveBeenCalledWith('movie:profile-shared',20,100)
+    }finally{
+      for(const [key,value] of [['kinora.profiles.v1',registry],['kinora.active_profile.v1',active]] as const)
+        if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value)
+    }
+  })
+
+  it.each(['watchdog','error'] as const)('stops a failed owned provider attempt using only its last admitted position (%s)',async(failure)=>{
+    vi.useFakeTimers()
+    try{
+      vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+      const session={serverId:'plex-fixture',serverType:'plex' as const,itemId:'a',playSessionId:'session-a',
+        streamUrl:'https://fixture.invalid/a.mp4',playMethod:'direct' as const}
+      vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
+      const stop=vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue()
+      await act(async()=>root.render(<StoreProvider><PlaybackProvider><TestConsumer/></PlaybackProvider></StoreProvider>))
+      await act(async()=>currentContext?.playStream({ref:'movie:ms:plex-fixture:a',streamUrl:'mediaserver://plex-fixture/a',title:'A',isLive:false}))
+      const video=currentContext!.videoRef.current!
+      let source=session.streamUrl,position=30,error:MediaError|null=null
+      Object.defineProperties(video,{
+        currentSrc:{configurable:true,get:()=>source},currentTime:{configurable:true,get:()=>position},
+        duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>2},paused:{configurable:true,get:()=>false},
+        error:{configurable:true,get:()=>error},
+      })
+      await act(async()=>{video.dispatchEvent(new Event('loadedmetadata'));video.dispatchEvent(new Event('playing'));video.dispatchEvent(new Event('timeupdate'))})
+      expect(stop).not.toHaveBeenCalled()
+      if(failure==='watchdog'){
+        await act(async()=>video.dispatchEvent(new Event('waiting')))
+        source='https://fixture.invalid/unowned.mp4';position=99
+        await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+      }else{
+        position=99;error={code:3,message:'Decoder error'} as MediaError
+        await act(async()=>video.dispatchEvent(new Event('error')))
+      }
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(stop).toHaveBeenLastCalledWith(session,30000)
+      await act(async()=>currentContext?.stopPlayback())
+      expect(stop).toHaveBeenCalledTimes(1)
+    }finally{vi.useRealTimers()}
+  })
+
+  it.each(['manual','watchdog','error','late','measured-zero'] as const)('does not invent a provider stop position without an owned decoder measurement (%s)',async(mode)=>{
+    if(mode==='watchdog')vi.useFakeTimers()
+    try{
+      vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+      const session={serverId:'plex-fixture',serverType:'plex' as const,itemId:'a',playSessionId:'session-a',
+        streamUrl:'https://fixture.invalid/a.mp4',playMethod:'direct' as const}
+      let release!:(value:typeof session)=>void
+      const held=new Promise<typeof session>(resolve=>{release=resolve})
+      const start=vi.spyOn(mediaServerManager,'startPlaybackSession')
+      if(mode==='late')start.mockReturnValue(held)
+      else start.mockResolvedValue(session)
+      const stop=vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue()
+      await act(async()=>root.render(<StoreProvider><PlaybackProvider><TestConsumer/></PlaybackProvider></StoreProvider>))
+      await act(async()=>currentContext?.playStream({ref:'movie:ms:plex-fixture:a',streamUrl:'mediaserver://plex-fixture/a',title:'A',isLive:false}))
+      expect(start).toHaveBeenCalledTimes(1)
+      const video=currentContext!.videoRef.current!
+      let error:MediaError|null=null
+      let rawReads=0
+      Object.defineProperties(video,{
+        currentSrc:{configurable:true,get:()=>session.streamUrl},
+        currentTime:{configurable:true,get:()=>{rawReads++;return mode==='measured-zero'?0:99}},
+        duration:{configurable:true,get:()=>100},readyState:{configurable:true,get:()=>2},
+        paused:{configurable:true,get:()=>false},error:{configurable:true,get:()=>error},
+      })
+      expect(stop).not.toHaveBeenCalled()
+      if(mode==='watchdog'){
+        await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
+      }else if(mode==='error'){
+        error={code:3,message:'Decoder error'} as MediaError
+        await act(async()=>video.dispatchEvent(new Event('error')))
+      }else if(mode==='late'){
+        await act(async()=>currentContext?.stopPlayback())
+        expect(stop).not.toHaveBeenCalled()
+        await act(async()=>{release(session);await held})
+      }else{
+        if(mode==='measured-zero')await act(async()=>{
+          video.dispatchEvent(new Event('loadedmetadata'))
+          video.dispatchEvent(new Event('playing'))
+          video.dispatchEvent(new Event('timeupdate'))
+        })
+        await act(async()=>currentContext?.stopPlayback())
+      }
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(stop).toHaveBeenCalledWith(session,mode==='measured-zero'?0:null)
+      if(mode==='measured-zero')expect(rawReads).toBeGreaterThan(0)
+      await act(async()=>currentContext?.stopPlayback())
+      expect(stop).toHaveBeenCalledTimes(1)
+    }finally{if(mode==='watchdog')vi.useRealTimers()}
   })
 
   it('applies remembered nonzero calibration to a cold dock decoder after its actual attached source event, without requiring Player mount',async()=>{
@@ -167,6 +434,8 @@ describe('Universal PlaybackContext', () => {
 
   it('routes absolute remote seek once to the active seekable decoder', async () => {
     const unownedVideo = document.createElement('video')
+    const attachedUrl='http://kstream.localhost/stream-remote-seek-owner.mp4'
+    const open=vi.spyOn(native,'openStream').mockResolvedValue({url:attachedUrl,session:0,format:'direct'})
     host.before(unownedVideo)
     try {
       await act(async () => {
@@ -183,6 +452,15 @@ describe('Universal PlaybackContext', () => {
       const video = currentContext?.videoRef.current
       if (!video) throw new Error('No owned decoder')
       expect(currentContext?.activeStream?.ref).toBe('movie:remote-seek-owner')
+      expect(open).toHaveBeenCalledOnce()
+      expect(open.mock.calls.at(0)?.[0]).toBe('https://example.invalid/media.mp4')
+      expect(video.src).toBe(attachedUrl)
+      let ready=0,source=''
+      Object.defineProperties(video,{
+        currentSrc:{configurable:true,get:()=>source},
+        readyState:{configurable:true,get:()=>ready},
+        paused:{configurable:true,get:()=>false},
+      })
       let current = 12
       const writes: number[] = []
       Object.defineProperty(video, 'currentTime', {
@@ -200,6 +478,17 @@ describe('Universal PlaybackContext', () => {
       expect(unownedVideo.currentTime).toBe(0)
 
       Object.defineProperty(video, 'seekable', { configurable: true, value: { length: 1, start: () => 0, end: () => 300 } })
+      // Seekable ranges alone cannot authorize an unconfirmed decoder.
+      await act(async () => remoteSeek(40))
+      expect(writes).toEqual([])
+      expect(unownedVideo.currentTime).toBe(0)
+      await act(async () => {
+        video.dispatchEvent(new Event('loadstart'))
+        source=attachedUrl;ready=2
+        video.dispatchEvent(new Event('loadedmetadata'))
+        video.dispatchEvent(new Event('playing'))
+      })
+      expect(currentContext?.telemetryReady).toBe(true)
       await act(async () => remoteSeek(40))
       expect(writes).toEqual([40])
       expect(unownedVideo.currentTime).toBe(0)
@@ -1133,13 +1422,8 @@ describe('Universal PlaybackContext', () => {
       )
     })
 
-    await act(async () => {
-      currentContext?.playStream({
-        ref: 'movie:time-test',
-        streamUrl: 'https://example.com/time-test.m3u8',
-        title: 'Time Isolation Test',
-      })
-    })
+    const decoder=await openRateDecoder('movie:time-test','time')
+    Object.defineProperty(decoder,'duration',{configurable:true,value:100})
 
     const rendersBeforeTicks = controlRenderCount
     const videoEl = currentContext?.videoRef.current

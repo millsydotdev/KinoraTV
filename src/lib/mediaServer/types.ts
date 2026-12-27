@@ -285,6 +285,13 @@ export interface MediaServerPlaybackSession {
   maxBitrate?: number
 }
 
+/** An absent/invalid measurement is unknown, never a fabricated zero. */
+export function admitPlaybackStopPosition(positionMs: number | null | undefined): number | null {
+  if (typeof positionMs !== 'number' || !Number.isFinite(positionMs) || positionMs < 0) return null
+  const ticks = Math.round(positionMs * 10000)
+  return Number.isSafeInteger(ticks) && ticks >= 0 ? positionMs : null
+}
+
 export interface PlaybackProgressUpdate {
   itemId: string
   positionMs: number

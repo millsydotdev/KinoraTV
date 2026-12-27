@@ -10,6 +10,7 @@ import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
 import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
 import { createNativeHlsTrace, NATIVE_HLS_TRACE_EVENTS } from './nativeHlsTrace'
+import { createNativeHlsStartupSeekRecovery } from './nativeHlsStartupSeek'
 import type { MediaServerPlaybackSourceEvidence } from './mediaServer/playbackSourceEvidence'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
@@ -223,6 +224,11 @@ export interface Playback {
   telemetryStateCurrent?: boolean
   telemetryFormat?: PlaybackPipeline
   telemetryReady?: boolean
+  /** Read only measurements from the currently confirmed decoder attempt. */
+  readOwnedProgress?: (video: HTMLVideoElement) => {position:number;duration:number}|null
+  /** Metadata/seek eligibility only from the exact current attached decoder. */
+  readOwnedMetadata?: (video: HTMLVideoElement) => {duration:number;seekable:boolean}|null
+  progressAdmission?: PlaybackProgressAdmission
   /** Original provider input metadata owned by this active playback attempt. */
   mediaServerSourceEvidence?: MediaServerPlaybackSourceEvidence
   /** Report the current decoded provider session, never an unbound catalogue reference. */
@@ -311,8 +317,18 @@ export interface PlaybackHistoryObservation {
   confirm: (owner: object, streamUrl: string) => void
 }
 
+/** The caller's synchronous immutable stream/ref/profile admission. URL alone
+ * is not a playback identity, including when the persistent video is reused. */
+export interface PlaybackProgressAdmission {
+  streamUrl:string
+  ref:string|undefined
+  profileId:string|null
+  profileEpoch:number|null
+  isCurrent:()=>boolean
+}
+
 /** Plays `streamUrl` (a playlist channel's address, held in memory only) into `video`. `null` plays nothing. */
-export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation, isLive = true): Playback {
+export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTMLVideoElement | null>, prefs: PlaybackPrefs = NO_PREFS, historyObservation?: PlaybackHistoryObservation, isLive = true, progressAdmission?: PlaybackProgressAdmission): Playback {
   const [statusReceipt,setStatusReceipt] = useState<{owner:object|null;state:PlaybackState}>(()=>({owner:null,state:streamUrl?LOADING:IDLE}))
   const current=statusReceipt.state
   const [trackSnapshot, setTrackSnapshot] = useState<{
@@ -325,9 +341,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const hlsRef = useRef<import('hls.js').default | null>(null)
   const dashRef = useRef<import('dashjs').MediaPlayerClass | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const telemetryOwner = useMemo(() => ({}), [streamUrl, attempt, video, historyObservation, isLive])
+  const telemetryOwner = useMemo(() => ({}), [streamUrl, attempt, video, historyObservation, isLive, progressAdmission])
   const [pipelineReceipt, setPipelineReceipt] = useState<{owner:object; format:PlaybackPipeline}|null>(null)
   const mediaServerProgressRef = useRef<{owner:object;report:(target:MediaServerProgressTarget,paused?:boolean)=>void}|null>(null)
+  const ownedProgressRef = useRef<{owner:object;read:(video:HTMLVideoElement)=>{position:number;duration:number}|null;
+    metadata:(video:HTMLVideoElement)=>{duration:number;seekable:boolean}|null}|null>(null)
+  const lastDirectAttachment=useRef<string|null>(null)
   const [mediaServerSourceReceipt,setMediaServerSourceReceipt] = useState<{owner:object;evidence:MediaServerPlaybackSourceEvidence}|null>(null)
   const tracks = trackSnapshot.owner?.streamUrl === streamUrl && trackSnapshot.owner?.attempt === attempt
     ? trackSnapshot.tracks : NO_TRACKS
@@ -354,9 +373,18 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let hlsPlayRetry: (() => void) | null = null
     let hlsLateReadyRetryUsed = false
     let restoreHlsStartupGapPolicy: (() => void) | null = null
+    let cancelHlsStartupGap: (() => void) | null = null
+    let retireHlsStartupRecovery: (() => void) | null = null
+    // The retired attachment must stay excluded for the entire attempt,
+    // independently of the temporary state of waiting for decoded playback.
+    let retiredStartupSource: string | null = null
+    let startupRecoveryPending = false
     const clearHlsPlayRetry=()=>{if(hlsPlayRetry)el.removeEventListener('canplay',hlsPlayRetry);hlsPlayRetry=null}
     let directFetchController: AbortController | null = null
     let hasPlayed = false
+    let lastOwnedPosition:number|null=null
+    const admissionCurrent=()=>!progressAdmission||
+      progressAdmission.streamUrl===streamUrl&&progressAdmission.isCurrent()
     let stalling = false
     let stallAt = 0
     let directObjectUrl: string | null = null
@@ -379,6 +407,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const retireProgress = () => { if (mediaServerProgressRef.current?.owner===telemetryOwner) mediaServerProgressRef.current=null }
     const stopAttempt = () => {
       retireProgress()
+      if(ownedProgressRef.current?.owner===telemetryOwner)ownedProgressRef.current=null
       setMediaServerSourceReceipt(previous=>previous?.owner===telemetryOwner?null:previous)
       cancelDirectFetch()
       attached=false
@@ -390,6 +419,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       directCleanup?.()
       directCleanup = null
       clearHlsPlayRetry()
+      retireHlsStartupRecovery?.()
+      retireHlsStartupRecovery = cancelHlsStartupGap = null
+      startupRecoveryPending = false
       restoreHlsStartupGapPolicy = null
       try { hls?.destroy() } catch {}
       hls = null
@@ -408,7 +440,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         remoteProxySessionKey = null
       }
       if (activeMsSession) {
-        const positionMs = Math.max(0, Math.floor((el.currentTime || 0) * 1000))
+        // stopAttempt is terminal and may run after live=false. Never read
+        // the reused element here; only a previously admitted sample belongs.
+        const positionMs = lastOwnedPosition===null?null:Math.floor(lastOwnedPosition*1000)
         void mediaServerManager.stopPlaybackSession(activeMsSession, positionMs)
         activeMsSession = null
       }
@@ -437,12 +471,31 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let attached=false
     let expectedDecoderSource:string|null=null
     let confirmedDecoderSource:string|null=null
-    const attachedSourceCurrent=()=>live&&attached&&video.current===el&&!!el.currentSrc&&
+    let freshDirectLoad=true
+    const attachedSourceCurrent=()=>live&&admissionCurrent()&&attached&&freshDirectLoad&&video.current===el&&!!el.currentSrc&&
+      el.currentSrc!==retiredStartupSource&&
       (expectedDecoderSource!==null ? el.currentSrc===expectedDecoderSource : el.currentSrc===el.src&&el.currentSrc!==previousDecoderSource)
     const decoderCurrent=()=>attachedSourceCurrent()&&confirmedDecoderSource===el.currentSrc
+    const ownsDecoder=(videoElement:HTMLVideoElement)=>!isLive&&videoElement===el&&decoderCurrent()&&!el.error&&
+      video.current===el&&ownedProgressRef.current?.owner===telemetryOwner&&admissionCurrent()
+    const readMetadata=(videoElement:HTMLVideoElement)=>{
+      if(el.readyState<1||!ownsDecoder(videoElement))return null
+      const duration=el.duration,seekable=el.seekable.length>0
+      if(!Number.isFinite(duration)||duration<=0||el.readyState<1||!ownsDecoder(videoElement))return null
+      return {duration,seekable}
+    }
+    const readProgress=(videoElement:HTMLVideoElement)=>{
+      const current=()=>hasPlayed&&el.readyState>=2&&!el.seeking&&ownsDecoder(videoElement)
+      if(!current())return null
+      const position=el.currentTime,duration=el.duration
+      if(!Number.isFinite(position)||!Number.isFinite(duration)||position<0||duration<=0||position>duration||!current())return null
+      lastOwnedPosition=position
+      return {position,duration}
+    }
+    ownedProgressRef.current={owner:telemetryOwner,read:readProgress,metadata:readMetadata}
     const reportMediaServerProgress = (target:MediaServerProgressTarget, paused=false) => {
       const current=activeMsSession
-      const owns=()=>live && activeMsSession===current && mediaServerProgressRef.current?.owner===telemetryOwner && target.isCurrent()
+      const owns=()=>live && activeMsSession===current && mediaServerProgressRef.current?.owner===telemetryOwner && admissionCurrent() && target.isCurrent()
       if (isLive || !current || !hasPlayed || !owns() || !decoderCurrent() ||
           target.streamUrl!==streamUrl || target.serverId!==current.serverId || target.itemId!==current.itemId) return
       // Read decoder measurements once, and check reciprocal current ownership
@@ -457,18 +510,29 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         positionMs,durationMs,isPaused:paused||isPaused,isCompleted:durationMs>0&&positionMs/durationMs>=0.9,
       })
     }
+    const onAttemptLoadStart=()=>{
+      // A newly admitted identity may resolve to the same direct URL. It
+      // must observe a new load at HAVE_NOTHING before metadata/playing
+      // events can qualify the persistent element. URL equality alone fails.
+      if(live&&attached&&!freshDirectLoad&&expectedDecoderSource!==null&&
+          video.current===el&&el.src===expectedDecoderSource&&el.readyState===0)freshDirectLoad=true
+    }
     const onAttemptMetadata=()=>{
       if(attachedSourceCurrent()&&el.readyState>=1)confirmedDecoderSource=el.currentSrc
     }
     const onAttemptEmptied=()=>{if(!attachedSourceCurrent()||el.readyState===0)confirmedDecoderSource=null}
     const onPlaying = () => {
       if (!decoderCurrent()||el.readyState<2) return
+      if (startupRecoveryPending && el.seeking) return
+      if (!hasPlayed && restoreHlsStartupGapPolicy && el.seeking) return
       // A queued playing event (or late interrupted play) cannot revoke an
       // explicit pause. Only a new user play intent clears it.
       if (userPaused.current) { if (!el.paused) el.pause(); return }
       if (el.paused) return
       if (stalling && el.currentTime <= stallAt) return
       hasPlayed = true
+      startupRecoveryPending = false
+      retireHlsStartupRecovery?.()
       restoreHlsStartupGapPolicy?.()
       stalling = false
       disarm()
@@ -483,6 +547,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     const onPause = () => {
       if (!decoderCurrent() || !el.paused || (!isLive && el.ended)) return
+      cancelHlsStartupGap?.()
       // An interrupted startup is not an explicit pause. Keep its original
       // watchdog alive until actual decoded playback or a user pause.
       if ((!hasPlayed || stalling) && !userPaused.current) return
@@ -492,16 +557,25 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     const onWaiting = () => {
       if (!decoderCurrent() || stalling || userPaused.current) return
+      // A vendor reattachment is still the initial startup, not a fresh
+      // stall budget. Keep the already-armed attempt deadline.
+      if (startupRecoveryPending && !hasPlayed) return
       stalling = true
       stallAt = el.currentTime
       set(state('buffering'))
-      arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
+      // Before the native HLS startup gap policy is restored, waiting is
+      // part of the original first-frame deadline, not a new stall budget.
+      if (hasPlayed || !restoreHlsStartupGapPolicy)
+        arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
     }
     const onTimeUpdate = () => {
+      readProgress(el)
       // A playing event can precede completion of the initial seek. Retry
       // the one-shot policy restore on ordinary exact decoded time updates,
       // without changing the existing stall/state/watchdog logic.
       if (hasPlayed) restoreHlsStartupGapPolicy?.()
+      if (startupRecoveryPending ||
+          (!hasPlayed && restoreHlsStartupGapPolicy && (el.seeking || el.readyState < 2))) return
       if (!decoderCurrent() || !stalling || el.paused || userPaused.current || el.currentTime <= stallAt) return
       hasPlayed = true
       restoreHlsStartupGapPolicy?.()
@@ -511,10 +585,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     }
     const onMediaError = () => {
       if (!attachedSourceCurrent() || !el.error) return
+      retireHlsStartupRecovery?.()
       stalling = false
       receiverSources.delete(el)
       disarm()
       set(el.error.code === 4 ? state('unsupported', CODEC_HELP) : state('error', 'This stream could not be decoded.', true))
+      if(activeMsSession){live=false;stopAttempt()}
     }
     const onVolume = () => {
       if (!live) return
@@ -532,6 +608,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     function watchHistoryAttachment(expectedSource: string | null = null) {
       attached=true
       expectedDecoderSource=expectedSource
+      const previous=lastDirectAttachment.current
+      freshDirectLoad=expectedSource===null||!progressAdmission||previous!==expectedSource
+      if(expectedSource!==null)lastDirectAttachment.current=expectedSource
       confirmedDecoderSource=null
       historyAttached = true
       historyExpectedSource = expectedSource
@@ -542,13 +621,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       resetHistorySample()
     }
     const acceptHistoryMetadata = (event: Event) => {
-      if (!historyObservation || !live || !historyAttached || !event.isTrusted || event.target !== el ||
+      if (!historyObservation || !live || !historyAttached || !event.isTrusted || event.target !== el || !attachedSourceCurrent() ||
           video.current !== el || !el.currentSrc || (historyExpectedSource !== null && historyExpectedSource !== el.currentSrc)) return
       historyMetadataSource = el.currentSrc
       resetHistorySample()
     }
     const observeHistoryProgress = (event: Event) => {
-      if (!historyObservation || historyEmitted || !live || !event.isTrusted || event.target !== el ||
+      if (!historyObservation || historyEmitted || !live || !event.isTrusted || event.target !== el || !decoderCurrent() ||
           video.current !== el || !historyMetadataSource || historyMetadataSource !== el.currentSrc ||
           el.paused || el.seeking || el.ended || el.error || el.readyState < 2 || el.videoWidth <= 0 ||
           !Number.isFinite(el.currentTime)) {
@@ -575,7 +654,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     ]
     if (historyObservation) for (const [name, fn] of historyEvents) el.addEventListener(name, fn)
 
-    const events: [string, () => void][] = [['loadedmetadata',onAttemptMetadata], ['emptied',onAttemptEmptied], ['playing', onPlaying], ['pause', onPause], ['ended', onEnded], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
+    const events: [string, () => void][] = [['loadstart',onAttemptLoadStart], ['loadedmetadata',onAttemptMetadata], ['emptied',onAttemptEmptied], ['playing', onPlaying], ['pause', onPause], ['ended', onEnded], ['waiting', onWaiting], ['timeupdate', onTimeUpdate], ['volumechange', onVolume], ['error', onMediaError]]
     for (const [name, fn] of events) el.addEventListener(name, fn)
 
     const start = async () => {
@@ -610,12 +689,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           const serverId = decodeURIComponent(slashIdx >= 0 ? withoutScheme.slice(0, slashIdx) : withoutScheme)
           const itemId = decodeURIComponent(slashIdx >= 0 ? withoutScheme.slice(slashIdx + 1) : '')
           const msSession = await mediaServerManager.startPlaybackSession(serverId, itemId)
-          if (!live) {
-            void mediaServerManager.stopPlaybackSession(msSession, 0)
+          if (!live||!admissionCurrent()) {
+            // Negotiation returned, but no decoder measurement belonged to it.
+            void mediaServerManager.stopPlaybackSession(msSession, null)
             return
           }
           if (msSession.serverId!==serverId || msSession.itemId!==itemId) {
-            void mediaServerManager.stopPlaybackSession(msSession,0)
+            void mediaServerManager.stopPlaybackSession(msSession,null)
             throw new Error('Media server returned a different playback session.')
           }
           activeMsSession = msSession
@@ -1099,11 +1179,106 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       player.on(Hls.Events.SUBTITLE_TRACK_SWITCH, showTracks)
       player.on(Hls.Events.LEVEL_SWITCHED, showTracks)
       let recovered = false
+      const ownsHls = () => live && admissionCurrent() && hls === player && hlsRef.current === player && video.current === el
+      let hlsAttachmentGeneration = 0
+      const tryPlay = () => {
+        const generation = hlsAttachmentGeneration
+        const ownsPlay = () => ownsHls() && attached && generation === hlsAttachmentGeneration && !userPaused.current &&
+          // The normal manifest may request initial playback before metadata.
+          // Once a vendor recovery retires its blob, even a same-player
+          // manifest must wait for the exact replacement decoder's metadata.
+          (retiredStartupSource === null || (decoderCurrent() && el.readyState >= 1))
+        if (!ownsPlay()) return
+        return el.play().catch((e: unknown) => {
+          if (!ownsPlay()) return
+          // An interrupted pipeline retries only on admitted current metadata
+          // and data. Stale canplay cannot consume the listener or disarm the watchdog.
+          if (e instanceof DOMException && e.name === 'AbortError') {
+            clearHlsPlayRetry()
+            hlsPlayRetry=()=>{
+              if(!ownsPlay()||!decoderCurrent()||el.readyState<2)return
+              clearHlsPlayRetry()
+              if(!userPaused.current&&el.paused)void tryPlay()
+            }
+            el.addEventListener('canplay',hlsPlayRetry)
+            // WebKit can deliver loadedmetadata/canplay before an interrupted
+            // play promise rejects. A listener installed after that event
+            // would wait for data already available, leaving a ready decoder
+            // paused until the normal watchdog. Recheck the exact attachment
+            // once; repeated aborts still require a later real event or timeout.
+            if(!hlsLateReadyRetryUsed&&decoderCurrent()&&el.readyState>=2&&el.paused&&!userPaused.current){
+              hlsLateReadyRetryUsed=true
+              hlsPlayRetry()
+            }
+          } else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
+        })
+      }
+      let recoveryReady: (() => void) | null = null
+      const clearRecoveryReady = () => {
+        if (!recoveryReady) return
+        el.removeEventListener('loadedmetadata', recoveryReady)
+        el.removeEventListener('canplay', recoveryReady)
+        recoveryReady = null
+      }
+      // The observed native Linux WebKit live-channel failure is a
+      // buffer-seek-over-hole event followed by a stalled in-buffer seek.
+      // hls.js waits indefinitely in that state; use its existing vendor
+      // reattachment once, without app seeks or a renewed watchdog.
+      const startupRecovery = nativeStartupPadding !== undefined && isLive
+        ? createNativeHlsStartupSeekRecovery(el,
+          () => ownsHls() && decoderCurrent() && !hasPlayed && !recovered && !userPaused.current,
+          receipt => {
+            if (!ownsHls() || !admissionCurrent() || !decoderCurrent() || userPaused.current || recovered ||
+                hasPlayed || el.currentSrc !== receipt.source || el.currentTime !== receipt.time) return
+            recovered = true
+            hlsAttachmentGeneration += 1
+            retiredStartupSource = receipt.source
+            startupRecoveryPending = true
+            trace?.('STARTUP_SEEK_RECOVERY')
+            clearHlsPlayRetry()
+            hlsLateReadyRetryUsed = false
+            resetHistoryDecoder()
+            watchHistoryAttachment()
+            stalling = false
+            // The replacement decoder is not ready. Retain the initial
+            // loading controls instead of exposing a false Pause affordance.
+            set(state('loading', 'Recovering stalled video startup…'))
+            recoveryReady = () => {
+              if (!ownsHls() || !decoderCurrent()) return
+              clearRecoveryReady()
+              if (!userPaused.current && el.paused) void tryPlay()
+            }
+            el.addEventListener('loadedmetadata', recoveryReady)
+            el.addEventListener('canplay', recoveryReady)
+            try {
+              player.recoverMediaError()
+              recoveryReady?.()
+            } catch {
+              clearRecoveryReady()
+              set(state('error', 'The video decoder could not recover.', true))
+              live = false
+              stopAttempt()
+            }
+          })
+        : null
+      if (startupRecovery) {
+        cancelHlsStartupGap = startupRecovery.cancel
+        retireHlsStartupRecovery = () => { startupRecovery.retire(); clearRecoveryReady() }
+        player.on(Hls.Events.FRAG_BUFFERED, startupRecovery.buffered)
+        player.on(Hls.Events.BUFFER_APPENDED, startupRecovery.buffered)
+      }
       player.on(Hls.Events.ERROR, (_event, data) => {
-        if (!live || !data.fatal) return
+        if (!ownsHls()) return
+        if (!data.fatal) {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details === 'bufferSeekOverHole') startupRecovery?.gap()
+          return
+        }
+        startupRecovery?.cancel()
         // One decoder reset is worth trying before giving up on a media error.
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
           recovered = true
+          hlsAttachmentGeneration += 1
+          clearHlsPlayRetry()
           player.recoverMediaError()
           return
         }
@@ -1112,36 +1287,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         stopAttempt()
       })
       player.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (!live) return
+        if (!ownsHls()) return
         const cap = levelCap(player.levels, prefsRef.current.quality)
         if (cap >= 0) player.autoLevelCapping = cap
         showTracks()
-        const tryPlay = () => {
-          if (!live||!attached||video.current!==el||userPaused.current) return
-          return el.play().catch((e: unknown) => {
-            if (!live||!attached||video.current!==el||userPaused.current) return
-            // An interrupted pipeline retries only on admitted current metadata
-            // and data. Stale canplay cannot consume the listener or disarm the watchdog.
-            if (e instanceof DOMException && e.name === 'AbortError') {
-              clearHlsPlayRetry()
-              hlsPlayRetry=()=>{
-                if(!decoderCurrent()||el.readyState<2)return
-                clearHlsPlayRetry()
-                if(!userPaused.current&&el.paused)void tryPlay()
-              }
-              el.addEventListener('canplay',hlsPlayRetry)
-              // WebKit can deliver loadedmetadata/canplay before an interrupted
-              // play promise rejects. A listener installed after that event
-              // would wait for data already available, leaving a ready decoder
-              // paused until the normal watchdog. Recheck the exact attachment
-              // once; repeated aborts still require a later real event or timeout.
-              if(!hlsLateReadyRetryUsed&&decoderCurrent()&&el.readyState>=2&&el.paused&&!userPaused.current){
-                hlsLateReadyRetryUsed=true
-                hlsPlayRetry()
-              }
-            } else if(attachedSourceCurrent()) { disarm(); set(state('paused', 'Press Play to start.')) }
-          })
-        }
         void tryPlay()
       })
       watchHistoryAttachment()
@@ -1161,13 +1310,18 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     })
 
     return () => {
+      const finalProgress=readProgress(el)
       live = false
       retireProgress()
+      if(ownedProgressRef.current?.owner===telemetryOwner)ownedProgressRef.current=null
       cancelDirectFetch()
       receiverSources.delete(el)
       directCleanup?.()
       directCleanup = null
       clearHlsPlayRetry()
+      retireHlsStartupRecovery?.()
+      retireHlsStartupRecovery = cancelHlsStartupGap = null
+      startupRecoveryPending = false
       restoreHlsStartupGapPolicy = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       if (historyObservation) for (const [name, fn] of historyEvents) el.removeEventListener(name, fn)
@@ -1180,7 +1334,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       dashRef.current = null
       if (activeMsSession) {
-        const positionMs = Math.max(0, Math.floor((el.currentTime || 0) * 1000))
+        const position=finalProgress?.position??lastOwnedPosition
+        const positionMs=position===null?null:Math.floor(position*1000)
         void mediaServerManager.stopPlaybackSession(activeMsSession, positionMs)
         activeMsSession = null
       }
@@ -1194,7 +1349,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         void clientSyncManager.closeServerStream(remoteProxySessionKey)
       }
     }
-  }, [streamUrl, attempt, video, historyObservation, isLive])
+  }, [streamUrl, attempt, video, historyObservation, isLive, progressAdmission])
 
   const setAudioTrack = useCallback((id: number) => {
     const h = hlsRef.current
@@ -1285,6 +1440,14 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const current=mediaServerProgressRef.current
     if(current?.owner===telemetryOwner) current.report(target,paused)
   },[telemetryOwner])
+  const readOwnedProgress=useCallback((videoElement:HTMLVideoElement)=>{
+    const current=ownedProgressRef.current
+    return current?.owner===telemetryOwner?current.read(videoElement):null
+  },[telemetryOwner])
+  const readOwnedMetadata=useCallback((videoElement:HTMLVideoElement)=>{
+    const current=ownedProgressRef.current
+    return current?.owner===telemetryOwner?current.metadata(videoElement):null
+  },[telemetryOwner])
 
   const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'ended' || current.status === 'buffering'
   const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
@@ -1302,6 +1465,9 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     telemetryStateCurrent,
     telemetryFormat,
     telemetryReady,
+    readOwnedProgress,
+    readOwnedMetadata,
+    progressAdmission,
     mediaServerSourceEvidence,
     reportMediaServerProgress,
     tracks,
@@ -1316,5 +1482,5 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     togglePlay,
     toggleMute,
     setVolume,
-  }), [current, tracks, hasCurrentTrackReport, telemetryOwner, telemetryStateCurrent, telemetryFormat, telemetryReady, mediaServerSourceEvidence, reportMediaServerProgress, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
+  }), [current, tracks, hasCurrentTrackReport, telemetryOwner, telemetryStateCurrent, telemetryFormat, telemetryReady, readOwnedProgress, readOwnedMetadata, progressAdmission, mediaServerSourceEvidence, reportMediaServerProgress, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }

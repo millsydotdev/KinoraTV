@@ -2173,8 +2173,14 @@ function AddSourceFlow() {
           toast(`${sourceToReconnect?'Reconnected':'Added'} ${receipt.source.name}: ${xtreamLiveRoleCount(receipt.catalogue.liveStreams??[])}, ${receipt.source.movies} movies and ${receipt.source.series} series.`)
           navigate('/sources')
         }
-      }).catch(()=>{
-        if(current()){setXtreamPreview(null);setStep(1);setErrors({url:'The provider could not be saved. Review the source and try again.'})}
+      }).catch(error=>{
+        if(current()){
+          const refused=Boolean(error&&typeof error==='object'&&'code'in error&&error.code==='cancelled')
+          setXtreamPreview(null);setStep(1)
+          setErrors({url:refused&&sourceToReconnect
+            ? 'No changes were saved by this reconnect. Enter your login again to retry.'
+            : 'The provider could not be saved. Review the source and try again.'})
+        }
       }).finally(()=>{
         xtreamCommitting.current=false
         reading.current=false

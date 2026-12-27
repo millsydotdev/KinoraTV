@@ -2540,11 +2540,13 @@ export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLea
   if (guidePreview !== undefined && (!native || !checked || !expected || !validXtreamPublication(guidePreview.publication))) {
     throw new IngestError('storage', 'Kinora could not verify the guide save.')
   }
+  if (!native && expected !== undefined) throw new IngestError('storage', 'Kinora could not verify the source save.')
   if (!native) return
   await saves(async () => {
     try {
       const result = await invoke('save_sources', { saved, ...(checked ? {checked:true} : {}), ...(expected === undefined ? {} : { expected }), ...(guidePreview ? { guidePreview } : {}), ...(lease ? { replaceGuideDefinitions: 'restore' } : replaceGuideDefinitions ? { replaceGuideDefinitions: 'reset' } : {}) })
-      if (guidePreview !== undefined && result !== null) throw new IngestError('storage', 'Kinora could not verify the guide save.')
+      // Conditional writes return null only after the native owner commits.
+      if (expected !== undefined && result !== null) throw new IngestError('storage', 'Kinora could not verify the source save.')
     } catch (e) {
       throw toIngestError(e)
     }

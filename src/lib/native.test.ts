@@ -1078,7 +1078,7 @@ describe('saved sources boundary', () => {
     const next={...expected,guides:[guide]}
     await expect(saveSources(next,undefined,false,expected)).rejects.toMatchObject({code:'storage'})
     expect(shell.invoke).not.toHaveBeenCalled()
-    shell.invoke.mockResolvedValueOnce(undefined)
+    shell.invoke.mockResolvedValueOnce(null)
     await saveSources(next,undefined,true,expected)
     expect(shell.invoke).toHaveBeenLastCalledWith('save_sources',{saved:next,checked:true,expected})
   })
@@ -1917,4 +1917,18 @@ it('binds scheduled receipts to the exact programme and rejects incomplete outco
     shell.invoke.mockResolvedValueOnce(invalid)
     await expect(dvrEvaluateSeriesRules([candidate], 1)).rejects.toThrow()
   }
+})
+
+it('requires a native acknowledgement for conditional source saves', async () => {
+  const saved = { sources: [], guides: [], mappings: [] }
+  shell.inside = true
+  for (const response of [undefined, false, {}, 'removed']) {
+    shell.invoke.mockResolvedValueOnce(response)
+    await expect(saveSources(saved, undefined, true, saved)).rejects.toMatchObject({ code: 'storage' })
+  }
+  shell.invoke.mockResolvedValueOnce(null)
+  await expect(saveSources(saved, undefined, true, saved)).resolves.toBeUndefined()
+  expect(shell.invoke).toHaveBeenLastCalledWith('save_sources', { saved, checked: true, expected: saved })
+  shell.inside = false
+  await expect(saveSources(saved, undefined, true, saved)).rejects.toMatchObject({ code: 'storage' })
 })

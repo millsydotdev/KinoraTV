@@ -89,6 +89,7 @@ jobs:
             "Secret & Credential Scanning"
             "Changelog validation and source-delta draft"
             "Application Quality Gate & Security Audit"
+            "Application visual acceptance (real Chromium)"
             "Kinora Remote Android validation"
             "KinoraTV Android validation"
             "Docker Environment & Security Validation"

@@ -8,7 +8,7 @@ import { Button } from '../components/design-system/Button'
 import { Icon } from '../components/Icon'
 import { captureSavedPodcastResult, capturePodcastSourceOwner, captureUnsavedPodcastSource, refreshPodcastSubscription, getPodcastSubscriptions, removePodcastSubscription, savePodcastSubscription, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
 import { fetchPodcastFeed, type PodcastSubscription } from '../lib/podcast'
-import { exportOpmlFeeds, parseOpmlFeeds } from '../lib/opml'
+import { exportOpmlFeeds, parseOpmlFeeds, OpmlFeedLimitError } from '../lib/opml'
 import { inNativeShell } from '../lib/native'
 
 /** An RSS connection is a source, while its cached audio enclosures are catalogue items. */
@@ -85,8 +85,8 @@ function PodcastSourcesContent({ profileId, onboarding = false, onConnected }: P
         skipped ? `${skipped} already subscribed` : '',
         failed ? `${failed} could not be imported` : '',
       ].filter(Boolean).join('; ') + '.' })
-    } catch {
-      if (mounted.current&&profileCurrent()) setNotice({ id: '', text: 'Could not read the selected OPML file.', error: true })
+    } catch (error) {
+      if (mounted.current&&profileCurrent()) setNotice({ id: '', text: error instanceof OpmlFeedLimitError ? error.message : 'Could not read the selected OPML file.', error: true })
     } finally {
       inFlight.current = false
       if (mounted.current&&profileCurrent()) setImporting(false)

@@ -11,6 +11,8 @@ export const NODE_SUITE_FILES = Object.freeze([
   'scripts/native-smoke/control-readiness.test.mjs',
   'scripts/staging-artifacts.node-test.cjs',
   'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
+  'scripts/e2e/fixtures/reader-focus-observer.test.mjs',
+  'scripts/e2e/overlay-204-notice-gesture.test.mjs',
 ])
 
 export const SERIAL_FILES = Object.freeze([

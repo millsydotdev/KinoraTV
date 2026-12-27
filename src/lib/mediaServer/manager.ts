@@ -15,6 +15,7 @@ import {musicCatalogueId,type MediaServerMusicCatalogue} from './musicCatalogue'
 import { inNativeShell, loadMediaServerTokensVault, saveMediaServerTokensVault } from '../native'
 import {
   transcodePresetToBitrate,
+  admitPlaybackStopPosition,
   qualifiedMediaServerUrl,
   hasMediaServerCredentialMaterial,
   MediaServerPartialSyncError,
@@ -1095,7 +1096,7 @@ export class MediaServerManager {
     if (!identityMatches || !ownsPlaybackSource() || (timeline && !timelineOwned())) {
       // Negotiation alone is not evidence of an active playback timeline.
       if (identityMatches && (timelineOwned() || (server.serverType==='plex' && timeline))) {
-        await this.stopAdmittedPlayback({adapter,receipt:started,timeline},0)
+        await this.stopAdmittedPlayback({adapter,receipt:started,timeline},null)
       }
       throw changed()
     }
@@ -1105,7 +1106,7 @@ export class MediaServerManager {
 
   private async stopAdmittedPlayback(
     admitted: {adapter: JellyfinAdapter | EmbyAdapter | PlexAdapter; receipt: MediaServerPlaybackSession; timeline?: {key: string; occurrence: symbol}},
-    positionMs: number,
+    positionMs: number | null,
   ): Promise<void> {
     if (!admitted.timeline) return
     const {key,occurrence}=admitted.timeline
@@ -1124,12 +1125,12 @@ export class MediaServerManager {
   /** Stops only the exact manager-admitted session, using its original adapter. */
   async stopPlaybackSession(
     session: MediaServerPlaybackSession,
-    positionMs = 0,
+    positionMs: number | null = null,
   ): Promise<void> {
     const admitted = this.playbackSessionOwners.get(session)
     if (!admitted) return
     this.playbackSessionOwners.delete(session)
-    await this.stopAdmittedPlayback(admitted,positionMs)
+    await this.stopAdmittedPlayback(admitted,admitPlaybackStopPosition(positionMs))
   }
 
   /** Reports progress only through the exact admitted playback receipt. */

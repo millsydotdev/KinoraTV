@@ -927,6 +927,83 @@ describe('MediaServerManager', () => {
     expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).PlaySessionId).toBe('owner-session')
   })
 
+  it.each(['jellyfin','emby','plex'] as const)('never turns an unknown %s stop into zero, preserves exact transcode cleanup and accepts measured zero',async(serverType)=>{
+    const manager=new MediaServerManager(),owner={...testConfig,serverType,url:'https://original.fixture.test',authToken:'',
+      libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'owned-session',MediaSources:[{Id:'owned-source',SupportsDirectPlay:false}]})} as Response
+    const fetcher=vi.fn().mockResolvedValue(response)
+    global.fetch=fetcher
+    const unknown=await manager.startPlaybackSession(owner.id,'unknown',{preferHlsTranscode:true})
+    fetcher.mockClear()
+    await manager.stopPlaybackSession({...unknown},null)
+    expect(fetcher).not.toHaveBeenCalled()
+    await manager.stopPlaybackSession(unknown)
+    const calls=()=>fetcher.mock.calls.map(([url,options])=>({url:new URL(String(url)),method:(options as RequestInit)?.method??'GET',body:(options as RequestInit)?.body}))
+    if(serverType==='plex'){
+      expect(calls()).toHaveLength(1)
+      expect(calls()[0]?.url.pathname).toBe('/video/:/transcode/universal/stop')
+      expect(calls()[0]?.url.searchParams.get('session')).toBe(unknown.playSessionId)
+      expect(calls()[0]?.method).toBe('DELETE')
+      expect(calls().some(call=>call.url.pathname==='/:/timeline')).toBe(false)
+    }else{
+      expect(calls().map(call=>[call.url.pathname,call.method])).toEqual([['/Sessions/Playing/Stopped','POST'],['/Videos/ActiveEncodings','DELETE']])
+      expect(JSON.parse(String(calls()[0]?.body))).toEqual({ItemId:'unknown',MediaSourceId:'owned-source',PlaySessionId:'owned-session',Failed:true})
+      expect(calls()[1]?.url.searchParams.get('playSessionId')).toBe(unknown.playSessionId)
+    }
+    const firstCount=fetcher.mock.calls.length
+    await manager.stopPlaybackSession(unknown,0)
+    await manager.reportProgress(unknown,{positionMs:0,durationMs:1000,isPaused:false})
+    expect(fetcher.mock.calls.length).toBe(firstCount)
+
+    const zero=await manager.startPlaybackSession(owner.id,'measured-zero',{preferHlsTranscode:true})
+    fetcher.mockClear()
+    await manager.stopPlaybackSession(zero,0)
+    expect(calls()).toHaveLength(2)
+    if(serverType==='plex'){
+      expect(calls().map(call=>call.url.pathname)).toEqual(['/:/timeline','/video/:/transcode/universal/stop'])
+      expect(calls()[0]?.url.searchParams.get('state')).toBe('stopped')
+      expect(calls()[0]?.url.searchParams.get('ratingKey')).toBe('measured-zero')
+      expect(calls()[0]?.url.searchParams.get('time')).toBe('0')
+      expect(calls()[1]?.url.searchParams.get('session')).toBe(zero.playSessionId)
+    }else{
+      expect(JSON.parse(String(calls()[0]?.body))).toEqual({ItemId:'measured-zero',MediaSourceId:'owned-source',PlaySessionId:'owned-session',PositionTicks:0})
+      expect(calls()[1]?.url.searchParams.get('playSessionId')).toBe(zero.playSessionId)
+    }
+  })
+
+  it.each(['jellyfin','emby','plex'] as const)('retires a %s start superseded while its exact original timeline notification is in flight without inventing a stop position',async(serverType)=>{
+    const manager=new MediaServerManager(),owner={...testConfig,serverType,url:'https://original.fixture.test',authToken:'',
+      libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'late-session',MediaSources:[{Id:'late-source',SupportsDirectPlay:false}]})} as Response
+    let release!:(value:Response)=>void
+    const held=new Promise<Response>(resolve=>{release=resolve})
+    const fetcher=vi.fn().mockImplementation((url:string)=>{
+      const u=new URL(url)
+      return u.pathname==='/Sessions/Playing'||u.pathname==='/:/timeline'&&u.searchParams.get('state')==='playing' ? held : Promise.resolve(response)
+    })
+    global.fetch=fetcher
+    const pending=manager.startPlaybackSession(owner.id,'late',{preferHlsTranscode:true})
+    const rejected=expect(pending).rejects.toThrow(/source changed/i)
+    await vi.waitFor(()=>expect(fetcher.mock.calls.some(([url])=>{const u=new URL(String(url));return u.pathname==='/Sessions/Playing'||u.pathname==='/:/timeline'})).toBe(true))
+    await manager.saveServer({...owner,url:'https://successor.fixture.test'})
+    release(response)
+    await rejected
+    const calls=fetcher.mock.calls.map(([url,options])=>({url:new URL(String(url)),method:(options as RequestInit)?.method??'GET',body:(options as RequestInit)?.body}))
+    expect(calls.every(call=>call.url.origin==='https://original.fixture.test')).toBe(true)
+    if(serverType==='plex'){
+      expect(calls.map(call=>call.url.pathname)).toEqual(['/:/timeline','/video/:/transcode/universal/stop'])
+      expect(calls[0]?.url.searchParams.get('state')).toBe('playing')
+      expect(calls[1]?.url.searchParams.get('session')).toMatch(/^kinora-plex-/)
+      expect(calls[1]?.method).toBe('DELETE')
+    }else{
+      expect(calls.slice(-2).map(call=>[call.url.pathname,call.method])).toEqual([['/Sessions/Playing/Stopped','POST'],['/Videos/ActiveEncodings','DELETE']])
+      expect(JSON.parse(String(calls.at(-2)?.body))).toEqual({ItemId:'late',MediaSourceId:'late-source',PlaySessionId:'late-session',Failed:true})
+      expect(calls.at(-1)?.url.searchParams.get('playSessionId')).toBe('late-session')
+    }
+  })
+
   it('does not stop a successor which reused the same provider session identity', async()=>{
     const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
     await manager.saveServer(owner)
@@ -1502,6 +1579,25 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
     const calls = fetchSpy.mock.calls.map(([u, init]) => ({ url: String(u), method: (init as RequestInit)?.method ?? 'GET' }))
     expect(calls.some((c) => c.url.includes('/:/timeline') && c.url.includes('state=stopped'))).toBe(true)
     expect(calls.some((c) => c.url.includes('/video/:/transcode/universal/stop') && c.method === 'DELETE')).toBe(true)
+  })
+
+  it('does not send an unqualified Plex direct timeline stop without a measured offset',async()=>{
+    const fetcher=vi.fn().mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const plex=new PlexAdapter({url:'https://plex.fixture.test',authToken:'authored-token'})
+    const session=await plex.startPlaybackSession('owner','item',{},'https://plex.fixture.test/library/parts/1/file.mp4')
+    expect(session.playMethod).toBe('direct')
+    fetcher.mockClear()
+    await plex.stopPlaybackSession(session)
+    await plex.stopPlaybackSession(session,Number.NaN)
+    await plex.stopPlaybackSession(session,-1)
+    expect(fetcher).not.toHaveBeenCalled()
+    await plex.stopPlaybackSession(session,0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    const url=new URL(String(fetcher.mock.calls[0]?.[0]))
+    expect(url.pathname).toBe('/:/timeline')
+    expect(url.searchParams.get('state')).toBe('stopped')
+    expect(url.searchParams.get('time')).toBe('0')
   })
 
   it('distinguishes empty media catalogues from malformed successful responses', async () => {

@@ -66,6 +66,14 @@
           "description": "Navigation groups, selected pages, and focus states are easier to track in pinned and compact sidebar modes. Closing a focused compact navigation menu with Back or Escape restores focus to its opener.",
           "details": "Existing media routes remain available. Improved hover, selected-route and focus states were checked with mouse, keyboard, touch and mapped navigation in browser tests. Physical TV controls and installed-device checks remain separate.",
           "audience": "user"
+        },
+        {
+          "id": "v070-promotion-visual-required",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Require Visual Acceptance in Promotion Readiness",
+          "description": "Promotion readiness now requires the exact CI attempt to include a successful visual acceptance job.",
+          "details": "A focused workflow regression test covers missing, duplicate, skipped and failed visual jobs. Hosted visual and native acceptance remain required for each candidate.",
+          "audience": "developer"
         }
       ]
     },

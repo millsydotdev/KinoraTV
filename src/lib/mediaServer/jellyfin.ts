@@ -18,6 +18,7 @@ import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPa
 import { readPlaybackSourceEvidence, type MediaServerPlaybackSourceEvidence } from './playbackSourceEvidence'
 import {
   extractTicksChapters,
+  admitPlaybackStopPosition,
   readSourceClassification,
   ticksServerArtworkUrl,
   type MediaServerConnectionTest,
@@ -478,8 +479,9 @@ export class JellyfinAdapter {
   /**
    * Cleanly reports playback stop and terminates any active server-side transcoding job.
    */
-  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0, isCurrent: () => boolean = () => true): Promise<void> {
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs: number | null = null, isCurrent: () => boolean = () => true): Promise<void> {
     if (!isCurrent()) return
+    const position=admitPlaybackStopPosition(positionMs)
     try {
       await mediaServerFetch(`${this.baseUrl}/Sessions/Playing/Stopped`, {
         method: 'POST',
@@ -488,7 +490,10 @@ export class JellyfinAdapter {
           ItemId: session.itemId,
           MediaSourceId: session.mediaSourceId ?? session.itemId,
           PlaySessionId: session.playSessionId,
-          PositionTicks: Math.round(positionMs * 10_000),
+          // Jellyfin treats a null position on a successful stop as completed.
+          // Failed=true ends the session but skips user play-state mutation.
+          // https://github.com/jellyfin/jellyfin/blob/master/Emby.Server.Implementations/Session/SessionManager.cs
+          ...(position===null?{Failed:true}:{PositionTicks:Math.round(position*10000)}),
         }),
       })
     } catch {
