@@ -23,6 +23,7 @@ const fake = vi.hoisted(() => {
   class FakeHls {
     static instances: FakeHls[] = []
     static isSupported = () => true
+    static DefaultConfig = { skipBufferHolePadding: 0.1 }
     static Events = { MEDIA_ATTACHED:'ma', LEVEL_LOADED:'ll', FRAG_LOADING:'fl',FRAG_LOADED:'fd',FRAG_PARSED:'fp',FRAG_BUFFERED:'fb',BUFFER_APPENDED:'ba',BUFFER_FLUSHED:'bf', ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed', AUDIO_TRACKS_UPDATED: 'a', SUBTITLE_TRACKS_UPDATED: 's', AUDIO_TRACK_SWITCHED: 'as', SUBTITLE_TRACK_SWITCH: 'ss', LEVEL_SWITCHED: 'ls' }
     audioTracks: unknown[] = []
     subtitleTracks: unknown[] = []
@@ -233,6 +234,60 @@ it('native smoke HLS probe traces current engine events without changing the dec
     await media('playing')
     expect(video().paused).toBe(false)
   }finally{delete scope.__NativePlaybackSwitch}
+})
+
+it('uses a small startup HLS gap padding only for native Linux WebKit and restores normal policy on exact playback',async()=>{
+  const bridge=await import('../lib/native')
+  vi.spyOn(bridge,'inNativeShell').mockReturnValue(true)
+  vi.spyOn(window.navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')
+  await mount(watch(one.id))
+  const first=latest(),config=first.config as {skipBufferHolePadding?:number}
+  expect(config.skipBufferHolePadding).toBe(.001)
+  await act(async()=>first.emit('hlsManifestParsed'))
+  // A native media event from a stale decoder cannot restore the real owner's
+  // policy. Only the exact, source-confirmed playing event may do so.
+  const node=video(),attached=node.getAttribute('src')!
+  let current='blob:https://fixture.invalid/retired'
+  Object.defineProperty(node,'currentSrc',{configurable:true,get:()=>current})
+  await act(async()=>node.dispatchEvent(new Event('playing')))
+  expect(config.skipBufferHolePadding).toBe(.001)
+  current=attached
+  let ready=1,seeking=false,paused=false,time=0
+  Object.defineProperties(node,{
+    readyState:{configurable:true,get:()=>ready},
+    seeking:{configurable:true,get:()=>seeking},
+    paused:{configurable:true,get:()=>paused},
+    currentTime:{configurable:true,get:()=>time},
+  })
+  await media('loadedmetadata');await media('waiting')
+  seeking=true;time=.081
+  await media('timeupdate')
+  expect(config.skipBufferHolePadding).toBe(.001)
+  // Playing can arrive while a native seek is still pending. It must not
+  // restore the policy early; the next qualified ordinary timeupdate must.
+  ready=2;time=.3
+  await media('playing')
+  expect(config.skipBufferHolePadding).toBe(.001)
+  ready=3;seeking=false;time=.4
+  await media('timeupdate')
+  expect(config.skipBufferHolePadding).toBe(.1)
+  await act(async()=>go(watch(two.id)));await settle()
+  const next=latest()
+  expect(next).not.toBe(first)
+  expect((next.config as {skipBufferHolePadding?:number}).skipBufferHolePadding).toBe(.001)
+  expect(first.destroyed).toBe(true)
+})
+
+it.each([
+  [false,'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'],
+  [true,'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0 Safari/537.36'],
+  [true,'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0 Mobile Safari/537.36'],
+])('does not change HLS startup padding outside native Linux WebKit: %s %s',async(nativeShell,userAgent)=>{
+  const bridge=await import('../lib/native')
+  vi.spyOn(bridge,'inNativeShell').mockReturnValue(nativeShell)
+  vi.spyOn(window.navigator,'userAgent','get').mockReturnValue(userAgent)
+  await mount(watch(one.id))
+  expect((latest().config as {skipBufferHolePadding?:number}).skipBufferHolePadding).toBeUndefined()
 })
 
 it('does not open a saved movie from an explicitly disabled provider', async () => {

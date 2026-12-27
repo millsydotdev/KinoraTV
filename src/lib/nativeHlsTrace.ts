@@ -17,7 +17,8 @@ export interface NativeHlsTraceRecord {
   buffered:TraceRange[]
   seekable:TraceRange[]
   fragment?:{level?:number;sn?:number;cc?:number;start?:number;duration?:number;bytes?:number}
-  error?:{fatal:boolean;category:'network'|'media'|'other'}
+  error?:{fatal:boolean;category:'network'|'media'|'other';detail?:'buffer-seek-over-hole'}
+  gapPadding?:number
 }
 const SEEK_REASONS=['ab-loop','edl-skip','resume','user-seek','timeshift','live-edge'] as const
 type SeekReason=typeof SEEK_REASONS[number]
@@ -62,6 +63,7 @@ export function projectNativeHlsTrace(event:unknown,data:unknown,media:TraceMedi
   }
   if(event==='ERROR'){
     record.error={fatal:raw.fatal===true,category:raw.type==='networkError'?'network':raw.type==='mediaError'?'media':'other'}
+    if(raw.type==='mediaError'&&raw.details==='bufferSeekOverHole')record.error.detail='buffer-seek-over-hole'
   }
   return record
 }
@@ -69,6 +71,7 @@ export function projectNativeHlsTrace(event:unknown,data:unknown,media:TraceMedi
 /** Only a current native HLS engine can report to this exact temporary probe. */
 export function createNativeHlsTrace(
   enabled:boolean,scope:TraceScope,media:HTMLVideoElement,isCurrent:()=>boolean,
+  gapPadding?:()=>number,
 ):((event:TraceEvent,data?:unknown)=>void)|undefined {
   if(!enabled)return undefined
   try{
@@ -81,6 +84,7 @@ export function createNativeHlsTrace(
       try{
         if(count>=160||scope.__NativePlaybackSwitch!==probe||!isCurrent())return
         const record=projectNativeHlsTrace(event,data,media)
+        if(record&&gapPadding){const value=bounded(gapPadding(),0,1);if(value!==undefined)record.gapPadding=value}
         if(!record||scope.__NativePlaybackSwitch!==probe||!isCurrent())return
         count++
         probe.onHlsTrace?.(media,attempt,record)

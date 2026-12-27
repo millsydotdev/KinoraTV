@@ -25,6 +25,8 @@ describe('opt-in native HLS smoke trace',()=>{
     expect(JSON.stringify(fragment)).not.toMatch(/SECRET|fixture.invalid|authorization|url|message/)
     expect(projectNativeHlsTrace('ERROR',{type:secret,details:secret,fatal:true},media)?.error).toEqual({fatal:true,category:'other'})
     expect(projectNativeHlsTrace('ERROR',{type:'mediaError',reason:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media'})
+    expect(projectNativeHlsTrace('ERROR',{type:'mediaError',details:'bufferSeekOverHole',reason:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media',detail:'buffer-seek-over-hole'})
+    expect(projectNativeHlsTrace('ERROR',{type:'mediaError',details:secret,fatal:false},media)?.error).toEqual({fatal:false,category:'media'})
     expect(projectNativeHlsTrace(secret,{},media)).toBeNull()
     expect(projectNativeHlsTrace('FRAG_LOADING',{frag:{level:Infinity,sn:'initSegment',cc:-1,start:NaN,duration:-1},stats:{loaded:1e50}},media)?.fragment).toEqual({level:undefined,sn:undefined,cc:undefined,start:undefined,duration:undefined,bytes:undefined})
   })
@@ -36,12 +38,15 @@ describe('opt-in native HLS smoke trace',()=>{
     expect(createNativeHlsTrace(true,{},video,()=>true)).toBeUndefined()
     expect(createNativeHlsTrace(true,scope,video,()=>false)).toBeUndefined()
     expect(begin).not.toHaveBeenCalled()
-    const trace=createNativeHlsTrace(true,scope,video,()=>true)!
+    let padding=.001
+    const trace=createNativeHlsTrace(true,scope,video,()=>true,()=>padding)!
     trace('MEDIA_ATTACHED')
-    expect(on).toHaveBeenCalledExactlyOnceWith(video,1,expect.objectContaining({event:'MEDIA_ATTACHED'}))
+    expect(on).toHaveBeenCalledExactlyOnceWith(video,1,expect.objectContaining({event:'MEDIA_ATTACHED',gapPadding:.001}))
+    padding=.1;trace('FRAG_BUFFERED')
+    expect(on).toHaveBeenLastCalledWith(video,1,expect.objectContaining({event:'FRAG_BUFFERED',gapPadding:.1}))
     scope.__NativePlaybackSwitch={beginHlsTrace:begin,onHlsTrace:on}
     trace('MANIFEST_PARSED')
-    expect(on).toHaveBeenCalledTimes(1)
+    expect(on).toHaveBeenCalledTimes(2)
   })
 
   it('rejects retired owners even during decoder measurement and bounds all active records',()=>{

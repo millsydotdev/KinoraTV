@@ -241,6 +241,16 @@ export const HLS_MSE_BUFFER_LIMITS = {
   maxBufferSize: 20 * 1000 * 1000,
 } as const
 
+// WebKitGTK can remain in HAVE_METADATA while hls.js skips a tiny initial
+// gap. Seeking an additional default 100ms into that first range may leave
+// the decoder seeking. Narrow native Linux WebKit startup only: enter just
+// inside the reported range and restore the vendor's ordinary gap policy on
+// exact playback evidence. The HLS engine still owns all seeks and retries.
+function nativeWebKitStartupGapPadding(native: boolean, userAgent: string): number | undefined {
+  return native && /\bLinux\b/i.test(userAgent) && /AppleWebKit\//i.test(userAgent)
+    && !/(?:Android|Chrome|Chromium|Edg)\b/i.test(userAgent) ? 0.001 : undefined
+}
+
 /**
  * Lazily attaches hls.js (with workers disabled for CSP parity) to any media element
  * (used by AudioPlayerBar for HLS audio/radio streams while keeping hls.js centralized here).
@@ -333,6 +343,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let directCleanup: (() => void) | null = null
     let hlsPlayRetry: (() => void) | null = null
     let hlsLateReadyRetryUsed = false
+    let restoreHlsStartupGapPolicy: (() => void) | null = null
     const clearHlsPlayRetry=()=>{if(hlsPlayRetry)el.removeEventListener('canplay',hlsPlayRetry);hlsPlayRetry=null}
     let directFetchController: AbortController | null = null
     let hasPlayed = false
@@ -366,6 +377,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       directCleanup?.()
       directCleanup = null
       clearHlsPlayRetry()
+      restoreHlsStartupGapPolicy = null
       try { hls?.destroy() } catch {}
       hls = null
       hlsRef.current = null
@@ -427,6 +439,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       if (el.paused) return
       if (stalling && el.currentTime <= stallAt) return
       hasPlayed = true
+      restoreHlsStartupGapPolicy?.()
       stalling = false
       disarm()
       set(state('playing'))
@@ -455,8 +468,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       arm(STALL_TIMEOUT_MS, () => state('error', 'The stream stopped sending video for 30 seconds.', true))
     }
     const onTimeUpdate = () => {
+      // A playing event can precede completion of the initial seek. Retry
+      // the one-shot policy restore on ordinary exact decoded time updates,
+      // without changing the existing stall/state/watchdog logic.
+      if (hasPlayed) restoreHlsStartupGapPolicy?.()
       if (!decoderCurrent() || !stalling || el.paused || userPaused.current || el.currentTime <= stallAt) return
       hasPlayed = true
+      restoreHlsStartupGapPolicy?.()
       stalling = false
       disarm()
       set(state('playing'))
@@ -929,16 +947,28 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         typeof bufferMins === 'number' && bufferMins > 0
           ? Math.min(bufferMins * 60, HLS_MSE_BUFFER_LIMITS.backBufferLength)
           : HLS_MSE_BUFFER_LIMITS.backBufferLength
+      const nativeStartupPadding = nativeWebKitStartupGapPadding(inNativeShell(), navigator.userAgent)
+      const normalGapPadding = nativeStartupPadding === undefined ? undefined : Hls.DefaultConfig.skipBufferHolePadding
       const player = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
         ...HLS_MSE_BUFFER_LIMITS,
         backBufferLength,
+        ...(nativeStartupPadding === undefined ? {} : { skipBufferHolePadding: nativeStartupPadding }),
       })
       hls = player
       hlsRef.current = player
+      if (normalGapPadding !== undefined) {
+        restoreHlsStartupGapPolicy = () => {
+          if (!live || hls !== player || hlsRef.current !== player || !decoderCurrent()
+              || el.readyState < 2 || el.seeking || el.paused || userPaused.current) return
+          player.config.skipBufferHolePadding = normalGapPadding
+          restoreHlsStartupGapPolicy = null
+        }
+      }
       const trace=createNativeHlsTrace(inNativeShell(),window as Window & Parameters<typeof createNativeHlsTrace>[1],el,
-        ()=>live&&hls===player&&hlsRef.current===player&&video.current===el)
+        ()=>live&&hls===player&&hlsRef.current===player&&video.current===el,
+        ()=>player.config.skipBufferHolePadding)
       if(trace){
         for(const event of NATIVE_HLS_TRACE_EVENTS){
           player.on(Hls.Events[event],(_name:unknown,data:unknown)=>trace(event,data))
@@ -1084,6 +1114,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       directCleanup?.()
       directCleanup = null
       clearHlsPlayRetry()
+      restoreHlsStartupGapPolicy = null
       for (const [name, fn] of events) el.removeEventListener(name, fn)
       if (historyObservation) for (const [name, fn] of historyEvents) el.removeEventListener(name, fn)
       disarm()
