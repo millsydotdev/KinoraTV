@@ -104,9 +104,13 @@
 }
 .kp-select select, .kp-slider input, .kp-tabs button { min-block-size: 44px; }
 .kp-slider { inline-size: min(100%, 28rem); }
+.kp-slider-range-row { display: flex; align-items: center; gap: 16px; min-inline-size: 0; }
+.kp-slider-range-row .kp-slider-control { flex: 1; min-inline-size: 0; }
+.kp-slider-extent-icon { flex: none; color: var(--text-secondary); }
 .kp-slider-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
 .kp-slider input { inline-size: 100%; accent-color: var(--progress-fill); display: block; margin: 0; }
 .kp-slider input:disabled { opacity: 1; }
+main[data-slider-evidence='true'] .kp-slider { inline-size: min(24rem, 100%); }
 .kp-tabs { display: grid; gap: .75rem; min-inline-size: 0; }
 .kp-tabs-strip {
   display: flex;

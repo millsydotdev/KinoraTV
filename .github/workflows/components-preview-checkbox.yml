@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/components-preview-checkbox.yml'
       - 'scripts/components-preview/checkbox-comparison.py'
+      - 'scripts/components-preview/checkbox_evidence_contract.py'
+      - 'scripts/components-preview/test_checkbox_evidence_contract.py'
       - 'src/components/prism-controls/**'
       - 'src/components/OpticalSearchLayer*'
       - 'src/components/design-system/**'
@@ -78,6 +80,7 @@ jobs:
             sleep 1
           done
           test "$ready" = true
+          "$RUNNER_TEMP/checkbox-review/bin/python" -m unittest scripts.components-preview.test_checkbox_evidence_contract
           "$RUNNER_TEMP/checkbox-review/bin/python" scripts/components-preview/checkbox-comparison.py --output "$RUNNER_TEMP/checkbox-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA"
       - name: Retain actual comparison evidence
         if: always()

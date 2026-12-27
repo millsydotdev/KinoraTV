@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, TimeoutError
+from checkbox_evidence_contract import EXPECTED_LABEL, require_expected_checkbox_label
 
 parser=argparse.ArgumentParser();parser.add_argument('--output',required=True);parser.add_argument('--official-sha',required=True);parser.add_argument('--kinora-sha',required=True);args=parser.parse_args()
 assert args.official_sha=='38ed8b9b2792e80cc6878230f395318a9c1d4d61'
@@ -22,7 +23,7 @@ actual_official=subprocess.check_output(['git','-C','.comparison-reference','rev
 assert actual_kinora==args.kinora_sha and actual_official==args.official_sha, 'exact checkout identity mismatch'
 out=Path(args.output);out.mkdir(parents=True,exist_ok=False)
 origins={'official':'http://127.0.0.1:4202','kinora':'http://127.0.0.1:4201'}
-labels={'official':'Remember this device','kinora':'Match original language'}
+labels={'official':EXPECTED_LABEL,'kinora':EXPECTED_LABEL}
 report={'classification':'actual hosted Checkbox comparison evidence, not superiority or release acceptance','officialSha':actual_official,'kinoraSha':actual_kinora,'viewport':[1440,900],'deviceScale':1,'cases':{},'failures':[]}
 
 def checked(control):
@@ -312,13 +313,14 @@ def case(browser,scheme,forced,which):
     if which=='official':context.add_init_script(f"try{{localStorage.setItem('liquid-glass-theme','{scheme}')}}catch{{}}")
     page=context.new_page();page.on('pageerror',lambda e:record['pageErrors'].append(str(e)));page.on('console',lambda m:record['consoleErrors'].append(m.text) if m.type=='error' else None)
     try:
-        page.goto(origins[which]+('/light-lab' if which=='official' else '/prism-controls-lab.html'),wait_until='domcontentloaded',timeout=60000)
+        page.goto(origins[which]+('/light-lab' if which=='official' else '/prism-controls-lab.html?checkbox-evidence=1'),wait_until='domcontentloaded',timeout=60000)
         if which=='kinora':
             page.get_by_label('Lab theme').select_option('light' if scheme=='light' else 'kinora-classic')
             page.get_by_label('Material tier').select_option('full')
         control=page.get_by_role('checkbox',name=labels[which],exact=True);control.wait_for(state='attached',timeout=45000);assert control.count()==1,'exact checkbox target not unique'
         wrapper=control.locator('xpath=ancestor::label[1]') if which=='kinora' else control.locator('xpath=..')
         assert wrapper.count()==1,'exact checkbox wrapper not unique';wrapper.scroll_into_view_if_needed()
+        record['matchedLabel']=require_expected_checkbox_label(wrapper.inner_text(),which)
         record['documentTheme']=theme_receipt(page)
         assert record['documentTheme']['forced']==forced, 'forced-colors environment did not apply'
         record['initialChecked']=checked(control)
@@ -328,7 +330,7 @@ def case(browser,scheme,forced,which):
         if which=='official':
             record['initialOptical']=optical_receipt(page,which,control,wrapper,forced)
             record['initialChecked']=checked(control)
-            assert record['initialChecked'] is True, 'actual official checkbox must start checked after renderer readiness'
+        assert record['initialChecked'] is True, f'{which} checkbox must start in the reference checked state'
         page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
         page.screenshot(path=str(out/(name+'-native-viewport.png')))
         if not forced and which=='kinora':

@@ -56,6 +56,24 @@ test('a non-finite slider bound fails unavailable instead of emitting a change',
   }
 })
 
+test('slider comparison extent icons stay optional and native value text is exact', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    act(() => root.render(<PrismSlider label="Brightness" value={40} min={0} max={100}
+      step={5} valueText="40" startIcon="moon" endIcon="sun" onValueChange={() => {}} />))
+    const input = host.querySelector<HTMLInputElement>('input[type="range"]')
+    expect(input?.labels?.[0]?.textContent).toBe('Brightness')
+    expect(input?.getAttribute('aria-valuetext')).toBe('40')
+    expect(host.querySelectorAll('.kp-slider-extent-icon')).toHaveLength(2)
+    expect(input?.closest('.kp-slider-range-row')).not.toBeNull()
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})
+
 test('horizontal tabs leave composing and already handled keys to their owner', () => {
   const host = document.createElement('div')
   document.body.append(host)

@@ -1,0 +1,127 @@
+name: Components Preview First-party Tab Bar
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-tab-bar.yml'
+      - 'scripts/components-preview/official-tab-bar-reference-route.tsx'
+      - 'scripts/components-preview/tab-bar-comparison-gate.py'
+      - 'src/capture-tab-bar.tsx'
+      - 'src/capture-tab-bar.test.tsx'
+      - 'src/tab-bar-comparison.css'
+      - 'capture-tab-bar.html'
+      - 'src/components/Icon.tsx'
+      - 'src/styles/global.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'public/parity-fonts/geist-latin-variable.woff2'
+      - 'public/parity-fonts/OFL-1.1.txt'
+      - 'scripts/components-preview/test_tab_bar_gate.py'
+      - 'scripts/components-preview/renderer_readiness.py'
+      - 'scripts/components-preview/test_renderer_readiness.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-tab-bar-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  actual-browser-tab-bar:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: basic
+            theme: light
+            width: 390
+            height: 844
+          - variant: basic
+            theme: dark
+            width: 1440
+            height: 900
+          - variant: lens
+            theme: light
+            width: 1440
+            height: 900
+          - variant: lens
+            theme: dark
+            width: 390
+            height: 844
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Confirm clean Kinora source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install pinned source dependencies without lifecycle scripts
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test -z "$(git -C .comparison-reference status --porcelain --untracked-files=all)"
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          test "$(sha256sum .comparison-reference/pnpm-lock.yaml | cut -d' ' -f1)" = 51f170397f43fab52961677eb168f26cf3fc68092ba579f0965fce5e02689893
+          test "$(sha256sum public/parity-fonts/geist-latin-variable.woff2 | cut -d' ' -f1)" = d1be403247b5ee7cb136b88a600508b6a6f5ffd8076c26d34547624fb16818ee
+          test "$(sha256sum public/parity-fonts/OFL-1.1.txt | cut -d' ' -f1)" = 6a873c900f584109b13ae0aaf81d6e3cf0a68751a216b03f7b6c68d547057bb4
+          cp scripts/components-preview/official-tab-bar-reference-route.tsx '.comparison-reference/src/routes/{-$locale}/capture-tab-bar-reference.tsx'
+          (cd .comparison-reference && corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts)
+          python -m pip install --disable-pip-version-check playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Run exact upstream and independent fixture comparison
+        env:
+          VARIANT: ${{ matrix.variant }}
+          THEME: ${{ matrix.theme }}
+          WIDTH: ${{ matrix.width }}
+          HEIGHT: ${{ matrix.height }}
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-tab-bar.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-tab-bar.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/capture-tab-bar.html >/dev/null && curl -fsS 'http://127.0.0.1:4202/capture-tab-bar-reference?variant=basic' >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          python -B -m unittest scripts.components-preview.test_tab_bar_gate
+          python -B -m unittest scripts.components-preview.test_renderer_readiness
+          python -B scripts/components-preview/tab-bar-comparison-gate.py \
+            --official-repo .comparison-reference --kinora-repo . \
+            --official-url 'http://127.0.0.1:4202/capture-tab-bar-reference' \
+            --kinora-url 'http://127.0.0.1:4201/capture-tab-bar.html' \
+            --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" \
+            --variant "$VARIANT" --theme "$THEME" --width "$WIDTH" --height "$HEIGHT" \
+            --output "$RUNNER_TEMP/tab-bar-evidence"
+      - name: Retain actual browser report and qualifying captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: first-party-tab-bar-${{ matrix.variant }}-${{ matrix.theme }}-${{ matrix.width }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/tab-bar-evidence/
+            ${{ runner.temp }}/kinora-tab-bar.log
+            ${{ runner.temp }}/official-tab-bar.log
+          retention-days: 7
+          if-no-files-found: error

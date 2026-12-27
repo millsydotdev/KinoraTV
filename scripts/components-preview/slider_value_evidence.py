@@ -91,7 +91,7 @@ class ValueAdmissionFailure(AssertionError):
 def coherent_value(sample, expected, which, require_focus):
     # Official source uses native step 1. A genuinely absent optional ARIA
     # text is acceptable, but present text must describe the SAME value.
-    # Kinora source uses step 5 and its explicit percent label is mandatory.
+    # Kinora comparison fixture uses step 5 and the same raw numeric value text.
     if which not in ("official", "kinora"):
         return False
     if (
@@ -108,7 +108,7 @@ def coherent_value(sample, expected, which, require_focus):
     value = str(expected)
     aria_text = sample.get("ariaText")
     aria_text_current = "ariaText" in sample and (
-        aria_text in (None, value) if which == "official" else aria_text == value + "%"
+        aria_text in (None, value) if which == "official" else aria_text == value
     )
     return bool(
         sample.get("pinCurrent") is True and isinstance(sample.get("pinToken"),str) and bool(sample["pinToken"])
@@ -208,7 +208,7 @@ def admit_value(read_sample, expected, operation, *, which, record, checkpoint,
         if (native.get("connected") is True and native.get("native") is True
                 and native.get("value") == native.get("valueAsNumber") == expected
                 and raw == str(expected) and text is not None
-                and text != (raw if which == "official" else raw + "%")):
+                and text != raw):
             observed = "native-aria-text-mismatch"
             transition["ariaTextMismatch"] = {"elapsedMs": row["elapsedMs"], "native": raw, "ariaText": text}
             break

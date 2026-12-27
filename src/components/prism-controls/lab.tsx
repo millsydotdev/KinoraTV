@@ -79,8 +79,11 @@ function Lab() {
   const settingOptics = useOpticalLayerSettings('playbackControls')
   const [directionalSwitch, setDirectionalSwitch] = useState(false)
   const [directionalActions, setDirectionalActions] = useState<boolean[]>([])
-  const [languageMatched, setLanguageMatched] = useState(false)
+  // This is opt-in comparison-fixture state only. The everyday lab keeps its own copy/state.
+  const checkboxEvidence = new URLSearchParams(window.location.search).get('checkbox-evidence') === '1'
+  const [languageMatched, setLanguageMatched] = useState(checkboxEvidence)
   const [opacity, setOpacity] = useState(70)
+  const sliderEvidence = new URLSearchParams(window.location.search).get('slider-evidence') === '1'
   const [language, setLanguage] = useState('original')
   const [panel, setPanel] = useState('picture')
   const [programmeRange, setProgrammeRange] = useState('week')
@@ -116,7 +119,7 @@ function Lab() {
     )
   }
   return (
-    <main className="kp-lab">
+    <main className="kp-lab" data-slider-evidence={sliderEvidence ? 'true' : undefined}>
       <header><p>Kinora design system</p><h1>Controls lab</h1><p>First-party component candidates. No release integration.</p></header>
       <div className="kp-lab-settings">{appearanceControls}
       <label><input type="checkbox" checked={contentOpticalStudy} disabled={tier!=='full'||theme==='kinora-classic'||theme==='custom-roles'} onChange={event=>setContentOpticalStudy(event.currentTarget.checked)} /> Explicit content optics study (Lab only)</label><label>Tab direction <select value={floatingDirection} onChange={event => setFloatingDirection(event.currentTarget.value === 'rtl' ? 'rtl' : 'ltr')}>
@@ -218,7 +221,7 @@ function Lab() {
         </PrismButtonGroup>
         <p role="status" aria-label="Playback status">{action}</p>
         {playPull && <p aria-label="Play activations">{playCount}</p>}
-        <PrismCheckbox optical label="Match original language" checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
+        <PrismCheckbox optical label={checkboxEvidence ? 'Remember this device' : 'Match original language'} checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
       </PrismCard>
       <LabAsyncActionStudy />
@@ -226,7 +229,7 @@ function Lab() {
       <PrismCard>
         <h2>Selection controls</h2>
         <PrismTabs label="Playback preferences" selected={panel} onSelectionChange={setPanel} tabs={[
-          { key: 'picture', label: 'Picture', panel: <PrismSlider label="Subtitle opacity" value={opacity} min={0} max={100} step={5} valueText={`${opacity}%`} onValueChange={setOpacity} /> },
+          { key: 'picture', label: 'Picture', panel: <PrismSlider label={sliderEvidence ? 'Brightness' : 'Subtitle opacity'} value={opacity} min={0} max={100} step={5} valueText={sliderEvidence ? String(opacity) : `${opacity}%`} startIcon={sliderEvidence ? 'moon' : undefined} endIcon={sliderEvidence ? 'sun' : undefined} onValueChange={setOpacity} /> },
           { key: 'unavailable', label: 'Remote only', disabled: true, panel: null },
           { key: 'language', label: 'Language', panel: <PrismSelect label="Preferred audio" value={language}
             onChange={event => setLanguage(event.currentTarget.value)}

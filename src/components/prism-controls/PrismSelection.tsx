@@ -1,6 +1,7 @@
 import { forwardRef, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Select, type SelectProps } from '../design-system/Select'
 import { OpticalSliderLayer } from '../OpticalSliderLayer'
+import { Icon, type IconName } from '../Icon'
 import './prism-controls.css'
 
 export const PrismSelect = forwardRef<HTMLSelectElement, SelectProps>(function PrismSelect({ className = '', ...props }, ref) {
@@ -15,10 +16,12 @@ interface PrismSliderProps {
   step?: number
   valueText?: string
   disabled?: boolean
+  startIcon?: IconName
+  endIcon?: IconName
   onValueChange: (value: number) => void
 }
 
-export function PrismSlider({ label, value, min, max, step = 1, valueText, disabled, onValueChange }: PrismSliderProps) {
+export function PrismSlider({ label, value, min, max, step = 1, valueText, disabled, startIcon, endIcon, onValueChange }: PrismSliderProps) {
   const id = useId()
   const [pressed, setPressed] = useState(false)
   const pressedPointerId = useRef<number | null>(null)
@@ -51,25 +54,29 @@ export function PrismSlider({ label, value, min, max, step = 1, valueText, disab
       <div className="kp-slider-heading"><label htmlFor={id}>{label}</label>
         <span aria-hidden="true">{valid ? valueText ?? snapped : 'Unavailable'}</span>
       </div>
-      <div className="kp-slider-control" data-pressed={pressed || undefined} data-disabled={!valid || disabled || undefined}>
-        <OpticalSliderLayer value={snapped} min={valid ? min : 0} max={valid ? max : 1} disabled={!valid || disabled} pressed={pressed} />
-        <input id={id} type="range" min={valid ? min : 0} max={valid ? max : 1} step={valid ? step : 1}
-        value={snapped} aria-valuetext={valid ? valueText : undefined} disabled={!valid || disabled}
-        onPointerDown={event => {
-          if (!event.isPrimary || event.button !== 0) return
-          pressedPointerId.current = event.pointerId
-          setPressed(true)
-        }}
-        onPointerUp={event => releasePointer(event.pointerId)}
-        onPointerCancel={event => releasePointer(event.pointerId)}
-        onLostPointerCapture={event => releasePointer(event.pointerId)}
-        onKeyDown={pressKey}
-        onKeyUp={releaseKey}
-        onBlur={() => { pressedPointerId.current = null; pressedKeys.current.clear(); setPressed(false) }}
-        onChange={event => {
-          const next = event.currentTarget.valueAsNumber
-          if (valid && Number.isFinite(next) && next >= min && next <= max) onValueChange(next)
-        }} />
+      <div className={startIcon || endIcon ? 'kp-slider-range-row' : undefined}>
+        {startIcon && <Icon name={startIcon} size={16} className="kp-slider-extent-icon" aria-hidden="true" />}
+        <div className="kp-slider-control" data-pressed={pressed || undefined} data-disabled={!valid || disabled || undefined}>
+          <OpticalSliderLayer value={snapped} min={valid ? min : 0} max={valid ? max : 1} disabled={!valid || disabled} pressed={pressed} />
+          <input id={id} type="range" min={valid ? min : 0} max={valid ? max : 1} step={valid ? step : 1}
+          value={snapped} aria-valuetext={valid ? valueText : undefined} disabled={!valid || disabled}
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0) return
+            pressedPointerId.current = event.pointerId
+            setPressed(true)
+          }}
+          onPointerUp={event => releasePointer(event.pointerId)}
+          onPointerCancel={event => releasePointer(event.pointerId)}
+          onLostPointerCapture={event => releasePointer(event.pointerId)}
+          onKeyDown={pressKey}
+          onKeyUp={releaseKey}
+          onBlur={() => { pressedPointerId.current = null; pressedKeys.current.clear(); setPressed(false) }}
+          onChange={event => {
+            const next = event.currentTarget.valueAsNumber
+            if (valid && Number.isFinite(next) && next >= min && next <= max) onValueChange(next)
+          }} />
+        </div>
+        {endIcon && <Icon name={endIcon} size={16} className="kp-slider-extent-icon" aria-hidden="true" />}
       </div>
     </div>
   )

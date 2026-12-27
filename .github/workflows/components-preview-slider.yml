@@ -7,6 +7,7 @@ on:
       - 'scripts/components-preview/slider-comparison.py'
       - 'scripts/components-preview/slider_value_evidence.py'
       - 'scripts/components-preview/test_slider_value_evidence.py'
+      - 'scripts/components-preview/test_slider_comparison_contract.py'
       - 'scripts/components-preview/slider_native_pin.js'
       - 'scripts/components-preview/test_slider_native_pin.mjs'
       - 'src/components/prism-controls/**'
@@ -75,7 +76,9 @@ jobs:
           "$RUNNER_TEMP/slider-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/slider-preflight/browser-install.log"
       - name: Verify strict value admission and diagnostic isolation
         working-directory: scripts/components-preview
-        run: '"$RUNNER_TEMP/slider-review/bin/python" -B -m unittest test_slider_value_evidence.py'
+        run: |
+          "$RUNNER_TEMP/slider-review/bin/python" -B -m unittest test_slider_value_evidence.py
+          "$RUNNER_TEMP/slider-review/bin/python" -B -m unittest test_slider_comparison_contract.py
       - name: Verify deterministic native owner DOM retirement (not browser qualification)
         run: node --test scripts/components-preview/test_slider_native_pin.mjs
       - name: Compare genuine official and first-party controls

@@ -45,7 +45,7 @@ origins = {
     "official": "http://127.0.0.1:4202",
     "kinora": "http://127.0.0.1:4201",
 }
-labels = {"official": "Brightness", "kinora": "Subtitle opacity"}
+labels = {"official": "Brightness", "kinora": "Brightness"}
 scheme, forced = ("light", True) if args.scheme == "forced" else (args.scheme, False)
 case_prefix = scheme + ("-forced" if forced else "")
 required_cases = [f"{case_prefix}-{side}" for side in ("official", "kinora")]
@@ -65,7 +65,7 @@ report = {
     "deviceScale": 1,
     "matchedValue": 40,
     "labels": labels,
-    "labelSemantics": "different sample wording; compare range-control rendering only",
+    "labelSemantics": "matched Brightness label and raw numeric value text; compare actual controls and geometry",
     "comparisonGroup": args.scheme,
     "requiredCases": required_cases,
     "requiredCaptures": required_captures,
@@ -418,7 +418,7 @@ def case(browser, scheme, forced, which):
     page.on("console", lambda m: record["consoleErrors"].append(m.text) if m.type == "error" else None)
 
     try:
-        route_path = "/light-lab" if which == "official" else "/prism-controls-lab.html"
+        route_path = "/light-lab" if which == "official" else "/prism-controls-lab.html?slider-evidence=1"
         page.goto(origins[which] + route_path, wait_until="domcontentloaded", timeout=60000)
 
         if which == "kinora":

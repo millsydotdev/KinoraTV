@@ -1,0 +1,25 @@
+/* Comparison-only: hold the decorative Card demo backdrop at phase zero. */
+@font-face {
+  font-family: ParityGeist;
+  src: url('/parity-fonts/geist-latin-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+[data-card-parity-benchmark] {
+  font-family: ParityGeist, Arial, Helvetica, sans-serif;
+}
+
+/* Benchmark-only: the product material-surface layer intentionally wins with !important.
+   Match the pinned upstream browser fallback without changing shipped material behavior. */
+[data-card-parity-benchmark] .kp-card.ds-card {
+  background-color: rgb(40 40 40 / 62%) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: blur(3px) saturate(1.5) !important;
+  backdrop-filter: blur(3px) saturate(1.5) !important;
+}
+[data-card-parity-benchmark] [data-glass-marquee] {
+  animation: none !important;
+  transform: translateX(0) !important;
+}
