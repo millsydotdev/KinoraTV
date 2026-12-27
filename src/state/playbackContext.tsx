@@ -47,7 +47,7 @@ import { artworkEngine } from '../data/artworkEngine'
 import { broadcastRemotePlaybackState } from '../lib/remoteServerSync'
 import { scrobbleMedia, canonicalTraktScrobble } from '../lib/trakt'
 import { isFeatureEnabled } from '../lib/featureFlags'
-import { mediaServerManager } from '../lib/mediaServer'
+import type { MediaServerPlaybackSourceEvidence } from '../lib/mediaServer/playbackSourceEvidence'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
 import { inNativeShell } from '../lib/native'
 import { traceNativeAppSeek } from '../lib/nativeHlsTrace'
@@ -164,6 +164,7 @@ export interface UniversalPlaybackContextValue {
   telemetryStateCurrent?: boolean
   telemetryFormat?: PlaybackPipeline
   telemetryReady?: boolean
+  mediaServerSourceEvidence?: MediaServerPlaybackSourceEvidence
   muted: boolean
   volume: number
   ready: boolean
@@ -594,13 +595,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       }
       const msRef = parseMediaServerRef(stream.ref)
       if (msRef) {
-        void mediaServerManager.reportProgress(msRef.serverId, {
-          itemId: msRef.itemId,
-          positionMs: Math.floor(cur * 1000),
-          durationMs: Math.floor(dur * 1000),
-          isPaused: true,
-          isCompleted: progress >= 90,
-        })
+        const owner=storeRef.current.activeProfile.id, reporter=playbackRef.current
+        reporter.reportMediaServerProgress?.({...msRef,streamUrl:stream.streamUrl,isCurrent:()=>
+          activeStreamRef.current===stream && vodProfileRef.current===owner && storeRef.current.activeProfile.id===owner &&
+          playbackRef.current.telemetryOwner===reporter.telemetryOwner},true)
       }
     }
     artworkEngine.setPlaybackActive(false)
@@ -914,13 +912,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
           if (pos % 15 === 0) {
             const msRef = parseMediaServerRef(stream.ref)
             if (msRef) {
-              void mediaServerManager.reportProgress(msRef.serverId, {
-                itemId: msRef.itemId,
-                positionMs: pos * 1000,
-                durationMs: dur * 1000,
-                isPaused: el.paused,
-                isCompleted: dur > 0 && pos / dur >= 0.9,
-              })
+              const owner=storeRef.current.activeProfile.id, reporter=playbackRef.current
+              reporter.reportMediaServerProgress?.({...msRef,streamUrl:stream.streamUrl,isCurrent:()=>
+                activeStreamRef.current===stream && vodProfileRef.current===owner && storeRef.current.activeProfile.id===owner &&
+                playbackRef.current.telemetryOwner===reporter.telemetryOwner})
             }
           }
         }
@@ -1363,6 +1358,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     telemetryStateCurrent: playback.telemetryStateCurrent,
     telemetryFormat: playback.telemetryFormat,
     telemetryReady: playback.telemetryReady,
+    mediaServerSourceEvidence: playback.mediaServerSourceEvidence,
     muted: playback.muted,
     volume: playback.volume,
     ready: playback.ready,
@@ -1425,6 +1421,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playback.telemetryStateCurrent,
     playback.telemetryFormat,
     playback.telemetryReady,
+    playback.mediaServerSourceEvidence,
     playback.muted,
     playback.volume,
     playback.ready,

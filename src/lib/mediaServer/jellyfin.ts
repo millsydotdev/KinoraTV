@@ -15,6 +15,7 @@
 import { APP_VERSION } from '../native'
 import { musicCatalogueId, readMusicLibraryPages, type MediaServerMusicTrack } from './musicCatalogue'
 import { mediaServerFetch, requireMediaServerCatalogueAccess, readVideoLibraryPages } from './transport'
+import { readPlaybackSourceEvidence, type MediaServerPlaybackSourceEvidence } from './playbackSourceEvidence'
 import {
   extractTicksChapters,
   readSourceClassification,
@@ -296,6 +297,7 @@ export class JellyfinAdapter {
         throw new Error('Invalid season identity from media server')
       }
       const id = String(rawId)
+      if (s.SeriesId !== seriesId && s.ParentId !== seriesId || (s.SeriesId !== undefined && s.SeriesId !== seriesId) || (s.ParentId !== undefined && s.ParentId !== seriesId)) throw new Error('Invalid season parent from media server')
       if (seen.has(id)) throw new Error('Duplicate season identity from media server')
       seen.add(id)
       const seasonNumber = typeof s.IndexNumber === 'number' ? s.IndexNumber : 1
@@ -331,6 +333,7 @@ export class JellyfinAdapter {
         throw new Error('Invalid episode identity from media server')
       }
       const id = String(rawId)
+      if (ep.SeriesId !== seriesId || ep.SeasonId !== seasonId) throw new Error('Invalid episode parent from media server')
       if (seen.has(id)) throw new Error('Duplicate episode identity from media server')
       seen.add(id)
       const seasonNumber = typeof ep.ParentIndexNumber === 'number' ? ep.ParentIndexNumber : 1
@@ -366,6 +369,7 @@ export class JellyfinAdapter {
     serverId: string,
     itemId: string,
     opts: PlaybackSessionOptions = {},
+    notifyTimeline: (sessionId: string, notify: () => Promise<void>) => Promise<boolean> = async (_id, notify) => { await notify(); return true },
   ): Promise<MediaServerPlaybackSession> {
     const query = new URLSearchParams({ UserId: this.userId })
     if (opts.maxBitrate) query.set('MaxStreamingBitrate', String(opts.maxBitrate))
@@ -373,9 +377,11 @@ export class JellyfinAdapter {
     if (opts.subtitleStreamIndex !== undefined) query.set('SubtitleStreamIndex', String(opts.subtitleStreamIndex))
 
     let playSessionId = `kinora-jf-${Date.now()}`
+    let providerSessionId: string | undefined
     let mediaSourceId = itemId
     let streamUrl = `${this.baseUrl}/Videos/${itemId}/stream?static=true&api_key=${encodeURIComponent(this.token)}`
     let playMethod: 'direct' | 'transcode' = 'direct'
+    let sourceEvidence: MediaServerPlaybackSourceEvidence | undefined
 
     const res = await mediaServerFetch(`${this.baseUrl}/Items/${itemId}/PlaybackInfo?${query.toString()}`, {
       method: 'POST',
@@ -397,6 +403,7 @@ export class JellyfinAdapter {
       const data = await res.json()
       if (typeof data.PlaySessionId === 'string' && data.PlaySessionId) {
         playSessionId = data.PlaySessionId
+        providerSessionId = data.PlaySessionId
       }
       const source = Array.isArray(data.MediaSources) ? data.MediaSources[0] : null
       if (source) {
@@ -431,24 +438,27 @@ export class JellyfinAdapter {
           playMethod = 'direct'
         }
       }
+      sourceEvidence = readPlaybackSourceEvidence(data.MediaSources,streamUrl,this.baseUrl,'jellyfin',itemId,providerSessionId,this.deviceId,playMethod,this.token,opts.audioStreamIndex)
     }
 
     // Notify server that playback started so session dashboard and transcode tracking stay accurate
-    try {
-      await mediaServerFetch(`${this.baseUrl}/Sessions/Playing`, {
-        method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify({
-          ItemId: itemId,
-          MediaSourceId: mediaSourceId,
-          PlaySessionId: playSessionId,
-          PlayMethod: playMethod === 'transcode' ? 'Transcode' : 'DirectPlay',
-          PositionTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
-        }),
-      })
-    } catch {
-      // Non-fatal
-    }
+    if (providerSessionId) await notifyTimeline(providerSessionId, async () => {
+      try {
+        await mediaServerFetch(`${this.baseUrl}/Sessions/Playing`, {
+          method: 'POST',
+          headers: this.headers(),
+          body: JSON.stringify({
+            ItemId: itemId,
+            MediaSourceId: mediaSourceId,
+            PlaySessionId: playSessionId,
+            PlayMethod: playMethod === 'transcode' ? 'Transcode' : 'DirectPlay',
+            PositionTicks: opts.startPositionMs ? Math.round(opts.startPositionMs * 10_000) : 0,
+          }),
+        })
+      } catch {
+        // Non-fatal
+      }
+    })
 
     return {
       serverId,
@@ -456,6 +466,7 @@ export class JellyfinAdapter {
       itemId,
       playSessionId,
       mediaSourceId,
+      ...(sourceEvidence ? {sourceEvidence} : {}),
       streamUrl,
       playMethod,
       audioStreamIndex: opts.audioStreamIndex,
@@ -467,7 +478,8 @@ export class JellyfinAdapter {
   /**
    * Cleanly reports playback stop and terminates any active server-side transcoding job.
    */
-  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0): Promise<void> {
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0, isCurrent: () => boolean = () => true): Promise<void> {
+    if (!isCurrent()) return
     try {
       await mediaServerFetch(`${this.baseUrl}/Sessions/Playing/Stopped`, {
         method: 'POST',
@@ -483,7 +495,7 @@ export class JellyfinAdapter {
       // Non-fatal
     }
 
-    if (session.playMethod === 'transcode') {
+    if (session.playMethod === 'transcode' && isCurrent()) {
       try {
         const params = new URLSearchParams({
           deviceId: this.deviceId,

@@ -38,6 +38,7 @@ import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
 import { TitleClassificationBadge } from '../components/AgeRatingBadge'
 import { TechnicalBadge, TechnicalBadgeGroup } from '../components/TechnicalBadges'
+import { MediaServerSourceDiagnostics } from '../components/MediaServerSourceDiagnostics'
 import { deriveStreamBadgeEvidence, formatBitrate, resolveRenderedLevel } from '../lib/qualityBadges'
 import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRecoveryStage'
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
@@ -4656,6 +4657,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
                       <dd>{sleepTimerRemaining !== null && sleepTimerRemaining > 0 ? `${Math.ceil(sleepTimerRemaining / 60)} min remaining` : 'Disabled'}</dd>
                     </dl>
                   </CollapsibleSection>
+                  {currentQuality && playbackCtx.mediaServerSourceEvidence && <MediaServerSourceDiagnostics evidence={playbackCtx.mediaServerSourceEvidence} />}
                 </>
               )
             })()}

@@ -95,9 +95,7 @@ function HomeHero({
   const selectedSlide = carouselIndex % Math.max(1, slides.length)
 
   const currentSlide = slides[selectedSlide]
-  const [heroArtworkReceipt, setHeroArtworkReceipt] = useState<{owner?: string; artwork: RenderedArtwork}>()
-  const rememberHeroArtwork = useCallback((artwork: RenderedArtwork) => setHeroArtworkReceipt({owner: currentSlide?.ref, artwork}), [currentSlide?.ref])
-  const creditedHeroUrl = heroArtworkReceipt && heroArtworkReceipt.owner === currentSlide?.ref && heroArtworkReceipt.artwork.status === 'loaded' ? heroArtworkReceipt.artwork.sourceUrl : undefined
+  const [heroArtworkReceipt, setHeroArtworkReceipt] = useState<{candidateKey: string; artwork: RenderedArtwork}>()
   const sampleMode = store.demoTitles
   const liveChannel = currentSlide?.kind === 'live' ? currentSlide.channel : !currentSlide ? previewChannel : undefined
   // Re-evaluate the current preferred stream at render time rather than
@@ -166,7 +164,10 @@ function HomeHero({
     : []
   const candidateHeroArt = stills[0]
   const effectiveHeroArt = candidateHeroArt || posters[0] || null
-  const heroAlternatives = [...new Set([...stills,...posters])].filter(url=>url!==effectiveHeroArt)
+  const heroStillAlternatives = [...new Set(stills)].filter(url=>url!==candidateHeroArt)
+  const heroCandidateKey = JSON.stringify([currentSlide?.ref, stills, posters])
+  const rememberHeroArtwork = useCallback((artwork: RenderedArtwork) => setHeroArtworkReceipt({candidateKey: heroCandidateKey, artwork}), [heroCandidateKey])
+  const creditedHeroUrl = heroArtworkReceipt?.candidateKey === heroCandidateKey && heroArtworkReceipt.artwork.status === 'loaded' ? heroArtworkReceipt.artwork.sourceUrl : undefined
 
   // Only genuine transparent wordmarks and clearart graphics can serve as hero title logos.
   // Posters, album covers, and photographic stills must never be used as title logos.
@@ -190,7 +191,7 @@ function HomeHero({
       {currentSlide && (
         <div className="home-hero-art-layer" aria-hidden="true">
           {effectiveHeroArt ? (
-            <Art key={currentSlide.ref} src={effectiveHeroArt} candidateSrcs={heroAlternatives} fitMode="backdrop" focus={currentSlide.focus} contentId={currentSlide.ref} eager className="home-hero-art" onArtworkState={rememberHeroArtwork} />
+            <Art key={currentSlide.ref} src={candidateHeroArt ?? ''} candidateSrcs={heroStillAlternatives} posterFallbackSources={posters} fitMode="backdrop" focus={currentSlide.focus} contentId={currentSlide.ref} eager className="home-hero-art" onArtworkState={rememberHeroArtwork} />
           ) : currentSlide.backdropArtworkKey || currentSlide.artworkKey ? (
             <XtreamArt
               artworkKey={currentSlide.backdropArtworkKey || currentSlide.artworkKey}

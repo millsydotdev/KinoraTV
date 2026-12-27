@@ -17,6 +17,7 @@ import { musicCatalogueId, readMusicLibraryPages, type MediaServerMusicTrack } f
 import { mediaServerFetch, readPlexVideoLibraryPages, requireMediaServerCatalogueAccess } from './transport'
 import {
   extractPlexChaptersAndMarkers,
+  qualifiedPlexMediaUrl,
   readSourceClassification,
   type MediaServerConnectionTest,
   type MediaServerLibrary,
@@ -28,19 +29,28 @@ import {
   type PlaybackSessionOptions,
 } from './types'
 
+export function plexClientIdentifier(configured?: string): string {
+  if (configured === undefined || configured === '') return 'kinora-desktop'
+  if (typeof configured !== 'string') throw new Error('Invalid Plex client identifier.')
+  // HTTP removes outer SP/HTAB. Canonicalize before both ownership keying and
+  // transmission; reject internal whitespace/control/non-ASCII values so a
+  // different representation cannot identify the same client on the wire.
+  const canonical = configured.replace(/^[ \t]+|[ \t]+$/g,'')
+  if (!/^[!-~]+$/.test(canonical)) throw new Error('Invalid Plex client identifier.')
+  return canonical
+}
+
 export class PlexAdapter {
   private baseUrl: string
   private token: string
-  private clientIdentifier = 'kinora-desktop'
+  private clientIdentifier: string
   private productName = 'Kinora'
   private version = APP_VERSION
 
   constructor(config: { url: string; authToken?: string; clientIdentifier?: string }) {
     this.baseUrl = config.url.replace(/\/+$/, '')
     this.token = config.authToken || ''
-    if (config.clientIdentifier) {
-      this.clientIdentifier = config.clientIdentifier
-    }
+    this.clientIdentifier = plexClientIdentifier(config.clientIdentifier)
   }
 
   private headers(): Record<string, string> {
@@ -148,13 +158,10 @@ export class PlexAdapter {
     return items.map(({ record: it, id, isSeries }) => {
       const year = typeof it.year === 'number' ? it.year : null
 
-      // Plex image URLs require token authentication
-      const posterUrl = it.thumb
-        ? `${this.baseUrl}${it.thumb}?X-Plex-Token=${this.token}`
-        : null
-      const backdropUrl = it.art
-        ? `${this.baseUrl}${it.art}?X-Plex-Token=${this.token}`
-        : null
+      // Attach credentials solely to the configured owner. Explicit safe
+      // external artwork is returned as an unauthenticated reference.
+      const posterUrl = qualifiedPlexMediaUrl(it.thumb,this.baseUrl,'artwork',this.token)
+      const backdropUrl = qualifiedPlexMediaUrl(it.art,this.baseUrl,'artwork',this.token)
 
       // Direct stream part extraction
       let streamUrl = ''
@@ -164,7 +171,7 @@ export class PlexAdapter {
         const parts = (firstMedia.Part as Array<Record<string, unknown>>) || []
         const firstPart = parts[0]
         if (firstPart && firstPart.key) {
-          streamUrl = `${this.baseUrl}${firstPart.key}?X-Plex-Token=${this.token}`
+          streamUrl = qualifiedPlexMediaUrl(firstPart.key,this.baseUrl,'stream',this.token) || ''
         }
       }
 
@@ -227,10 +234,11 @@ export class PlexAdapter {
         throw new Error('Invalid season identity from media server')
       }
       const id = String(rawId)
+      if (String(s.parentRatingKey ?? '') !== seriesId) throw new Error('Invalid season parent from media server')
       if (seen.has(id)) throw new Error('Duplicate season identity from media server')
       seen.add(id)
       const seasonNumber = typeof s.index === 'number' ? s.index : 1
-      const posterUrl = s.thumb ? `${this.baseUrl}${s.thumb}?X-Plex-Token=${this.token}` : null
+      const posterUrl = qualifiedPlexMediaUrl(s.thumb,this.baseUrl,'artwork',this.token)
 
       return {
         id,
@@ -265,11 +273,12 @@ export class PlexAdapter {
         throw new Error('Invalid episode identity from media server')
       }
       const id = String(rawId)
+      if (String(ep.grandparentRatingKey ?? '') !== seriesId || String(ep.parentRatingKey ?? '') !== seasonId) throw new Error('Invalid episode parent from media server')
       if (seen.has(id)) throw new Error('Duplicate episode identity from media server')
       seen.add(id)
       const seasonNumber = typeof ep.parentIndex === 'number' ? ep.parentIndex : 1
       const episodeNumber = typeof ep.index === 'number' ? ep.index : 1
-      const stillUrl = ep.thumb ? `${this.baseUrl}${ep.thumb}?X-Plex-Token=${this.token}` : null
+      const stillUrl = qualifiedPlexMediaUrl(ep.thumb,this.baseUrl,'artwork',this.token)
 
       let streamUrl = ''
       const mediaList = (ep.Media as Array<Record<string, unknown>>) || []
@@ -278,7 +287,7 @@ export class PlexAdapter {
         const parts = (firstMedia.Part as Array<Record<string, unknown>>) || []
         const firstPart = parts[0]
         if (firstPart && firstPart.key) {
-          streamUrl = `${this.baseUrl}${firstPart.key}?X-Plex-Token=${this.token}`
+          streamUrl = qualifiedPlexMediaUrl(firstPart.key,this.baseUrl,'stream',this.token) || ''
         }
       }
 
@@ -312,6 +321,7 @@ export class PlexAdapter {
     itemId: string,
     opts: PlaybackSessionOptions = {},
     directPartUrl?: string,
+    notifyTimeline: (clientId: string, notify: () => Promise<void>) => Promise<boolean> = async (_id, notify) => { await notify(); return true },
   ): Promise<MediaServerPlaybackSession> {
     const nonce = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(6)), (byte) =>
       byte.toString(16).padStart(2, '0'),
@@ -348,15 +358,15 @@ export class PlexAdapter {
       playMethod = 'transcode'
     }
 
-    try {
-      const timeMs = Math.round(opts.startPositionMs ?? 0)
-      await mediaServerFetch(
-        `${this.baseUrl}/:/timeline?ratingKey=${encodeURIComponent(itemId)}&key=%2Flibrary%2Fmetadata%2F${encodeURIComponent(itemId)}&state=playing&time=${timeMs}&X-Plex-Token=${encodeURIComponent(this.token)}`,
-        { headers: this.headers() },
-      )
-    } catch {
-      // Non-fatal
-    }
+    // Plex tracks a timeline by client identity, not its per-transcode nonce.
+    // The manager coordinates admission and serializes writes for that client.
+    await notifyTimeline(this.clientIdentifier, async () => {
+      try {
+        await this.writeTimeline(itemId, 'playing', Math.round(opts.startPositionMs ?? 0))
+      } catch {
+        // Reporting can fail independently of media playback.
+      }
+    })
 
     return {
       serverId,
@@ -374,16 +384,17 @@ export class PlexAdapter {
   /**
    * Stops a Plex timeline session and terminates any active Universal Transcoder session.
    */
-  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0): Promise<void> {
-    try {
-      const timeMs = Math.round(positionMs)
-      await mediaServerFetch(
-        `${this.baseUrl}/:/timeline?ratingKey=${encodeURIComponent(session.itemId)}&key=%2Flibrary%2Fmetadata%2F${encodeURIComponent(session.itemId)}&state=stopped&time=${timeMs}&X-Plex-Token=${encodeURIComponent(this.token)}`,
-        { headers: this.headers() },
-      )
-    } catch {
-      // Non-fatal
+  async stopPlaybackSession(session: MediaServerPlaybackSession, positionMs = 0, ownsTimeline: () => boolean = () => true): Promise<void> {
+    if (ownsTimeline()) {
+      try {
+        await this.writeTimeline(session.itemId, 'stopped', Math.round(positionMs))
+      } catch {
+        // Non-fatal
+      }
     }
+
+    // Even after a shared client timeline is replaced, the old transcode nonce
+    // is unique to this receipt; it must never stop the successor's nonce.
 
     if (session.playMethod === 'transcode') {
       try {
@@ -402,6 +413,13 @@ export class PlexAdapter {
     }
   }
 
+  private async writeTimeline(itemId: string, state: 'playing' | 'paused' | 'stopped', timeMs: number, durationMs?: number): Promise<void> {
+    const params = new URLSearchParams({ratingKey:itemId,key:`/library/metadata/${itemId}`,state,time:String(timeMs)})
+    if (durationMs !== undefined) params.set('duration',String(durationMs))
+    params.set('X-Plex-Token',this.token)
+    await mediaServerFetch(`${this.baseUrl}/:/timeline?${params.toString()}`,{headers:this.headers()})
+  }
+
   /**
    * Reports timeline playback progress to Plex.
    */
@@ -409,9 +427,8 @@ export class PlexAdapter {
     try {
       if (update.isCompleted) {
         // Scrobble item as watched
-        await mediaServerFetch(`${this.baseUrl}/:/scrobble?key=${update.itemId}&identifier=com.plexapp.plugins.library&X-Plex-Token=${this.token}`, {
-          headers: this.headers(),
-        })
+        const params = new URLSearchParams({key:update.itemId,identifier:'com.plexapp.plugins.library','X-Plex-Token':this.token})
+        await mediaServerFetch(`${this.baseUrl}/:/scrobble?${params.toString()}`,{headers:this.headers()})
         return
       }
 
@@ -419,10 +436,7 @@ export class PlexAdapter {
       const timeMs = Math.round(update.positionMs)
       const durationMs = Math.round(update.durationMs)
 
-      await mediaServerFetch(
-        `${this.baseUrl}/:/timeline?ratingKey=${update.itemId}&key=%2Flibrary%2Fmetadata%2F${update.itemId}&state=${state}&time=${timeMs}&duration=${durationMs}&X-Plex-Token=${this.token}`,
-        { headers: this.headers() },
-      )
+      await this.writeTimeline(update.itemId,state,timeMs,durationMs)
     } catch {
       // Non-fatal
     }

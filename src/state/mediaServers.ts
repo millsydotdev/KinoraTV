@@ -12,7 +12,6 @@ import {
   mediaServerManager,
   type MediaServerConfig,
   type MediaServerItem,
-  type PlaybackProgressUpdate,
 } from '../lib/mediaServer'
 
 export function useMediaServers() {
@@ -32,9 +31,9 @@ export function useMediaServers() {
   const syncAll = useCallback(async () => {
     setIsLoading(true)
     try {
-      const activeServers = mediaServerManager.loadServers()
-      for (const s of activeServers) {
-        await mediaServerManager.syncServer(s.id)
+      const activeServers = mediaServerManager.loadServers().map(server=>mediaServerManager.captureSyncOwner(server))
+      for (const owner of activeServers) {
+        await mediaServerManager.syncServer(owner.id,owner)
       }
     } finally {
       reload()
@@ -52,10 +51,6 @@ export function useMediaServers() {
     }
   }, [reload])
 
-  const reportProgress = useCallback(async (serverId: string, update: PlaybackProgressUpdate) => {
-    await mediaServerManager.reportProgress(serverId, update)
-  }, [])
-
   return {
     servers,
     items,
@@ -63,6 +58,5 @@ export function useMediaServers() {
     reload,
     syncAll,
     syncServer,
-    reportProgress,
   }
 }

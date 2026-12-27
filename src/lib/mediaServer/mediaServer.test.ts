@@ -9,7 +9,7 @@ import {
   MEDIA_SERVERS_STORAGE_KEY,
   MEDIA_SERVER_ITEMS_STORAGE_KEY,
 } from './manager'
-import { readSourceClassification, ticksServerArtworkUrl, type MediaServerConfig } from './types'
+import { qualifiedMediaServerUrl, qualifiedPlexMediaUrl, readSourceClassification, ticksServerArtworkUrl, type MediaServerConfig } from './types'
 
 describe('Source classification parser',()=>{
   it('refuses invented or malformed source classifications',()=>{
@@ -42,8 +42,8 @@ describe('owned media-server image role and revision metadata', () => {
       .mockResolvedValueOnce(response([{ ...entry, BackdropImageTags: [null, 'wide-v1'] }]))
       .mockResolvedValueOnce(response([{ ...entry, ImageTags: { Primary: 'poster-v2' }, BackdropImageTags: ['wide-v2'] }]))
       .mockResolvedValueOnce(response([{ ...entry, ImageTags: {}, BackdropImageTags: [] }]))
-      .mockResolvedValueOnce(response([{ Id: 'season-1', Name: 'Season', IndexNumber: 1, ImageTags: { Primary: 'season-poster' } }]))
-      .mockResolvedValueOnce(response([{ Id: 'episode-1', Name: 'Episode', IndexNumber: 1, ParentIndexNumber: 1, ImageTags: {} }]))
+      .mockResolvedValueOnce(response([{ Id: 'season-1', SeriesId:'series-1', Name: 'Season', IndexNumber: 1, ImageTags: { Primary: 'season-poster' } }]))
+      .mockResolvedValueOnce(response([{ Id: 'episode-1', SeriesId:'series-1', SeasonId:'season-1', Name: 'Episode', IndexNumber: 1, ParentIndexNumber: 1, ImageTags: {} }]))
     const originalFetch = global.fetch
     global.fetch = mocked
     try {
@@ -180,7 +180,7 @@ describe('Jellyfin Media Server Integration', () => {
         ok: true,
         json: async () => ({
           Items: [
-            { Id: 'season-1', Name: 'Season 1', IndexNumber: 1, Overview: 'First season' },
+            { Id: 'season-1', SeriesId:'series-1', Name: 'Season 1', IndexNumber: 1, Overview: 'First season' },
           ],
         }),
       } as Response)
@@ -189,7 +189,7 @@ describe('Jellyfin Media Server Integration', () => {
         json: async () => ({
           Items: [
             {
-              Id: 'ep-1',
+              Id: 'ep-1', SeriesId:'series-1', SeasonId:'season-1',
               Name: 'Pilot',
               IndexNumber: 1,
               ParentIndexNumber: 1,
@@ -404,6 +404,27 @@ describe('Plex Media Server Integration', () => {
     expect(movie.isPlayed).toBe(true)
   })
 
+  it('keeps opaque Plex item identity and token as single encoded query parameters',async()=>{
+    const fetcher=vi.fn().mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const plex=new PlexAdapter({url:'https://plex.fixture.test',authToken:'one+two&three'})
+    const id='catalogue/item&state=stopped#x'
+    const update={itemId:id,positionMs:50,durationMs:100,isPaused:false}
+    await plex.reportProgress(update)
+    await plex.reportProgress({...update,isCompleted:true})
+    const urls=fetcher.mock.calls.map(([url])=>new URL(String(url)))
+    expect(urls[0]?.searchParams.get('ratingKey')).toBe(id)
+    expect(urls[0]?.searchParams.get('key')).toBe('/library/metadata/'+id)
+    expect(urls[0]?.searchParams.getAll('state')).toEqual(['playing'])
+    expect(urls[0]?.searchParams.get('X-Plex-Token')).toBe('one+two&three')
+    expect(urls[1]?.searchParams.get('key')).toBe(id)
+    expect(urls[1]?.searchParams.get('X-Plex-Token')).toBe('one+two&three')
+  })
+
+  it.each([' \t','client A','client\r\nother','client-ā'])('refuses ambiguous or invalid explicit Plex client identifiers (%s)',(clientIdentifier)=>{
+    expect(()=>new PlexAdapter({url:'https://plex.fixture.test',clientIdentifier})).toThrow('Invalid Plex client identifier')
+  })
+
   it('reports timeline progress and scrobbles watched items', async () => {
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true })
     global.fetch = fetchSpy
@@ -514,8 +535,8 @@ describe('MediaServerManager', () => {
     localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify({
       [testConfig.id]: [{
         id: 'movie-1', serverId: testConfig.id, serverType: 'jellyfin', libraryId: 'movies',
-        kind: 'movie', title: 'Film', streamUrl: 'http://media.test/movie?api_key=test-token',
-        posterUrl: 'http://media.test/poster?api_key=test-token',
+        kind: 'movie', title: 'Film', streamUrl: testConfig.url + '/movie?api_key=test-token',
+        posterUrl: testConfig.url + '/poster?api_key=test-token',
       }],
     }))
 
@@ -716,14 +737,32 @@ describe('MediaServerManager', () => {
       [testConfig.id]: [oldItem('old-a', 'lib-a'), oldItem('old-b', 'lib-b')],
     }))
     global.fetch = vi.fn()
-      .mockRejectedValueOnce(new Error('library A unavailable'))
+      .mockRejectedValueOnce(new Error('untrusted https://fixture.invalid?token=synthetic-secret'))
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({ Items: [{ Id: 'new-b', Name: 'Updated B', Type: 'Movie' }] }),
       } as Response)
 
-    await expect(mediaServerManager.syncServer(testConfig.id)).rejects.toThrow('Could not sync 1 of 2 media libraries')
+    const failure = await mediaServerManager.syncServer(testConfig.id).catch(error => error)
+    expect(failure).toMatchObject({name:'MediaServerPartialSyncError',failedLibraryCount:1,totalLibraryCount:2,recovery:'retry'})
+    expect(failure.message).toContain('Could not sync 1 of 2 media libraries')
+    expect(failure.message).not.toMatch(/fixture\.invalid|synthetic-secret/)
     expect(mediaServerManager.getCachedItems(testConfig.id).map((item) => item.id)).toEqual(['new-b', 'old-a'])
+  })
+
+  it.each([401,403])('reports bounded partial library recovery for HTTP %s without recording full success', async status=>{
+    const owner={...testConfig,authToken:'',lastConnected:'2026-01-01T00:00:00.000Z',libraries:[
+      {id:'lib-a',name:'A',kind:'movies' as const},{id:'lib-b',name:'B',kind:'movies' as const}]}
+    const manager=new MediaServerManager();await manager.saveServer(owner)
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,JSON.stringify({[owner.id]:[{id:'prior',libraryId:'lib-a',serverId:owner.id,serverType:owner.serverType,kind:'movie',title:'Prior',streamUrl:''}]}))
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:false,status,json:async()=>({error:'authored token must not be shown'})} as Response)
+      .mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'new-b',Name:'Updated',Type:'Movie'}]})} as Response)
+    const failure=await manager.syncServer(owner.id).catch(error=>error)
+    expect(failure).toMatchObject({name:'MediaServerPartialSyncError',failedLibraryCount:1,totalLibraryCount:2,recovery:status===401?'signin':'permissions'})
+    expect(failure.message).toContain(status===401?'Sign in again':'Check permissions')
+    expect(failure.message).not.toContain('authored token')
+    expect(manager.getCachedItems(owner.id).map(item=>item.id)).toEqual(['new-b','prior'])
+    expect(manager.loadServers()[0]?.lastConnected).toEqual(owner.lastConnected)
   })
 
   it('refuses duplicate typed IDs across enabled libraries before publishing or recording success', async()=>{
@@ -826,6 +865,300 @@ describe('MediaServerManager', () => {
     await expect(cold.syncServer(owner.id)).rejects.toThrow('not found')
     expect(global.fetch).not.toHaveBeenCalled()
     expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(old)
+  })
+
+  it('does not admit a successor source under an earlier sync intent during credential hydration', async () => {
+    const manager=new MediaServerManager()
+    const owner={...testConfig,authToken:'',libraries:[{id:'films',name:'Fixture films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const original=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({Items:[{Id:'successor',Name:'Wrong owner',Type:'Movie'}]})} as Response)
+    const pending=manager.syncServer(owner.id)
+    const rows=JSON.parse(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!)
+    rows[0].url='https://successor.fixture.test'
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,JSON.stringify(rows))
+    await expect(pending).resolves.toMatchObject({status:'skipped',reason:'source-changed'})
+    expect(global.fetch).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(original)
+  })
+
+  it('does not start a successor playback source substituted during credential admission', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    global.fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>({PlaySessionId:'wrong',MediaSources:[{Id:'wrong',SupportsDirectPlay:true}]})} as Response)
+    const pending=manager.startPlaybackSession(owner.id,'item-fixture')
+    const rows=JSON.parse(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!)
+    rows[0].url='https://successor.fixture.test'
+    localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,JSON.stringify(rows))
+    await expect(pending).rejects.toThrow(/source changed/i)
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+
+  it('retires a late playback response and cleans only its exact original provider session', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    let release!: (value:Response)=>void
+    const pendingResponse=new Promise<Response>(resolve=>{release=resolve})
+    const fetcher=vi.fn().mockReturnValueOnce(pendingResponse).mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const pending=manager.startPlaybackSession(owner.id,'item-fixture')
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+    await manager.saveServer({...owner,url:'https://successor.fixture.test'})
+    release({ok:true,json:async()=>({PlaySessionId:'old',MediaSources:[{Id:'old-source',SupportsDirectPlay:true}]})} as Response)
+    await expect(pending).rejects.toThrow(/source changed/i)
+    const urls=fetcher.mock.calls.map(([url])=>String(url))
+    expect(urls.every(url=>url.startsWith('https://original.fixture.test/'))).toBe(true)
+    expect(urls.some(url=>url.includes('/Sessions/Playing/Stopped'))).toBe(false)
+    expect(urls.some(url=>url.endsWith('/Sessions/Playing'))).toBe(false)
+  })
+
+  it('stops the original admitted session once and never reuses a successor connection', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({PlaySessionId:'owner-session',MediaSources:[{Id:'old-source',SupportsDirectPlay:true}]})} as Response).mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const session=await manager.startPlaybackSession(owner.id,'item-fixture')
+    await manager.saveServer({...owner,url:'https://successor.fixture.test'})
+    fetcher.mockClear()
+    await manager.stopPlaybackSession(session,1200)
+    await manager.stopPlaybackSession(session,1200)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://original.fixture.test/Sessions/Playing/Stopped')
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).PlaySessionId).toBe('owner-session')
+  })
+
+  it('does not stop a successor which reused the same provider session identity', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'reused',MediaSources:[{Id:'source',SupportsDirectPlay:false}]})} as Response
+    const fetcher=vi.fn().mockResolvedValue(response)
+    global.fetch=fetcher
+    const old=await manager.startPlaybackSession(owner.id,'first',{preferHlsTranscode:true})
+    const next=await manager.startPlaybackSession(owner.id,'second',{preferHlsTranscode:true})
+    fetcher.mockClear()
+    await manager.stopPlaybackSession(old,10)
+    expect(fetcher).not.toHaveBeenCalled()
+    await manager.stopPlaybackSession(next,20)
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual([
+      'https://original.fixture.test/Sessions/Playing/Stopped',
+      expect.stringContaining('/Videos/ActiveEncodings?'),
+    ])
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).ItemId).toBe('second')
+  })
+
+  it.each(['jellyfin','emby'] as const)('rejects older %s PlaybackInfo arriving after a newer same-endpoint same-session negotiation', async(serverType)=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'reused',MediaSources:[{Id:'source',SupportsDirectPlay:false}]})} as Response
+    let release!: (response:Response)=>void
+    const held=new Promise<Response>(resolve=>{release=resolve})
+    const fetcher=vi.fn().mockReturnValueOnce(held).mockResolvedValue(response)
+    global.fetch=fetcher
+    const older=manager.startPlaybackSession(owner.id,'same',{preferHlsTranscode:true,startPositionMs:10})
+    const rejected=expect(older).rejects.toThrow(/source changed/i)
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+    const newer=await manager.startPlaybackSession(owner.id,'same',{preferHlsTranscode:true,startPositionMs:20})
+    release(response)
+    await rejected
+    let writes=fetcher.mock.calls.filter(([url])=>String(url).includes('/Sessions/Playing'))
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0]?.[1]?.body)).PositionTicks).toBe(200000)
+    expect(fetcher.mock.calls.some(([url])=>String(url).includes('/ActiveEncodings'))).toBe(false)
+    await manager.stopPlaybackSession(newer,30)
+    writes=fetcher.mock.calls.filter(([url])=>String(url).includes('/Sessions/Playing/Stopped'))
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0]?.[1]?.body)).PositionTicks).toBe(300000)
+    expect(fetcher.mock.calls.filter(([url])=>String(url).includes('/ActiveEncodings'))).toHaveLength(1)
+  })
+
+  it('serializes same-provider timeline start after an already-issued stop and transcode cleanup', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'reused',MediaSources:[{Id:'source',SupportsDirectPlay:false}]})} as Response
+    let release!: (response:Response)=>void
+    const held=new Promise<Response>(resolve=>{release=resolve})
+    const fetcher=vi.fn().mockImplementation((url:string)=>url.endsWith('/Sessions/Playing/Stopped')?held:Promise.resolve(response))
+    global.fetch=fetcher
+    const old=await manager.startPlaybackSession(owner.id,'first',{preferHlsTranscode:true})
+    fetcher.mockClear()
+    const stop=manager.stopPlaybackSession(old,10)
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+    const next=manager.startPlaybackSession(owner.id,'second',{preferHlsTranscode:true})
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual([expect.stringContaining('/Sessions/Playing/Stopped'),expect.stringContaining('/second/PlaybackInfo')])
+    release(response)
+    await stop
+    await next
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual([
+      expect.stringContaining('/Sessions/Playing/Stopped'),expect.stringContaining('/second/PlaybackInfo'),
+      expect.stringContaining('/Videos/ActiveEncodings?'),expect.stringContaining('/Sessions/Playing'),
+    ])
+  })
+
+  it.each(['jellyfin','emby'] as const)('sends %s periodic progress only to its exact admitted provider timeline, rejects stale/replaced or forged owners', async(serverType)=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'reused',MediaSources:[{Id:'source',SupportsDirectPlay:true}]})} as Response
+    const fetcher=vi.fn().mockResolvedValue(response)
+    global.fetch=fetcher
+    const first=await manager.startPlaybackSession(owner.id,'same')
+    const next=await manager.startPlaybackSession(owner.id,'same')
+    fetcher.mockClear()
+    const update={positionMs:15000,durationMs:100000,isPaused:false,isCompleted:false}
+    await manager.reportProgress(first,update)
+    await manager.reportProgress({...next},update)
+    expect(fetcher).not.toHaveBeenCalled()
+    await manager.reportProgress(next,update)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://original.fixture.test/Sessions/Playing/Progress')
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({ItemId:'same',MediaSourceId:'source',PlaySessionId:'reused',PositionTicks:150000000})
+    await manager.saveServer({...owner,url:'https://successor.fixture.test'})
+    fetcher.mockClear()
+    await manager.reportProgress(next,{...update,isCompleted:true})
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it.each(['client-A',' \tclient-A \t'])('fences Plex shared client timelines across local source IDs and cleans only the retired transcode nonce (%s)', async(aliasClient)=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType:'plex' as const,url:'https://plex.fixture.test',authToken:'',clientIdentifier:'client-A',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    const alias={...owner,id:'plex-alias',clientIdentifier:aliasClient}
+    await manager.saveServer(owner)
+    await manager.saveServer(alias)
+    const fetcher=vi.fn().mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const old=await manager.startPlaybackSession(owner.id,'same',{preferHlsTranscode:true})
+    const next=await manager.startPlaybackSession(alias.id,'same',{preferHlsTranscode:true})
+    expect(old.playSessionId).not.toBe(next.playSessionId)
+    expect(fetcher.mock.calls.map(([,init])=>new Headers((init as RequestInit)?.headers).get('X-Plex-Client-Identifier'))).toEqual(['client-A','client-A'])
+    expect(new URL(next.streamUrl).searchParams.get('X-Plex-Client-Identifier')).toBe('client-A')
+    fetcher.mockClear()
+    const update={positionMs:15000,durationMs:100000,isPaused:false}
+    await manager.reportProgress(old,update)
+    await manager.reportProgress({...next},update)
+    expect(fetcher).not.toHaveBeenCalled()
+    await manager.stopPlaybackSession(old,15000)
+    const calls=()=>fetcher.mock.calls.map(([url,options])=>({url:new URL(String(url)),method:(options as RequestInit)?.method??'GET'}))
+    expect(calls()).toHaveLength(1)
+    expect(calls()[0]?.url.pathname).toBe('/video/:/transcode/universal/stop')
+    expect(calls()[0]?.url.searchParams.get('session')).toBe(old.playSessionId)
+    expect(calls()[0]?.method).toBe('DELETE')
+    await manager.reportProgress(next,update)
+    await manager.stopPlaybackSession(next,15000)
+    expect(calls().map(c=>c.url.pathname)).toEqual(['/video/:/transcode/universal/stop','/:/timeline','/:/timeline','/video/:/transcode/universal/stop'])
+    expect(calls()[1]?.url.searchParams.get('ratingKey')).toBe('same')
+    expect(calls()[2]?.url.searchParams.get('state')).toBe('stopped')
+    expect(calls()[3]?.url.searchParams.get('session')).toBe(next.playSessionId)
+  })
+
+  it('does not retire another Plex client on the same endpoint', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType:'plex' as const,url:'https://plex.fixture.test',authToken:'',clientIdentifier:'client-A',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    const alias={...owner,id:'plex-other-client',clientIdentifier:'client-B'}
+    await manager.saveServer(owner)
+    await manager.saveServer(alias)
+    const fetcher=vi.fn().mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const first=await manager.startPlaybackSession(owner.id,'same')
+    const second=await manager.startPlaybackSession(alias.id,'same')
+    fetcher.mockClear()
+    const update={positionMs:15000,durationMs:100000,isPaused:true}
+    await manager.reportProgress(first,update)
+    await manager.reportProgress(second,update)
+    expect(fetcher.mock.calls.map(([,init])=>new Headers((init as RequestInit)?.headers).get('X-Plex-Client-Identifier'))).toEqual(['client-A','client-B'])
+    expect(fetcher.mock.calls.map(([url])=>new URL(String(url)).searchParams.get('state'))).toEqual(['paused','paused'])
+  })
+
+  it('serializes same-client Plex progress and stop with a newer start',async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType:'plex' as const,url:'https://plex.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true} as Response
+    const fetcher=vi.fn().mockResolvedValue(response)
+    global.fetch=fetcher
+    const old=await manager.startPlaybackSession(owner.id,'first',{preferHlsTranscode:true})
+    fetcher.mockClear()
+    let release!: (response:Response)=>void
+    const held=new Promise<Response>(resolve=>{release=resolve})
+    fetcher.mockImplementation((url:string)=>new URL(url).searchParams.get('state')==='stopped'?held:Promise.resolve(response))
+    const stop=manager.stopPlaybackSession(old,10)
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+    const next=manager.startPlaybackSession(owner.id,'second',{preferHlsTranscode:true})
+    try{
+      await new Promise(resolve=>setTimeout(resolve,20))
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }finally{release(response);await Promise.all([stop,next])}
+    expect(fetcher.mock.calls.map(([url])=>new URL(String(url)).pathname)).toEqual(['/:/timeline','/video/:/transcode/universal/stop','/:/timeline'])
+    expect(new URL(String(fetcher.mock.calls[2]?.[0])).searchParams.get('ratingKey')).toBe('second')
+  })
+
+  it('cannot let a superseded Plex start send a late shared stop against its successor',async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType:'plex' as const,url:'https://plex.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true} as Response
+    let release!: (response:Response)=>void
+    const held=new Promise<Response>(resolve=>{release=resolve})
+    const fetcher=vi.fn().mockImplementation((url:string)=>{
+      const q=new URL(url).searchParams
+      return q.get('ratingKey')==='first' && q.get('state')==='playing'?held:Promise.resolve(response)
+    })
+    global.fetch=fetcher
+    const older=manager.startPlaybackSession(owner.id,'first',{preferHlsTranscode:true})
+    const rejected=expect(older).rejects.toThrow('source changed')
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+    const newer=manager.startPlaybackSession(owner.id,'second',{preferHlsTranscode:true})
+    try{
+      await new Promise(resolve=>setTimeout(resolve,20))
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }finally{release(response)}
+    await rejected
+    const next=await newer
+    const calls=()=>fetcher.mock.calls.map(([url])=>new URL(String(url)))
+    expect(calls().filter(url=>url.pathname==='/:/timeline').map(url=>[url.searchParams.get('ratingKey'),url.searchParams.get('state')])).toEqual([['first','playing'],['second','playing']])
+    const cleanups=calls().filter(url=>url.pathname==='/video/:/transcode/universal/stop')
+    expect(cleanups).toHaveLength(1)
+    expect(cleanups[0]?.searchParams.get('session')).not.toBe(next.playSessionId)
+    await manager.stopPlaybackSession(next,20)
+    expect(calls().filter(url=>url.pathname==='/:/timeline').at(-1)?.searchParams.get('ratingKey')).toBe('second')
+  })
+
+  it('does not publish Plex progress through a replaced source even when its raw item and client IDs are reused',async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,serverType:'plex' as const,url:'https://plex.fixture.test',authToken:'',clientIdentifier:'client-A',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const fetcher=vi.fn().mockResolvedValue({ok:true} as Response)
+    global.fetch=fetcher
+    const old=await manager.startPlaybackSession(owner.id,'same',{preferHlsTranscode:true})
+    await manager.saveServer({...owner,url:'https://successor.fixture.test'})
+    fetcher.mockClear()
+    await manager.reportProgress(old,{positionMs:96000,durationMs:100000,isPaused:false,isCompleted:true})
+    expect(fetcher).not.toHaveBeenCalled()
+    await manager.stopPlaybackSession(old,96000)
+    expect(fetcher.mock.calls.map(([url])=>new URL(String(url)).origin)).toEqual(['https://plex.fixture.test','https://plex.fixture.test'])
+  })
+
+  it('orders accepted final progress before exact timeline stop and rejects a retired progress request', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const response={ok:true,json:async()=>({PlaySessionId:'old',MediaSources:[{Id:'source',SupportsDirectPlay:true}]})} as Response
+    const fetcher=vi.fn().mockResolvedValue(response)
+    global.fetch=fetcher
+    const session=await manager.startPlaybackSession(owner.id,'same')
+    fetcher.mockClear()
+    const update={positionMs:15000,durationMs:100000,isPaused:true,isCompleted:false}
+    const progress=manager.reportProgress(session,update)
+    const stop=manager.stopPlaybackSession(session,15000)
+    await Promise.all([progress,stop])
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual([
+      'https://original.fixture.test/Sessions/Playing/Progress','https://original.fixture.test/Sessions/Playing/Stopped'])
+    await manager.reportProgress(session,update)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not fabricate a provider timeline for a response without a real session ID', async()=>{
+    const manager=new MediaServerManager(), owner={...testConfig,url:'https://original.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({MediaSources:[{Id:'source',SupportsDirectPlay:true}]})} as Response)
+    global.fetch=fetcher
+    const result=await manager.startPlaybackSession(owner.id,'fixture')
+    await manager.stopPlaybackSession(result)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(String(fetcher.mock.calls[0]?.[0])).toContain('/PlaybackInfo')
   })
 
   it('does not report a successful media catalogue refresh when the cache cannot be written', async () => {
@@ -1060,6 +1393,66 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
     expect(embyRes.accessToken).toBe('emby-live-token')
   })
 
+  it.each(['jellyfin','emby'] as const)('%s binds direct playback to the actual selected source and retains reported evidence only for that source', async kind=>{
+    const data={PlaySessionId:'play-fixture',MediaSources:[
+      {Id:'source-a',SupportsDirectPlay:true,DefaultAudioStreamIndex:2,MediaStreams:[
+        {Type:'Video',Index:0,Width:1920,Height:1080,Codec:'h264',AverageFrameRate:23.976,BitRate:6_000_000},
+        {Type:'Audio',Index:2,Codec:'aac',Channels:6,BitRate:384000,IsDefault:true}]},
+      {Id:'source-b',SupportsDirectPlay:true,MediaStreams:[{Type:'Video',Index:0,Width:3840,Height:2160,Codec:'hevc',AverageFrameRate:60,BitRate:30_000_000}]},
+    ]}
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>data} as Response).mockResolvedValueOnce({ok:true} as Response)
+    const config={url:'https://media.fixture.test',authToken:'authored-token',userId:'fixture-user'}
+    const adapter=kind==='jellyfin'?new JellyfinAdapter(config):new EmbyAdapter(config)
+    const session=await adapter.startPlaybackSession('server-fixture','item-fixture')
+    expect(new URL(session.streamUrl).searchParams.get('MediaSourceId')).toBe('source-a')
+    expect(session.sourceEvidence).toEqual({mediaSourceId:'source-a',video:{index:0,width:1920,height:1080,codec:'h264',averageFrameRate:23.976,bitrateBps:6_000_000},audio:{index:2,selection:'default',codec:'aac',channels:6,bitrateBps:384000}})
+    expect(JSON.stringify(session.sourceEvidence)).not.toMatch(/source-b|authored-token|media\.fixture/)
+  })
+
+  it.each(['jellyfin','emby'] as const)('%s does not treat an unproven source, bad or ambiguous fields as selected evidence', async kind=>{
+    const config={url:'https://media.fixture.test',authToken:'authored-token',userId:'fixture-user'}
+    const adapter=kind==='jellyfin'?new JellyfinAdapter(config):new EmbyAdapter(config)
+    const start=async (sources:unknown[],opts={})=>{
+      global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({PlaySessionId:'play-fixture',MediaSources:sources})} as Response).mockResolvedValueOnce({ok:true} as Response)
+      return adapter.startPlaybackSession('server-fixture','item-fixture',opts)
+    }
+    const video={Type:'Video',Index:0,Width:1920,Height:1080,Codec:'h264'}
+    const audio={Type:'Audio',Index:2,Codec:'aac',Channels:2,IsDefault:true}
+    expect((await start([{SupportsDirectPlay:true,MediaStreams:[video,audio]}])).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[video]},{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[video]}])).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[video]},{Id:'SOURCE-A',SupportsDirectPlay:true,MediaStreams:[video]}])).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[video,{...video,Index:-1},audio,{...audio,Index:3}]}])).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[{...video,Width:-1,Height:Infinity,Codec:'https://unsafe.fixture.test?token=secret',AverageFrameRate:-1,BitRate:0}]}])).sourceEvidence).toBeUndefined()
+    const fallback=await start([{Id:'source-a',SupportsDirectPlay:false,TranscodingUrl:'/videos/item-fixture/master.m3u8?api_key=authored-token',MediaStreams:[video]}],{preferHlsTranscode:true})
+    expect(fallback.sourceEvidence).toBeUndefined()
+    const devices={jellyfin:'kinora-desktop-v060',emby:'kinora-desktop-emby'}
+    const params='?MediaSourceId=source-a&PlaySessionId=play-fixture&DeviceId='+devices[kind]
+    const supplied=async (route:string)=>start([{Id:'source-a',SupportsDirectPlay:false,TranscodingUrl:route,MediaStreams:[video]}],{preferHlsTranscode:true})
+    expect((await supplied('/videos/item-fixture/master.m3u8'+params)).sourceEvidence?.video?.width).toBe(1920)
+    expect((await supplied('/videos/wrong-item/master.m3u8'+params)).sourceEvidence).toBeUndefined()
+    expect((await supplied('/videos/item-fixture/master.m3u8'+params+'&playsessionid=other')).sourceEvidence).toBeUndefined()
+    expect((await supplied('/videos/item-fixture/master.m3u8'+params.replace('play-fixture','wrong'))).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'authored-token',SupportsDirectPlay:true,MediaStreams:[video]}])).sourceEvidence).toBeUndefined()
+    expect((await start([{Id:'source-a',SupportsDirectPlay:true,MediaStreams:[{...video,Codec:'authored-token'}]}])).sourceEvidence?.video?.codec).toBeUndefined()
+
+  })
+
+  it.each(['jellyfin','emby'] as const)('%s preserves explicit audio selection in generated HLS transport and reports original source, not transcode output', async kind=>{
+    const config={url:'https://media.fixture.test',authToken:'authored-token',userId:'fixture-user'}
+    const adapter=kind==='jellyfin'?new JellyfinAdapter(config):new EmbyAdapter(config)
+    global.fetch=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({PlaySessionId:'play-fixture',MediaSources:[{Id:'source-a',SupportsDirectPlay:false,MediaStreams:[
+      {Type:'Video',Index:0,Width:3840,Height:2160,Codec:'hevc'},
+      {Type:'Audio',Index:1,Codec:'aac',Channels:2,IsDefault:true},
+      {Type:'Audio',Index:3,Codec:'flac',Channels:8}]}]})} as Response).mockResolvedValueOnce({ok:true} as Response)
+    const result=await adapter.startPlaybackSession('server-fixture','item-fixture',{preferHlsTranscode:true,audioStreamIndex:3,subtitleStreamIndex:4})
+    const query=new URL(result.streamUrl).searchParams
+    expect(query.get('MediaSourceId')).toBe('source-a')
+    expect(query.get('AudioStreamIndex')).toBe('3')
+    expect(query.get('SubtitleStreamIndex')).toBe('4')
+    expect(result.sourceEvidence).toMatchObject({mediaSourceId:'source-a',video:{width:3840,height:2160,codec:'hevc'},audio:{index:3,selection:'requested',codec:'flac',channels:8}})
+    expect(result.playMethod).toBe('transcode')
+  })
+
   it('negotiates Jellyfin HLS transcoding session and sends DELETE ActiveEncodings on stop', async () => {
     const fetchSpy = vi
       .fn()
@@ -1285,7 +1678,7 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
       json: async () => ({
         Items: [
           {
-            Id: 'ep-1',
+            Id: 'ep-1', SeriesId:'series-1', SeasonId:'season-1',
             Name: 'Pilot',
             ParentIndexNumber: 1,
             IndexNumber: 1,
@@ -1313,7 +1706,7 @@ describe('Server-Side Transcoding Session Control & AccessToken Persistence', ()
         MediaContainer: {
           Metadata: [
             {
-              ratingKey: '404',
+              ratingKey: '404', grandparentRatingKey:'show-1', parentRatingKey:'season-1',
               type: 'episode',
               title: 'Episode 1',
               parentIndex: 1,
@@ -1404,7 +1797,9 @@ describe('New media-server credential transactions', () => {
     const random=vi.spyOn(crypto,'randomUUID').mockReturnValueOnce(collision).mockReturnValueOnce(fresh)
     localStorage.setItem('kinora.media_server_catalogue_access.v1.srv-jellyfin-'+collision,'401')
     const receipt=await manager.saveNewServer(input,guarded)
-    expect(receipt).toEqual({id:'srv-jellyfin-'+fresh,credentialPersistence:'session-only',retiredRestoredAddress:false})
+    expect(receipt).toMatchObject({id:'srv-jellyfin-'+fresh,credentialPersistence:'session-only',retiredRestoredAddress:false,
+      syncOwner:{id:'srv-jellyfin-'+fresh,catalogueGeneration:fresh,serverType:'jellyfin',sessionOnlyConnection:true,libraryScope:'undiscovered'}})
+    expect(receipt.syncOwner).not.toHaveProperty('authToken')
     expect(random).toHaveBeenCalledTimes(2)
     expect(manager.loadServers()).toEqual([guarded,peer,expect.objectContaining({id:receipt.id,userId:'fresh-user',authToken:''})])
     expect(vault).not.toHaveBeenCalled()
@@ -1456,9 +1851,9 @@ describe('New media-server credential transactions', () => {
 
 describe('Server season response identity (#097)', () => {
   for (const [name, create, envelope, row] of [
-    ['Jellyfin', () => new JellyfinAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned'}],
-    ['Emby', () => new EmbyAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned'}],
-    ['Plex', () => new PlexAdapter({url:'http://127.0.0.1',authToken:'fixture'}), (items: unknown[]) => ({MediaContainer:{Metadata:items}}), {ratingKey:'owned'}],
+    ['Jellyfin', () => new JellyfinAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned',SeriesId:'show',SeasonId:'season'}],
+    ['Emby', () => new EmbyAdapter({url:'http://127.0.0.1',authToken:'fixture',userId:'fixture'}), (items: unknown[]) => ({Items:items}), {Id:'owned',SeriesId:'show',SeasonId:'season'}],
+    ['Plex', () => new PlexAdapter({url:'http://127.0.0.1',authToken:'fixture'}), (items: unknown[]) => ({MediaContainer:{Metadata:items}}), {ratingKey:'owned',grandparentRatingKey:'show',parentRatingKey:'season'}],
   ] as const) {
     it(`${name} distinguishes confirmed empty and rejects malformed or ambiguous identity`, async () => {
       vi.restoreAllMocks()
@@ -1682,5 +2077,237 @@ describe('durable media catalogue owner fence against same-ID credential/address
     }finally{vi.unstubAllGlobals()}
     const cold=new MediaServerManager();await cold.hydrateCredentials()
     expect(cold.getCachedItems(owner.id).map(x=>x.id)).toEqual(refuseReclose?['current-one']:[])
+  })
+})
+
+
+describe('cached media URL owner and credential isolation', () => {
+  it.each(['plex','jellyfin','emby'] as const)('%s attaches only the current owner credential to its exact origin', async serverType => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+    const native=await import('../native')
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const manager=new MediaServerManager()
+    const owner:MediaServerConfig={id:'owner',name:'Owner',serverType,url:'https://owner.example.invalid',authToken:'authored-placeholder',userId:'fixture-user',libraries:[{id:'lib',name:'Films',kind:'movies',enabled:true}]}
+    const row=(id:string,streamUrl:string,posterUrl:string|null=null,backdropUrl:string|null=null,type=serverType)=>({id,serverId:'owner',serverType:type,libraryId:'lib',kind:'movie',title:id,streamUrl,posterUrl,backdropUrl})
+    const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher)
+    try {
+      await manager.saveServer(owner)
+      const rows=[
+        row('exact','https://owner.example.invalid:443/video?API_KEY=old&X-Plex-Token=wrong&tag=kept','https://owner.example.invalid/image?tag=art','https://owner.example.invalid/backdrop'),
+        row('off-origin','https://owner.example.invalid.evil.invalid/video','https://external-art.example.invalid/poster','https://owner.example.invalid:444/backdrop'),
+        row('userinfo','https://fixture:password@owner.example.invalid/video','https://fixture@owner.example.invalid/poster','http://owner.example.invalid/backdrop'),
+        row('non-http','file:///fixture/video','data:image/png;base64,fixture','not a url'),
+        row('external-auth','https://foreign.example.invalid/video','https://external-art.example.invalid/poster?X-Plex-Token=old','https://external-art.example.invalid/authored%2Dplaceholder'),
+        row('external-local','https://foreign.example.invalid/video','http://127.0.0.1/poster','https://external-art.example.invalid/poster?signature=old'),
+        row('wrong-type','https://owner.example.invalid/video',null,null,serverType==='plex'?'jellyfin':'plex'),
+      ]
+      localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,JSON.stringify({owner:rows}))
+      const items=manager.getCachedItems('owner')
+      const exact=items.find(item=>item.id==='exact')!
+      const expected=serverType==='plex'?'X-Plex-Token':'api_key'
+      for(const value of [exact.streamUrl,exact.posterUrl!,exact.backdropUrl!]){
+        const parsed=new URL(value)
+        expect(parsed.origin).toBe('https://owner.example.invalid')
+        expect([...parsed.searchParams].filter(([key])=>/^(api_?key|x-plex-token)$/i.test(key))).toEqual([[expected,'authored-placeholder']])
+      }
+      expect(new URL(exact.streamUrl).searchParams.get('tag')).toBe('kept')
+      expect(items.find(item=>item.id==='off-origin')).toMatchObject({streamUrl:'',posterUrl:'https://external-art.example.invalid/poster',backdropUrl:null})
+      for(const id of ['userinfo','non-http','external-auth','external-local']){
+        expect(items.find(item=>item.id===id)).toMatchObject({streamUrl:'',posterUrl:null,backdropUrl:null})
+      }
+      expect(items.some(item=>item.id==='wrong-type')).toBe(false)
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).not.toContain('authored-placeholder')
+    } finally {vi.unstubAllGlobals();vi.restoreAllMocks()}
+  })
+
+  it('refuses a sync result claiming another provider type and preserves the cache', async()=>{
+    localStorage.clear();vi.restoreAllMocks()
+    const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const manager=new MediaServerManager()
+    const owner:MediaServerConfig={id:'owner',name:'Owner',serverType:'jellyfin',url:'https://owner.example.invalid',authToken:'authored-placeholder',userId:'fixture-user',libraries:[{id:'lib',name:'Films',kind:'movies',enabled:true}]}
+    await manager.saveServer(owner)
+    const prior=JSON.stringify({owner:[{id:'prior',serverId:'owner',serverType:'jellyfin',libraryId:'lib',kind:'movie',title:'Prior',streamUrl:''}]})
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,prior)
+    const request=vi.spyOn(JellyfinAdapter.prototype,'getItems').mockResolvedValue([{id:'foreign',serverId:'owner',serverType:'plex',libraryId:'lib',kind:'movie',title:'Foreign',streamUrl:'https://owner.example.invalid/video'}])
+    try{
+      await expect(manager.syncServer('owner')).rejects.toThrow('Could not sync any media libraries')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(prior)
+    }finally{vi.restoreAllMocks()}
+  })
+
+  it('does not persist or return unowned fresh transport or artwork during sync', async()=>{
+    localStorage.clear();vi.restoreAllMocks()
+    const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const manager=new MediaServerManager()
+    const owner:MediaServerConfig={id:'owner',name:'Owner',serverType:'jellyfin',url:'https://owner.example.invalid',authToken:'authored-placeholder',userId:'fixture-user',libraries:[{id:'lib',name:'Films',kind:'movies',enabled:true}]}
+    await manager.saveServer(owner)
+    const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher)
+    const request=vi.spyOn(JellyfinAdapter.prototype,'getItems').mockResolvedValue([
+      {id:'foreign',serverId:'owner',serverType:'jellyfin',libraryId:'lib',kind:'movie',title:'Foreign',streamUrl:'https://foreign.example.invalid/video?api_key=authored-placeholder',posterUrl:'https://foreign.example.invalid/image',backdropUrl:'https://fixture@owner.example.invalid/backdrop'},
+      {id:'exact',serverId:'owner',serverType:'jellyfin',libraryId:'lib',kind:'movie',title:'Exact',streamUrl:'https://owner.example.invalid/video?api_key=authored-placeholder',posterUrl:'https://owner.example.invalid/image?tag=keep'},
+    ])
+    try{
+      const result=await manager.syncServer('owner')
+      expect(result.status).toBe('synced')
+      if(result.status!=='synced')throw Error('Expected a confirmed catalogue sync')
+      expect(result.items.find(item=>item.id==='foreign')).toMatchObject({streamUrl:'',posterUrl:'https://foreign.example.invalid/image',backdropUrl:null})
+      expect(result.items.find(item=>item.id==='exact')?.streamUrl).toContain('api_key=authored-placeholder')
+      const raw=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)!
+      expect(raw).not.toContain('authored-placeholder')
+      expect(JSON.parse(raw).owner.find((item:{id:string})=>item.id==='foreign')).toMatchObject({streamUrl:'',posterUrl:'https://foreign.example.invalid/image',backdropUrl:null})
+      expect(raw).not.toContain('fixture@')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(fetcher).not.toHaveBeenCalled()
+    }finally{vi.unstubAllGlobals();vi.restoreAllMocks()}
+  })
+})
+
+
+it('Plex maps genuine absolute artwork without credentials and keeps the proxy prefix on relative references', async()=>{
+  vi.restoreAllMocks()
+  const native=await import('../native');vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+  const adapter=new PlexAdapter({url:'https://owner.example.invalid/plex',authToken:'authored-placeholder'})
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce({
+    ok:true,status:200,json:async()=>({MediaContainer:{Metadata:[
+      {ratingKey:'one',type:'movie',thumb:'/library/metadata/one/thumb?tag=revision',art:'https://public-art.example.invalid/wall.jpg?width=640',Media:[{Part:[{key:'/library/parts/one/file'}]}]},
+      {ratingKey:'two',type:'movie',thumb:'https://owner.example.invalid/plex/library/thumb?api_key=old',art:'https://public-art.example.invalid/wall.jpg?X-Plex-Token=old',Media:[{Part:[{key:'https://foreign.example.invalid/video'}]}]},
+      {ratingKey:'three',type:'movie',thumb:'https://public-art.example.invalid/authored%2Dplaceholder.jpg',art:'//foreign.example.invalid/wall.jpg',Media:[{Part:[{key:'../foreign/file'}]}]},
+    ]}}),
+  } as Response)
+  vi.stubGlobal('fetch',fetcher)
+  try{
+    const rows=await adapter.getItems('lib','owner')
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toMatchObject({
+      posterUrl:'https://owner.example.invalid/plex/library/metadata/one/thumb?tag=revision&X-Plex-Token=authored-placeholder',
+      backdropUrl:'https://public-art.example.invalid/wall.jpg?width=640',
+      streamUrl:'https://owner.example.invalid/plex/library/parts/one/file?X-Plex-Token=authored-placeholder',
+    })
+    expect(rows[1]).toMatchObject({
+      posterUrl:'https://owner.example.invalid/plex/library/thumb?X-Plex-Token=authored-placeholder',
+      backdropUrl:null,streamUrl:'',
+    })
+    expect(rows[2]).toMatchObject({posterUrl:null,backdropUrl:null,streamUrl:''})
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(String(fetcher.mock.calls[0]?.[0])).toContain('/plex/library/sections/lib/all')
+  }finally{vi.unstubAllGlobals();vi.restoreAllMocks()}
+})
+
+
+describe('fresh exact media-server series/season ownership', () => {
+  it.each(['plex','jellyfin','emby'] as const)('%s refuses cross-series and stale results before publishing', async serverType => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+    const native=await import('../native')
+    vi.spyOn(native,'inNativeShell').mockReturnValue(false)
+    const manager=new MediaServerManager()
+    const owner:MediaServerConfig={id:'owner',name:'Owner',serverType,url:'https://owner.example.invalid',authToken:'fixture-token',userId:'fixture-user',libraries:[{id:'lib',name:'TV',kind:'series',enabled:true}]}
+    const rows=[{id:'show',serverId:'owner',serverType,libraryId:'lib',kind:'series',title:'Show',streamUrl:''}]
+    const envelope=(items:unknown[])=>serverType==='plex'?{MediaContainer:{Metadata:items}}:{Items:items}
+    const season=(id:string,series='show')=>serverType==='plex'?{ratingKey:id,parentRatingKey:series,index:1}:{Id:id,SeriesId:series,IndexNumber:1}
+    const episode=(series='show',sn='season')=>serverType==='plex'?{ratingKey:'ep',grandparentRatingKey:series,parentRatingKey:sn,parentIndex:1,index:1}:{Id:'ep',SeriesId:series,SeasonId:sn,ParentIndexNumber:1,IndexNumber:1}
+    const response=(items:unknown[])=>({ok:true,status:200,json:async()=>envelope(items)}) as Response
+    const fetcher=vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch',fetcher)
+    try {
+      await manager.saveServer(owner)
+      localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,JSON.stringify({owner:rows}))
+      fetcher.mockResolvedValueOnce(response([season('season')]))
+      await expect(manager.getSeasons('owner','show')).resolves.toMatchObject([{id:'season',seriesId:'show'}])
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season','foreign')]))
+      await expect(manager.getSeasons('owner','show')).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('other')]))
+      await expect(manager.getEpisodes('owner','show','season')).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season','foreign')]))
+      await expect(manager.getEpisodes('owner','show','season')).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season')])).mockResolvedValueOnce(response([episode('foreign')]))
+      await expect(manager.getEpisodes('owner','show','season')).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season')])).mockResolvedValueOnce(response([episode('show','foreign')]))
+      await expect(manager.getEpisodes('owner','show','season')).rejects.toThrow()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season')])).mockResolvedValueOnce(response([episode()]))
+      await expect(manager.getEpisodes('owner','show','season')).resolves.toMatchObject([{id:'ep',seriesId:'show',seasonId:'season'}])
+      let listingEntered!:()=>void,listingRelease!:(value:Response)=>void
+      const listingReady=new Promise<void>(resolve=>{listingEntered=resolve})
+      const listingHeld=new Promise<Response>(resolve=>{listingRelease=resolve})
+      fetcher.mockClear().mockImplementationOnce(()=>{listingEntered();return listingHeld})
+      const listing=manager.getSeasons('owner','show')
+      const listingDenied=expect(listing).rejects.toThrow()
+      await listingReady
+      await manager.updateServerSettings('owner',{libraries:[{...owner.libraries![0]!,enabled:false}]})
+      await manager.updateServerSettings('owner',{libraries:owner.libraries!})
+      listingRelease(response([season('season')]))
+      await listingDenied
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      let entered!:()=>void,release!:(value:Response)=>void
+      const ready=new Promise<void>(resolve=>{entered=resolve})
+      const held=new Promise<Response>(resolve=>{release=resolve})
+      fetcher.mockClear().mockImplementationOnce(()=>{entered();return held})
+      const pending=manager.getEpisodes('owner','show','season')
+      const denied=expect(pending).rejects.toThrow()
+      await ready
+      // Even identical restored cache bytes cannot revive a retired operation.
+      await manager.updateServerSettings('owner',{libraries:[{...owner.libraries![0]!,enabled:false}]})
+      await manager.updateServerSettings('owner',{libraries:owner.libraries!})
+      release(response([season('season')]))
+      await denied
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      fetcher.mockClear().mockResolvedValueOnce(response([season('season')]))
+      let episodeEntered!:()=>void,episodeRelease!:(value:Response)=>void
+      const episodeReady=new Promise<void>(resolve=>{episodeEntered=resolve})
+      const episodeHeld=new Promise<Response>(resolve=>{episodeRelease=resolve})
+      fetcher.mockImplementationOnce(()=>{episodeEntered();return episodeHeld})
+      const late=manager.getEpisodes('owner','show','season')
+      const lateDenied=expect(late).rejects.toThrow()
+      await episodeReady
+      localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,JSON.stringify({owner:[]}))
+      episodeRelease(response([episode()]))
+      await lateDenied
+      expect(fetcher).toHaveBeenCalledTimes(2)
+    } finally { vi.unstubAllGlobals();vi.restoreAllMocks() }
+  })
+})
+
+
+describe('reverse-proxy path segment ownership', () => {
+  it.each(['plex','jellyfin','emby'] as const)('%s binds credential restoration to the configured path prefix', provider => {
+    const origin='https://owner.example.invalid'
+    const token='authored-placeholder'
+    const owner=origin+'/proxy/'
+    const key=provider==='plex'?'X-Plex-Token':'api_key'
+    for (const role of ['stream','artwork'] as const) {
+      const rooted=qualifiedMediaServerUrl(origin+'/Items/valid',origin,role,token,provider,true)
+      expect(new URL(rooted!).searchParams.get(key)).toBe(token)
+      const matching=qualifiedMediaServerUrl(origin+'/proxy/Items/valid',owner,role,token,provider,true)
+      expect(new URL(matching!).searchParams.get(key)).toBe(token)
+      for (const filename of ['file%2ename','file%252ename']) {
+        const permitted=qualifiedMediaServerUrl(origin+'/proxy/Items/'+filename,owner,role,token,provider,true)
+        expect(new URL(permitted!).searchParams.get(key)).toBe(token)
+      }
+      for (const escape of ['/proxy/Items/../valid','/proxy/Items/.%2e/valid','/proxy/Items/%252e./valid','/proxy/Items/%255cvalid','/proxy/Items/%252fvalid']) {
+        expect(qualifiedMediaServerUrl(origin+escape,owner,role,token,provider,true)).toBeNull()
+      }
+      for(const path of ['/admin/file','/proxyevil/file','/proxy/%2e%2e/admin','/proxy/%2fadmin','/proxy/%252fadmin','/proxy/%255cadmin','/proxy/%252e%252e/admin']) {
+        expect(qualifiedMediaServerUrl(origin+path,owner,role,token,provider,true)).toBeNull()
+      }
+    }
+    expect(qualifiedMediaServerUrl('https://public-art.example.invalid/item.jpg?width=640',owner,'artwork',token,provider,true)).toBe('https://public-art.example.invalid/item.jpg?width=640')
+  })
+  it('Plex absolute and relative artwork obey the same proxy path boundary', () => {
+    const origin='https://owner.example.invalid', owner=origin+'/plex', token='authored-placeholder'
+    expect(qualifiedPlexMediaUrl('/library/metadata/one/thumb',owner,'artwork',token)).toBe(origin+'/plex/library/metadata/one/thumb?X-Plex-Token='+token)
+    expect(qualifiedPlexMediaUrl(origin+'/plex/library/metadata/one/thumb',owner,'artwork',token)).toBe(origin+'/plex/library/metadata/one/thumb?X-Plex-Token='+token)
+    expect(qualifiedPlexMediaUrl(origin+'/admin/thumb',owner,'artwork',token)).toBeNull()
+    expect(qualifiedPlexMediaUrl(origin+'/plexevil/thumb',owner,'artwork',token)).toBeNull()
+    expect(qualifiedPlexMediaUrl('/library/file%2ename',owner,'artwork',token)).toBe(origin+'/plex/library/file%2ename?X-Plex-Token='+token)
+    expect(qualifiedPlexMediaUrl('/library/../thumb',owner,'artwork',token)).toBeNull()
+    expect(qualifiedPlexMediaUrl(origin+'/plex/library/%2e%2e/thumb',owner,'artwork',token)).toBeNull()
   })
 })

@@ -249,6 +249,7 @@ export function programmesFor(matches: Map<string, GuideMatch>, answers: GuideAn
         p.artworkOrigin.start===p.start && p.artworkOrigin.stop===p.stop && p.icon ? {artworkOrigin:p.artworkOrigin} : {}),
       rating: p.rating ?? null,
       ratingSystem: p.rating ? p.ratingSystem || 'unknown' : null,
+      ...(p.ratings === undefined ? {} : {ratings:p.ratings}),
       isNew: p.isNew,
       isRepeat: p.isRepeat,
       credits: p.credits ?? null,

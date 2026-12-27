@@ -82,6 +82,25 @@ describe('Live TV catalogue', () => {
     }
   })
 
+  it('shows later recognized source ratings without inventing withheld ratings or bypassing preferences',()=>{
+    const now=Date.now()
+    const programme:Programme={id:'source-programme',channelId:toons.id,title:'Real source programme',category:'Fixture',episode:null,desc:'Source schedule',start:now-1000,stop:now+60_000,rating:'15',ratingSystem:'BBFC',ratings:[
+      {value:'15',system:'BBFC'},{value:'12',system:'unknown'},{value:'PG-13',system:'MPAA'},{value:'TV-14',system:'US TV Parental Guidelines'},
+    ]}
+    const badges=(p:Programme)=>[...parseHtml(render('/live',<ProgrammePanel programme={p} channel={toons} now={now} hasActiveStreamSession={false} isSelection onTune={()=>{}} onClear={()=>{}} onSelect={()=>{}}/>)).querySelectorAll('.age-rating-badge')].map(b=>b.textContent)
+    const prefsKey='kinora.prefs.v2', before=localStorage.getItem(prefsKey)
+    try {
+      localStorage.setItem(prefsKey,JSON.stringify({showMediaRatings:true}))
+      expect(badges(programme)).toEqual(['Source US MPA rating: PG-13','Source US TV rating: TV-14'])
+      expect(badges({...programme,ratings:[],rating:'PG-13',ratingSystem:'MPAA'})).toEqual([])
+      localStorage.setItem(prefsKey,JSON.stringify({showMediaRatings:false}))
+      expect(badges(programme)).toEqual([])
+    } finally {
+      if(before===null)localStorage.removeItem(prefsKey)
+      else localStorage.setItem(prefsKey,before)
+    }
+  })
+
   it('shows the demonstration catalogue when there are no playlist sources', () => {
     const t = text(render('/live', <LiveTV />, []))
     expect(t).toContain('Northlight One')

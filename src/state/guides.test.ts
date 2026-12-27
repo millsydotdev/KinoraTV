@@ -264,6 +264,22 @@ describe('matching playlist channels to guides', () => {
     }])
   })
 
+  it('keeps each rating pair on its exact matched guide programme and preserves legacy absence', () => {
+    const ratings=[{value:'15',system:'BBFC'},{value:'PG-13',system:'MPAA'}]
+    const answers=[answer('gd-first',[['One.uk','one.UK']],[
+      {...prog('one.UK',NOW,'Rated programme'),rating:'15',ratingSystem:'BBFC',ratings},
+      {...prog('one.UK',NOW+HOUR,'Unrated programme'),ratings:[]},
+      prog('one.UK',NOW+2*HOUR,'Legacy programme'),
+      {...prog('other',NOW,'Wrong source'),rating:'TV-14',ratingSystem:'TV Parental Guidelines',ratings:[{value:'TV-14',system:'TV Parental Guidelines'}]},
+    ])]
+    const m=resolveMatches(channels.slice(0,1),guides,[],answers)
+    const list=programmesFor(m,answers).get('pl-1~a')!
+    expect(list).toHaveLength(3)
+    expect(list[0]).toMatchObject({title:'Rated programme',ratings,rating:'15',ratingSystem:'BBFC'})
+    expect(list[1]?.ratings).toEqual([])
+    expect(list[2]).not.toHaveProperty('ratings')
+  })
+
   it('preserves genuine programme icon and leaves art undefined for honest channel fallback', () => {
     const answers = [answer('gd-first', [['One.uk', 'one.UK']], [
       { ...prog('one.UK', NOW, 'Football Live'), category: 'Sport', icon: 'https://img.example/match.jpg' },

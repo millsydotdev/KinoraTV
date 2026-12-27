@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { createDevNativePlatformReceiptProbe } from './devNativePlatformReceipt'
 export { isTauri }
 import packageInfo from '../../package.json'
-import type { ProgrammeArtworkOrigin } from '../data/types'
+import type { ProgrammeArtworkOrigin, ProgrammeRating } from '../data/types'
 import { normalizeReleaseVersion, releasePrerelease } from './strictVersion'
 import { canonicalDownloadRequestShape } from './downloadAdmission'
 import { validXtreamPublication } from './xtreamPlaybackRef'
@@ -2675,6 +2675,7 @@ export interface GuideProgramme {
   artworkOrigin?: ProgrammeArtworkOrigin
   rating?: string | null
   ratingSystem?: string | null
+  ratings?: ProgrammeRating[]
   isNew?: boolean
   isRepeat?: boolean
   credits?: string[] | null
@@ -2703,18 +2704,40 @@ function parseProgrammeArtworkOrigin(raw: unknown, guide: string, channel: strin
   return {guide,channel,start,stop,role:'programme-icon',publication:v.publication,urlDigest:v.urlDigest}
 }
 
+// The Rust parser caps exact source pairs in order; old disk rows omit the field.
+// A present empty list is authoritative, not a request to fall back to a scalar.
+function parseProgrammeRatings(v: Record<string, unknown>): ProgrammeRating[] | undefined {
+  if (v.ratings === undefined) return undefined
+  const invalid = () => new Error('The native shell returned programme ratings in an unexpected shape.')
+  const text = (x: unknown, max: number): x is string => typeof x === 'string' &&
+    x.trim() === x && x.length > 0 && x.length <= max * 2 && [...x].length <= max && !/[\u0000-\u001f\u007f-\u009f\ufeff]/u.test(x)
+  if (!Array.isArray(v.ratings) || v.ratings.length > 8) throw invalid()
+  const results: ProgrammeRating[] = []
+  for (const raw of v.ratings) {
+    const r = raw as Record<string, unknown> | null
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).length !== 2 ||
+        !text(r.value, 32) || !text(r.system, 64) ||
+        results.some(prior => prior.value === r.value && prior.system === r.system)) throw invalid()
+    results.push({value:r.value,system:r.system})
+  }
+  const first = results[0]
+  if ((first?.value ?? null) !== (v.rating ?? null) || (first?.system ?? null) !== (v.ratingSystem ?? null)) throw invalid()
+  return results
+}
+
 function parseGuideProgramme(raw: unknown, guide: string): GuideProgramme {
   const v = raw as Record<string, unknown> | null
   if (typeof v !== 'object' || v === null || !isText(v.channel, 1024) || !isTime(v.start) || !isTime(v.stop) || v.stop <= v.start ||
       typeof v.stopEstimated !== 'boolean' || !isText(v.title, 1000) || !isOptText(v.subtitle, 1000) || !isOptText(v.desc, 3000) ||
       !isOptText(v.category, 300) || !isOptText(v.episode, 200) || (v.icon !== undefined && !isOptText(v.icon, 2048)) ||
       (v.rating !== undefined && !isOptText(v.rating, 64)) ||
-      (v.ratingSystem !== undefined && !isOptText(v.ratingSystem, 64)) ||
+      (v.ratingSystem !== undefined && !isOptText(v.ratingSystem, v.ratings === undefined ? 64 : 128)) ||
       (v.isNew !== undefined && typeof v.isNew !== 'boolean') ||
       (v.isRepeat !== undefined && typeof v.isRepeat !== 'boolean') ||
       (v.credits !== undefined && v.credits !== null && (!Array.isArray(v.credits) || v.credits.length > 20 || !v.credits.every((c) => isText(c, 160))))) {
     throw new Error('The native shell returned a programme in an unexpected shape.')
   }
+  const ratings = parseProgrammeRatings(v)
   const artworkOrigin=parseProgrammeArtworkOrigin(v.artworkOrigin,guide,v.channel,v.start,v.stop)
   if (artworkOrigin && !v.icon) throw new Error("The native shell returned programme artwork origin without an icon.")
   return {
@@ -2724,6 +2747,7 @@ function parseGuideProgramme(raw: unknown, guide: string): GuideProgramme {
     rating: (v.rating as string | undefined) ?? null,
     // Old guide caches omitted the original authority; absence is not a licence or regional rating.
     ratingSystem: v.rating ? (v.ratingSystem as string | undefined) || 'unknown' : null,
+    ...(ratings === undefined ? {} : {ratings}),
     isNew: v.isNew as boolean | undefined,
     isRepeat: v.isRepeat as boolean | undefined,
     credits: (v.credits as string[] | undefined) ?? null,

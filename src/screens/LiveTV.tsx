@@ -3247,7 +3247,7 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
     })
   }
 
-  const rating = p.rating
+  const ratings = p.ratings ?? (p.rating ? [{value:p.rating,system:p.ratingSystem}] : [])
 
 
   const panelBadges = deriveChannelBadges(channel, p, { canCatchup })
@@ -3362,7 +3362,9 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
       {!compact && p.subtitle && <p className="panel-subtitle">{p.subtitle}</p>}
 
       {!compact && <div className="panel-badges">
-        {prefs.showMediaRatings && rating && <AgeRatingBadge rating={rating} system={ratingSystemFromSource(p.ratingSystem)} showSourceLabel />}
+        {prefs.showMediaRatings && ratings.map((entry,index) => (
+          <AgeRatingBadge key={index} rating={entry.value} system={ratingSystemFromSource(entry.system)} showSourceLabel />
+        ))}
         {p.isNew && <span className="pill badge-new">NEW</span>}
         {p.isRepeat && <span className="pill">Repeat</span>}
         {panelFormats.length > 0 && <span className="panel-badge-provenance">Source labels</span>}

@@ -11,6 +11,8 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import type { MediaServerPlaybackSourceEvidence } from './playbackSourceEvidence'
+
 export type MediaServerType = 'jellyfin' | 'emby' | 'plex'
 
 export type TranscodeQualityPreset = 'original' | '1080p' | '720p' | '480p'
@@ -45,6 +47,40 @@ export interface MediaServerLibrary {
   enabled?: boolean
 }
 
+/** Non-credential snapshot of the exact source and library scope an action targets. */
+export type MediaServerSyncOwner = Readonly<{
+  id: string
+  occurrence: symbol
+  serverType: MediaServerType
+  url: string
+  userId: string | undefined
+  clientIdentifier: string | undefined
+  catalogueGeneration: string | undefined
+  requiresReauthentication: boolean
+  sessionOnlyConnection: boolean
+  libraryScope: string
+}>
+
+export function makeMediaServerSyncOwner(config: MediaServerConfig, occurrence: symbol): MediaServerSyncOwner {
+  const libraries = config.libraries
+  const libraryScope = libraries === undefined ? 'undiscovered'
+    : !Array.isArray(libraries) ? 'invalid'
+      : JSON.stringify(libraries.map(library => library && [library.id, library.kind, library.enabled !== false]))
+  return Object.freeze({
+    id: config.id, occurrence, serverType: config.serverType, url: config.url, userId: config.userId,
+    clientIdentifier: config.clientIdentifier, catalogueGeneration: config.catalogueGeneration,
+    requiresReauthentication: Boolean(config.requiresReauthentication),
+    sessionOnlyConnection: Boolean(config.sessionOnlyConnection), libraryScope,
+  })
+}
+
+export function sameMediaServerSyncOwner(a: MediaServerSyncOwner, b: MediaServerSyncOwner): boolean {
+  return a.id === b.id && a.occurrence === b.occurrence && a.serverType === b.serverType && a.url === b.url && a.userId === b.userId &&
+    a.clientIdentifier === b.clientIdentifier && a.catalogueGeneration === b.catalogueGeneration &&
+    a.requiresReauthentication === b.requiresReauthentication && a.sessionOnlyConnection === b.sessionOnlyConnection &&
+    a.libraryScope === b.libraryScope
+}
+
 export type MediaServerSyncSkipReason = 'no-libraries' | 'unsupported' | 'disabled' | 'source-changed'
 
 export type MediaServerSyncResult = {
@@ -54,6 +90,20 @@ export type MediaServerSyncResult = {
   | { status: 'synced'; items: MediaServerItem[]; syncedLibraryCount: number }
   | { status: 'skipped'; reason: MediaServerSyncSkipReason }
 )
+
+/** A committed partial catalogue refresh with manager-owned, bounded recovery details. */
+export class MediaServerPartialSyncError extends Error {
+  constructor(
+    readonly failedLibraryCount: number,
+    readonly totalLibraryCount: number,
+    readonly recovery: 'signin' | 'permissions' | 'retry',
+  ) {
+    const next = recovery === 'signin' ? ' Sign in again on your media server.'
+      : recovery === 'permissions' ? ' Check permissions on your media server.' : ''
+    super(`Could not sync ${failedLibraryCount} of ${totalLibraryCount} media libraries. Previous items for those libraries were kept.${next}`)
+    this.name = 'MediaServerPartialSyncError'
+  }
+}
 
 export interface MediaServerChapter {
   title?: string
@@ -227,6 +277,7 @@ export interface MediaServerPlaybackSession {
   itemId: string
   playSessionId: string
   mediaSourceId?: string
+  sourceEvidence?: MediaServerPlaybackSourceEvidence
   streamUrl: string
   playMethod: 'direct' | 'transcode'
   audioStreamIndex?: number
@@ -324,4 +375,120 @@ export function extractPlexChaptersAndMarkers(item: Record<string, unknown>): Me
   if (merged.length === 0) return undefined
   merged.sort((a, b) => a.startSec - b.startSec)
   return merged
+}
+
+
+// Cached/source artwork is an unauthenticated reference, not proof of DNS
+// reachability. External literal IP/local names and unqualified query keys
+// are refused. The actual artwork fetch path must still enforce its policy.
+const mediaAuthQuery = /^(api_?key|token|access_token|x-plex-token|x-emby-token|x-mediabrowser-token|authorization|auth|key|signature|sig|expires|credential|x-amz-.+)$/i
+const publicArtworkQuery = /^(w|h|width|height|quality|format|fit|crop|auto|v|version|tag|size|dpr|rev)$/i
+function validMediaUrlText(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value &&
+    !/[\\\u0000-\u001f\u007f]/u.test(value)
+}
+function tokenAbsent(value: string, token: string): boolean {
+  if (!token) return true
+  let current = value
+  // Do not infer safety from a singly encoded credential.
+  for (let round = 0; round < 3; round++) {
+    if (current.includes(token)) return false
+    let decoded: string
+    try { decoded = decodeURIComponent(current) } catch { return false }
+    if (decoded === current) return true
+    current = decoded
+  }
+  return false
+}
+
+// Cold migration changes only credential-bearing legacy URL fields. An
+// unqualified but credential-free historical URL can stay stored; it still
+// may not be projected as a current transport or external-art receipt.
+export function hasMediaServerCredentialMaterial(raw: unknown, token: string | undefined): boolean {
+  if (typeof raw !== 'string' || !raw) return false
+  try {
+    const address=new URL(raw)
+    return Boolean(address.username || address.password || address.hash ||
+      [...address.searchParams.keys()].some(key=>mediaAuthQuery.test(key)) ||
+      (token && !tokenAbsent(address.pathname+address.search,token)))
+  } catch { return Boolean(token && !tokenAbsent(raw,token)) }
+}
+
+function rawPathOfAbsoluteUrl(raw: string): string | null {
+  const match = raw.match(/^https?:\/\/[^/?#]+(\/[^?#]*)?/i)
+  return match ? match[1] || '/' : null
+}
+
+function hasAmbiguousPath(rawPath: string): boolean {
+  let path = rawPath
+  // Validate before URL normalization; proxies can decode multiple times.
+  for (let round = 0; round < 8; round++) {
+    if (/[\\\u0000-\u001f\u007f]/u.test(path) || /%(?:25)*(?:2f|5c)/i.test(path)) return true
+    if (path.split('/').some(segment => segment === '.' || segment === '..')) return true
+    let decoded: string
+    try { decoded = decodeURIComponent(path) } catch { return true }
+    if (decoded === path) return false
+    path = decoded
+  }
+  return true
+}
+
+function staysUnderOwnerPath(address: URL, owner: URL): boolean {
+  const base = owner.pathname.replace(/\/+$/, '') || '/'
+  return base === '/'
+    ? address.pathname.startsWith('/')
+    : address.pathname === base || address.pathname.startsWith(`${base}/`)
+}
+
+export function qualifiedMediaServerUrl(
+  raw: unknown, ownerUrl: string, role: 'stream' | 'artwork',
+  token: string | undefined, provider: MediaServerType, attachToken = false,
+): string | null {
+  if (!validMediaUrlText(raw) || !validMediaUrlText(ownerUrl)) return null
+  try {
+    const address = new URL(raw), owner = new URL(ownerUrl)
+    if (![address,owner].every(url => ['http:','https:'].includes(url.protocol) && !url.username && !url.password)) return null
+    if (address.origin !== owner.origin) {
+      if (role !== 'artwork' || token === undefined || address.hash || address.port || address.hostname === owner.hostname) return null
+      const host = address.hostname.toLowerCase()
+      // A provider may explicitly reference public artwork, but not use this
+      // exception for arbitrary private/local literals or signed requests.
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/i.test(host) ||
+          /(?:^|\.)(localhost|local|lan|internal|home|onion)$/i.test(host)) return null
+      for (const [key,value] of address.searchParams) {
+        if (mediaAuthQuery.test(key) || !publicArtworkQuery.test(key) ||
+            !/^[A-Za-z0-9._,-]{0,128}$/.test(value)) return null
+      }
+      return tokenAbsent(address.href,token) ? address.href : null
+    }
+    const rawPath = rawPathOfAbsoluteUrl(raw), ownerPath = rawPathOfAbsoluteUrl(ownerUrl)
+    if (!rawPath || !ownerPath || hasAmbiguousPath(rawPath) || hasAmbiguousPath(ownerPath) || !staysUnderOwnerPath(address, owner)) return null
+    for (const key of [...address.searchParams.keys()]) if (mediaAuthQuery.test(key)) address.searchParams.delete(key)
+    address.hash = ''
+    if (token && !tokenAbsent(address.pathname + address.search,token)) return null
+    if (attachToken && token) address.searchParams.set(provider === 'plex' ? 'X-Plex-Token' : 'api_key',token)
+    return address.href
+  } catch { return null }
+}
+
+/** Plex root-relative references are relative to the configured proxy base. */
+export function qualifiedPlexMediaUrl(raw: unknown, ownerUrl: string, role: 'stream'|'artwork', token: string): string | null {
+  if (!validMediaUrlText(raw) || !validMediaUrlText(ownerUrl)) return null
+  try {
+    const rawOwnerPath = rawPathOfAbsoluteUrl(ownerUrl)
+    const rawPath = /^https?:\/\//i.test(raw) ? rawPathOfAbsoluteUrl(raw) : raw.split(/[?#]/,1)[0]
+    if (!rawOwnerPath || !rawPath || hasAmbiguousPath(rawOwnerPath) || hasAmbiguousPath(rawPath)) return null
+    const owner = new URL(ownerUrl)
+    if (!['http:','https:'].includes(owner.protocol) || owner.username || owner.password || owner.search || owner.hash) return null
+    let address: URL
+    if (/^https?:\/\//i.test(raw)) address = new URL(raw)
+    else {
+      if (raw.startsWith('//') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(raw) || raw.startsWith('?') || raw.startsWith('#')) return null
+      const prefix = owner.pathname.replace(/\/+$/, '') + '/'
+      const originBase = new URL(prefix,owner.origin)
+      address = new URL(raw.replace(/^\//,''), originBase)
+      if (address.origin !== owner.origin || !address.pathname.startsWith(prefix)) return null
+    }
+    return qualifiedMediaServerUrl(address.href,owner.href,role,token,'plex',true)
+  } catch { return null }
 }

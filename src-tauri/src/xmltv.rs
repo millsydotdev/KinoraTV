@@ -41,8 +41,9 @@ pub const MAX_TITLE_CHARS: usize = 300;
 pub const MAX_DESC_CHARS: usize = 1000;
 pub const MAX_CATEGORY_CHARS: usize = 80;
 pub const MAX_EPISODE_CHARS: usize = 40;
-const MAX_RATING_CHARS: usize = 32;
-const MAX_RATING_SYSTEM_CHARS: usize = 64;
+pub(crate) const MAX_RATING_CHARS: usize = 32;
+pub(crate) const MAX_RATING_SYSTEM_CHARS: usize = 64;
+pub(crate) const MAX_PROGRAMME_RATINGS: usize = 8;
 const MAX_CREDIT_CHARS: usize = 80;
 const MAX_CREDITS_ITEMS: usize = 10;
 
@@ -73,6 +74,90 @@ pub struct GuideChannel {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgrammeRating {
+    #[serde(deserialize_with = "deserialize_rating_value")]
+    pub value: Box<str>,
+    #[serde(deserialize_with = "deserialize_rating_system")]
+    pub system: Box<str>,
+}
+
+fn deserialize_rating_string<'de, D, const MAX: usize>(deserializer: D) -> Result<Box<str>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct RatingText<const MAX: usize>;
+    impl<'de, const MAX: usize> serde::de::Visitor<'de> for RatingText<MAX> {
+        type Value = Box<str>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "nonempty exact rating text with at most {MAX} characters")
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            rating_text(value, MAX)
+                .filter(|normalized| normalized.as_str() == value)
+                .map(String::into_boxed_str)
+                .ok_or_else(|| E::custom("invalid programme rating text"))
+        }
+    }
+    deserializer.deserialize_str(RatingText::<MAX>)
+}
+
+fn deserialize_rating_value<'de, D>(deserializer: D) -> Result<Box<str>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_rating_string::<D, MAX_RATING_CHARS>(deserializer)
+}
+
+fn deserialize_rating_system<'de, D>(deserializer: D) -> Result<Box<str>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_rating_string::<D, MAX_RATING_SYSTEM_CHARS>(deserializer)
+}
+
+// Missing is reserved for historical cache rows. Explicit null is not a
+// valid current list; an explicit empty array represents an unrated programme.
+fn deserialize_programme_ratings<'de, D>(
+    deserializer: D,
+) -> Result<Option<Box<[ProgrammeRating]>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedRatings;
+    impl<'de> serde::de::Visitor<'de> for BoundedRatings {
+        type Value = Option<Box<[ProgrammeRating]>>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an array of at most eight programme ratings")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut ratings = Vec::new();
+            while ratings.len() < MAX_PROGRAMME_RATINGS {
+                match seq.next_element::<ProgrammeRating>()? {
+                    Some(rating) => ratings.push(rating),
+                    None => return Ok(Some(ratings.into_boxed_slice())),
+                }
+            }
+            if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("too many programme ratings"));
+            }
+            Ok(Some(ratings.into_boxed_slice()))
+        }
+    }
+    deserializer.deserialize_seq(BoundedRatings)
+}
+
 /// Mirrored by `GuideProgramme` in `src/lib/native.ts` (with the channel added).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -93,6 +178,12 @@ pub struct Programme {
     pub rating: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating_system: Option<Box<str>>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_programme_ratings",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ratings: Option<Box<[ProgrammeRating]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_new: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,6 +567,16 @@ fn clean(raw: &str, max: usize) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Classification values are exact source metadata, not ordinary display text.
+/// Trim outer XML whitespace but do not collapse, shorten or synthesize a code.
+fn rating_text(raw: &str, max: usize) -> Option<String> {
+    let value = raw.trim();
+    (!value.is_empty()
+        && value.chars().count() <= max
+        && !value.chars().any(|ch| ch.is_control() || ch == '\u{feff}'))
+        .then(|| value.to_owned())
+}
+
 /// `xmltv_ns` episode numbers are zero-based `season.episode.part`, each optionally `n/total`.
 fn episode_from_ns(raw: &str) -> Option<String> {
     let mut parts = raw.split('.').map(|p| {
@@ -531,6 +632,7 @@ struct Pending {
     icon: Option<String>,
     rating: Option<String>,
     rating_system: Option<String>,
+    ratings: Vec<(String, String)>,
     is_new: bool,
     is_repeat: bool,
     credits: Vec<String>,
@@ -547,6 +649,7 @@ struct Raw {
     icon: Option<String>,
     rating: Option<String>,
     rating_system: Option<String>,
+    ratings: Vec<(String, String)>,
     is_new: Option<bool>,
     is_repeat: Option<bool>,
     credits: Option<Vec<String>>,
@@ -670,6 +773,7 @@ impl Builder {
             icon: p.icon,
             rating: p.rating,
             rating_system: p.rating_system,
+            ratings: p.ratings,
             is_new: p.is_new.then_some(true),
             is_repeat: p.is_repeat.then_some(true),
             credits: (!p.credits.is_empty()).then_some(p.credits),
@@ -745,6 +849,16 @@ impl Builder {
                         icon: p.icon.take().map(String::into_boxed_str),
                         rating: p.rating.take().map(String::into_boxed_str),
                         rating_system: p.rating_system.take().map(String::into_boxed_str),
+                        ratings: Some(
+                            std::mem::take(&mut p.ratings)
+                                .into_iter()
+                                .map(|(system, value)| ProgrammeRating {
+                                    value: value.into_boxed_str(),
+                                    system: system.into_boxed_str(),
+                                })
+                                .collect::<Vec<_>>()
+                                .into_boxed_slice(),
+                        ),
                         is_new: p.is_new,
                         is_repeat: p.is_repeat,
                         credits: p.credits.take().map(|c| {
@@ -892,6 +1006,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
     // The field being read, the stack depth of its element, and its text so far.
     let mut field: Option<(Field, usize)> = None;
     let mut text_buf = String::new();
+    let mut text_truncated = false;
     let mut current_rating_system: Option<String> = None;
 
     loop {
@@ -951,12 +1066,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                     if n == "rating" {
                         current_rating_system = Some(
                             attr_cow(e, "system")?
-                                .map(|raw| raw.trim().to_owned())
-                                .filter(|value| {
-                                    !value.is_empty()
-                                        && value.chars().count() <= MAX_RATING_SYSTEM_CHARS
-                                        && !value.chars().any(char::is_control)
-                                })
+                                .and_then(|raw| rating_text(&raw, MAX_RATING_SYSTEM_CHARS))
                                 .unwrap_or_else(|| "unknown".to_owned()),
                         );
                         Elem::Rating
@@ -998,7 +1108,11 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                     }
                 }
                 (Some(Elem::Rating), "value") => {
-                    if field.is_none() && programme.as_ref().is_some_and(|p| p.rating.is_none()) {
+                    if field.is_none()
+                        && programme
+                            .as_ref()
+                            .is_some_and(|p| p.ratings.len() < MAX_PROGRAMME_RATINGS)
+                    {
                         field = Some((Field::RatingValue, stack.len() + 1));
                     }
                     Elem::Other
@@ -1018,6 +1132,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
             stack.push(elem);
             if field.is_some_and(|(_, d)| d == stack.len()) {
                 text_buf.clear();
+                text_truncated = false;
             }
             if !empty {
                 continue;
@@ -1042,7 +1157,15 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                             Field::RatingValue => MAX_RATING_CHARS,
                             Field::CreditPerson => MAX_CREDIT_CHARS,
                         };
-                        let value = clean(&text_buf, max);
+                        let value = if matches!(f, Field::RatingValue) {
+                            if text_truncated {
+                                None
+                            } else {
+                                rating_text(&text_buf, max)
+                            }
+                        } else {
+                            clean(&text_buf, max)
+                        };
                         text_buf.clear();
                         if let (Field::DisplayName, Some(c)) = (f, channel.as_mut()) {
                             c.1 = value;
@@ -1055,9 +1178,20 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                                 Field::Onscreen => p.onscreen = value,
                                 Field::XmltvNs => p.xmltv_ns = value,
                                 Field::RatingValue => {
-                                    if value.is_some() && p.rating.is_none() {
-                                        p.rating = value;
-                                        p.rating_system = current_rating_system.clone();
+                                    if let Some(value) = value {
+                                        let system =
+                                            current_rating_system.as_deref().unwrap_or("unknown");
+                                        if p.ratings.len() < MAX_PROGRAMME_RATINGS
+                                            && !p.ratings.iter().any(|(s, v)| {
+                                                s.as_str() == system && v == &value
+                                            })
+                                        {
+                                            if p.ratings.is_empty() {
+                                                p.rating = Some(value.clone());
+                                                p.rating_system = Some(system.to_owned());
+                                            }
+                                            p.ratings.push((system.to_owned(), value));
+                                        }
                                     }
                                 }
                                 Field::CreditPerson => {
@@ -1096,12 +1230,12 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
             }
             Event::Text(t) => {
                 if field.is_some() {
-                    push_capped(&mut text_buf, &t.xml10_content());
+                    text_truncated |= push_capped(&mut text_buf, &t.xml10_content());
                 }
             }
             Event::CData(t) => {
                 if field.is_some() {
-                    push_capped(&mut text_buf, &t.xml10_content());
+                    text_truncated |= push_capped(&mut text_buf, &t.xml10_content());
                 }
             }
             Event::GeneralRef(r) => {
@@ -1118,7 +1252,7 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
                     Err(_) => return Err(malformed(reader.buffer_position())),
                 };
                 if field.is_some() {
-                    push_capped(&mut text_buf, &resolved);
+                    text_truncated |= push_capped(&mut text_buf, &resolved);
                 }
             }
             Event::Decl(d) => {
@@ -1156,16 +1290,15 @@ pub fn parse(text: &str, now: i64, limits: Limits) -> Result<Guide, IngestError>
 
 /// Field text is gathered up to a bound well above any kept length, so one huge text node cannot
 /// grow memory beyond the input itself.
-fn push_capped(buf: &mut String, s: &str) {
+fn push_capped(buf: &mut String, s: &str) -> bool {
     const MAX_GATHER: usize = 16 * 1024;
-    if buf.len() < MAX_GATHER {
-        let room = MAX_GATHER - buf.len();
-        let mut end = s.len().min(room);
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        buf.push_str(&s[..end]);
+    let room = MAX_GATHER.saturating_sub(buf.len());
+    let mut end = s.len().min(room);
+    while !s.is_char_boundary(end) {
+        end -= 1;
     }
+    buf.push_str(&s[..end]);
+    end < s.len()
 }
 
 #[cfg(test)]
@@ -1230,6 +1363,7 @@ mod tests {
                 icon: Some("https://img.example/p.png".into()),
                 rating: None,
                 rating_system: None,
+                ratings: Some(Vec::new().into_boxed_slice()),
                 is_new: None,
                 is_repeat: None,
                 credits: None,
@@ -1438,6 +1572,8 @@ mod tests {
                  <rating system="MPAA"><value></value></rating>
                  <rating system="BBFC"><value>15</value></rating>
                  <rating system="MPAA"><value>PG-13</value></rating>
+                 <rating system="MPAA"><value>PG-13</value></rating>
+                 <rating system="US TV Parental Guidelines"><value>TV-14</value></rating>
                  <new/>
                  <credits>
                    <director>Jane Doe</director>
@@ -1455,6 +1591,14 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].rating.as_deref(), Some("15"));
         assert_eq!(s[0].rating_system.as_deref(), Some("BBFC"));
+        assert_eq!(
+            s[0].ratings.as_deref(),
+            Some(&[
+                ProgrammeRating { value: "15".into(), system: "BBFC".into() },
+                ProgrammeRating { value: "PG-13".into(), system: "MPAA".into() },
+                ProgrammeRating { value: "TV-14".into(), system: "US TV Parental Guidelines".into() },
+            ][..])
+        );
         assert_eq!(s[0].is_new, Some(true));
         assert_eq!(s[0].is_repeat, None);
         assert_eq!(
@@ -1471,7 +1615,54 @@ mod tests {
         assert_eq!(s[1].is_repeat, Some(true));
         assert_eq!(s[1].rating.as_deref(), Some("12"));
         assert_eq!(s[1].rating_system.as_deref(), Some("unknown"));
+        assert_eq!(
+            s[1].ratings.as_deref(),
+            Some(&[ProgrammeRating {
+                value: "12".into(),
+                system: "unknown".into(),
+            }][..])
+        );
         assert_eq!(s[1].credits, None);
+    }
+
+    #[test]
+    fn rating_pairs_are_bounded_and_keep_first_source_order() {
+        let ratings: String = (0..12)
+            .map(|n| format!(r#"<rating system="S{n}"><value>{n}</value></rating>"#))
+            .collect();
+        let g = guide(&format!(r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>{ratings}</programme>"#));
+        let p = &g.schedules[0][0];
+        let pairs = p.ratings.as_deref().unwrap();
+        assert_eq!(pairs.len(), MAX_PROGRAMME_RATINGS);
+        assert_eq!(p.rating.as_deref(), Some("0"));
+        assert_eq!(p.rating_system.as_deref(), Some("S0"));
+        for (n, pair) in pairs.iter().enumerate() {
+            assert_eq!(pair.value.as_ref(), n.to_string());
+            assert_eq!(pair.system.as_ref(), format!("S{n}"));
+        }
+    }
+
+    #[test]
+    fn ratings_are_not_display_text_truncated_or_reclassified() {
+        let exact = "x".repeat(MAX_RATING_CHARS);
+        let over = format!("{exact} x");
+        let huge = format!("PG{}x", " ".repeat(20_000));
+        let g = guide(&format!(r#"<channel id="c"/><programme start="20260329120000" stop="20260329130000" channel="c"><title>Rated</title>
+            <rating system="MPAA"><value>{over}</value></rating>
+            <rating system="MPAA"><value>PG&#x7f;13</value></rating>
+            <rating system="MPAA"><value>&#xfeff;PG</value></rating>
+            <rating system="MPAA"><value>{huge}</value></rating>
+            <rating system="Fixture"><value>{exact}</value></rating>
+            <rating system="&#xfeff;MPAA"><value>PG</value></rating>
+            <rating system="MPAA"><value> PG-13 </value></rating>
+            </programme>"#));
+        let p = &g.schedules[0][0];
+        let pairs = p.ratings.as_deref().unwrap();
+        assert_eq!(pairs.len(), 3);
+        assert_eq!(p.rating.as_deref(), Some(exact.as_str()));
+        assert_eq!(pairs[0].value.as_ref(), exact.as_str());
+        assert_eq!(pairs[1].system.as_ref(), "unknown");
+        assert_eq!(pairs[2].value.as_ref(), "PG-13");
     }
 
     #[test]

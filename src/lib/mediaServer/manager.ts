@@ -9,12 +9,18 @@
 
 import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
-import { PlexAdapter } from './plex'
+import { PlexAdapter, plexClientIdentifier } from './plex'
 import { MediaServerCatalogueAccessError } from './transport'
 import {musicCatalogueId,type MediaServerMusicCatalogue} from './musicCatalogue'
 import { inNativeShell, loadMediaServerTokensVault, saveMediaServerTokensVault } from '../native'
 import {
   transcodePresetToBitrate,
+  qualifiedMediaServerUrl,
+  hasMediaServerCredentialMaterial,
+  MediaServerPartialSyncError,
+  makeMediaServerSyncOwner,
+  sameMediaServerSyncOwner,
+  type MediaServerSyncOwner,
   type MediaServerConfig,
   type MediaServerConnectionTest,
   type MediaServerItem,
@@ -130,20 +136,55 @@ export class MediaServerManager {
   private credentialsReady: Promise<void> | null = null
   private sessionOnlyCredentials = false
   private mutationQueue: Promise<void> = Promise.resolve()
+  private episodeGenerations = new Map<string, object>()
   private catalogueOperations = new Map<string, symbol>()
+  private syncOwnerOccurrences = new Map<string, symbol>()
   private catalogueMutations = new Set<string>()
   private musicCatalogueOperations = new Map<string,Map<string,symbol>>()
   private musicCatalogueOwners = new WeakMap<MediaServerMusicCatalogue,{owner:MediaServerConfig;token:string;operation:symbol}>()
+  private playbackSessionOwners = new WeakMap<MediaServerPlaybackSession,{
+    adapter: JellyfinAdapter | EmbyAdapter | PlexAdapter
+    receipt: MediaServerPlaybackSession
+    sourceCurrent: () => boolean
+    timeline?: {key: string; occurrence: symbol}
+  }>()
+  private playbackIntents = new Map<string,symbol>()
+  private playbackTimelineOwners = new Map<string,symbol>()
+  private playbackTimelineQueue = new Map<string,Promise<unknown>>()
+
+  private async serializePlaybackTimeline<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.playbackTimelineQueue.get(key) ?? Promise.resolve()
+    const current = previous.catch(()=>undefined).then(work)
+    this.playbackTimelineQueue.set(key,current)
+    try { return await current } finally {
+      if (this.playbackTimelineQueue.get(key) === current) this.playbackTimelineQueue.delete(key)
+    }
+  }
 
   private beginCatalogueOperation(id: string): symbol {
+    this.episodeGenerations.set(id, {})
     const operation = Symbol()
     this.catalogueOperations.set(id, operation)
     return operation
   }
 
   private retireCatalogueOperation(id: string): void {
+    // A scope/connection mutation retires queued intents too, including A→B→A.
+    // Discovery and successful publication do not retire this occurrence.
+    this.syncOwnerOccurrences.delete(id)
+    this.episodeGenerations.set(id, {})
     this.catalogueOperations.delete(id)
     this.musicCatalogueOperations.delete(id)
+  }
+
+  /** Called at the point a saved/displayed source becomes a sync intent. */
+  captureSyncOwner(config: MediaServerConfig): MediaServerSyncOwner {
+    let occurrence = this.syncOwnerOccurrences.get(config.id)
+    if (!occurrence) {
+      occurrence = Symbol()
+      this.syncOwnerOccurrences.set(config.id,occurrence)
+    }
+    return makeMediaServerSyncOwner(config,occurrence)
   }
 
   private finishCatalogueOperation(id: string, operation: symbol): void {
@@ -334,7 +375,7 @@ export class MediaServerManager {
   async saveNewServer(
     input: Pick<MediaServerConfig, 'serverType' | 'name' | 'url' | 'authToken' | 'userId' | 'username' | 'transcodeQuality'>,
     restored?: Pick<MediaServerConfig, 'id' | 'serverType' | 'url'>,
-  ): Promise<{ id: string; credentialPersistence: 'secure' | 'session-only'; retiredRestoredAddress: boolean }> {
+  ): Promise<{ id: string; credentialPersistence: 'secure' | 'session-only'; retiredRestoredAddress: boolean; syncOwner: MediaServerSyncOwner }> {
     return this.mutateServers(async () => {
       await this.ensureCredentials()
       if (!usableToken(input.authToken) || (input.serverType !== 'plex' && !input.userId?.trim())) {
@@ -395,7 +436,7 @@ export class MediaServerManager {
         if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw new Error('Unconfirmed server configuration')
         this.credentialTokens = new Map(this.credentialTokens).set(id, input.authToken)
         this.sessionOnlyCredentials = this.sessionOnlyCredentials || !secure
-        return { id, credentialPersistence: secure ? 'secure' : 'session-only', retiredRestoredAddress }
+        return { id, credentialPersistence: secure ? 'secure' : 'session-only', retiredRestoredAddress, syncOwner:this.captureSyncOwner(row) }
       } catch {
         if (vaultAttempted && previousVault !== null) {
           let rolledBack = false
@@ -602,13 +643,51 @@ export class MediaServerManager {
   /**
    * Syncs enabled video libraries, or reports why no import was attempted.
    */
-  async syncServer(serverId: string): Promise<MediaServerSyncResult> {
-    await this.ensureCredentials()
-    const initial = this.loadServers().find((s) => s.id === serverId)
-    if (!initial) throw new Error(`Server ${serverId} not found.`)
+  async syncServer(
+    serverId: string,
+    expectedOwner?: MediaServerSyncOwner,
+    onSettledOwner?: (owner: MediaServerSyncOwner) => void,
+  ): Promise<MediaServerSyncResult> {
+    // Capture before the first await (or accept the exact already-displayed/saved
+    // receipt). A later row with the same ID is not the original sync intent.
+    const retired = (): MediaServerSyncResult => ({
+      status: 'skipped', reason: 'source-changed', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
+    })
+    const requested = this.loadServers().find(s => s.id === serverId)
+    if (!requested) {
+      if (expectedOwner) return retired()
+      throw new Error(`Server ${serverId} not found.`)
+    }
+    const intent = expectedOwner ? Object.freeze({...expectedOwner}) : this.captureSyncOwner(requested)
+    if (!sameMediaServerSyncOwner(intent,this.captureSyncOwner(requested))) return retired()
+    const reportSettledOwner = (owner: MediaServerSyncOwner) => {
+      try { onSettledOwner?.(owner) }
+      catch { /* Feedback observation cannot change the manager's result. */ }
+    }
+    const currentIntent = () => {
+      const current = this.loadServers().find(s => s.id === serverId)
+      return current && !this.catalogueMutations.has(serverId) &&
+        sameMediaServerSyncOwner(intent,this.captureSyncOwner(current)) ? current : null
+    }
+    try { await this.ensureCredentials() }
+    catch (error) {
+      const current = currentIntent()
+      if (!current) return retired()
+      if (!this.catalogueOperations.has(serverId)) reportSettledOwner(this.captureSyncOwner(current))
+      throw error
+    }
+    const initial = currentIntent()
+    if (!initial) return retired()
     let server = initial
     const token = this.credentialTokens.get(serverId) || ''
-    const adapter = this.getAdapter({ ...server, authToken: token })
+    let adapter: ReturnType<MediaServerManager['getAdapter']>
+    try { adapter = this.getAdapter({ ...server, authToken: token }) }
+    catch (error) {
+      const current = currentIntent()
+      if (!current) return retired()
+      if (!this.catalogueOperations.has(serverId)) reportSettledOwner(this.captureSyncOwner(current))
+      throw error
+    }
     const operation = this.beginCatalogueOperation(serverId)
     try {
       if(server.libraries!==undefined&&(!Array.isArray(server.libraries)||new Set(server.libraries.map(library=>library?.id)).size!==server.libraries.length)){
@@ -616,9 +695,6 @@ export class MediaServerManager {
       }
       const knownScope = server.libraries && classifyMediaServerLibraries(server.libraries)
       // Allow retrying library discovery after the user adds their first video library.
-      const retired = (): MediaServerSyncResult => ({
-        status: 'skipped', reason: 'source-changed', unsupportedLibraryCount: 0, disabledVideoLibraryCount: 0,
-      })
       const ownsCatalogue = () => this.ownsCatalogueOperation(server, token, operation)
       let scope
       try {
@@ -654,7 +730,7 @@ export class MediaServerManager {
         if (!ownsCatalogue()) return retired()
         try {
           const items = await adapter.getItems(lib.id, server.id, ownsCatalogue)
-          if(items.some(item=>item.serverId!==server.id||item.libraryId!==lib.id||typedCatalogueIdentity(item)===null)){
+          if(items.some(item=>item.serverId!==server.id||item.serverType!==server.serverType||item.libraryId!==lib.id||typedCatalogueIdentity(item)===null)){
             throw new Error('Media server returned an unowned catalogue item.')
           }
           allItems.push(...items)
@@ -683,14 +759,22 @@ export class MediaServerManager {
       if(ambiguousCatalogueIdentities(syncedItems).size>0)throw new Error(ambiguousCatalogueMessage)
       this.cacheServerItems(server, syncedItems)
       if (failedLibraryIds.size > 0) {
-        const recovery = accessError ? accessError.status === 401 ? ' Sign in again on your media server.' : ' Check permissions on your media server.' : ''
-        throw new Error(`Could not sync ${failedLibraryIds.size} of ${eligibleLibraries.length} media libraries. Previous items for those libraries were kept.${recovery}`)
+        const recovery = accessError ? accessError.status === 401 ? 'signin' : 'permissions' : 'retry'
+        throw new MediaServerPartialSyncError(failedLibraryIds.size, eligibleLibraries.length, recovery)
       }
       if (!this.writeCatalogueMetadata(server, { lastConnected: new Date().toISOString() })) return retired()
       this.setCatalogueAccessIssue(serverId, null)
 
-      return { status: 'synced', items: syncedItems, syncedLibraryCount: eligibleLibraries.length, ...counts }
+      const receipt = this.catalogueUrlOwner(server)
+      if (!receipt || !ownsCatalogue()) return retired()
+      return { status: 'synced', items: syncedItems.map(item => this.restoreItemCredentials(item, server, receipt.token)), syncedLibraryCount: eligibleLibraries.length, ...counts }
     } finally {
+      // Discovery may legitimately establish a new library scope. Hand local
+      // feedback the actual still-owned settlement scope while the manager's
+      // operation/token fence is live, never a re-acquired same-ID source.
+      if (onSettledOwner && this.ownsCatalogueOperation(server,token,operation)) {
+        reportSettledOwner(this.captureSyncOwner(server))
+      }
       this.finishCatalogueOperation(serverId, operation)
     }
   }
@@ -704,8 +788,11 @@ export class MediaServerManager {
       const map=this.readCachedMap()
       const active = this.loadServers()
       return active.filter((server) => !server.requiresReauthentication && hasAdmittedCatalogue(server) && (serverId === undefined || server.id === serverId))
-        .flatMap(server=>unambiguousCatalogueItems(this.readOwnedCachedRows(server,map)))
-        .map((item) => this.restoreItemCredentials(item))
+        .flatMap(server=>{
+          const rows=unambiguousCatalogueItems(this.readOwnedCachedRows(server,map))
+          const receipt=this.catalogueUrlOwner(server)
+          return receipt ? rows.map(item=>this.restoreItemCredentials(item,server,receipt.token)) : []
+        })
     } catch {
       return []
     }
@@ -735,7 +822,7 @@ export class MediaServerManager {
     }
     const eligible=server.libraries===undefined?null:new Set(server.libraries.filter(library=>
       library&&libraryCounts.get(library.id)===1&&library.enabled!==false&&(library.kind==='movies'||library.kind==='series')).map(library=>library.id))
-    return (rows as MediaServerItem[]).filter(item=>item.serverId===server.id&&(eligible===null||eligible.has(item.libraryId)))
+    return (rows as MediaServerItem[]).filter(item=>item.serverId===server.id&&item.serverType===server.serverType&&(eligible===null||eligible.has(item.libraryId)))
   }
 
   /** Refuse raw calls for a quarantined typed identity as well as hiding its cards. */
@@ -763,7 +850,7 @@ export class MediaServerManager {
     // membership reappears later (or the storage write is refused).
     let musicScopeChanged=true
     try{musicScopeChanged=!sameCatalogueScope(previous,next)}catch{/* invalid previous scope cannot retain a receipt */}
-    if(musicScopeChanged)this.musicCatalogueOperations.delete(owner.id)
+    if(musicScopeChanged){this.musicCatalogueOperations.delete(owner.id);this.episodeGenerations.set(owner.id,{})}
     servers[idx]=next
     try {
       const raw=JSON.stringify(servers)
@@ -771,6 +858,7 @@ export class MediaServerManager {
       if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw Error('Unconfirmed catalogue metadata')
     } catch {
       this.musicCatalogueOperations.delete(owner.id)
+      this.episodeGenerations.set(owner.id,{})
       throw new Error('Could not save updated media server catalogue details. Try again.')
     }
     return true
@@ -779,14 +867,14 @@ export class MediaServerManager {
   private cacheServerItems(owner: MediaServerConfig, items: MediaServerItem[]): void {
     const admission=readCatalogueAdmission(owner)
     if(admission.status==='blocked')throw new CatalogueSourceChanged()
-    if(items.some(item=>typedCatalogueIdentity(item)===null)||ambiguousCatalogueIdentities(items).size>0)throw new Error(ambiguousCatalogueMessage)
+    if(items.some(item=>item.serverId!==owner.id||item.serverType!==owner.serverType||typedCatalogueIdentity(item)===null)||ambiguousCatalogueIdentities(items).size>0)throw new Error(ambiguousCatalogueMessage)
     const before=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
     let written:string|undefined
     try {
       const existing:unknown=before===null?{}:JSON.parse(before)
       if(!existing||typeof existing!=='object'||Array.isArray(existing))throw new Error('Unreadable cache')
       const map=existing as Record<string,MediaServerItem[]>
-      map[owner.id]=items.map(item=>this.scrubItemCredentials(item))
+      map[owner.id]=items.map(item=>this.scrubItemCredentials(item,owner,this.credentialTokens.get(owner.id)))
       written=JSON.stringify(map)
       localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY,written)
       if(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)!==written)throw new Error('Unconfirmed catalogue')
@@ -831,30 +919,80 @@ export class MediaServerManager {
    * Retrieves seasons for a TV series on a media server.
    */
   async getSeasons(serverId: string, seriesId: string): Promise<MediaServerSeason[]> {
-    await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) throw new Error(`Server ${serverId} not found.`)
-    if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
+    const { adapter, current } = await this.admitSeriesRead(serverId, seriesId)
+    try {
+      if (!current()) throw new CatalogueSourceChanged()
+      const seasons = await adapter.getSeasons(seriesId)
+      if (!current()) throw new CatalogueSourceChanged()
+      return this.validateSeriesSeasons(seasons, seriesId)
+    } catch (error) {
+      if (!current() || error instanceof CatalogueSourceChanged) throw Error('Media server source changed before series details finished.')
+      throw Error('Could not verify media server seasons.')
+    }
+  }
+
+  private validateSeriesSeasons(seasons: MediaServerSeason[], seriesId: string): MediaServerSeason[] {
+    if (seasons.some(row => row.seriesId !== seriesId || !musicCatalogueId(row.id)) ||
+        new Set(seasons.map(row => row.id)).size !== seasons.length) throw Error('Invalid media server season ownership.')
+    return seasons
+  }
+
+  private async admitSeriesRead(serverId: string, seriesId: string) {
+    try { await this.ensureCredentials() } catch { throw Error('Media server credentials could not be verified.') }
+    if (!musicCatalogueId(seriesId)) throw Error('Invalid media server series identity.')
+    let owner: MediaServerConfig | undefined
+    try { owner = this.readServersStrict().find(row => row.id === serverId) } catch { throw Error('Media server source ownership could not be verified.') }
+    const token = this.credentialTokens.get(serverId) || ''
+    if (!owner || this.isGuarded(owner) || !hasAdmittedCatalogue(owner))
+      throw Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
     const accessIssue = this.getCatalogueAccessIssue(serverId)
-    if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
-    this.requireUnambiguousCatalogueIdentity(server,seriesId,'series')
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    return adapter.getSeasons(seriesId)
+    if (accessIssue) throw Error(describeMediaServerCatalogueAccess(accessIssue))
+    if (!usableToken(token)) throw Error('Connect the current media server before reading series details.')
+    // Unknown or unreadable access state is not an admission.
+    const accessCurrent = () => !this.catalogueAccess.has(serverId) && localStorage.getItem(accessKey(serverId)) === null
+    const readSeries = (server: MediaServerConfig) => {
+      const rows = this.readOwnedCachedRows(server).filter(row => row.id === seriesId && row.kind === 'series')
+      if (rows.length !== 1 || rows[0]!.serverType !== server.serverType) return null
+      return JSON.stringify(rows[0])
+    }
+    let series: string | null
+    try { series = readSeries(owner); if (!series || !accessCurrent()) throw Error() } catch { throw Error('Series catalogue ownership could not be verified.') }
+    const generation = this.episodeGenerations.get(serverId)
+    const current = () => {
+      try {
+        const live = this.readServersStrict().find(row => row.id === serverId)
+        return Boolean(live && !this.isGuarded(live) && sameCatalogueScope(live, owner) &&
+          hasAdmittedCatalogue(live) && readSeries(live) === series && accessCurrent() &&
+          !this.catalogueMutations.has(serverId) && !this.catalogueOperations.has(serverId) &&
+          this.episodeGenerations.get(serverId) === generation && this.credentialTokens.get(serverId) === token)
+      } catch { return false }
+    }
+    if (!current()) throw Error('Media server source changed before series details finished.')
+    return {adapter: this.getAdapter({...owner, authToken:token}), current}
   }
 
   /**
-   * Retrieves episodes for a TV series and season on a media server.
+   * Fresh parent membership is required before calling the season endpoint.
+   * No caller-supplied or cross-generation season ID can authorize a request.
    */
   async getEpisodes(serverId: string, seriesId: string, seasonId: string): Promise<MediaServerEpisode[]> {
-    await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) throw new Error(`Server ${serverId} not found.`)
-    if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
-    const accessIssue = this.getCatalogueAccessIssue(serverId)
-    if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
-    this.requireUnambiguousCatalogueIdentity(server,seriesId,'series')
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    return adapter.getEpisodes(seriesId, seasonId)
+    if (!musicCatalogueId(seasonId)) throw Error('Invalid media server season identity.')
+    const { adapter, current } = await this.admitSeriesRead(serverId, seriesId)
+    try {
+      if (!current()) throw new CatalogueSourceChanged()
+      const seasons = this.validateSeriesSeasons(await adapter.getSeasons(seriesId), seriesId)
+      if (!current()) throw new CatalogueSourceChanged()
+      const season = seasons.find(row => row.id === seasonId)
+      if (!season) throw Error('Season is not owned by the requested series.')
+      const episodes = await adapter.getEpisodes(seriesId, seasonId)
+      if (!current()) throw new CatalogueSourceChanged()
+      if (episodes.some(row => row.seriesId !== seriesId || row.seasonId !== seasonId || !musicCatalogueId(row.id)) ||
+          new Set(episodes.map(row => row.id)).size !== episodes.length) throw Error('Invalid episode ownership.')
+      return episodes
+    } catch (error) {
+      if (!current() || error instanceof CatalogueSourceChanged) throw Error('Media server source changed before series details finished.')
+      throw Error('Could not verify media server episode ownership.')
+    }
   }
 
   /**
@@ -882,13 +1020,43 @@ export class MediaServerManager {
     itemId: string,
     opts: PlaybackSessionOptions = {},
   ): Promise<MediaServerPlaybackSession> {
+    const requested = this.loadServers().find(s => s.id === serverId)
+    if (!requested) throw new Error(`Server ${serverId} not found.`)
+    // Request order decides the current negotiation for a device/endpoint.
+    // Plex's explicit client identifier defines its shared timeline; distinct
+    // clients on the same endpoint remain independent.
+    const endpoint = new URL(requested.url)
+    const key = JSON.stringify([requested.serverType,endpoint.origin,endpoint.pathname.replace(/\/+$/, ''),
+      ...(requested.serverType === 'plex' ? [plexClientIdentifier(requested.clientIdentifier)] : [])])
+    const occurrence = Symbol()
+    this.playbackIntents.set(key,occurrence)
+    const current = () => this.playbackIntents.get(key)===occurrence
+    try { return await this.negotiatePlaybackSession(requested,itemId,opts,current) }
+    finally { if (current()) this.playbackIntents.delete(key) }
+  }
+
+  private async negotiatePlaybackSession(
+    requested: MediaServerConfig, itemId: string, opts: PlaybackSessionOptions, isCurrentIntent: () => boolean,
+  ): Promise<MediaServerPlaybackSession> {
+    const serverId = requested.id
+    const intent = this.captureSyncOwner(requested)
+    const changed = () => new Error('Media-server source changed before playback was ready. Select the current source again.')
     await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) throw new Error(`Server ${serverId} not found.`)
+    const server = this.loadServers().find(s => s.id === serverId)
+    if (!isCurrentIntent() || !server || !sameMediaServerSyncOwner(intent,this.captureSyncOwner(server)) || this.catalogueMutations.has(serverId)) throw changed()
     if(!hasAdmittedCatalogue(server))throw new Error('The current media-server catalogue has not been verified. Sync it in Sources before playing.')
     const accessIssue = this.getCatalogueAccessIssue(serverId)
     if (accessIssue) throw new Error(describeMediaServerCatalogueAccess(accessIssue))
     this.requireUnambiguousCatalogueIdentity(server,itemId)
+    const token = this.credentialTokens.get(serverId) || ''
+    const sourceCurrent = () => {
+      const current = this.loadServers().find(s=>s.id===serverId)
+      if (!current || !sameMediaServerSyncOwner(intent,this.captureSyncOwner(current)) || this.catalogueMutations.has(serverId) ||
+          (this.credentialTokens.get(serverId) || '') !== token || !hasAdmittedCatalogue(current) || this.getCatalogueAccessIssue(serverId)) return false
+      try { this.requireUnambiguousCatalogueIdentity(current,itemId); return true }
+      catch { return false }
+    }
+    const ownsPlaybackSource = () => isCurrentIntent() && sourceCurrent()
 
     const effectiveOpts: PlaybackSessionOptions = {
       ...opts,
@@ -898,54 +1066,97 @@ export class MediaServerManager {
         (server.transcodeQuality !== undefined && server.transcodeQuality !== 'original'),
     }
 
-    const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-    if (server.serverType === 'plex') {
-      const cached = this.getCachedItems(serverId).find((it) => it.id === itemId && it.kind === 'movie')
-      return (adapter as PlexAdapter).startPlaybackSession(
-        serverId,
-        itemId,
-        effectiveOpts,
-        cached?.streamUrl,
-      )
+    const adapter = this.getAdapter({ ...server, authToken: token })
+    if (!ownsPlaybackSource()) throw changed()
+    let timeline: {key: string; occurrence: symbol} | undefined
+    const notify = async (sessionId: string, action: () => Promise<void>): Promise<boolean> => {
+      if (!ownsPlaybackSource()) return false
+      // A local server ID or credential replacement must not make a shared
+      // provider timeline unique. Plex's callback supplies its exact client ID;
+      // Jellyfin/Emby supply their server-issued playback session ID.
+      const endpoint = new URL(server.url)
+      const key = JSON.stringify([server.serverType,endpoint.origin,endpoint.pathname.replace(/\/+$/, ''),
+        server.serverType === 'plex' ? sessionId : sessionId.toLowerCase()])
+      return this.serializePlaybackTimeline(key, async () => {
+        if (!ownsPlaybackSource()) return false
+        const occurrence = Symbol()
+        this.playbackTimelineOwners.set(key,occurrence)
+        timeline = {key,occurrence}
+        await action()
+        return true
+      })
     }
-    return (adapter as JellyfinAdapter | EmbyAdapter).startPlaybackSession(
-      serverId,
-      itemId,
-      effectiveOpts,
-    )
+    const started = server.serverType === 'plex'
+      ? await (adapter as PlexAdapter).startPlaybackSession(serverId,itemId,effectiveOpts,
+          this.getCachedItems(serverId).find(it=>it.id===itemId&&it.kind==='movie')?.streamUrl,notify)
+      : await (adapter as JellyfinAdapter | EmbyAdapter).startPlaybackSession(serverId,itemId,effectiveOpts,notify)
+    const identityMatches = started.serverId===serverId && started.serverType===server.serverType && started.itemId===itemId
+    const timelineOwned = () => timeline && this.playbackTimelineOwners.get(timeline.key)===timeline.occurrence
+    if (!identityMatches || !ownsPlaybackSource() || (timeline && !timelineOwned())) {
+      // Negotiation alone is not evidence of an active playback timeline.
+      if (identityMatches && (timelineOwned() || (server.serverType==='plex' && timeline))) {
+        await this.stopAdmittedPlayback({adapter,receipt:started,timeline},0)
+      }
+      throw changed()
+    }
+    this.playbackSessionOwners.set(started,{adapter,receipt:{...started},timeline,sourceCurrent})
+    return started
   }
 
-  /**
-   * Reports playback stop and terminates active server-side transcoding jobs.
-   */
+  private async stopAdmittedPlayback(
+    admitted: {adapter: JellyfinAdapter | EmbyAdapter | PlexAdapter; receipt: MediaServerPlaybackSession; timeline?: {key: string; occurrence: symbol}},
+    positionMs: number,
+  ): Promise<void> {
+    if (!admitted.timeline) return
+    const {key,occurrence}=admitted.timeline
+    await this.serializePlaybackTimeline(key, async () => {
+      const current = () => this.playbackTimelineOwners.get(key)===occurrence
+      // Plex may still own a unique retired transcode nonce, but only the
+      // current client timeline may emit a shared stopped state.
+      if (!current() && admitted.receipt.serverType!=='plex') return
+      try {
+        await admitted.adapter.stopPlaybackSession(admitted.receipt,positionMs,current)
+      } catch { /* best-effort original session cleanup */ }
+      finally { if (current()) this.playbackTimelineOwners.delete(key) }
+    })
+  }
+
+  /** Stops only the exact manager-admitted session, using its original adapter. */
   async stopPlaybackSession(
     session: MediaServerPlaybackSession,
     positionMs = 0,
   ): Promise<void> {
-    await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === session.serverId)
-    if (!server) return
-    try {
-      const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(session.serverId) || '' })
-      await adapter.stopPlaybackSession(session, positionMs)
-    } catch {
-      // Non-fatal
-    }
+    const admitted = this.playbackSessionOwners.get(session)
+    if (!admitted) return
+    this.playbackSessionOwners.delete(session)
+    await this.stopAdmittedPlayback(admitted,positionMs)
   }
 
-  /**
-   * Reports playback progress back to the upstream media server.
-   */
-  async reportProgress(serverId: string, update: PlaybackProgressUpdate): Promise<void> {
-    await this.ensureCredentials()
-    const server = this.loadServers().find((s) => s.id === serverId)
-    if (!server) return
-    try {
-      const adapter = this.getAdapter({ ...server, authToken: this.credentialTokens.get(serverId) || '' })
-      await adapter.reportProgress(update)
-    } catch {
-      // Non-fatal
+  /** Reports progress only through the exact admitted playback receipt. */
+  async reportProgress(
+    session: MediaServerPlaybackSession,
+    update: Omit<PlaybackProgressUpdate,'itemId'|'playSessionId'|'mediaSourceId'>,
+  ): Promise<void> {
+    const admitted=this.playbackSessionOwners.get(session)
+    if (!admitted || !admitted.sourceCurrent() || !Number.isSafeInteger(update.positionMs) ||
+        !Number.isSafeInteger(update.durationMs) || update.positionMs<0 || update.durationMs<=0 ||
+        update.positionMs>update.durationMs || update.positionMs>Math.floor(Number.MAX_SAFE_INTEGER/10000)) return
+    const receipt=admitted.receipt
+    const evidence:PlaybackProgressUpdate={
+      itemId:receipt.itemId,playSessionId:receipt.playSessionId,mediaSourceId:receipt.mediaSourceId,
+      positionMs:update.positionMs,durationMs:update.durationMs,isPaused:update.isPaused===true,
+      isCompleted:update.isCompleted===true && update.positionMs/update.durationMs>=0.9,
     }
+    const publish=async()=> {
+      if (!admitted.sourceCurrent()) return
+      try { await admitted.adapter.reportProgress(evidence) } catch { /* non-fatal original owner report */ }
+    }
+    if (!admitted.timeline) return
+    const {key,occurrence}=admitted.timeline
+    await this.serializePlaybackTimeline(key,async()=>{
+      if(this.playbackTimelineOwners.get(key)!==occurrence) return
+      await publish()
+    })
   }
 
   private ensureCredentials(): Promise<void> {
@@ -989,7 +1200,13 @@ export class MediaServerManager {
       const rawItems = localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
       if (rawItems) {
         const itemMap = JSON.parse(rawItems) as Record<string, MediaServerItem[]>
-        const scrubbed = Object.fromEntries(Object.entries(itemMap).map(([id, items]) => [id, items.map((item) => this.scrubItemCredentials(item))]))
+        const scrubbed = Object.fromEntries(Object.entries(itemMap).map(([id, items]) => {
+          const matches = servers.filter(row => row?.id === id) as MediaServerConfig[]
+          const owner = matches.length === 1 ? matches[0] : undefined
+          return [id,items.map(item=>this.migrateItemCredentials(item,
+            owner && item.serverId===owner.id && item.serverType===owner.serverType ? owner : undefined,
+            this.credentialTokens.get(id)))]
+        }))
         // Do not rewrite unchanged legacy bytes merely because a cold read
         // quarantines ambiguous identities. Credential scrubbing is unchanged.
         if(JSON.stringify(scrubbed)!==JSON.stringify(itemMap))localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, JSON.stringify(scrubbed))
@@ -1011,43 +1228,49 @@ export class MediaServerManager {
     this.sessionOnlyCredentials = false
   }
 
-  private scrubUrl(url: string | null | undefined): string | null | undefined {
-    if (!url) return url
+  private migrateItemCredentials(item: MediaServerItem, owner?: MediaServerConfig, token?: string): MediaServerItem {
+    const migrate=(url:string|null|undefined,role:'stream'|'artwork')=>{
+      if (!hasMediaServerCredentialMaterial(url,token)) return url
+      return owner ? qualifiedMediaServerUrl(url,owner.url,role,token,owner.serverType) : null
+    }
+    return {...item,streamUrl:migrate(item.streamUrl,'stream')||'',posterUrl:migrate(item.posterUrl,'artwork'),backdropUrl:migrate(item.backdropUrl,'artwork')}
+  }
+
+  private scrubItemCredentials(item: MediaServerItem, owner?: MediaServerConfig, token?: string): MediaServerItem {
+    const scrub=(url:string|null|undefined,role:'stream'|'artwork')=>
+      url===undefined||url===null||url==='' ? url :
+        owner ? qualifiedMediaServerUrl(url,owner.url,role,token,owner.serverType) : null
+    return {...item,streamUrl:scrub(item.streamUrl,'stream')||'',posterUrl:scrub(item.posterUrl,'artwork'),backdropUrl:scrub(item.backdropUrl,'artwork')}
+  }
+
+  // Qualify once per server batch, not once per title. Subsequent URL
+  // mapping is synchronous and performs no credential or storage reads.
+  private catalogueUrlOwner(owner: MediaServerConfig): {token: string | undefined} | null {
+    const token = this.credentialTokens.get(owner.id)
     try {
-      const parsed = new URL(url)
-      for (const key of [...parsed.searchParams.keys()]) {
-        if (/^(api_?key|token|access_token|x-plex-token|authorization)$/i.test(key)) parsed.searchParams.delete(key)
-      }
-      return parsed.toString()
-    } catch {
-      return url
-    }
+      const raw = localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)
+      const rows: unknown = raw === null ? [] : JSON.parse(raw)
+      if (!Array.isArray(rows)) return null
+      const matches = rows.filter(row => row && typeof row === 'object' && row.id === owner.id) as MediaServerConfig[]
+      const current = matches.length === 1 ? matches[0] : undefined
+      if (!current || !sameCatalogueScope(current,owner) || this.isGuarded(current) ||
+          !hasAdmittedCatalogue(current) || this.catalogueMutations.has(owner.id) ||
+          this.credentialTokens.get(owner.id) !== token) return null
+      return {token}
+    } catch { return null }
   }
 
-  private scrubItemCredentials(item: MediaServerItem): MediaServerItem {
-    return { ...item, streamUrl: this.scrubUrl(item.streamUrl) || '', posterUrl: this.scrubUrl(item.posterUrl), backdropUrl: this.scrubUrl(item.backdropUrl) }
+  private restoreItemCredentials(item: MediaServerItem, owner: MediaServerConfig, token: string | undefined): MediaServerItem {
+    if (item.serverId !== owner.id || item.serverType !== owner.serverType ||
+        !['plex','jellyfin','emby'].includes(owner.serverType)) {
+      return {...item,streamUrl:'',posterUrl:null,backdropUrl:null}
+    }
+    const currentToken=usableToken(token)?token:undefined
+    const project=(url:string|null|undefined,role:'stream'|'artwork')=>
+      url===undefined||url===null||url==='' ? url : qualifiedMediaServerUrl(url,owner.url,role,currentToken,owner.serverType,true)
+    return {...item,streamUrl:project(item.streamUrl,'stream')||'',posterUrl:project(item.posterUrl,'artwork'),backdropUrl:project(item.backdropUrl,'artwork')}
   }
 
-  private restoreItemCredentials(item: MediaServerItem): MediaServerItem {
-    const token = this.credentialTokens.get(item.serverId)
-    if (!token) return item
-    const addToken = (url: string | null | undefined) => {
-      if (!url) return url
-      try {
-        const parsed = new URL(url)
-        parsed.searchParams.set(item.serverType === 'plex' ? 'X-Plex-Token' : 'api_key', token)
-        return parsed.toString()
-      } catch {
-        return url
-      }
-    }
-    return {
-      ...item,
-      streamUrl: addToken(item.streamUrl) || '',
-      ...(item.posterUrl ? { posterUrl: addToken(item.posterUrl) } : {}),
-      ...(item.backdropUrl ? { backdropUrl: addToken(item.backdropUrl) } : {}),
-    }
-  }
 }
 
 export const mediaServerManager = MediaServerManager.getInstance()

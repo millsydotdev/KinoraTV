@@ -11,6 +11,7 @@ import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } 
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider, type XtreamSource, type XtreamTitle } from '../state/store'
 import { Player } from './Player'
+import { mediaServerManager, type MediaServerItem, type MediaServerPlaybackSession } from '../lib/mediaServer'
 
 const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn(), dvrGetConfig: vi.fn(), dvrStartRecording: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
@@ -683,6 +684,109 @@ describe('VA26 admitted canplay retry ownership',()=>{
 })
 
 describe('technical source evidence and unknown device output', () => {
+  it('keeps chosen media-server input facts separate from active decoded/manifest metrics and retires them on route change', async()=>{
+    const owner={id:'fixture-media',serverType:'jellyfin' as const,name:'Fixture media server',url:'https://media.fixture.invalid',authToken:''}
+    const item:MediaServerItem={id:'fixture-film',serverId:owner.id,serverType:owner.serverType,libraryId:'films',kind:'movie',title:'Authored Media Server Film',streamUrl:'https://media.fixture.invalid/Videos/fixture-film/stream?static=true'}
+    vi.spyOn(mediaServerManager,'loadServers').mockReturnValue([owner])
+    vi.spyOn(mediaServerManager,'getCachedItems').mockReturnValue([item])
+    vi.spyOn(mediaServerManager,'getCatalogueAccessIssue').mockReturnValue(null)
+    const session:MediaServerPlaybackSession={serverId:owner.id,serverType:owner.serverType,itemId:item.id,playSessionId:'fixture-session',mediaSourceId:'source-a',streamUrl:'https://media.fixture.invalid/videos/fixture-film/master.m3u8?MediaSourceId=source-a',playMethod:'transcode',sourceEvidence:{
+      mediaSourceId:'source-a',video:{index:0,width:3840,height:2160,codec:'hevc',averageFrameRate:23.976,bitrateBps:24_000_000},audio:{index:2,selection:'default',codec:'aac',channels:6,bitrateBps:384000}}}
+    vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
+    const stop=vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue(undefined)
+    await mount(`/watch/${encodeURIComponent('movie:ms:'+owner.id+':'+item.id)}`)
+    const first=latest(); expect(first).toBeDefined()
+    first.levels=[Object.assign({height:720},{width:1280,bitrate:2_000_000,videoCodec:'avc1.640028'})]
+    first.currentLevel=0
+    await act(async()=>first.emit('hlsManifestParsed'))
+    await media('playing')
+    const key=(key:string)=>act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true})))
+    const metric=(label:string)=>Array.from(host.querySelectorAll('dt')).find(el=>el.textContent===label)?.nextElementSibling?.textContent
+    await key('d')
+    expect(metric('Resolution')).toBe('1280 x 720 (Manifest)')
+    expect(metric('Source resolution')).toBe('3840 x 2160')
+    expect(metric('Source average frame rate')).toBe('23.976 fps')
+    expect(metric('Source video bitrate')).toBe('24.0 Mbps')
+    expect(metric('Source audio channels')).toContain('6 channels')
+    const section=host.querySelector('[data-testid="media-server-source-evidence"]')!
+    expect(section.textContent).toContain('not decoded or transcoded output')
+    expect(section.textContent).not.toContain('5.1')
+    await act(async()=>go(watch(one.id)))
+    await settle()
+    expect(host.querySelector('[data-testid="media-server-source-evidence"]')).toBeNull()
+    expect(stop).toHaveBeenCalledWith(session,expect.any(Number))
+  })
+
+  it('reports mounted media-server playback only through the current decoded session and not a queued old source',async()=>{
+    const owner={id:'fixture-progress',serverType:'jellyfin' as const,name:'Fixture media server',url:'https://media.fixture.invalid',authToken:''}
+    const item:MediaServerItem={id:'fixture-film',serverId:owner.id,serverType:owner.serverType,libraryId:'films',kind:'movie',title:'Authored Progress Film',streamUrl:'https://media.fixture.invalid/Videos/fixture-film/stream?static=true'}
+    vi.spyOn(mediaServerManager,'loadServers').mockReturnValue([owner])
+    vi.spyOn(mediaServerManager,'getCachedItems').mockReturnValue([item])
+    vi.spyOn(mediaServerManager,'getCatalogueAccessIssue').mockReturnValue(null)
+    const session:MediaServerPlaybackSession={serverId:owner.id,serverType:owner.serverType,itemId:item.id,playSessionId:'fixture-session',mediaSourceId:'source-a',streamUrl:'https://media.fixture.invalid/videos/fixture-film/master.m3u8?MediaSourceId=source-a',playMethod:'transcode'}
+    vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
+    vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue(undefined)
+    const progress=vi.spyOn(mediaServerManager,'reportProgress').mockResolvedValue(undefined)
+    await mount(`/watch/${encodeURIComponent('movie:ms:'+owner.id+':'+item.id)}`)
+    const v=video()
+    let pos=15
+    Object.defineProperty(v,'duration',{configurable:true,value:100})
+    Object.defineProperty(v,'currentTime',{configurable:true,get:()=>pos})
+    await media('timeupdate')
+    expect(progress).not.toHaveBeenCalled()
+    await act(async()=>latest().emit('hlsManifestParsed'))
+    await media('playing')
+    pos=30
+    await media('timeupdate')
+    expect(progress).toHaveBeenCalledExactlyOnceWith(session,{positionMs:30000,durationMs:100000,isPaused:false,isCompleted:false})
+    const actualSrc=v.currentSrc
+    let currentSrc='blob:https://fixture.invalid/retired'
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>currentSrc})
+    pos=90
+    await media('timeupdate')
+    expect(progress).toHaveBeenCalledTimes(1)
+    currentSrc=actualSrc
+    pos=60
+    await media('timeupdate')
+    expect(progress).toHaveBeenLastCalledWith(session,{positionMs:60000,durationMs:100000,isPaused:false,isCompleted:false})
+    await act(async()=>go(watch(one.id)))
+    await settle()
+    const after=progress.mock.calls.length
+    await media('timeupdate')
+    expect(progress).toHaveBeenCalledTimes(after)
+  })
+
+  it('does not publish samples whose decoder attachment changes during the measurement read itself',async()=>{
+    let playback:Playback|undefined
+    const url='mediaserver://fixture-owner/fixture-item'
+    const session:MediaServerPlaybackSession={serverId:'fixture-owner',serverType:'jellyfin',itemId:'fixture-item',playSessionId:'session-a',mediaSourceId:'source-a',streamUrl:'https://media.fixture.invalid/videos/fixture-item/master.m3u8',playMethod:'transcode'}
+    vi.spyOn(mediaServerManager,'startPlaybackSession').mockResolvedValue(session)
+    vi.spyOn(mediaServerManager,'stopPlaybackSession').mockResolvedValue(undefined)
+    const progress=vi.spyOn(mediaServerManager,'reportProgress').mockResolvedValue(undefined)
+    function Probe(){
+      const ref=useRef<HTMLVideoElement>(null)
+      playback=useStreamPlayback(url,ref,undefined,undefined,false)
+      return <video className="player-video" ref={ref}/>
+    }
+    host=document.createElement('div');document.body.append(host);root=createRoot(host)
+    await act(async()=>root.render(<Probe/>));await settle()
+    const v=video()
+    await act(async()=>latest().emit('hlsManifestParsed'))
+    await media('playing')
+    const current=v.currentSrc
+    let src=current
+    let retire=false
+    Object.defineProperty(v,'currentSrc',{configurable:true,get:()=>src})
+    Object.defineProperty(v,'duration',{configurable:true,value:100})
+    Object.defineProperty(v,'currentTime',{configurable:true,get:()=>{if(retire){src='blob:https://fixture.invalid/successor';return 90} return 15}})
+    const target={serverId:session.serverId,itemId:session.itemId,streamUrl:url,isCurrent:()=>true}
+    playback!.reportMediaServerProgress!(target)
+    expect(progress).toHaveBeenCalledExactlyOnceWith(session,{positionMs:15000,durationMs:100000,isPaused:false,isCompleted:false})
+    retire=true
+    playback!.reportMediaServerProgress!(target)
+    expect(progress).toHaveBeenCalledTimes(1)
+  })
+
   it('withholds diagnostics during a same-ref alternate-source switch until a new report', async () => {
     const alternateStream = 'https://alternate.example/real.m3u8'
     const lineups = ['First', 'Alternate'].map((name, index) => createSource(

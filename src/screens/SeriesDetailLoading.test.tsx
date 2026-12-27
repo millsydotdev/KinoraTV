@@ -417,9 +417,9 @@ it('keeps the selected season in recovery after a successful malformed response'
   const getSeasons = vi.spyOn(mediaServerManager, 'getSeasons').mockResolvedValue(seasonsFixture)
   const effectiveEpisodes = vi.spyOn(mediaServerManager, 'getEpisodes').mockImplementation((_server, series, season) => adapter.getEpisodes(series, season))
   const replies = [
-    { Items: [{ Id: 'ep-101', Name: 'Docking Bay' }] },
+    { Items: [{ Id: 'ep-101', SeriesId:'show-1', SeasonId:'sn-1', Name: 'Docking Bay' }] },
     { Items: [{ Name: 'Malformed episode without an ID' }] },
-    { Items: [{ Id: 'ep-201', Name: 'Outer Relay' }] },
+    { Items: [{ Id: 'ep-201', SeriesId:'show-1', SeasonId:'sn-2', Name: 'Outer Relay' }] },
   ]
   vi.spyOn(globalThis, 'fetch').mockImplementation(async request => {
     const url = new URL(String(request))

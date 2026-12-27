@@ -11,9 +11,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
+import { MediaServerCatalogueAccessError } from '../lib/mediaServer/transport'
 import {
   classifyMediaServerLibraries,
   mediaServerManager,
+  MediaServerPartialSyncError,
+  sameMediaServerSyncOwner,
+  type MediaServerSyncOwner,
   type MediaServerConfig,
   type MediaServerConnectionTest,
   type MediaServerSyncResult,
@@ -49,14 +53,36 @@ function describeSyncResult(result: MediaServerSyncResult): string {
   return synced + skipped
 }
 
+function describeSyncFailure(error: unknown): string {
+  if (error instanceof MediaServerPartialSyncError &&
+      Number.isSafeInteger(error.failedLibraryCount) && Number.isSafeInteger(error.totalLibraryCount) &&
+      error.failedLibraryCount > 0 && error.failedLibraryCount < error.totalLibraryCount) {
+    // Reconstruct from manager-owned counts/recovery, never display arbitrary thrown text.
+    return new MediaServerPartialSyncError(error.failedLibraryCount, error.totalLibraryCount, error.recovery).message
+  }
+  if (error instanceof MediaServerCatalogueAccessError && (error.status === 401 || error.status === 403)) {
+    return new MediaServerCatalogueAccessError(error.status).message
+  }
+  return 'Could not sync media-server libraries. Check the connection and retry Sync in Sources.'
+}
+
+// This is only a local modal feedback receipt. The manager remains the authority
+// for catalogue generations, scope changes, and retired operations.
+type SyncFeedbackOperation = { epoch: number; source: MediaServerSyncOwner; retired: boolean }
+type DisplayedMediaServer = MediaServerConfig & {syncOwner: MediaServerSyncOwner}
+function loadDisplayedServers(): DisplayedMediaServer[] {
+  return mediaServerManager.loadServers().map(server=>({...server,syncOwner:mediaServerManager.captureSyncOwner(server)}))
+}
+
 function describeServerStatus(server: MediaServerConfig): string {
   if (server.requiresReauthentication) return 'Not connected. Reconnect with fresh credentials; the restored address remains until a secure connection is saved.'
   const scope = server.libraries && classifyMediaServerLibraries(server.libraries)
   if (scope?.skipReason) return skippedSyncMessage(scope.skipReason)
-  if (!server.lastConnected) return 'Configuration saved; video libraries have not been synced yet.'
-
   const itemCount = mediaServerManager.getCachedItems(server.id).length
   const cached = `${itemCount} cached video ${itemCount === 1 ? 'item' : 'items'}`
+  if (!server.lastConnected) return itemCount > 0
+    ? `No complete video sync recorded · ${cached}`
+    : 'Configuration saved; video libraries have not been synced yet.'
   const unsupported = scope?.unsupportedLibraryCount
   const skipped = unsupported ? ` · ${libraryCountLabel(unsupported)} of unsupported types` : ''
   return `Last successful video sync: ${new Date(server.lastConnected).toLocaleDateString()} · ${cached}${skipped}`
@@ -72,7 +98,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const toast = useToast()
   const toastRef = useRef(toast)
   toastRef.current = toast
-  const [servers, setServers] = useState<MediaServerConfig[]>(() => mediaServerManager.loadServers())
+  const [servers, setServers] = useState<DisplayedMediaServer[]>(loadDisplayedServers)
   const [serverType, setServerType] = useState<MediaServerType>('jellyfin')
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
@@ -89,7 +115,33 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const [saveNotice, setSaveNotice] = useState<{error: boolean; text: string} | null>(null)
   const reconnectHeading = useRef<HTMLHeadingElement>(null)
   const reconnectTrigger = useRef<HTMLButtonElement | null>(null)
-  const [isSyncing, setIsSyncing] = useState<string | null>(null)
+  const [syncingServers, setSyncingServers] = useState<ReadonlySet<string>>(() => new Set())
+  const syncOwners = useRef(new Map<string, SyncFeedbackOperation>())
+  const syncEpoch = useRef(0)
+  const mounted = useRef(false)
+  const openRef = useRef(open)
+  openRef.current = open
+  const updatedRef = useRef(onServerUpdated)
+  updatedRef.current = onServerUpdated
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; syncEpoch.current += 1 }
+  }, [])
+  useLayoutEffect(() => {
+    if (!open) syncEpoch.current += 1
+  }, [open])
+
+  const hasFeedback = (epoch: number) => mounted.current && openRef.current && syncEpoch.current === epoch
+  const refreshSyncRows = () => {
+    if (!mounted.current) return
+    setSyncingServers(new Set(syncOwners.current.keys()))
+    setServers(loadDisplayedServers())
+  }
+  const notifyParent = () => {
+    if (mounted.current) updatedRef.current?.()
+  }
+
 
   useEffect(() => {
     if (!open) return
@@ -98,7 +150,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
       if (current && mediaServerManager.credentialsAreSessionOnly()) {
         toastRef.current('Media-server credentials could not be secured on this device. They are available for this session only.')
       }
-      if (current) setServers(mediaServerManager.loadServers())
+      if (current) setServers(loadDisplayedServers())
     }).catch(() => { if (current) toastRef.current('Could not read encrypted media-server credentials.') })
     return () => { current = false }
   }, [open])
@@ -147,6 +199,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   }, [reconnectOwner])
   const closeModal = () => {
     if (savingRef.current) return
+    syncEpoch.current += 1
     resetDraft()
     setSaveNotice(null)
     setAuthToken('')
@@ -211,6 +264,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!url.trim() || !testResult?.authenticated || !testResult.accessToken || verifiedGeneration.current !== generation.current || savingRef.current || isTesting) return
+    const feedbackEpoch = syncEpoch.current
     savingRef.current = true
     setIsSaving(true)
     setSaveNotice(null)
@@ -233,62 +287,81 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
       saved = await mediaServerManager.saveNewServer(newConfig, reconnectOwner ?? undefined)
     } catch (error) {
       const text = error instanceof Error ? error.message : 'Could not save media server configuration.'
-      setSaveNotice({ error: true, text })
-      toast(text)
+      if (hasFeedback(feedbackEpoch)) {
+        setSaveNotice({ error: true, text })
+        toastRef.current(text)
+      }
       savingRef.current = false
-      setIsSaving(false)
+      if (mounted.current) setIsSaving(false)
       return
     }
-    const serverId = saved.id
     const text = saved.credentialPersistence === 'secure'
       ? `Saved ${serverName} with secure credentials.`
       : reconnectOwner
         ? 'Connected for this session only. The restored address remains until credentials can be secured on this device.'
         : 'Connected for this session only. Credentials are not stored securely on this device.'
-    setSaveNotice({ error: false, text })
-    toast(text)
-    setServers(mediaServerManager.loadServers())
-    resetDraft()
+    if (hasFeedback(feedbackEpoch)) {
+      setSaveNotice({ error: false, text })
+      toastRef.current(text)
+      resetDraft()
+    }
     savingRef.current = false
-    setIsSaving(false)
-    onServerUpdated?.()
+    if (mounted.current) {
+      setIsSaving(false)
+      setServers(loadDisplayedServers())
+      notifyParent()
+    }
+    await runLibrarySync(saved.syncOwner, feedbackEpoch)
+  }
+
+  const runLibrarySync = async (owner: MediaServerSyncOwner, epoch = syncEpoch.current) => {
+    const serverId = owner.id
+    const active = syncOwners.current.get(serverId)
+    if (active && sameMediaServerSyncOwner(active.source,owner)) return
+    const operation: SyncFeedbackOperation = {epoch,source:owner,retired:false}
+    syncOwners.current.set(serverId, operation)
+    refreshSyncRows()
+    let settledOwner: MediaServerSyncOwner | undefined
+    const ownsOperation = () => syncOwners.current.get(serverId) === operation
+    const mayToast = () => {
+      if (!ownsOperation() || operation.retired || !hasFeedback(epoch)) return false
+      const current = mediaServerManager.loadServers().find(server => server.id === serverId)
+      return !!current && !!settledOwner && sameMediaServerSyncOwner(settledOwner,mediaServerManager.captureSyncOwner(current))
+    }
     try {
-      setIsSyncing(serverId)
-      const result = await mediaServerManager.syncServer(serverId)
-      toast(describeSyncResult(result))
-    } catch {
-      toast(`Could not sync libraries for ${serverName}. Retry Sync in Sources.`)
+      const result = await mediaServerManager.syncServer(serverId,owner,receipt => {settledOwner=receipt})
+      if (mayToast() && !(result.status === 'skipped' && result.reason === 'source-changed')) {
+        toastRef.current(describeSyncResult(result))
+      }
+    } catch (error) {
+      if (mayToast()) toastRef.current(describeSyncFailure(error))
     } finally {
-      setIsSyncing(null)
-      setServers(mediaServerManager.loadServers())
-      onServerUpdated?.()
+      // Cleanup depends on the operation token, not on source/feedback validity.
+      // A stale source must never leave a row busy or clear a newer row operation.
+      if (ownsOperation()) {
+        syncOwners.current.delete(serverId)
+        refreshSyncRows()
+      }
+      // Parent reads current real cache/configuration even if this modal closed.
+      notifyParent()
     }
   }
 
-  const handleManualSync = async (serverId: string) => {
-    setIsSyncing(serverId)
-    try {
-      const result = await mediaServerManager.syncServer(serverId)
-      toast(describeSyncResult(result))
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Sync failed.')
-    } finally {
-      setIsSyncing(null)
-      setServers(mediaServerManager.loadServers())
-      onServerUpdated?.()
-    }
-  }
+  const handleManualSync = (server: DisplayedMediaServer) => { void runLibrarySync(server.syncOwner) }
 
   const handleRemove = async (serverId: string) => {
+    const retiring = syncOwners.current.get(serverId)
+    if (retiring) retiring.retired = true
     try {
       await mediaServerManager.removeServer(serverId)
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not remove media-server configuration.')
       return
     }
-    setServers(mediaServerManager.loadServers())
+    if (syncOwners.current.get(serverId) === retiring) syncOwners.current.delete(serverId)
+    refreshSyncRows()
     toast('Media server removed.')
-    onServerUpdated?.()
+    notifyParent()
   }
 
   return (
@@ -334,7 +407,7 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                             await mediaServerManager.updateServerSettings(srv.id, {
                               transcodeQuality: e.target.value as TranscodeQualityPreset,
                             })
-                            setServers(mediaServerManager.loadServers())
+                            setServers(loadDisplayedServers())
                             toast(`Updated playback profile for ${srv.name}`)
                             onServerUpdated?.()
                           } catch (error) {
@@ -353,11 +426,11 @@ export function MediaServerModal({ open, onClose, onServerUpdated }: MediaServer
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      onClick={() => handleManualSync(srv.id)}
-                      disabled={isSaving || isSyncing === srv.id || srv.requiresReauthentication}
+                      onClick={() => handleManualSync(srv)}
+                      disabled={isSaving || syncingServers.has(srv.id) || srv.requiresReauthentication}
                     >
                       <Icon name="refresh" size={14} />
-                      {isSyncing === srv.id ? 'Syncing...' : 'Sync'}
+                      {syncingServers.has(srv.id) ? 'Syncing...' : 'Sync'}
                     </button>
                     {srv.requiresReauthentication && (
                       <button type="button" className="btn btn-ghost btn-sm" disabled={isSaving}

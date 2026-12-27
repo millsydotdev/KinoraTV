@@ -235,6 +235,11 @@ export interface ProgrammeArtworkOrigin {
 }
 
 /** Shaped after an XMLTV `<programme>` element (start, stop, channel, title, desc, category, episode-num). */
+export interface ProgrammeRating {
+  value: string
+  system: string
+}
+
 export interface Programme {
   id: string
   channelId: string
@@ -257,6 +262,8 @@ export interface Programme {
   rating?: string | null
   /** Source-declared rating system, not viewer territory; unknown for legacy cached XMLTV. */
   ratingSystem?: string | null
+  /** Ordered source-owned rating pairs. Absent for legacy scalar-only data. */
+  ratings?: ProgrammeRating[]
   /** True when the XMLTV guide marks this broadcast with `<new/>`. */
   isNew?: boolean
   /** True when the XMLTV guide marks this broadcast with `<previously-shown/>`. */

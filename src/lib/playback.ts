@@ -10,6 +10,7 @@ import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
 import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
 import { createNativeHlsTrace, NATIVE_HLS_TRACE_EVENTS } from './nativeHlsTrace'
+import type { MediaServerPlaybackSourceEvidence } from './mediaServer/playbackSourceEvidence'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
 
@@ -209,6 +210,8 @@ export function levelCap(levels: { height: number }[], quality: string): number 
 
 export type PlaybackPipeline = 'hls' | 'dash' | 'direct'
 
+type MediaServerProgressTarget={serverId:string;itemId:string;streamUrl:string;isCurrent:()=>boolean}
+
 export interface Playback {
   state: PlaybackState
   tracks: Tracks
@@ -220,6 +223,10 @@ export interface Playback {
   telemetryStateCurrent?: boolean
   telemetryFormat?: PlaybackPipeline
   telemetryReady?: boolean
+  /** Original provider input metadata owned by this active playback attempt. */
+  mediaServerSourceEvidence?: MediaServerPlaybackSourceEvidence
+  /** Report the current decoded provider session, never an unbound catalogue reference. */
+  reportMediaServerProgress?: (target:MediaServerProgressTarget, paused?:boolean)=>void
   setAudioTrack: (id: number) => void
   setSubtitleTrack: (id: number) => void
   setLevel: (id: number) => void
@@ -320,6 +327,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const [attempt, setAttempt] = useState(0)
   const telemetryOwner = useMemo(() => ({}), [streamUrl, attempt, video, historyObservation, isLive])
   const [pipelineReceipt, setPipelineReceipt] = useState<{owner:object; format:PlaybackPipeline}|null>(null)
+  const mediaServerProgressRef = useRef<{owner:object;report:(target:MediaServerProgressTarget,paused?:boolean)=>void}|null>(null)
+  const [mediaServerSourceReceipt,setMediaServerSourceReceipt] = useState<{owner:object;evidence:MediaServerPlaybackSourceEvidence}|null>(null)
   const tracks = trackSnapshot.owner?.streamUrl === streamUrl && trackSnapshot.owner?.attempt === attempt
     ? trackSnapshot.tracks : NO_TRACKS
   const [muted, setMuted] = useState(false)
@@ -367,7 +376,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       directFetchController = null
       controller?.abort()
     }
+    const retireProgress = () => { if (mediaServerProgressRef.current?.owner===telemetryOwner) mediaServerProgressRef.current=null }
     const stopAttempt = () => {
+      retireProgress()
+      setMediaServerSourceReceipt(previous=>previous?.owner===telemetryOwner?null:previous)
       cancelDirectFetch()
       attached=false
       confirmedDecoderSource=null
@@ -428,6 +440,23 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const attachedSourceCurrent=()=>live&&attached&&video.current===el&&!!el.currentSrc&&
       (expectedDecoderSource!==null ? el.currentSrc===expectedDecoderSource : el.currentSrc===el.src&&el.currentSrc!==previousDecoderSource)
     const decoderCurrent=()=>attachedSourceCurrent()&&confirmedDecoderSource===el.currentSrc
+    const reportMediaServerProgress = (target:MediaServerProgressTarget, paused=false) => {
+      const current=activeMsSession
+      const owns=()=>live && activeMsSession===current && mediaServerProgressRef.current?.owner===telemetryOwner && target.isCurrent()
+      if (isLive || !current || !hasPlayed || !owns() || !decoderCurrent() ||
+          target.streamUrl!==streamUrl || target.serverId!==current.serverId || target.itemId!==current.itemId) return
+      // Read decoder measurements once, and check reciprocal current ownership
+      // after the native getters have returned, before publishing this sample.
+      const readyState=el.readyState, seeking=el.seeking, error=el.error
+      const duration=el.duration, position=el.currentTime, isPaused=el.paused
+      if (readyState<2 || seeking || error || !Number.isFinite(position) || !Number.isFinite(duration) ||
+          duration<=0 || position<0 || !decoderCurrent() || !owns()) return
+      const durationMs=Math.floor(duration*1000)
+      const positionMs=Math.min(durationMs,Math.floor(position*1000))
+      void mediaServerManager.reportProgress(current,{
+        positionMs,durationMs,isPaused:paused||isPaused,isCompleted:durationMs>0&&positionMs/durationMs>=0.9,
+      })
+    }
     const onAttemptMetadata=()=>{
       if(attachedSourceCurrent()&&el.readyState>=1)confirmedDecoderSource=el.currentSrc
     }
@@ -585,7 +614,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             void mediaServerManager.stopPlaybackSession(msSession, 0)
             return
           }
+          if (msSession.serverId!==serverId || msSession.itemId!==itemId) {
+            void mediaServerManager.stopPlaybackSession(msSession,0)
+            throw new Error('Media server returned a different playback session.')
+          }
           activeMsSession = msSession
+          mediaServerProgressRef.current={owner:telemetryOwner,report:reportMediaServerProgress}
           const isHls = msSession.playMethod === 'transcode' || /\.m3u8(\?|$)/i.test(msSession.streamUrl)
           if (inNativeShell()) {
             opened = await openStream(msSession.streamUrl)
@@ -631,10 +665,18 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             : await openStream(streamUrl)
         }
       } catch (e) {
+        if (!live) return
         disarm()
-        return set(fromOpenError(e))
+        set(fromOpenError(e))
+        if (activeMsSession) { live=false;stopAttempt() }
+        return
       }
-      if (!opened) { disarm(); return set(state('unsupported', 'Playback needs the Kinora desktop app.')) }
+      if (!opened) {
+        disarm()
+        set(state('unsupported', 'Playback needs the Kinora desktop app.'))
+        if (activeMsSession) { live=false;stopAttempt() }
+        return
+      }
       if (!live) {
         if (isClientServerSession && opened.session > 0) void closeClientServerStream(opened.session)
         else if (remoteProxySessionKey) void clientSyncManager.closeServerStream(remoteProxySessionKey)
@@ -643,6 +685,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       if (opened.format === 'hls' || opened.format === 'dash' || opened.format === 'direct') {
         setPipelineReceipt({owner:telemetryOwner, format:opened.format})
+        const evidence = activeMsSession?.sourceEvidence
+        if (evidence && activeMsSession?.mediaSourceId===evidence.mediaSourceId &&
+            (activeMsSession.serverType==='jellyfin'||activeMsSession.serverType==='emby')) {
+          setMediaServerSourceReceipt({owner:telemetryOwner,evidence})
+        }
       }
       session = remoteProxySessionKey || opened.session <= 0 ? null : opened.session
       if (opened.format === 'direct') {
@@ -1115,6 +1162,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
 
     return () => {
       live = false
+      retireProgress()
       cancelDirectFetch()
       receiverSources.delete(el)
       directCleanup?.()
@@ -1233,6 +1281,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     v.muted = level === 0
   }, [video])
 
+  const reportMediaServerProgress=useCallback((target:MediaServerProgressTarget,paused?:boolean)=>{
+    const current=mediaServerProgressRef.current
+    if(current?.owner===telemetryOwner) current.report(target,paused)
+  },[telemetryOwner])
+
   const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'ended' || current.status === 'buffering'
   const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
     && trackSnapshot.owner?.attempt === attempt
@@ -1240,6 +1293,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const telemetryFormat = pipelineReceipt?.owner === telemetryOwner ? pipelineReceipt.format : undefined
   const telemetryStateCurrent=statusReceipt.owner===telemetryOwner
   const telemetryReady = Boolean(streamUrl && ready && hasCurrentTrackReport && telemetryFormat && telemetryStateCurrent)
+  const mediaServerSourceEvidence = telemetryReady && mediaServerSourceReceipt?.owner===telemetryOwner
+    ? mediaServerSourceReceipt.evidence : undefined
 
   return useMemo(() => ({
     state: current,
@@ -1247,6 +1302,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     telemetryStateCurrent,
     telemetryFormat,
     telemetryReady,
+    mediaServerSourceEvidence,
+    reportMediaServerProgress,
     tracks,
     hasCurrentTrackReport,
     setAudioTrack,
@@ -1259,5 +1316,5 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     togglePlay,
     toggleMute,
     setVolume,
-  }), [current, tracks, hasCurrentTrackReport, telemetryOwner, telemetryStateCurrent, telemetryFormat, telemetryReady, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
+  }), [current, tracks, hasCurrentTrackReport, telemetryOwner, telemetryStateCurrent, telemetryFormat, telemetryReady, mediaServerSourceEvidence, reportMediaServerProgress, setAudioTrack, setSubtitleTrack, setLevel, muted, volume, ready, retry, togglePlay, toggleMute, setVolume])
 }

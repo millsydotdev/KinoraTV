@@ -2257,9 +2257,10 @@ without remapping the action role tokens. */
 }
 .home-hero-cinematic.is-art-free { min-height: 360px; }
 .home-hero-art-layer .art-fallback { display: none; }
-/* A title-owned portrait fallback remains visible as contained cover art,
-   never stretched to fill the landscape canvas or used as a title logo. */
-.home-hero-art-layer > .is-portrait-art,
+/* A title-owned poster fallback remains in the contained cover region even
+   if its provider supplied landscape-shaped poster bytes. Its declared role
+   is not changed by decoded aspect ratio. */
+.home-hero-art-layer > :is(.is-portrait-art, [data-artwork-role="source-poster-fallback"]),
 .home-hero-art-layer > .xtream-art.is-portrait {
   position: absolute;
   inset: 16px 72px 16px auto;
@@ -2267,7 +2268,7 @@ without remapping the action role tokens. */
   height: auto;
   visibility: visible;
 }
-.home-hero-art-layer > .is-portrait-art img:not(.art-ambient-blur),
+.home-hero-art-layer > :is(.is-portrait-art, [data-artwork-role="source-poster-fallback"]) img:not(.art-ambient-blur),
 .home-hero-art-layer > .xtream-art.is-portrait img:not(.art-ambient-blur) {
   object-fit: contain !important;
   object-position: center !important;
@@ -2292,10 +2293,10 @@ without remapping the action role tokens. */
 @media (max-width: 760px) {
   .home-hero-cinematic { min-height: 365px; padding-top: 112px; }
   .home-hero-cinematic.is-art-free { min-height: 0; padding-top: 28px; }
-  .home-hero-cinematic:has(.home-hero-art-layer > .is-portrait-art, .home-hero-art-layer > .xtream-art.is-portrait) {
+  .home-hero-cinematic:has(.home-hero-art-layer > :is(.is-portrait-art, [data-artwork-role="source-poster-fallback"]), .home-hero-art-layer > .xtream-art.is-portrait) {
     padding-top: 168px;
   }
-  .home-hero-art-layer > .is-portrait-art,
+  .home-hero-art-layer > :is(.is-portrait-art, [data-artwork-role="source-poster-fallback"]),
   .home-hero-art-layer > .xtream-art.is-portrait {
     inset: 12px 12px auto auto;
     width: 44%;
@@ -2402,7 +2403,7 @@ without remapping the action role tokens. */
     height: clamp(124px, 38vw, 160px);
     flex: none;
   }
-  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-art-layer > .is-portrait-art {
+  .home-hero-cinematic:has(.open-title-artwork-credit[data-artwork-role="poster"]) > .home-hero-art-layer > :is(.is-portrait-art, [data-artwork-role="source-poster-fallback"]) {
     position: relative;
     inset: auto;
     width: 100%;

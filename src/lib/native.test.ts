@@ -1228,6 +1228,30 @@ describe('guide boundary', () => {
     expect(() => parseGuideAnswers({})).toThrow()
   })
 
+  it('retains the ordered exact source rating pairs and rejects contradictory native lists', () => {
+    const parse = (extra: Record<string, unknown>) => parseGuideAnswers([{guide:'gd-a',loaded:true,matches:[],programmes:[{...programme,...extra}]}])[0]!.programmes[0]!
+    const ratings = [{ value:'15', system:'BBFC' },{ value:'PG-13',system:'MPAA' },{value:'TV-14',system:'US TV Parental Guidelines'}]
+    expect(parse({rating:'15',ratingSystem:'BBFC',ratings}).ratings).toEqual(ratings)
+    expect(parse({rating:null,ratingSystem:null,ratings:[]}).ratings).toEqual([])
+    expect(parse({rating:'15'})).not.toHaveProperty('ratings')
+    expect(parse({rating:'15'}).ratingSystem).toBe('unknown')
+    const exact='x'.repeat(32)
+    expect(parse({rating:exact,ratingSystem:'Fixture',ratings:[{value:exact,system:'Fixture'}]}).ratings).toEqual([{value:exact,system:'Fixture'}])
+    for (const extra of [
+      {rating:'15',ratingSystem:'BBFC',ratings:null},
+      {rating:'15',ratingSystem:'BBFC',ratings:[]},
+      {rating:'15',ratingSystem:'MPAA',ratings},
+      {rating:'15',ratingSystem:'BBFC',ratings:[ratings[0],ratings[0]]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'PG',system:'MPAA',extra:true}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'',system:'MPAA'}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'18',system:'   '}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'18',system:'bad\u0000system'}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'PG\ufeff13',system:'MPAA'}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,{value:'x'.repeat(32)+' x',system:'MPAA'}]},
+      {rating:'15',ratingSystem:'BBFC',ratings:[...ratings,...Array.from({length:6},(_,i)=>({value:String(i),system:'MPAA'}))]},
+    ]) expect(()=>parse(extra)).toThrow(/programme ratings/)
+  })
+
   it('sends guide files as raw bytes with the id in a header, never a path', async () => {
     shell.inside = true
     shell.invoke.mockResolvedValueOnce(summary)

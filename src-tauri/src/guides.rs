@@ -826,6 +826,22 @@ impl GuideStore {
                             && opt_ok(&p.desc, xmltv::MAX_DESC_CHARS)
                             && opt_ok(&p.category, xmltv::MAX_CATEGORY_CHARS)
                             && opt_ok(&p.episode, xmltv::MAX_EPISODE_CHARS)
+                            && p.ratings.as_ref().is_none_or(|ratings| {
+                                let rating_text_ok = |s: &str, max: usize| {
+                                    text_ok(s, max) && s.trim() == s && !s.chars().any(|ch| ch.is_control() || ch == '\u{feff}')
+                                };
+                                ratings.len() <= xmltv::MAX_PROGRAMME_RATINGS
+                                    && ratings.iter().all(|r| {
+                                        rating_text_ok(&r.value, xmltv::MAX_RATING_CHARS)
+                                            && rating_text_ok(&r.system, xmltv::MAX_RATING_SYSTEM_CHARS)
+                                    })
+                                    && ratings.iter().enumerate().all(|(i, rating)| !ratings[..i].contains(rating))
+                                    && match ratings.first() {
+                                        Some(first) => p.rating.as_deref() == Some(first.value.as_ref())
+                                            && p.rating_system.as_deref() == Some(first.system.as_ref()),
+                                        None => p.rating.is_none() && p.rating_system.is_none(),
+                                    }
+                            })
                     })
             });
         if !ok {
@@ -2821,6 +2837,52 @@ mod tests {
                 GuideStore::new(Some(tmp.0.clone())).load("gd-a").unwrap(),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn rating_cache_preserves_current_pairs_and_legacy_absence() {
+        let tmp = TempDir::new("rating-pairs");
+        let store = GuideStore::new(Some(tmp.0.clone()));
+        let source = String::from_utf8(xml("Now")).unwrap().replace("</desc>", "</desc><rating system=\"BBFC\"><value>15</value></rating><rating system=\"MPAA\"><value>PG-13</value></rating>");
+        store.import("gd-a", source.into_bytes(), NOW).unwrap();
+        let path = tmp.0.join("guide-gd-a.json");
+        let good: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let p = &good["guide"]["schedules"][0][1];
+        assert_eq!(p["title"], "Now");
+        assert_eq!(p["ratings"].as_array().unwrap().len(), 2);
+        let cold = GuideStore::new(Some(tmp.0.clone()));
+        assert!(cold.load("gd-a").unwrap().is_some());
+        let answer = ask(&cold, &["one.uk"], NOW, NOW + HOUR);
+        assert_eq!(answer.programmes[0].programme.ratings.as_ref().unwrap()[1].value.as_ref(), "PG-13");
+        assert_eq!(good["guide"]["schedules"][0][0]["ratings"], serde_json::json!([]));
+
+        let mut legacy = good.clone();
+        legacy["guide"]["schedules"][0][1].as_object_mut().unwrap().remove("ratings");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let old = GuideStore::new(Some(tmp.0.clone()));
+        assert!(old.load("gd-a").unwrap().is_some());
+        let answer = ask(&old, &["one.uk"], NOW, NOW + HOUR);
+        assert_eq!(answer.programmes[0].programme.rating.as_deref(), Some("15"));
+        assert!(answer.programmes[0].programme.ratings.is_none());
+
+        let mut over_cap = vec![serde_json::json!({"value":"15","system":"BBFC"})];
+        for n in 0..8 {
+            over_cap.push(serde_json::json!({"value": n.to_string(),"system":"fixture"}));
+        }
+        for ratings in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!([{"value":"PG-13","system":"MPAA"}]),
+            serde_json::json!([{"value":"15","system":"BBFC"},{"value":"15","system":"BBFC"}]),
+            serde_json::json!([{"value":"15","system":"BBFC"},{"value":"12","system":"  "}]),
+            serde_json::json!([{"value":"15","system":"BBFC"},{"value":"x".repeat(33),"system":"fixture"}]),
+            serde_json::Value::Array(over_cap),
+        ] {
+            let mut bad = good.clone();
+            bad["guide"]["schedules"][0][1]["ratings"] = ratings;
+            fs::write(&path, serde_json::to_vec(&bad).unwrap()).unwrap();
+            assert!(GuideStore::new(Some(tmp.0.clone())).load("gd-a").unwrap().is_none());
         }
     }
 
