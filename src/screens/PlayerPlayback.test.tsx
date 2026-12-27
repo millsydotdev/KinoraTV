@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => {
   class FakeHls {
     static instances: FakeHls[] = []
     static isSupported = () => true
-    static Events = { ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed', AUDIO_TRACKS_UPDATED: 'a', SUBTITLE_TRACKS_UPDATED: 's', AUDIO_TRACK_SWITCHED: 'as', SUBTITLE_TRACK_SWITCH: 'ss', LEVEL_SWITCHED: 'ls' }
+    static Events = { MEDIA_ATTACHED:'ma', LEVEL_LOADED:'ll', FRAG_LOADING:'fl',FRAG_LOADED:'fd',FRAG_PARSED:'fp',FRAG_BUFFERED:'fb',BUFFER_APPENDED:'ba',BUFFER_FLUSHED:'bf', ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed', AUDIO_TRACKS_UPDATED: 'a', SUBTITLE_TRACKS_UPDATED: 's', AUDIO_TRACK_SWITCHED: 'as', SUBTITLE_TRACK_SWITCH: 'ss', LEVEL_SWITCHED: 'ls' }
     audioTracks: unknown[] = []
     subtitleTracks: unknown[] = []
     levels: { height: number }[] = []
@@ -35,7 +35,7 @@ const fake = vi.hoisted(() => {
     nextLevel = -1
     static ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' }
     config: unknown
-    handlers = new Map<string, (event: string, data: unknown) => void>()
+    handlers = new Map<string, Array<(event: string, data: unknown) => void>>()
     media: HTMLVideoElement | null = null
     source: string | null = null
     destroyed = false
@@ -44,11 +44,11 @@ const fake = vi.hoisted(() => {
       this.config = config
       FakeHls.instances.push(this)
     }
-    on(event: string, fn: (event: string, data: unknown) => void) { this.handlers.set(event, fn) }
+    on(event: string, fn: (event: string, data: unknown) => void) { const handlers=this.handlers.get(event)??[];handlers.push(fn);this.handlers.set(event,handlers) }
     attachMedia(el: HTMLVideoElement) { this.media = el; el.src='blob:https://fixture.invalid/hls-'+FakeHls.instances.length }
     loadSource(url: string) { this.source = url }
     destroy() { this.destroyed = true }
-    emit(event: string, data: unknown = {}) { this.handlers.get(event)?.(event, data) }
+    emit(event: string, data: unknown = {}) { for(const fn of this.handlers.get(event)??[]) fn(event,data) }
   }
   class FakeDash {
     static instances: FakeDash[] = []
@@ -205,6 +205,34 @@ afterEach(async () => {
   document.body.replaceChildren()
   localStorage.clear()
   vi.restoreAllMocks()
+})
+
+it('native smoke HLS probe traces current engine events without changing the decoder witness or leaking stale data',async()=>{
+  const bridge=await import('../lib/native')
+  vi.spyOn(bridge,'inNativeShell').mockReturnValue(true)
+  const begin=vi.fn().mockReturnValueOnce(1).mockReturnValueOnce(2)
+  const trace=vi.fn()
+  const scope=window as Window&{__NativePlaybackSwitch?:unknown}
+  scope.__NativePlaybackSwitch={beginHlsTrace:begin,onHlsTrace:trace}
+  try{
+    await mount(watch(one.id))
+    const first=latest()
+    await act(async()=>first.emit('hlsManifestParsed'))
+    await media('playing')
+    expect(trace.mock.calls.some(([,attempt,record])=>attempt===1&&record.event==='MANIFEST_PARSED')).toBe(true)
+    await act(async()=>go(watch(two.id)));await settle()
+    const second=latest()
+    expect(second).not.toBe(first)
+    trace.mockClear()
+    await act(async()=>first.emit('fb',{frag:{sn:5,url:UPSTREAM}}))
+    expect(trace).not.toHaveBeenCalled()
+    await act(async()=>second.emit('fd',{frag:{sn:6,level:1,cc:0,start:0,duration:2,url:UPSTREAM},payload:new ArrayBuffer(10),stats:{loaded:10}}))
+    expect(trace).toHaveBeenCalledExactlyOnceWith(video(),2,expect.objectContaining({event:'FRAG_LOADED',fragment:expect.objectContaining({sn:6,bytes:10})}))
+    expect(JSON.stringify(trace.mock.calls.map(x=>x[2]))).not.toContain('SECRET123')
+    await act(async()=>second.emit('hlsManifestParsed'))
+    await media('playing')
+    expect(video().paused).toBe(false)
+  }finally{delete scope.__NativePlaybackSwitch}
 })
 
 it('does not open a saved movie from an explicitly disabled provider', async () => {

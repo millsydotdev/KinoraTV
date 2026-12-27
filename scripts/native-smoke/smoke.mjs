@@ -1747,13 +1747,22 @@ try {
         window.__NativePlaybackSwitch?.controller.abort();const controller=new AbortController(),sources=new Map(),events=[];
         const sourceId=v=>{if(!v?.currentSrc)return null;if(!sources.has(v.currentSrc))sources.set(v.currentSrc,sources.size+1);return sources.get(v.currentSrc)};
         const expectedOwner=${JSON.stringify(name+' video')};
-        const probe={controller,sourceId,events,previous:sourceId(video),current:null};
+        const probe={controller,sourceId,events,previous:sourceId(video),current:null,hls:[],hlsAttempt:0,hlsSinkOverflow:0,appSeeks:[]};
+        const isCurrentVideo=v=>v===document.querySelector('video.player-video');
+        const rangeList=r=>{const out=[];for(let i=0;i<Math.min(8,r?.length??0);i++){try{const a=r.start(i),b=r.end(i);if(Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>=a&&b<=31536000)out.push([a,b])}catch{}}return out};
+        probe.beginHlsTrace=v=>isCurrentVideo(v)&&probe.hlsAttempt<160?++probe.hlsAttempt:null;
+        probe.onAppSeek=(v,record)=>{if(isCurrentVideo(v)&&probe.appSeeks.length<32)probe.appSeeks.push({source:sourceId(v),hlsAttempt:probe.hlsAttempt,record})};
+        probe.onHlsTrace=(v,attempt,record)=>{
+          if(!isCurrentVideo(v)||attempt!==probe.hlsAttempt)return;
+          if(probe.hls.length>=160){probe.hlsSinkOverflow=Math.min(1000000,probe.hlsSinkOverflow+1);return}
+          probe.hls.push({attempt,source:sourceId(v),record});
+        };
         for(const type of ['emptied','loadstart','loadedmetadata','canplay','playing','pause','waiting','stalled','seeking','seeked','timeupdate','error','ended'])document.addEventListener(type,event=>{
           const v=event.target;if(!(v instanceof HTMLVideoElement)||!v.matches('video.player-video')||!event.isTrusted)return;
           const source=sourceId(v),path=location.pathname,owner=v.getAttribute('aria-label');
           // The diagnostic ring may fill before new playback. Its bound must
           // never limit the independent exact-source event witness.
-          if(events.length<120)events.push({type,source,time:v.currentTime,ready:v.readyState,paused:v.paused,error:v.error?.code??null});
+          if(events.length<120)events.push({type,source,time:v.currentTime,ready:v.readyState,paused:v.paused,error:v.error?.code??null,seeking:v.seeking,buffered:rangeList(v.buffered),seekable:rangeList(v.seekable)});
           let current=probe.current;
           if(v!==document.querySelector('video.player-video')||owner!==expectedOwner||!path.startsWith('/watch/')||source===null||source===probe.previous){
             if(current?.video===v)probe.current=null;
@@ -1800,7 +1809,7 @@ try {
         const witness=await until(conditions,ms)
         receipt=await js(`const p=window.__NativePlaybackSwitch,v=document.querySelector('video.player-video');const safeText=x=>String(x??'').replace(/(?:https?|kstream|blob):[^\\s]+/gi,'[redacted]').slice(0,200);
           return {previous:p?.previous??null,source:v&&p?p.sourceId(v):null,sourceClass:v?.currentSrc?.startsWith('blob:')?'blob':v?.currentSrc?'nonblob':'none',path:location.pathname,heading:document.querySelector('.player-heading-identity h1')?.textContent?.trim()??null,owner:v?.getAttribute('aria-label')??null,
-          time:v?.currentTime??null,ready:v?.readyState??null,network:v?.networkState??null,width:v?.videoWidth??null,paused:v?.paused??null,ended:v?.ended??null,seeking:v?.seeking??null,error:v?.error?.code??null,status:safeText(document.querySelector('.player-status')?.textContent),events:p?.events??[],
+          time:v?.currentTime??null,ready:v?.readyState??null,network:v?.networkState??null,width:v?.videoWidth??null,paused:v?.paused??null,ended:v?.ended??null,seeking:v?.seeking??null,error:v?.error?.code??null,status:safeText(document.querySelector('.player-status')?.textContent),events:p?.events??[],hls:p?.hls??[],hlsSinkOverflow:p?.hlsSinkOverflow??0,hlsMayBeTruncated:(p?.hls?.length??0)>=160,appSeeks:p?.appSeeks??[],
           trusted:p?.current?{source:p.current.source,playing:p.current.playing,start:p.current.start,last:p.current.last,advances:p.current.advances}:null}`)
         note('actual playback switch '+label,JSON.stringify({witness,receipt}))
         if(!witness)await capture('native-playback-'+label+'-failure.png').catch(()=>{})

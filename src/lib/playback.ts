@@ -9,6 +9,7 @@ import { closeClientServerStream, closeStream, inNativeShell, IngestError, openC
 import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
 import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
+import { createNativeHlsTrace, NATIVE_HLS_TRACE_EVENTS } from './nativeHlsTrace'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
 
@@ -936,6 +937,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       })
       hls = player
       hlsRef.current = player
+      const trace=createNativeHlsTrace(inNativeShell(),window as Window & Parameters<typeof createNativeHlsTrace>[1],el,
+        ()=>live&&hls===player&&hlsRef.current===player&&video.current===el)
+      if(trace){
+        for(const event of NATIVE_HLS_TRACE_EVENTS){
+          player.on(Hls.Events[event],(_name:unknown,data:unknown)=>trace(event,data))
+        }
+      }
       let observedHlsAudio: { id: number; groupId: string; name: string; url: string } | null = null
       const showTracks = () => {
         if (!live) return

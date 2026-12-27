@@ -49,6 +49,8 @@ import { scrobbleMedia, canonicalTraktScrobble } from '../lib/trakt'
 import { isFeatureEnabled } from '../lib/featureFlags'
 import { mediaServerManager } from '../lib/mediaServer'
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
+import { inNativeShell } from '../lib/native'
+import { traceNativeAppSeek } from '../lib/nativeHlsTrace'
 
 // A forward download buffer, or a browser's degenerate [0, 0] range,
 // cannot establish a live position or a seek target.
@@ -878,6 +880,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         const loopCheck = evaluateAbLoop(nextTime, abLoopRef.current)
         if (loopCheck.shouldSeek) {
           try {
+            traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'ab-loop',loopCheck.seekTarget)
             el.currentTime = loopCheck.seekTarget
           } catch {
             // Ignore seek errors
@@ -888,6 +891,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         const activeCut = findActiveEdlCut(nextTime, edlEntriesRef.current)
         if (activeCut) {
           try {
+            traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'edl-skip',activeCut.endSec + 0.05)
             el.currentTime = activeCut.endSec + 0.05
           } catch {
             // Ignore seek errors
@@ -940,6 +944,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       const stream = activeStreamRef.current
       if (stream?.position && stream.position > 0 && vodProfileRef.current === storeRef.current.activeProfile.id) {
         try {
+          traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'resume',stream.position)
           el.currentTime = stream.position
         } catch {
           // Ignore if seeking is not immediately available
@@ -1041,6 +1046,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     if (!v || (owner && !owner.isLive && (v.seekable.length === 0 || vodProfileRef.current !== storeRef.current.activeProfile.id))) return
     const target = Math.max(0, toSecs)
     try {
+      traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'user-seek',target)
       v.currentTime = target
       currentTimeRef.current = target
       setCurrentTime(target)
@@ -1081,6 +1087,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const minAllowed = Math.max(minBuffered + 0.5, liveEdge - maxTimeshiftSecs)
     const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
     try {
+      traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'timeshift',clampedTarget)
       v.currentTime = clampedTarget
     } catch {
       // Keep the truthful state if the media element refuses the seek.
@@ -1094,6 +1101,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const target = liveJumpTarget(v)
     if (target === null) return false
     try {
+      traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'live-edge',target)
       v.currentTime = target
       return true
     } catch {
