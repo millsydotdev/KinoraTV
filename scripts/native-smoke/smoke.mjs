@@ -1581,15 +1581,22 @@ try {
         assert.equal(dsp.fftSize,64,'Initial playback uses the owned compact analysis graph')
         if(manualSeek250){
           const {runManualPodcastSeek250}=await import('./podcast-seek-250.mjs')
+          const {probeOwnedBlob}=await import('./observe-250.mjs')
+          const probeBlob=()=>jsAsync('const done=arguments[arguments.length-1]; ('+probeOwnedBlob.toString()+')(arguments[0]).then(done,()=>done(null))',attachedSrc)
           const stop250=async()=>{
             assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}],'manual seek must remain on exact admitted finite Blob without extra fetch')
+            const positive=await probeBlob()
+            assert.deepEqual(positive,{readable:true,size:media.length,sha256:mediaSha},'Exact owned Blob must be readable before retirement')
             assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact manual seek native stop control unavailable')
             await clickStableNative('.audio-player-btn-close','250-exact-stop')
-            assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Manual seek owner decoder did not retire')
-            assert.ok(await until("(()=>{const x=window.__release250.read();return x.count===1&&x.paused&&x.empty&&x.detached})()",8000),'exact Blob and original decoder retirement')
+            assert(await until("!document.querySelector('.audio-player-bar audio')&&!document.querySelector('.audio-player-name')"),'Manual seek owner decoder did not retire')
+            assert.ok(await until("(()=>{const x=window.__release250.read();return x.count===1&&x.paused&&x.reset&&x.detached})()",8000),'exact Blob and original decoder retirement')
             await wait(600)
             const retired=await js("return window.__release250.read()")
-            assert.deepEqual(retired,{count:1,paused:true,empty:true,detached:true})
+            assert.deepEqual(retired,{count:1,paused:true,reset:true,detached:true})
+            const negative=await probeBlob()
+            assert.deepEqual(negative,{readable:false},'Exact revoked Blob must no longer be readable')
+            note('250 owned Blob dereference controls',JSON.stringify({before:positive,after:negative}))
             assert.equal(mediaHits(),1)
             assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}])
             note('250 retired original decoder',JSON.stringify(retired))
@@ -1695,7 +1702,7 @@ try {
       // Closing the overlay preserves active audio; explicitly stop the old owner before the next feed.
       assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact old native stop control unavailable')
       await pointerClickSel('.audio-player-btn-close')
-      assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Old native decoder did not retire')
+      assert(await until("!document.querySelector('.audio-player-bar audio')&&!document.querySelector('.audio-player-name')"),'Old native decoder did not retire')
       ok(kind+' native source, vault, actual encoded decode and independent publisher credit',true)
     }
   }

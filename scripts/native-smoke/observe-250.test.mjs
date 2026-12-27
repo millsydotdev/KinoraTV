@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {validatePointer,validateEnd,watchPointer,verifyLifecycle,watchRelease} from './observe-250.mjs'
 import {runInNewContext} from 'node:vm'
+import * as retirement from './observe-250.mjs'
 
 const events=['before','pointerdown','pointerdown-after','input','input-after','pointerup','pointerup-after','click','click-after','settled'].map(kind=>({
   kind,point:[936,931],xy:kind==='input'?null:[936,931],originalHit:'range',centreHit:'range',actualHit:'range',
@@ -51,7 +52,7 @@ test('empty queue, same-owner explicit replay and no extra fetch remain mandator
 })
 test('release observer forwards revocations and counts only original decoder source',()=>{
   let calls=0
-  const raw=()=>calls++,ctx={window:{__KinoraNative250:{current:()=>true,a:{currentSrc:'blob:owned',isConnected:true,paused:false,hasAttribute:k=>k==='src'}}},URL:{revokeObjectURL:raw}}
+  const raw=()=>calls++,ctx={window:{__KinoraNative250:{current:()=>true,a:Object.assign(new EventTarget(),{currentSrc:'blob:owned',isConnected:true,paused:false,hasAttribute:k=>k==='src'})}},URL:{revokeObjectURL:raw}}
   assert.ok(runInNewContext('('+watchRelease.toString()+')("blob:owned")',ctx))
   ctx.URL.revokeObjectURL('blob:another');ctx.URL.revokeObjectURL('blob:owned')
   assert.equal(calls,2);assert.equal(ctx.window.__release250.read().count,1)
@@ -86,4 +87,43 @@ test('the active observer measures a real-event-shaped transient, records both h
   assert.equal(history.find(e=>e.kind==='input').xy,null)
   assert.equal(history.find(e=>e.kind==='click').actualHit,'range')
   assert.equal(stopped,2);assert.deepEqual(Object.keys(listeners),[])
+})
+
+test('retirement requires the original revoked URL and a detached, reset decoder',()=>{
+  const a=Object.assign(new EventTarget(),{currentSrc:'blob:owned',isConnected:false,paused:true,readyState:0,networkState:0,
+    hasAttribute:()=>false,srcObject:null,querySelector:()=>null,seeking:false,currentTime:0,duration:NaN})
+  const ctx={window:{__KinoraNative250:{current:()=>true,a}},URL:{revokeObjectURL:()=>{}}}
+  assert.ok(runInNewContext('('+watchRelease.toString()+')("blob:owned")',ctx))
+  const read=()=>ctx.window.__release250.read()
+  ctx.URL.revokeObjectURL('blob:other')
+  assert.equal(read().count,0)
+  ctx.URL.revokeObjectURL('blob:owned')
+  assert.equal(read().count,1)
+  assert.equal(read().reset,true,'WebKit may retain the original currentSrc after reset')
+  for(const [key,value] of [['readyState',4],['networkState',1],['currentSrc','blob:other'],['srcObject',{}],['seeking',true],['currentTime',1],['duration',30]]){
+    const old=a[key];a[key]=value;assert.equal(read().reset,false,key);a[key]=old
+  }
+  a.hasAttribute=()=>true
+  assert.equal(read().reset,false,'a remaining src attribute is not retirement')
+  a.hasAttribute=()=>false
+  a.dispatchEvent(new Event('playing'))
+  assert.equal(read().reset,false,'a retired decoder must not resume')
+  assert.equal(ctx.window.__release250.stop(),true)
+})
+
+test('Blob retirement probe distinguishes readable bytes, revoked URL and invalid input',async()=>{
+  assert.equal(typeof retirement.probeOwnedBlob,'function')
+  const {webcrypto}=await import('node:crypto')
+  const bytes=new TextEncoder().encode('authored fixture')
+  const ctx={fetch:async()=>({ok:true,arrayBuffer:async()=>bytes.buffer}),crypto:webcrypto,Uint8Array}
+  const probe=runInNewContext('('+retirement.probeOwnedBlob.toString()+')',ctx)
+  const positive=await probe('blob:owned')
+  assert.equal(positive.readable,true)
+  assert.equal(positive.size,bytes.length)
+  assert.match(positive.sha256,/^[a-f0-9]{64}$/)
+  ctx.fetch=async()=>{throw TypeError('revoked')}
+  assert.equal((await probe('blob:owned')).readable,false)
+  assert.equal(await probe('https://example.invalid'),null)
+  ctx.fetch=async()=>({ok:false})
+  assert.equal(await probe('blob:owned'),null)
 })

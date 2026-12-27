@@ -125,6 +125,12 @@ export function watchRelease(src){
   if(!s?.current()||s.a.currentSrc!==src||window.__release250)return false
   const raw=URL.revokeObjectURL
   s.revocations=0
+  let resumed=false
+  const types=['playing','seeking','seeked','timeupdate']
+  const observe=e=>{
+    if(s.revocations>0&&(e.type!=='timeupdate'||s.a.currentTime>0))resumed=true
+  }
+  for(const type of types)s.a.addEventListener(type,observe)
   function revoke(value){
     const result=Reflect.apply(raw,this,arguments)
     if(value===src)s.revocations++
@@ -132,8 +138,29 @@ export function watchRelease(src){
   }
   URL.revokeObjectURL=revoke
   window.__release250={
-    read:()=>({count:s.revocations,detached:!s.a.isConnected,paused:s.a.paused,empty:!s.a.hasAttribute('src')&&!s.a.currentSrc}),
-    stop(){if(URL.revokeObjectURL!==revoke)return false;URL.revokeObjectURL=raw;delete window.__release250;return URL.revokeObjectURL===raw}
+    // WebKitGTK can retain currentSrc after load() and detachment. Require
+    // the original decoder's actual reset states and reject a different URL.
+    read:()=>({count:s.revocations,detached:!s.a.isConnected,paused:s.a.paused,
+      reset:!resumed&&!s.a.hasAttribute('src')&&s.a.srcObject===null&&s.a.querySelector('source')===null&&
+        !s.a.seeking&&s.a.currentTime===0&&!Number.isFinite(s.a.duration)&&s.a.readyState===0&&s.a.networkState===0&&
+        (!s.a.currentSrc||s.a.currentSrc===src)}),
+    stop(){
+      for(const type of types)s.a.removeEventListener(type,observe)
+      if(URL.revokeObjectURL!==revoke)return false
+      URL.revokeObjectURL=raw;delete window.__release250;return URL.revokeObjectURL===raw
+    }
   }
   return URL.revokeObjectURL===revoke
+}
+
+// A successful read before retirement controls for CSP and Blob URL support.
+// Only a failed fetch after the exact revocation counts as inaccessible.
+export async function probeOwnedBlob(src){
+  if(typeof src!=='string'||!src.startsWith('blob:'))return null
+  let response
+  try{response=await fetch(src)}catch{return {readable:false}}
+  if(!response.ok)return null
+  const bytes=await response.arrayBuffer()
+  const digest=await crypto.subtle.digest('SHA-256',bytes)
+  return {readable:true,size:bytes.byteLength,sha256:Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')}
 }
