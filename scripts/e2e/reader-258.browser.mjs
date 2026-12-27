@@ -98,7 +98,7 @@ assert.ok(height)
 const touch=width!==1440
 const out=path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
 await mkdir(out,{recursive:true})
-const report={head,tree,index,source,width,height,touch,version,scope:'actual browser local files, authored fixtures; no native or physical assistive technology',requests:[],outside:[],errors:[],shots:[],checks:[],failure:null}
+const report={head,tree,index,source,width,height,touch,version,scope:'actual browser local files, authored fixtures; no native or physical assistive technology',requests:[],outside:[],errors:[],shots:[],checks:[],touchNext:null,failure:null}
 const canary='/reader-canary-258/'
 const foreign='https://reader-canary-258.invalid'
 const malicious=`<base href="${origin}${canary}base/"><link rel="stylesheet" href="${origin}${canary}sheet"><meta http-equiv="refresh" content="0;url=${origin}${canary}refresh"><script>window.reader258Executed=true;fetch('${origin}${canary}script')</script><style>@import url('${origin}${canary}import');</style><iframe src="${origin}${canary}frame">Hidden frame</iframe><object data="${origin}${canary}object"><h1>Hidden object heading</h1></object><embed src="${foreign}${canary}embed"><img src="${origin}${canary}image" srcset="${origin}${canary}image2 2x" onerror="window.reader258Executed=true"><picture><source srcset="${foreign}${canary}picture"><img src="${origin}${canary}picture"></picture><audio src="${origin}${canary}audio">Hidden audio</audio><video poster="${origin}${canary}poster"><source src="${foreign}${canary}video">Hidden video</video><svg><title>Hidden SVG title</title><image href="${origin}${canary}svg"/></svg><form><h1>Hidden form heading</h1><input type="image" src="${origin}${canary}form"></form><template><img src="${origin}${canary}template"></template>`
@@ -368,6 +368,13 @@ try{
  await shot('epub-safe-illustration');check('Real local EPUB raster bytes and guarded remote/escaping art',illustration)
  const content=e.getByRole('region',{name:'Reading content',exact:true})
  if(touch){
+  // The actual touch gesture and the next discrete tap must not overlap.
+  // On a compositor with kinetic scrolling, a tap can terminate the prior
+  // fling instead of activating its button. Observe actual scrollend, never
+  // manufacture a click or retry after a failed tap.
+  report.touchNext={gesture:null,settled:null,before:null,after:null,final:null,events:[],failure:null}
+  let navigationDeadline=0
+  const remaining=()=>{const ms=navigationDeadline-Date.now();assert.ok(ms>0,'Original 10000 ms touch navigation window expired');return ms}
   // A real browser touch gesture, not scrollTop assignment, wheel emulation,
   // simulated DOM dispatch or keyboard navigation on a touch viewport.
   const handle=await content.elementHandle();assert.ok(handle)
@@ -376,11 +383,14 @@ try{
    if(!el.isConnected||!el.closest('dialog')?.matches(':modal')||!matchMedia('(pointer:coarse)').matches||
       !el.contains(document.elementFromPoint(x,y0))||!el.contains(document.elementFromPoint(x,y1))||
       y0-y1<48||el.scrollHeight-el.clientHeight-el.scrollTop<48)throw Error('Actual touch reading scroll area unavailable')
-   const events=[],controller=new AbortController()
+   const events=[],scrollEnds=[],controller=new AbortController()
    for(const type of ['touchstart','touchmove','touchend','touchcancel'])el.addEventListener(type,event=>events.push({
-    type:event.type,trusted:event.isTrusted,owner:el.contains(event.target)
+    type:event.type,trusted:event.isTrusted,owner:el.contains(event.target),at:performance.now()
    }),{passive:true,capture:true,signal:controller.signal})
-   el.__reader258Touch={events,controller}
+   el.addEventListener('scrollend',event=>scrollEnds.push({
+    trusted:event.isTrusted,owner:event.target===el,top:el.scrollTop,at:performance.now()
+   }),{passive:true,signal:controller.signal})
+   el.__reader258Touch={events,scrollEnds,controller}
    return {x,y0,y1,scrollTop:el.scrollTop,windowScroll:window.scrollY,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight}
   })
   const session=await context.newCDPSession(page)
@@ -394,25 +404,103 @@ try{
    await page.waitForFunction(([el,before])=>el.isConnected&&el.scrollTop>before+8,[handle,gesture.scrollTop])
    const actual=await handle.evaluate(el=>({scrollTop:el.scrollTop,windowScroll:window.scrollY,events:el.__reader258Touch.events,
     current:el.isConnected&&el.closest('dialog')?.matches(':modal')}))
+   report.touchNext.gesture={before:gesture,after:actual}
    assert.ok(actual.current&&actual.scrollTop>gesture.scrollTop+8)
    assert.equal(actual.windowScroll,gesture.windowScroll)
    assert.ok(actual.events.length>=2&&actual.events[0].type==='touchstart'&&actual.events.some(x=>x.type==='touchmove'))
-   assert.ok(actual.events.every(x=>x.trusted&&x.owner))
+   assert.ok(actual.events.every(x=>x.trusted&&x.owner)&&actual.events.at(-1)?.type==='touchend')
    await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
    check('Actual trusted touchscreen scroll stays within the current reading region',{before:gesture,after:actual})
    await shot('epub-touch-scroll')
+   // The existing 10-second navigation deadline is shared by settlement,
+   // exact hit, one trusted tap and the expected heading; no added grace.
+   navigationDeadline=Date.now()+10000
+   const settledHandle=await page.waitForFunction(([el,before])=>{
+    const audit=el.__reader258Touch
+    const touchEnd=audit?.events.findLast(event=>event.type==='touchend')
+    const end=audit?.scrollEnds.at(-1)
+    return el.isConnected&&el.closest('dialog')?.matches(':modal')&&touchEnd?.trusted&&touchEnd.owner&&
+     end?.trusted&&end.owner&&end.at>=touchEnd.at&&end.top===el.scrollTop&&el.scrollTop>before+8
+      ?{end,touchEnd,scrollTop:el.scrollTop,windowScroll:scrollY}:false
+   },[handle,gesture.scrollTop],{timeout:remaining()})
+   const settled=await settledHandle.jsonValue();await settledHandle.dispose()
+   report.touchNext.settled=settled
+   assert.equal(settled.windowScroll,gesture.windowScroll)
+  }catch(error){
+   report.touchNext.failure=String(error)
+   throw error
   }finally{
+   report.touchNext.scrollEnds=await handle.evaluate(el=>el.__reader258Touch?.scrollEnds??[]).catch(()=>[])
    await session.detach()
    await handle.evaluate(el=>{el.__reader258Touch?.controller.abort();delete el.__reader258Touch})
    await handle.dispose()
   }
-  await hit(button(e,'Next page'))
+  const next=button(e,'Next page')
+  const nextHandle=await next.elementHandle({timeout:remaining()});assert.ok(nextHandle)
+  try{
+   // An observer only: no dispatch, focus, scroll mutation or product helper.
+   report.touchNext.before=await nextHandle.evaluate((target,key)=>{
+    const owner=target.closest('dialog')
+    if(!owner||!owner.matches(':modal')||!target.isConnected)throw Error('Current Reader Next owner missing')
+    const events=[],controller=new AbortController()
+    const label=el=>el?{tag:el.localName,label:el.getAttribute('aria-label')||el.getAttribute('title')||null}:null
+    const read=()=>{
+     const rect=target.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2
+     const hit=document.elementFromPoint(x,y)
+     return {owner:owner.isConnected&&owner.matches(':modal')&&target.closest('dialog')===owner,
+      enabled:target.isConnected&&!target.disabled&&target.getAttribute('aria-disabled')!=='true',
+      rect:{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,width:rect.width,height:rect.height},
+      hit:!!hit&&target.contains(hit),hitTarget:label(hit),viewport:[innerWidth,innerHeight],
+      active:label(document.activeElement),headings:[...owner.querySelectorAll('.book-reader-chapter-title')].map(el=>el.textContent.trim()),
+      footer:owner.querySelector('.book-reader-page-info')?.textContent.trim(),
+      progress:owner.querySelector('[role="progressbar"][aria-label="Reading progress"]')?.getAttribute('aria-valuenow'),
+      savedChapter:JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex??null,
+      scrollTop:owner.querySelector('.book-reader-content-wrap')?.scrollTop??null,
+      events:events.slice()}
+    }
+    for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','touchcancel','click']){
+     document.addEventListener(type,event=>{
+      if(events.length>=32)return
+      const receipt={type:event.type,trusted:event.isTrusted,owned:event.composedPath().includes(target),
+       pointerType:event.pointerType??null,target:label(event.target),active:label(document.activeElement),prevented:event.defaultPrevented}
+      events.push(receipt)
+      queueMicrotask(()=>{receipt.prevented=event.defaultPrevented})
+     },{capture:true,passive:true,signal:controller.signal})
+    }
+    window.__reader258NextTap={read,dispose:()=>{controller.abort();delete window.__reader258NextTap}}
+    return read()
+   },epubKey)
+   const before=report.touchNext.before
+   assert.ok(before.owner&&before.enabled&&before.hit,'Reader Next is not the actual enabled hit target: '+JSON.stringify(before))
+   assert.ok(before.rect.width>=44&&before.rect.height>=44&&before.rect.left>=-1&&before.rect.top>=-1&&before.rect.right<=width+1&&before.rect.bottom<=height+1,'Reader Next touch geometry: '+JSON.stringify(before))
+   assert.deepEqual(before.headings,['Lantern chapter one'])
+   assert.equal(before.savedChapter,0)
+   await next.tap({timeout:remaining()})
+   report.touchNext.after=await page.evaluate(()=>window.__reader258NextTap.read())
+   const events=report.touchNext.after.events
+   for(const type of ['pointerdown','pointerup','touchstart','touchend','click']){
+    const matches=events.filter(event=>event.type===type)
+    assert.ok(matches.length===1&&matches[0].trusted&&matches[0].owned,'Reader Next did not receive one exact trusted '+type+': '+JSON.stringify(events))
+    if(type==='pointerdown'||type==='pointerup')assert.equal(matches[0].pointerType,'touch')
+   }
+   assert.ok(events.every(event=>!['pointercancel','touchcancel'].includes(event.type)),'Reader Next gesture was cancelled')
+   await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor({timeout:remaining()})
+  }catch(error){
+   report.touchNext.failure=String(error)
+   throw error
+  }finally{
+   report.touchNext.final=await page.evaluate(()=>window.__reader258NextTap?.read()??null).catch(()=>null)
+   report.touchNext.events=report.touchNext.final?.events??report.touchNext.after?.events??[]
+   await page.evaluate(()=>window.__reader258NextTap?.dispose()).catch(()=>{})
+   await nextHandle.dispose()
+  }
+  check('Actual independent settled touch Next hit, trusted click and exact chapter change',{touchNext:report.touchNext})
  }else{
   await content.focus();await page.keyboard.press('PageDown')
   await page.waitForFunction(()=>document.querySelector('.book-reader-content-wrap').scrollTop>0)
   await content.focus();await page.keyboard.press('ArrowRight')
+  await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
  }
- await e.getByRole('heading',{name:'Lantern chapter two',exact:true}).waitFor()
  await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,epubKey)
  await shot('epub-page-two')
  // The selected navigation button disappears when Contents closes. A real

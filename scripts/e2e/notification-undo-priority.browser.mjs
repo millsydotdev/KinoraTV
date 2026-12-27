@@ -78,7 +78,7 @@ try {
         put('kinora.onboarding.v2'+suffix,setup)
         put('kinora.whats_new_seen.v2.'+id,seen)
       }
-      put(ownerKey,{history:ownerHistory,progress:continuePoint,watchlist,collections:[collection]})
+      put(ownerKey,{favourites:[],watchlist,progress:continuePoint,watched:[],history:ownerHistory,collections:[collection],reminders:[],recentSearches:[]})
       put(guestKey,{favourites:[],watchlist:[],progress:{},watched:[],history:guestHistory,collections:[{...collection,name:'Guest exact-ID collection',items:['movie:sintel']}],reminders:[],recentSearches:[]})
     }, {version,ownerKey,guestKey,ownerHistory,guestHistory,continuePoint,watchlist,collection})
     const page = await context.newPage(), errors = []

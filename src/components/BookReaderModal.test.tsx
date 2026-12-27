@@ -331,6 +331,42 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('keeps the paged Next button independent of reading-surface focus and late scroll events',async()=>{
+    const id='epub:v2:'+'a'.repeat(64)
+    const book={...fixtureBook,id,format:'epub' as const,chapters:[
+      {title:'First chapter',content:['First paragraph','Second paragraph']},
+      {title:'Second chapter',content:['Next chapter paragraph']},
+    ]}
+    await act(async()=>root.render(<BookReaderModal isOpen onClose={()=>{}} title={book.title} initialBook={book}/>))
+    const reader=container.querySelector<HTMLDialogElement>('dialog.book-reader-overlay')!
+    const content=reader.querySelector<HTMLElement>('[aria-label="Reading content"]')!
+    const next=reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!
+    const previous=reader.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!
+    const checkpoint=()=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[id]
+    expect(reader.querySelector('.book-reader-chapter-title')?.textContent).toBe('First chapter')
+    expect(previous.disabled).toBe(true)
+    expect(next.disabled).toBe(false)
+    content.focus()
+    content.scrollTop=150
+    await act(async()=>content.dispatchEvent(new Event('scroll')))
+    expect(document.activeElement).toBe(content)
+    expect(checkpoint()?.chapterIndex).toBe(0)
+    // Mounted DOM activation, not a claim about physical touch/compositor
+    // behavior. The hosted operator separately requires a trusted tap/click.
+    await act(async()=>next.click())
+    expect(reader.querySelector('.book-reader-chapter-title')?.textContent).toBe('Second chapter')
+    expect(content.scrollTop).toBe(0)
+    expect(checkpoint()?.chapterIndex).toBe(1)
+    expect(next.disabled).toBe(true)
+    expect(previous.disabled).toBe(false)
+    await act(async()=>content.dispatchEvent(new Event('scroll')))
+    expect(reader.querySelector('.book-reader-chapter-title')?.textContent).toBe('Second chapter')
+    expect(checkpoint()?.chapterIndex).toBe(1)
+    await act(async()=>previous.click())
+    expect(reader.querySelector('.book-reader-chapter-title')?.textContent).toBe('First chapter')
+    expect(checkpoint()?.chapterIndex).toBe(0)
+  })
+
   it('limits Ctrl-wheel text resizing to the reading surface', async () => {
     const { content, reader } = await openReader()
     const article = content.querySelector('article')!
