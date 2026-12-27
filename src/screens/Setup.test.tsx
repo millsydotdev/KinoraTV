@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
-import type { PlaylistReport, SavedState, SourceIndexReport } from '../lib/native'
+import { IngestError, type PlaylistReport, type SavedState, type SourceIndexReport } from '../lib/native'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { StoreProvider, useStore } from '../state/store'
@@ -25,6 +25,7 @@ const native = vi.hoisted(() => ({
   fetchSourceIndex: vi.fn(),
   fetchPlaylist: vi.fn(),
   fetchGuide: vi.fn(),
+  loadGuide: vi.fn(),
   removeGuide: vi.fn(),
   cancelSetupFetch: vi.fn(),
   openStream: vi.fn(),
@@ -177,6 +178,7 @@ beforeEach(async () => {
   native.saveMetadataCredentialsVault.mockResolvedValue(true)
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   native.fetchPlaylist.mockResolvedValue(report)
+  native.loadGuide.mockResolvedValue(null)
   native.fetchGuide.mockResolvedValue({ publication:'a'.repeat(32), programmes: 1200, channels: 25, start: 0, stop: 0 })
   native.removeGuide.mockResolvedValue(undefined)
   native.cancelSetupFetch.mockResolvedValue(true)
@@ -1289,6 +1291,44 @@ describe('a new user', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Electronic Programme Guide (EPG)')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}').pendingOperations).toEqual([])
     expect(native.saveSources.mock.calls.every(([saved]) => !saved?.guides?.length)).toBe(true)
+  })
+
+  it('keeps a missing file cache distinct from an empty published guide', async () => {
+    native.loadSources.mockResolvedValueOnce({
+      sources: [], mappings: [], notice: null,
+      guides: [{ id: 'gd-offline', name: 'Offline', origin: 'file', url: null, label: 'offline.xml', addedAt: 1, lastSuccess: 1, playlists: [] }],
+    })
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    expect(text()).toContain('Offline (Listings unavailable)')
+    expect(text()).not.toContain('0 programmes listed')
+    native.fetchGuide.mockResolvedValueOnce({
+      publication: 'b'.repeat(32), channels: 1, programmes: 0, first: null, last: null, fetchedAt: 1, skipped: 0, duplicates: 0, warnings: [],
+    })
+    await setInput('input[placeholder*="epg.xml.gz"]', 'https://guide.example/guide.xml')
+    await click('Add XMLTV Guide')
+    await click('Back')
+    expect(text()).toContain('Custom Guide (No programmes listed)')
+    expect(text()).toContain('Offline (Listings unavailable)')
+  })
+
+  it('keeps the address and asks for a new read when the native preview changed before save', async () => {
+    await mount('/setup')
+    await click('TV')
+    await click('Easy Setup')
+    await click('Skip this step')
+    const address = 'https://guide.example/guide.xml'
+    const field = 'input[placeholder*="epg.xml.gz"]'
+    await setInput(field, address)
+    native.saveSources.mockRejectedValueOnce(new IngestError('cancelled', 'Retired preview'))
+    await click('Add XMLTV Guide')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('guide changed')
+    expect((document.querySelector(field) as HTMLInputElement).value).toBe(address)
+    expect(native.removeGuide).toHaveBeenCalledExactlyOnceWith(native.fetchGuide.mock.calls.at(-1)![0], 'a'.repeat(32))
+    await click('Add XMLTV Guide')
+    expect(document.querySelector('h1')?.textContent).toBe('Logos & Artwork Privacy')
   })
 
   it('keeps Setup guide step and cache pending until checked acknowledgement; safely refused cache is retired before retry', async () => {

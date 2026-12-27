@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { createGuideRequestTracker, GUIDE_RESIDENT_DAY_LIMIT, withoutGuideDays } from './guideRequests'
 
 describe('guide request tracking', () => {
+  it('retires changed members across days while preserving sibling tickets', () => {
+    const tracker = createGuideRequestTracker()
+    const tickets = [1, 2].map(day => tracker.forDay('first', day))
+    for (const ticket of tickets) { ticket.add('changed'); ticket.add('sibling') }
+    const retired: Set<string>[] = []
+    tracker.rebind('second', new Set(['changed']), ticket => retired.push(ticket))
+    expect(retired).toEqual(tickets)
+    for (const [i, ticket] of tickets.entries()) {
+      expect(tracker.isCurrent('first', i + 1, ticket)).toBe(false)
+      expect(tracker.forDay('second', i + 1)).toBe(ticket)
+      expect([...ticket]).toEqual(['sibling'])
+    }
+  })
+
   it('keeps only the channel IDs and shares them across duplicate requests for the same day', () => {
     const tracker = createGuideRequestTracker()
     const generation = JSON.stringify(Array.from({ length: 10_000 }, (_, i) => `ch.${i}`))

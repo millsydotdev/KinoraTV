@@ -2358,6 +2358,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     vi.mocked(native.inNativeShell).mockReturnValue(true)
     let finish!: (value: Awaited<ReturnType<typeof native.dvrGetStorageInfo>>) => void
     let refuse!: (reason: unknown) => void
+    vi.spyOn(native, 'dvrGetRecordings').mockResolvedValue([])
+    vi.spyOn(native, 'dvrGetRules').mockResolvedValue([])
+    vi.spyOn(native, 'dvrGetConfig').mockResolvedValue({
+      storagePath: '/test/recordings', maxStorageBytes: 0, minFreeDiskSpaceBytes: 0,
+      defaultPaddingStartMins: 0, defaultPaddingEndMins: 0, retentionDays: 7,
+      autoDeleteUnprotected: false, timeshiftBufferMins: 0,
+    })
     vi.mocked(native.dvrGetStorageInfo).mockReturnValue(new Promise((resolve,reject)=>{ finish=resolve;refuse=reject }))
     await renderSettingsLocalMediaFlow('/settings/privacy')
     const scope=document.querySelector('.settings-nav-col')!
@@ -2845,8 +2852,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const reset = async (label: string, receiver: HTMLElement) => {
       const button = action(label)!
       expect(button).toBeInstanceOf(HTMLButtonElement)
+      const reveal = vi.spyOn(receiver, 'focus')
       await act(async () => { button.focus(); button.click() })
       expect(document.activeElement).toBe(receiver)
+      expect(reveal).toHaveBeenCalledWith()
+      reveal.mockRestore()
       expect(action(label)).toBeUndefined()
     }
     const selectionToken = () => document.documentElement.style.getPropertyValue('--selection-bg')
@@ -2966,8 +2976,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(section.querySelector<HTMLInputElement>('#accent-role-navigationSelection')?.value).toBe('75')
     expect(section.querySelector<HTMLInputElement>('#accent-role-contentSelection')?.value).toBe('55')
     const reset = [...section.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Reset all roles')!
+    const reveal = vi.spyOn(distribution, 'focus')
     await act(async () => { reset.focus(); reset.click() })
     expect(section.querySelector('.settings-appearance-roles')).toBeNull()
+    expect(reveal).toHaveBeenCalledWith()
+    reveal.mockRestore()
     expect(document.activeElement).toBe(distribution)
     expect(document.documentElement.style.getPropertyValue('--selection-bg')).toContain('3%')
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(primary)
@@ -3018,8 +3031,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await change(slider('Navigation'), 22)
     const reset = roles.querySelector<HTMLButtonElement>('[aria-label="Reset Controls corner radius to inherited"]')!
     expect(reset).not.toBeNull()
+    const revealGeometry = vi.spyOn(slider('Controls'), 'focus')
     await act(async () => { reset.focus(); reset.click() })
     expect(document.activeElement).toBe(slider('Controls'))
+    expect(revealGeometry).toHaveBeenCalledWith()
+    revealGeometry.mockRestore()
     expect(roles.querySelector('[aria-label="Reset Controls corner radius to inherited"]')).toBeNull()
     expect(values()).toEqual([24, 20, 11, 13, 22, 22])
     expect(token('control')).toBe('11px')
@@ -3089,8 +3105,11 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(opacity.value).toBe('72')
     expect(stored()).toEqual(material)
     const tierReset = action('Reset surface performance tier to inherited')!
+    const revealMaterial = vi.spyOn(surface, 'focus')
     await act(async () => { tierReset.focus(); tierReset.click() })
     expect(document.activeElement).toBe(surface)
+    expect(revealMaterial).toHaveBeenCalledWith()
+    revealMaterial.mockRestore()
     expect(action('Reset surface performance tier to inherited')).toBeUndefined()
     expect(opacity.value).toBe('72')
     expect(tint.value).toBe('45')

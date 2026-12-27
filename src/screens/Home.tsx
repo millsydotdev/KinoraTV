@@ -918,7 +918,7 @@ export function Home() {
         return (
           <HomeLiveTvSetupBanner
             key="live-tv-setup"
-            onLookAround={() => {
+            onLookAround={!store.sampleModeAvailable ? undefined : () => {
               if (!store.enableSampleModeChecked()) {
                 toast('Could not enable sample mode. Check storage and try again.')
                 return

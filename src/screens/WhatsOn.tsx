@@ -35,7 +35,7 @@ function guideReturn(raw: unknown): string {
 
 export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const {
-    channels, channelMode, guideWindowReadiness, guideAuthorityEpoch, library, orderGuideChannelsBySource,
+    channels, channelMode, guideWindowReadiness, guideAuthorityEpoch, guideMemberOwner, library, orderGuideChannelsBySource,
     playlists, prefs, requestGuideWindow, retainGuideDays, schedule, storageNotice, userPreferences,
   } = useStore()
   const { activeProfile,getProfileOwnershipSnapshot } = useProfiles()
@@ -51,11 +51,16 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const nextDay = addDays(day, 1)
   useLayoutEffect(() => retainGuideDays?.(nowNext ? [day, nextDay] : [day]), [retainGuideDays, day, nextDay, nowNext])
   const favouritesOnly = params.get('channels') === 'favourites'
-  const actor = JSON.stringify([activeProfile?.id ?? 'default', activeProfile?.createdAt ?? null])
+  const actor = JSON.stringify([activeProfile?.id ?? 'default', activeProfile?.createdAt ?? null, getProfileOwnershipSnapshot()?.epoch ?? null])
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
   const [shown, setShown] = useState(PROGRAMMES_PER_PAGE)
-  const [selection, setSelection] = useState<{ actor: string; channelId: string; programme: Programme } | null>(null)
+  const [selection, setSelection] = useState<{
+    scope: string
+    channelId: string
+    programme: Programme
+    members: { id: string; owner: object | undefined }[]
+  } | null>(null)
 
   const opener = useRef<HTMLButtonElement | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -74,7 +79,8 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
   const start = pageIndex * CHANNELS_PER_PAGE
   const pageChannels = useMemo(() => channelList.slice(start, start + CHANNELS_PER_PAGE), [channelList, start])
   const scopeIds = useMemo(() => [...new Set(pageChannels.flatMap((channel) => channel.memberIds ?? [channel.id]))], [pageChannels])
-  const retryIdentity=JSON.stringify([actor,getProfileOwnershipSnapshot()?.epoch??null,nowNext,guideAuthorityEpoch])
+  const selectionScope = JSON.stringify([actor, nowNext, day, favouritesOnly, pageIndex])
+  const retryIdentity=JSON.stringify([actor,nowNext,guideAuthorityEpoch])
   const guideRetry=useGuideRetryScope(guideRetryScopeKey(retryIdentity,nowNext?[day,nextDay]:[day],scopeIds))
   const retry=guideRetry.pending
   // Each visible channel page owns its own bounded set, allowing every source to be reached
@@ -123,7 +129,19 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
       .map((item) => ({ channel, item })),
   ).sort((a, b) => a.item.start - b.item.start || a.channel.number - b.channel.number || a.channel.id.localeCompare(b.channel.id)) : [],
   [day, needle, nextDay, nowNext, pageChannels, schedule])
-  const selectedChannel = selection?.actor === actor && pageChannels.find((channel) => channel.id === selection.channelId)
+  const selectedChannel = selection?.scope === selectionScope && pageChannels.find((channel) => {
+    if (channel.id !== selection.channelId) return false
+    const ids = channel.memberIds ?? [channel.id]
+    return ids.length === selection.members.length && selection.members.every(
+      ({ id, owner }, index) => ids[index] === id && guideMemberOwner(id) === owner,
+    )
+  })
+  useLayoutEffect(() => {
+    if (!selection || selectedChannel) return
+    selectedRef.current = false
+    opener.current = null
+    setSelection(null)
+  }, [selection, selectedChannel])
   const selectionDay = selection && (selection.programme.start >= nextDay || selection.programme.stop <= day)
     ? startOfDay(selection.programme.start)
     : day
@@ -186,7 +204,8 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
     })
   }
   const select = (channel: Channel, programme: Programme) => {
-    setSelection({ actor, channelId: channel.id, programme })
+    const members = (channel.memberIds ?? [channel.id]).map(id => ({ id, owner: guideMemberOwner(id) }))
+    setSelection({ scope: selectionScope, channelId: channel.id, programme, members })
     selectedRef.current = true
   }
   const returnTo = guideReturn(typeof state === 'object' && state ? (state as { returnTo?: unknown }).returnTo : undefined)

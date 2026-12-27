@@ -5,11 +5,22 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EpgStatusModal } from './EpgStatusModal'
+import { EpgStatusModal, type EpgStatusModalProps } from './EpgStatusModal'
+import { guideChannels, type GuideChannel } from '../lib/native'
 import type { Channel } from '../data/types'
 import type { GuideSource, GuideMatch, Mapping } from '../state/guides'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock('../lib/native', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/native')>(), guideChannels: vi.fn(),
+}))
+
+function heldIndex() {
+  let resolve!: (rows: GuideChannel[]) => void
+  const promise = new Promise<GuideChannel[]>((done) => { resolve = done })
+  return { promise, resolve }
+}
 
 const mockChannels: Channel[] = [
   {
@@ -107,6 +118,154 @@ describe('EpgStatusModal component', () => {
       root = null
     }
     document.body.replaceChildren()
+    vi.mocked(guideChannels).mockReset()
+  })
+
+  const firstPublication = 'a'.repeat(32)
+  const secondPublication = 'b'.repeat(32)
+  function diagnostics(firstCount = 1, secondCount = 0) {
+    const apply = vi.fn()
+    const props: EpgStatusModalProps = {
+      open: true, onClose: vi.fn(), channels: mockChannels, guides: [
+        { ...mockGuides[0]!, summary: { ...mockGuides[0]!.summary!, channels: firstCount, publication: firstPublication } },
+        { ...mockGuides[0]!, id: 'gd-2', summary: { ...mockGuides[0]!.summary!, channels: secondCount, publication: secondPublication } },
+      ],
+      mappings: [], getMatch: () => ({ state: 'unmatched' }), onApplyBulkMappings: apply,
+    }
+    const render = async (changes: Partial<EpgStatusModalProps> = {}) => {
+      await act(async () => { root!.render(<EpgStatusModal {...props} {...changes} />) })
+    }
+    const button = (text: string) => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(text))
+    const scan = async () => { await act(async () => { button('Preview Auto-Match')!.click() }) }
+    return { props, render, button, scan, apply }
+  }
+
+  it('reads one guide at a time while preserving name priority, guide order and channel order', async () => {
+    const first = heldIndex()
+    vi.mocked(guideChannels).mockReturnValueOnce(first.promise).mockResolvedValueOnce([
+      { id: 'later-one', name: 'BBC One' }, { id: 'later-two', name: 'BBC Two' },
+    ])
+    const { render, scan, button, apply } = diagnostics(2, 2)
+    await render({ channels: mockChannels.map((ch) => ch.id === 'ch-2' ? { ...ch, tvgId: 'alternate.feed' } : ch) })
+    await scan()
+    expect(guideChannels).toHaveBeenCalledExactlyOnceWith('gd-1', firstPublication)
+    await act(async () => { first.resolve([
+      { id: 'early-one', name: 'BBC One' }, { id: 'alternate.feed', name: 'Alternative' },
+    ]) })
+    expect(guideChannels).toHaveBeenNthCalledWith(2, 'gd-2', secondPublication)
+    act(() => button('Apply All (2)')!.click())
+    expect(apply).toHaveBeenCalledExactlyOnceWith([
+      { channelId: 'ch-1', guideId: 'gd-1', guideChannelId: 'early-one' },
+      { channelId: 'ch-2', guideId: 'gd-2', guideChannelId: 'later-two' },
+    ])
+  })
+
+  it('skips an importing guide and stops after the only requested key is resolved', async () => {
+    vi.mocked(guideChannels).mockResolvedValueOnce([{ id: 'first', name: 'BBC One' }])
+    const { props, render, scan, button } = diagnostics()
+    await render({
+      channels: [{ ...mockChannels[0]!, tvgId: null }],
+      guides: [{ ...mockGuides[0]!, id: 'updating', status: 'importing' }, ...props.guides],
+      getMatch: () => ({ state: 'no-id' }),
+    })
+    await scan()
+    expect(guideChannels).toHaveBeenCalledExactlyOnceWith('gd-1', firstPublication)
+    expect(button('Apply All (1)')).toBeDefined()
+  })
+
+  it('retires a closed scan without starting its next read or replacing the reopened preview', async () => {
+    const old = heldIndex()
+    const current = heldIndex()
+    vi.mocked(guideChannels).mockReturnValueOnce(old.promise)
+      .mockRejectedValueOnce(new Error('Index unavailable'))
+      .mockReturnValueOnce(current.promise)
+    const { render, scan, button, apply } = diagnostics(1, 1)
+    await render()
+    await scan()
+    await render({ open: false })
+    await render()
+    await scan()
+    await act(async () => { old.resolve([{ id: 'retired', name: 'BBC One' }]) })
+    expect(vi.mocked(guideChannels).mock.calls).toEqual([['gd-1', firstPublication], ['gd-1', firstPublication], ['gd-2', secondPublication]])
+    expect(container.textContent).not.toContain('retired')
+    expect(button('Scanning guides')?.disabled).toBe(true)
+    await act(async () => { current.resolve([{ id: 'current', name: 'BBC Two' }]) })
+    expect(container.textContent).toContain('Scan incomplete')
+    act(() => button('Apply All (1)')!.click())
+    expect(apply).toHaveBeenCalledExactlyOnceWith([{ channelId: 'ch-2', guideId: 'gd-2', guideChannelId: 'current' }])
+  })
+
+  it('drops held results after a same-ID refresh and removes reviewed pairs when editing is disabled', async () => {
+    const old = heldIndex()
+    vi.mocked(guideChannels).mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce([{ id: 'fresh', name: 'BBC One' }]).mockResolvedValueOnce([])
+    const { props, render, scan, button, apply } = diagnostics()
+    await render()
+    await scan()
+    const guides = [{ ...props.guides[0]!, op: 2 }, props.guides[1]!]
+    await render({ guides })
+    await act(async () => { old.resolve([{ id: 'expired', name: 'BBC One' }]) })
+    expect(guideChannels).toHaveBeenCalledTimes(1)
+    expect(button('Apply All')).toBeUndefined()
+    await scan()
+    expect(button('Apply All (1)')).toBeDefined()
+    await render({ guides, onApplyBulkMappings: undefined })
+    expect(button('Apply All')).toBeUndefined()
+    await render({ guides })
+    expect(button('Apply All')).toBeUndefined()
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('excludes newly matched and unavailable channels before applying a preview', async () => {
+    vi.mocked(guideChannels).mockResolvedValueOnce([
+      { id: 'one', name: 'BBC One' }, { id: 'two', name: 'BBC Two' }, { id: 'three', name: 'ITV 1' },
+    ]).mockResolvedValueOnce([])
+    const { render, scan, button, apply } = diagnostics(3)
+    await render({ getMatch: (ch) => ch.id === 'ch-3' ? { state: 'no-data' } : { state: 'unmatched' } })
+    await scan()
+    expect(button('Apply All (2)')).toBeDefined()
+    await render({ getMatch: (ch) => ch.id === 'ch-1'
+      ? { state: 'matched', guide: 'gd-2', channel: 'actual', manual: false }
+      : { state: 'unmatched' } })
+    act(() => button('Apply All (1)')!.click())
+    expect(apply).toHaveBeenCalledExactlyOnceWith([{ channelId: 'ch-2', guideId: 'gd-1', guideChannelId: 'two' }])
+  })
+
+  it('refuses unbound and partial indexes and distinguishes a failed scan from verified empty', async () => {
+    const { props, render, scan, button, apply } = diagnostics(2)
+    const guide = props.guides[0]!
+    const unbound = { ...guide, summary: { ...guide.summary!, publication: undefined } }
+    await render({ guides: [unbound] })
+    await scan()
+    expect(guideChannels).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Scan incomplete')
+    vi.mocked(guideChannels).mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValueOnce([{ id: 'partial', name: 'BBC One' }]).mockResolvedValueOnce([])
+    await render({ guides: [guide] })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await scan()
+      expect(button('Apply All')).toBeUndefined()
+      expect(button('Scanning guides')).toBeUndefined()
+      expect(container.textContent).toContain('Scan incomplete')
+      expect(container.textContent).not.toContain('No additional')
+    }
+    await render({ guides: [props.guides[1]!] })
+    await scan()
+    expect(container.textContent).toContain('No additional')
+    expect(container.textContent).not.toContain('Scan incomplete')
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('retires a reviewed preview before a close callback can re-enter Apply All', async () => {
+    const { props, render, scan, button, apply } = diagnostics()
+    vi.mocked(guideChannels).mockResolvedValueOnce([{ id: 'first', name: 'BBC One' }])
+    const close = vi.fn(() => button('Apply All')!.click())
+    await render({ guides: [props.guides[0]!], onClose: close })
+    await scan()
+    expect(button('Apply All (1)')).toBeDefined()
+    act(() => container.querySelector<HTMLButtonElement>('.epg-status-close-btn')!.click())
+    expect(close).toHaveBeenCalledOnce()
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it('renders nothing when closed', () => {

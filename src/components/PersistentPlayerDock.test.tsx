@@ -208,6 +208,7 @@ describe('PersistentPlayerDock', () => {
   })
 
   it('retains the playing video session on route exit, ignores an empty audio bar and releases only that owner', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
     const original = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
     const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
     const session = {

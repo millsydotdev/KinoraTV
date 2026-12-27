@@ -150,23 +150,39 @@ export async function runGuideImport(
   return summary.warnings.length ? { kind: 'applied', warningCount: summary.warnings.length } : { kind: 'applied' }
 }
 
+const GUIDE_FRESH_CACHE_MS = 2 * 60 * 60 * 1000
+
+export function needsGuideRefresh(guide: SavedGuide, cached: GuideSummary | null, now: number): boolean {
+  if (guide.origin !== 'url' || !guide.url) return false
+  const recent = (time: number | null) => time !== null && time <= now && now - time < GUIDE_FRESH_CACHE_MS
+  if (!cached || !recent(guide.lastSuccess) || !recent(cached.fetchedAt)) return true
+  return cached.programmes > 0 && (cached.last === null || cached.last <= now)
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-export function guideStatusText(g: GuideSource, now: number): string {
+export function guideStatusText(g: GuideSource, now: number, restoring = false): string {
+  if (restoring) return 'Loading saved listings…'
   const s = g.summary
   if (g.status === 'importing') return 'Updating guide…'
-  if (g.status === 'failed') return s ? `Refresh failed · ${plural(s.programmes, 'programme')} kept` : 'Import failed'
-  if (!s) return g.origin === 'file' ? 'No programmes · choose the file again' : 'No programmes yet'
-  if (s.programmes === 0) return 'No programmes listed'
-  if (s.last !== null && s.last <= now) return 'Listings have ended'
+  if (!s) {
+    if (g.status === 'failed') return 'Import failed'
+    return g.origin === 'file' ? 'Listings unavailable · choose the file again' : 'Listings unavailable · update the guide'
+  }
+  const failed = g.status === 'failed' ? 'Refresh failed · ' : ''
+  if (s.programmes === 0) return failed + 'No programmes listed'
+  if (s.last === null) return failed + 'Listing times unavailable'
+  if (s.last <= now) return failed + 'Listings have ended'
+  if (failed) return failed + plural(s.programmes, 'programme') + ' kept'
   return `${g.status === 'ready' ? 'Guide' : 'Saved'} · ${plural(s.programmes, 'programme')}`
 }
 
-export function guideStatusTone(g: GuideSource, now: number) {
+export function guideStatusTone(g: GuideSource, now: number, restoring = false) {
+  if (restoring) return 'scanning'
   const s = g.summary
   if (g.status === 'importing') return 'scanning'
   if (g.status === 'failed') return 'failing'
-  if (!s || s.programmes === 0 || (s.last !== null && s.last <= now)) return 'degraded'
+  if (!s || s.programmes === 0 || s.last === null || s.last <= now) return 'degraded'
   return g.status === 'ready' ? 'healthy' : 'pending'
 }
 

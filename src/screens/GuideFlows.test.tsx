@@ -10,11 +10,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
+import { NotificationProvider, useNotifications } from '../components/Notifications'
+import { PageHeader } from '../components/PageHeader'
 import { BackgroundTaskProvider, useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import {
-  IngestError, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SavedGuide,
+  GuideFileAdmissionRetired, IngestError, parseGuideAnswers, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SavedGuide,
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
+import * as preferenceAuthority from '../state/profilePreferenceAuthority'
 import { StoreProvider, useStore } from '../state/store'
 import { ProfileProvider, useProfiles, type ProfileRestoreLease } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
@@ -24,15 +27,19 @@ import * as guideMatching from '../state/guides'
 import { runGuideBatches } from '../state/guideReadQueue'
 import { Home } from './Home'
 import { LiveTV } from './LiveTV'
+import { WhatsOn } from './WhatsOn'
+import { Search } from './Search'
 import { Player } from './Player'
 import { Settings } from './Settings'
 import { AddSource, Sources } from './Sources'
+import { Recordings } from './Recordings'
 
 const native = vi.hoisted(() => ({
+  isXtreamConnected: vi.fn(), loadXtreamCatalogue: vi.fn(), refreshXtream: vi.fn(),
   isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(), removeSavedGuide: vi.fn(),
-  dvrGetRecordings: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(),
+  beginSeriesEvaluation: vi.fn(), retireSeriesEvaluation: vi.fn(), dvrGetRecordings: vi.fn(), dvrEvaluateSeriesRules: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 vi.mock('@tauri-apps/api/window', () => ({
@@ -114,6 +121,15 @@ function RecordingProfileProbe() {
   acquireRecordingRestore = () => profiles.acquireProfileRestoreLease(profiles.getProfileOwnershipSnapshot())
   return <button data-recording-owner-cycle onClick={() => { profiles.switchProfile('guest'); profiles.switchProfile('default') }}>Cycle recording owner</button>
 }
+function ReminderProbe() {
+  const { notifications } = useNotifications()
+  return <>
+    <PageHeader title="Fixture" search={false} />
+    {notifications.map(n => n.action?.label === 'Tune In' &&
+      <button key={n.id} data-reminder-action onClick={n.action.run}>Use saved reminder</button>)}
+    <output data-reminder-alerts>{notifications.filter(n => n.title.startsWith('Upcoming:')).map(n => n.title).join('|')}</output>
+  </>
+}
 function TaskProbe() {
   const { tasks } = useBackgroundTasks()
   return <output data-recording-tasks hidden>{JSON.stringify(tasks)}</output>
@@ -134,9 +150,13 @@ async function mount(path: string, withProfile = false, withTasks = false, initi
             <Navigator />
             <Routes>
               <Route path="/" element={<Home />} />
+              <Route path="/recordings" element={<Recordings />} />
               <Route path="/sources" element={<Sources />} />
               <Route path="/sources/add" element={<AddSource />} />
               <Route path="/live" element={<LiveTV />} />
+              <Route path="/reminder-fixture" element={<NotificationProvider><ReminderProbe /></NotificationProvider>} />
+              <Route path="/live/whats-on" element={<WhatsOn />} />
+              <Route path="/search" element={<Search />} />
               <Route path="/watch/:ref" element={<Player />} />
               <Route path="/settings/:section" element={<Settings />} />
             </Routes>
@@ -193,6 +213,12 @@ beforeEach(() => {
   native.removeSavedGuide.mockResolvedValue('removed')
   native.dvrGetRecordings.mockResolvedValue([])
   native.dvrGetRules.mockResolvedValue([])
+  native.beginSeriesEvaluation.mockResolvedValue(1)
+  native.retireSeriesEvaluation.mockResolvedValue(true)
+  native.dvrEvaluateSeriesRules.mockImplementation(async rows => ({
+    recordings: [], noMatch: rows.map((_: unknown, index: number) => index), existingPartial: [], rejected: [], retryable: [],
+    retentionPending: false, retentionChanged: false,
+  }))
   native.dvrGetConfig.mockResolvedValue(DVR_CONFIG)
   native.dvrGetStorageInfo.mockResolvedValue(null)
   native.dvrScheduleRecording.mockResolvedValue({ id: 'rec-fixture', status: 'scheduled' })
@@ -393,6 +419,36 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.titles(second)).toEqual(['Current authority listing'])
   })
 
+  it.each(['duplicate guide', 'duplicate match', 'unloaded duplicate'] as const)(
+    'excludes a %s from partial listings and keeps the independently confirmed fallback retryable',
+    async (conflict) => {
+      const fallback = { ...savedGuide, id: 'gd-g2', name: 'Second guide' }
+      native.loadSources.mockResolvedValue(loaded([savedGuide, fallback]))
+      await mount('/sources')
+      const probe = captureFutureDay()
+      const first = probe.loadedAnswer('One.uk', 'First listing')
+      const other = probe.loadedAnswer('One.uk', 'Conflicting listing', 'Other.uk')
+      const ambiguous = conflict === 'duplicate match'
+        ? [{ ...other, matches: [...first.matches, ...other.matches] }]
+        : conflict === 'unloaded duplicate'
+          ? [first, { ...probe.loadedAnswer('One.uk', 'Unloaded listing'), loaded: false }]
+          : [first, other]
+      const sibling = { ...probe.loadedAnswer('One.uk', 'Fallback listing'), guide: fallback.id }
+
+      await probe.request(oneId)
+      await act(async () => probe.requests[0]!.result.resolve([...ambiguous, sibling]))
+      expect(probe.titles(oneId)).toEqual(['Fallback listing'])
+      expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', guide: fallback.id })
+      expect(probe.readiness(oneId)).toBe('failed')
+
+      await probe.request(oneId, true)
+      expect(probe.requests[1]?.queries).toEqual(probe.requests[0]?.queries)
+      await act(async () => probe.requests[1]!.result.resolve([first, sibling]))
+      expect(probe.titles(oneId)).toEqual(['First listing'])
+      expect(probe.readiness(oneId)).toBe('ready')
+    },
+  )
+
   it('bounds current Guide admission without silently dropping an owned request and retries the refused row', async () => {
     const channels = Array.from({ length: 11 }, (_, i) => entry('tvg:capacity-' + i, 'capacity-' + i, 'Capacity ' + i))
     // Warmup must establish real channel matches for all eleven fixture rows.
@@ -431,6 +487,211 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(probe.titles(ids[0]!)).toEqual(['Actual receipt 0'])
   })
 
+  it('does not alert or evaluate series rules from retained data, then admits an equal-count replacement', async () => {
+    const lease = vi.spyOn(preferenceAuthority, 'reserveProfilePreferenceMutation').mockReturnValue({ isHeld: () => true, release: () => {} })
+    const start = now + 2 * MIN
+    const id = `${oneId}@${start}`
+    listings['one.uk'] = { id: 'One.uk', programmes: [show('Fixture prior', 2, 20)] }
+    await mount('/reminder-fixture')
+    const alerts = () => document.querySelector('[data-reminder-alerts]')?.textContent
+    const channel = activeStore.findChannel(oneId)!
+    const day = new Date(now).setHours(0, 0, 0, 0)
+    expect(activeStore.programmeAt(channel, start)?.title).toBe('Fixture prior')
+    const held = deferred<GuideAnswer[]>()
+    const replacement = answerWith(() => 'Fixture replacement')
+    native.guideProgrammes.mockImplementation((queries: GuideQuery[], from: number, to: number) =>
+      from === day ? held.promise : replacement(queries, from, to))
+    native.fetchGuide.mockResolvedValueOnce(summary({ fetchedAt: 6000, publication: 'c'.repeat(32) }))
+    await act(async () => { await activeStore.refreshGuide(activeStore.guides[0]!) })
+    await settle()
+    expect(activeStore.guideWindowReadiness(day, channel)).toBe('loading')
+    expect(activeStore.programmeAt(channel, start)?.title).toBe('Fixture prior')
+    native.dvrGetRules.mockResolvedValue([{
+      id: 'rule-1', title: 'Fixture', channelId: oneId, recordType: 'all_episodes',
+      paddingStartMins: 0, paddingEndMins: 0, retentionDays: null, keepMaxEpisodes: null, isActive: true, createdAt: 1,
+    }])
+    await act(async () => {
+      activeStore.toggleReminder(id)
+      await activeStore.refreshDvrState()
+    })
+    await settle()
+    expect(activeStore.library.reminders).toContain(id)
+    expect(alerts()).toBe('')
+    expect(native.dvrEvaluateSeriesRules).not.toHaveBeenCalled()
+    await act(async () => held.reject(new Error('Local day unavailable')))
+    await settle()
+    expect(activeStore.guideWindowReadiness(day, channel)).toBe('failed')
+    expect(alerts()).toBe('')
+    expect(native.dvrEvaluateSeriesRules).not.toHaveBeenCalled()
+
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now })
+    native.dvrEvaluateSeriesRules.mockRejectedValueOnce(new Error('Unconfirmed native response'))
+      .mockResolvedValueOnce({ recordings: [], noMatch: [], existingPartial: [], rejected: [], retryable: [0], retentionPending: false, retentionChanged: false })
+      .mockResolvedValueOnce({ recordings: [], noMatch: [], existingPartial: [], rejected: [{ index: 0, reason: 'owner_mismatch' }], retryable: [], retentionPending: true, retentionChanged: false })
+      .mockResolvedValueOnce({ recordings: [], noMatch: [], existingPartial: [], rejected: [], retryable: [], retentionPending: false, retentionChanged: true })
+    native.guideProgrammes.mockImplementation(replacement)
+    await act(async () => { await activeStore.requestGuideWindow(day, [oneId], true) })
+    await settle()
+    expect(alerts()).toBe('Upcoming: Fixture replacement')
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ channelId: oneId, programmeId: id, title: 'Fixture replacement' }),
+    ], expect.any(Number))
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    await settle()
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenCalledTimes(2)
+    expect(activeStore.seriesEvaluationNotice?.retrying).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    await settle()
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenCalledTimes(3)
+    expect(activeStore.seriesEvaluationNotice).toEqual({ rejected: 1, retrying: true })
+    const readsBeforeCleanup = native.dvrGetRecordings.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    await settle()
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenLastCalledWith([], expect.any(Number))
+    expect(native.dvrGetRecordings.mock.calls.length).toBeGreaterThan(readsBeforeCleanup)
+    expect(activeStore.seriesEvaluationNotice).toEqual({ rejected: 1, retrying: false })
+    lease.mockRestore()
+    await act(async () => { await activeStore.refreshDvrState() })
+    await settle()
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenCalledTimes(4)
+    expect(alerts()).toBe('Upcoming: Fixture replacement')
+  })
+
+  it('clears retry feedback when the pending programme disappears from the Guide', async () => {
+    const lease = vi.spyOn(preferenceAuthority, 'reserveProfilePreferenceMutation').mockReturnValue({ isHeld: () => true, release: () => {} })
+    listings['one.uk'] = { id: 'One.uk', programmes: [show('Fixture pending', 2, 20)] }
+    await mount('/reminder-fixture')
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now })
+    native.dvrGetRules.mockResolvedValue([{
+      id: 'rule-1', title: 'Fixture', channelId: oneId, recordType: 'all_episodes',
+      paddingStartMins: 0, paddingEndMins: 0, retentionDays: null, keepMaxEpisodes: null, isActive: true, createdAt: 1,
+    }])
+    native.dvrEvaluateSeriesRules.mockResolvedValueOnce({
+      recordings: [], noMatch: [], existingPartial: [], rejected: [], retryable: [0], retentionPending: false, retentionChanged: false,
+    })
+    await act(async () => { await activeStore.refreshDvrState() })
+    await settle()
+    expect(activeStore.seriesEvaluationNotice).toEqual({ rejected: 0, retrying: true })
+    listings['one.uk'] = { id: 'One.uk', programmes: [] }
+    native.fetchGuide.mockResolvedValue(summary({ fetchedAt: 6000, publication: 'd'.repeat(32) }))
+    await act(async () => { await activeStore.refreshGuide(activeStore.guides[0]!) })
+    await settle()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    await settle()
+    expect(activeStore.seriesEvaluationNotice).toBeNull()
+    expect(native.dvrEvaluateSeriesRules).toHaveBeenCalledTimes(1)
+    lease.mockRestore()
+  })
+
+  it('retires the previous Tune In action even when the same profile returns in one event', async () => {
+    const user = { avatarColor: '#123abc', avatarIcon: 'user', isKids: false, createdAt: now }
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { ...user, id: 'default', name: 'Owner' }, { ...user, id: 'guest', name: 'Guest', createdAt: now + 1 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    listings['one.uk'] = { id: 'One.uk', programmes: [show('Reminder fixture', 2, 20)] }
+    await mount('/reminder-fixture', true)
+    await act(async () => { activeStore.toggleReminder(`${oneId}@${now + 2 * MIN}`) })
+    await settle()
+    const original = document.querySelector('[data-reminder-action]')!
+    expect(original).toBeTruthy()
+    await click(document.querySelector('[data-recording-owner-cycle]')!)
+    expect(original.isConnected).toBe(true)
+    await click(original)
+    expect(locationKey).toBe('/reminder-fixture')
+    const current = document.querySelector('[data-reminder-action]')!
+    expect(current).not.toBe(original)
+    await click(current)
+    const destination = new URL(locationKey, 'https://fixture.example')
+    expect(destination.pathname).toBe('/live')
+    expect(destination.searchParams.get('channel')).toBe(oneId)
+  })
+
+  it('keeps What’s On details through a sibling remap but retires them when the selected member changes owner', async () => {
+    await mount('/live/whats-on')
+    const current = [...document.querySelectorAll('.whats-on-details')]
+      .find(button => button.getAttribute('aria-label')?.includes('Current Show'))!
+    await click(current)
+    expect(document.querySelector('dialog[open] .panel-title')?.textContent).toBe('Current Show')
+    await act(async () => activeStore.setMapping(goneId, savedGuide.id, 'Gone.Real'))
+    await settle()
+    expect(document.querySelector('dialog[open] .panel-title')?.textContent).toBe('Current Show')
+    await act(async () => activeStore.setMapping(oneId, savedGuide.id, 'One.uk'))
+    await settle()
+    expect(document.querySelector('dialog[open] .panel-title')).toBeNull()
+    expect(document.querySelector('.whats-on-list')?.textContent).toContain('Current Show')
+  })
+
+  it.each(['profile cycle', 'date navigation', 'publication replacement'] as const)(
+    'retires What’s On details across %s even when the channel and start time are reused', async (change) => {
+      const user = { avatarColor: '#123abc', avatarIcon: 'user', isKids: false, createdAt: now }
+      localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+        { ...user, id: 'default', name: 'Owner' }, { ...user, id: 'guest', name: 'Guest', createdAt: now + 1 },
+      ]))
+      localStorage.setItem('kinora.active_profile.v1', 'default')
+      await mount('/live/whats-on', true)
+      const details = (title: string) => [...document.querySelectorAll('.whats-on-details')]
+        .find(button => button.getAttribute('aria-label')?.includes(title))!
+      await click(details('Current Show'))
+      expect(document.querySelector('dialog[open] .panel-title')?.textContent).toBe('Current Show')
+      if (change === 'profile cycle') {
+        await click(document.querySelector('[data-recording-owner-cycle]')!)
+      } else if (change === 'date navigation') {
+        await navigate('/live/whats-on?day=1')
+        expect(document.querySelector('dialog[open] .panel-title')).toBeNull()
+        await navigate('/live/whats-on')
+      } else {
+        native.fetchGuide.mockResolvedValueOnce(summary({ fetchedAt: 6000, publication: 'c'.repeat(32) }))
+        native.guideProgrammes.mockImplementation(answerWith(p => 'Replacement ' + p.title))
+        await act(async () => { await activeStore.refreshGuide(activeStore.guides[0]!) })
+        await settle()
+      }
+      expect(document.querySelector('dialog[open] .panel-title')).toBeNull()
+      const current = change === 'publication replacement' ? 'Replacement Current Show' : 'Current Show'
+      await click(details(current))
+      expect(document.querySelector('dialog[open] .panel-title')?.textContent).toBe(current)
+    },
+  )
+
+  it('keeps selected-day fallback until the refreshed publication confirms an empty day', async () => {
+    await mount('/sources')
+    const probe = captureFutureDay()
+    const original = probe.loadedAnswer('One.uk', 'Last confirmed listing')
+    await probe.request(oneId)
+    await act(async () => probe.requests[0]!.result.resolve([original]))
+    expect(probe.readiness(oneId)).toBe('ready')
+
+    const publication = 'b'.repeat(32)
+    native.fetchGuide.mockResolvedValueOnce(summary({ fetchedAt: 6000, publication }))
+    await act(async () => { await activeStore.refreshGuide(activeStore.guides[0]!) })
+    await settle()
+    expect(probe.readiness(oneId)).toBe('loading')
+    expect(probe.titles(oneId)).toEqual(['Last confirmed listing'])
+    const empty = { ...original, programmes: [] }
+    for (const [index, received] of ['a'.repeat(32), publication].entries()) {
+      await probe.request(oneId, true)
+      const call = native.guideProgrammes.mock.calls.filter(([, day]) => day === probe.day).at(-1)!
+      const expected = call[3] as ReadonlyMap<string, string | undefined>
+      expect(expected.get(savedGuide.id)).toBe(publication)
+      const answer = parseGuideAnswers([{ ...empty, publication: received }], expected)
+      await act(async () => probe.requests[index + 1]!.result.resolve(answer))
+      expect(probe.readiness(oneId)).toBe(index ? 'ready' : 'failed')
+      expect(probe.titles(oneId)).toEqual(index ? [] : ['Last confirmed listing'])
+    }
+  })
+
+  it('does not leave a current null Guide receipt loading, and permits an explicit retry', async () => {
+    await mount('/sources')
+    const probe = captureFutureDay()
+    await probe.request(oneId)
+    await act(async () => probe.requests[0]!.result.resolve(null))
+    expect(probe.readiness(oneId)).toBe('failed')
+    await probe.request(oneId, true)
+    await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('One.uk', 'Recovered listing')]))
+    expect(probe.readiness(oneId)).toBe('ready')
+    expect(probe.titles(oneId)).toEqual(['Recovered listing'])
+  })
+
   it('marks a rejected channel request failed, then clears it when retrying successfully', async () => {
     await mount('/sources')
     const probe = captureFutureDay()
@@ -446,6 +707,95 @@ describe('scoped Guide requests through StoreProvider', () => {
     await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('One.uk', 'Recovered listing')]))
     expect(probe.titles(oneId)).toEqual(['Recovered listing'])
     expect(probe.failed(oneId)).toBe(false)
+  })
+
+  it('rebinds a stable Xtream member across A-B-A without retiring the unchanged sibling', async () => {
+    const source = 'xt-fixture'
+    const target = source + '~101', sibling = source + '~102'
+    const catalogue = (xmlId: string, revision: string) => {
+      const playbackPublication = revision.repeat(32)
+      const liveStreams = [xmlId, 'Sibling.uk'].map((epgChannelId, index) => ({
+        id: String(101 + index), num: 101 + index, name: 'Fixture ' + index, streamType: 'live',
+        epgChannelId, playbackPublication, tvArchive: 0, tvArchiveDuration: 0,
+        categoryId: null, categoryIds: [], streamIcon: null, artworkKey: 'fixture-' + index,
+      }))
+      return { playbackPublication, liveStreams, movies: [], series: [] }
+    }
+    native.loadSources.mockResolvedValue({
+      ...loaded([{ ...savedGuide, playlists: [playlist.id, source] }]),
+      xtreamSources: [{ id: source, name: 'Fixture', enabled: true, addedAt: 1, lastSuccess: 1, movies: 0, series: 0 }],
+    })
+    native.isXtreamConnected.mockResolvedValue(true)
+    native.loadXtreamCatalogue.mockResolvedValue(catalogue('One.uk', 'a'))
+    native.refreshXtream.mockResolvedValueOnce(catalogue('gone.uk', 'b')).mockResolvedValueOnce(catalogue('One.uk', 'c'))
+    await mount('/sources')
+    const raw = (id: string) => ({ ...activeStore.findChannel(id)!, id, memberIds: [id] })
+    const probe = captureFutureDay()
+    const titles = (id: string) => activeStore.schedule(raw(id), probe.day).map(p => p.title)
+    await probe.request(target)
+    await act(async () => probe.requests[0]!.result.resolve([probe.loadedAnswer('One.uk', 'Original A')]))
+    await probe.request(sibling)
+    await act(async () => probe.requests[1]!.result.resolve([probe.loadedAnswer('Sibling.uk', 'Unchanged')]))
+    expect(titles(target)).toEqual(['Original A'])
+    const held = captureFutureDay(5)
+    const oldRequest = activeStore.requestGuideWindow
+    const before = activeStore.guideAuthorityEpoch
+    let running!: Promise<void>
+    await act(async () => {
+      running = runGuideBatches([[target], [sibling]], [held.day], (day, ids) => oldRequest(day, ids, true), () => true)
+    })
+    expect(held.requests).toHaveLength(1)
+    await act(async () => { await activeStore.refreshXtreamSource(source) })
+    const middle = activeStore.guideAuthorityEpoch
+    expect(middle).toBeGreaterThan(before)
+    expect(titles(target)).toEqual([])
+    expect(activeStore.guideWindowReadiness(probe.day, raw(target))).toBe('loading')
+    expect(titles(sibling)).toEqual(['Unchanged'])
+    expect(activeStore.guideWindowReadiness(probe.day, raw(sibling))).toBe('ready')
+    await act(async () => { await activeStore.refreshXtreamSource(source) })
+    expect(activeStore.guideAuthorityEpoch).toBeGreaterThan(middle)
+    expect(titles(target)).toEqual([])
+    expect(titles(sibling)).toEqual(['Unchanged'])
+    await held.request(target)
+    expect(held.requests[1]?.queries).toEqual(held.requests[0]?.queries)
+    await act(async () => held.requests[1]!.result.resolve([held.loadedAnswer('One.uk', 'Current A')]))
+    await act(async () => {
+      held.requests[0]!.result.resolve([held.loadedAnswer('One.uk', 'Retired A')])
+      await running
+    })
+    expect(held.requests).toHaveLength(2)
+    expect(activeStore.schedule(raw(target), held.day).map(p => p.title)).toEqual(['Current A'])
+    expect(activeStore.guideWindowReadiness(held.day, raw(target))).toBe('ready')
+  })
+
+  it('retires cached listings across a manual remap and back while keeping the sibling ready', async () => {
+    listings['gone.uk'] = { id: 'gone.uk', programmes: [show('Sibling listing', -10, 20)] }
+    await mount('/sources')
+    const one = activeStore.findChannel(oneId)!
+    const sibling = activeStore.findChannel(goneId)!
+    const day = new Date(now).setHours(0, 0, 0, 0)
+    expect(activeStore.programmeAt(one, now)?.title).toBe('Current Show')
+    const held = deferred<GuideAnswer[]>()
+    native.guideProgrammes.mockReturnValue(held.promise)
+
+    await act(async () => activeStore.setMapping(oneId, savedGuide.id, 'Other.uk'))
+    await settle()
+    expect(activeStore.guideMatch(one)?.state).toBe('no-data')
+    expect(activeStore.schedule(one, day)).toEqual([])
+    expect(activeStore.programmeAt(one, now)).toBeUndefined()
+    expect(activeStore.nextProgramme(one, now)).toBeUndefined()
+    expect(activeStore.programmeAt(sibling, now)?.title).toBe('Sibling listing')
+    expect(activeStore.guideWindowReadiness(day, sibling)).toBe('ready')
+
+    await act(async () => activeStore.clearMapping(oneId))
+    await settle()
+    expect(activeStore.schedule(one, day)).toEqual([])
+    expect(activeStore.programmeAt(sibling, now)?.title).toBe('Sibling listing')
+    native.guideProgrammes.mockImplementation(answerWith((p) => 'New ' + p.title))
+    await act(async () => held.resolve([]))
+    await settle()
+    expect(activeStore.programmeAt(one, now)?.title).toBe('New Current Show')
+    expect(activeStore.guideWindowReadiness(day, one)).toBe('ready')
   })
 
   it('ignores the original in-flight A result after a replacement A has published', async () => {
@@ -626,6 +976,61 @@ describe('Live TV with a guide', () => {
     expect(later()?.textContent).toContain('Next Show')
     expect(later()?.textContent).toContain('Recovered tomorrow listing')
     expect(later()?.textContent).not.toContain('Could not check all later listings')
+  })
+
+  it('retires the old airing when a new Guide link cannot resolve its owner', async () => {
+    const channel = channelId('tvg:one')
+    const at = now - 30 * MIN
+    const route = (id: string, start: number) => '/live?' + new URLSearchParams({
+      guideDay: '0', focusChannel: id, programme: id + '@' + start,
+    })
+    const original = route(channel, at)
+    await mount(original)
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    expect(button('Watch Channel One')).toBeTruthy()
+    for (const next of [route(channelId('tvg:gone'), at), route(channel, at + MIN), route('pl-removed~one', at)]) {
+      await navigate(next)
+      expect.soft(document.querySelector('.panel-title')?.textContent).toBeUndefined()
+      expect.soft(Boolean(button('Watch Channel One'))).toBe(false)
+      expect.soft(Boolean(button('Record Now'))).toBe(false)
+      await navigate(original)
+      expect(document.querySelector('.panel-title')?.textContent).toBe('Current Show')
+    }
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+  })
+
+  it('routes a single upcoming search hit to its own Guide details instead of the live channel', async () => {
+    await mount('/search?q=Next+Show')
+    const hit = document.querySelector<HTMLAnchorElement>('[aria-labelledby="group-tv"] a[data-result]')!
+    const target = new URLSearchParams(hit.search)
+    expect(target.has('channel')).toBe(false)
+    expect(target.get('programme')).toBe(channelId('tvg:one') + '@' + (now + 30 * MIN))
+    await click(hit)
+    expect(document.querySelector('.panel-title')?.textContent).toBe('Next Show')
+    expect(native.openStream).not.toHaveBeenCalled()
+  })
+
+  it('opens the exact later airing from Guide search without starting the current stream', async () => {
+    const channel = channelId('tvg:one')
+    listings['one.uk']!.programmes.push(
+      show('Harbour Bulletin', 90, 120, { subtitle: 'Early edition' }),
+      show('Harbour Bulletin', 120, 150, { subtitle: 'Late edition' }),
+    )
+    await mount('/search?q=Harbour+Bulletin')
+    const hits = [...document.querySelectorAll<HTMLAnchorElement>('[aria-labelledby="group-tv"] a[data-result]')]
+    expect(hits).toHaveLength(2)
+    expect(hits[0]!.href).not.toBe(hits[1]!.href)
+    await click(hits[1]!)
+    const params = new URLSearchParams(locationKey.split('?')[1])
+    expect(params.get('focusChannel')).toBe(channel)
+    expect(params.get('programme')).toBe(channel + '@' + (now + 120 * MIN))
+    expect(params.has('channel')).toBe(false)
+    expect(document.querySelector('.panel-title')?.textContent).toContain('Harbour Bulletin')
+    expect(document.querySelector('dialog.sheet[open]')?.textContent).toContain('Late edition')
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(native.dvrStartRecording).not.toHaveBeenCalled()
+    for (const secret of SECRETS) expect(locationKey).not.toContain(secret)
   })
 
   it.each(['Back to guide', 'Close'])('drops only a dismissed Guide programme from a direct link via %s', async (label) => {
@@ -1194,6 +1599,137 @@ describe('Live TV with a guide', () => {
     expect(button('Schedule Recording').disabled).toBe(false)
   })
 
+  it.each(['Remind me', 'Schedule Recording', 'Record Now'])('rechecks the exact airing boundary before %s between Guide ticks', async label => {
+    const channel = channelId('tvg:one')
+    const boundary = now + 1000
+    const first = show('Outgoing bulletin', -20, 0, { stop: boundary })
+    const next = show('Incoming bulletin', 0, 30, { start: boundary })
+    listings['one.uk']!.programmes = [first, next]
+    const target = label === 'Record Now' ? first : next
+    const id = channel + '@' + target.start
+    await mount('/live?' + new URLSearchParams({ focusChannel: channel, programme: id }))
+    expect(document.querySelector('.panel-title')?.textContent).toBe(target.title)
+    const action = button(label)
+    expect(action.disabled).toBe(false)
+    vi.setSystemTime(boundary)
+    await click(action)
+    expect(native.dvrStartRecording.mock.calls.length).toBe(0)
+    expect(native.dvrScheduleRecording.mock.calls.length).toBe(0)
+    expect(activeStore.library.reminders).not.toContain(id)
+    expect(text()).toContain(label === 'Record Now' ? 'This programme has ended.' : 'This programme has started.')
+    expect(button(label)).toBeUndefined()
+    if (label !== 'Record Now') {
+      await click(button('Record Now'))
+      expect(native.dvrStartRecording).toHaveBeenCalledTimes(1)
+      expect(native.dvrStartRecording.mock.calls[0]!.slice(0, 3)).toEqual([channel, 'Channel One', next.title])
+      expect(native.dvrStartRecording.mock.calls[0]![3]).toMatchObject({ programmeId: id, durationSecs: 1799 })
+    }
+  })
+
+  it('rechecks the start time on Schedule Anyway and leaves the other recording alone', async () => {
+    const channel = channelId('tvg:one')
+    const boundary = now + 1000
+    listings['one.uk']!.programmes = [show('Incoming bulletin', 0, 30, { start: boundary })]
+    const other: Recording = {
+      id: 'other', channelId: 'other-channel', channelName: 'Other channel', channelLogo: null,
+      programmeId: 'other-programme', title: 'Neighbour', description: null,
+      startTime: boundary / 1000, endTime: boundary / 1000 + 600, durationSecs: 600,
+      paddingStartMins: 0, paddingEndMins: 0, status: 'scheduled', errorMessage: null, filePath: null,
+      fileSizeBytes: 0, isProtected: false, seriesRuleId: null, createdAt: now / 1000,
+    }
+    native.dvrGetRecordings.mockResolvedValue([other])
+    await mount('/live?' + new URLSearchParams({ focusChannel: channel, programme: channel + '@' + boundary }))
+    await click(button('Schedule Recording'))
+    expect(document.querySelector('.guide-overlap-review')?.textContent).toContain('Neighbour')
+    expect(native.dvrScheduleRecording.mock.calls.length).toBe(0)
+    vi.setSystemTime(boundary)
+    await click(button('Schedule Anyway'))
+    expect(native.dvrScheduleRecording.mock.calls.length).toBe(0)
+    expect(native.dvrCancelRecording.mock.calls.length).toBe(0)
+    expect(native.dvrStartRecording.mock.calls.length).toBe(0)
+    expect(document.querySelector('.guide-overlap-review')).toBeNull()
+    expect(button('Record Now')).toBeTruthy()
+  })
+
+  it('measures remaining recording time at activation rather than the last Guide tick', async () => {
+    const channel = channelId('tvg:one')
+    const id = channel + '@' + (now - 30 * MIN)
+    await mount('/live?' + new URLSearchParams({ focusChannel: channel, programme: id }))
+    vi.setSystemTime(now + 8000)
+    await click(button('Record Now'))
+    expect(native.dvrStartRecording).toHaveBeenCalledTimes(1)
+    expect(native.dvrStartRecording.mock.calls[0]![3]).toMatchObject({ programmeId: id, durationSecs: 1792 })
+  })
+
+  it.each([true, false])('records the live channel with fresh metadata between Player ticks, incoming listing %s', async hasNext => {
+    const channel = channelId('tvg:one')
+    const boundary = now + 1000
+    listings['one.uk']!.programmes = [
+      show('Outgoing bulletin', -20, 0, { stop: boundary, desc: 'Stale description' }),
+      ...(hasNext ? [show('Incoming bulletin', 0, 30, { start: boundary, desc: 'New description' })] : []),
+    ]
+    native.isTauri.mockReturnValue(true)
+    await mount('/watch/' + encodeURIComponent('channel:' + channel))
+    expect(activeStore.programmeAt(activeStore.findChannel(channel)!, now)?.title).toBe('Outgoing bulletin')
+    const action = document.querySelector<HTMLButtonElement>('[aria-label="Record live TV"]')!
+    expect(action.disabled).toBe(false)
+    vi.setSystemTime(boundary)
+    await click(action)
+    expect(native.dvrStartRecording.mock.calls.length).toBe(1)
+    const [owner, name, title, options] = native.dvrStartRecording.mock.calls[0]!
+    expect([owner, name]).toEqual([channel, 'Channel One'])
+    expect(title).toBe(hasNext ? 'Incoming bulletin' : 'Channel One Live Broadcast')
+    expect(options.programmeId).toBe(hasNext ? channel + '@' + boundary : undefined)
+    expect(options.description).toBe(hasNext ? 'New description' : undefined)
+  })
+
+  it('does not create a Now and Next reminder after the previewed airing starts', async () => {
+    const channel = channelId('tvg:one')
+    const boundary = now + 1000
+    listings['one.uk']!.programmes = [
+      show('Outgoing bulletin', -20, 0, { stop: boundary, rating: 'TV-PG', ratingSystem: 'US TV Parental Guidelines' }),
+      show('Incoming bulletin', 0, 30, { start: boundary }),
+    ]
+    await mount('/watch/' + encodeURIComponent('channel:' + channel))
+    await click(document.querySelector('[data-testid="dock-hub-btn"]')!)
+    expect(document.querySelector('.bh-slot-next')?.textContent).toContain('Incoming bulletin')
+    expect(document.querySelector('.bh-slot-now .age-rating-badge')?.textContent).toContain('TV-PG')
+    const action = button('Set Reminder')
+    expect(action.disabled).toBe(false)
+    vi.setSystemTime(boundary)
+    await click(action)
+    expect(activeStore.library.reminders).not.toContain(channel + '@' + boundary)
+    expect(text()).toContain('This programme has started.')
+    expect(document.querySelector('.bh-slot-now')?.textContent).toContain('Incoming bulletin')
+    expect(document.querySelector('.bh-slot-now .age-rating-badge')).toBeNull()
+    expect(button('Set Reminder')).toBeUndefined()
+  })
+
+  it('records the preview channel’s current airing across a boundary without tuning away', async () => {
+    native.isTauri.mockReturnValue(true)
+    const active = channelId('tvg:one')
+    const preview = channelId('tvg:gone')
+    const boundary = now + 1000
+    native.fetchPlaylist.mockResolvedValueOnce({ ...fresh, channels: fresh.channels.map(item =>
+      item.key === 'tvg:gone' ? { ...item, streamUrl: 'https://fixture.invalid/other.m3u8' } : item) })
+    listings['gone.uk'] = { id: 'Gone.uk', programmes: [
+      show('Old preview', -20, 0, { stop: boundary }),
+      show('New preview', 0, 30, { start: boundary }),
+    ] }
+    const path = '/watch/' + encodeURIComponent('channel:' + active)
+    await mount(path)
+    await click(document.querySelector('[data-testid="dock-hub-btn"]')!)
+    await click(document.querySelector('[aria-label="Preview next channel"]')!)
+    expect(document.querySelector('.bh-slot-now')?.textContent).toContain('Old preview')
+    const record = [...document.querySelectorAll<HTMLButtonElement>('.bh-footer button')].find(el => el.textContent?.trim() === 'Record')!
+    vi.setSystemTime(boundary)
+    await click(record)
+    expect(native.dvrStartRecording.mock.calls.length).toBe(1)
+    const [owner, name, title, options] = native.dvrStartRecording.mock.calls[0]!
+    expect([owner, name, title, options.programmeId]).toEqual([preview, 'Gone Channel', 'New preview', preview + '@' + boundary])
+    expect(locationKey).toBe(path)
+  })
+
   it('keeps Guide and Player recording feedback tied to the requested channel, programme and native outcome', async () => {
     await mount('/live', false, true)
     const task = () => JSON.parse(document.querySelector('[data-recording-tasks]')?.textContent ?? '[]')[0]
@@ -1273,7 +1809,7 @@ describe('Live TV with a guide', () => {
     expect(document.querySelector('.panel-actions [role="alert"]')).toBeNull()
     expect(text()).not.toContain('Next Show fixture failure')
     await select('Next Show')
-    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('The recorder could not complete this request.')
+    expect(document.querySelector('.panel-actions [role="alert"]')).toBeNull()
     expect(text()).not.toContain('Next Show fixture failure')
     expect(text()).not.toContain('Scheduled recording for "Next Show"')
     expect(native.dvrScheduleRecording).toHaveBeenCalledTimes(1)
@@ -1464,6 +2000,100 @@ describe('Live TV with a guide', () => {
     )).toBe(true)
   })
 
+  function savedBulletin(): Recording {
+    const start = (now + 30 * MIN) / 1000
+    return {
+      id: 'saved-bulletin', channelId: channelId('tvg:one'), channelName: 'Channel One', channelLogo: null,
+      programmeId: null, title: 'News Brief', description: null, startTime: start, endTime: start + 60,
+      durationSecs: 60, paddingStartMins: 0, paddingEndMins: 0, status: 'scheduled', errorMessage: null,
+      filePath: null, fileSizeBytes: 0, isProtected: false, seriesRuleId: null, createdAt: now / 1000,
+    }
+  }
+
+  it.each(['adjacent repeat', 'replacement title', 'ambiguous schedules', 'duplicate programme owners'])(
+    'never offers another recording for cancellation (%s)', async (scenario) => {
+      const saved = savedBulletin()
+      const start = now + (scenario === 'adjacent repeat' ? 31 : 30) * MIN
+      const title = scenario === 'replacement title' ? 'Weather report' : saved.title
+      listings['one.uk']!.programmes = [
+        show('Current Show', -30, 30),
+        ...(scenario === 'adjacent repeat' ? [show(saved.title, 30, 31)] : []),
+        show(title, (start - now) / MIN, 90),
+      ]
+      const ambiguous = scenario === 'ambiguous schedules' || scenario === 'duplicate programme owners'
+      const owner = scenario === 'duplicate programme owners' ? { ...saved, programmeId: saved.channelId + '@' + start } : saved
+      const rows = ambiguous ? [owner, { ...owner, id: 'other-bulletin' }] : [owner]
+      native.dvrGetRecordings.mockResolvedValue(rows)
+      native.dvrCancelRecording.mockResolvedValueOnce({ ...saved, status: 'cancelled' })
+      await mount('/live')
+      const cell = [...row('Channel One').querySelectorAll<HTMLElement>('button.prog[data-pid]')]
+        .find(el => el.dataset.pid === saved.channelId + '@' + start)!
+      expect(cell.getAttribute('aria-label')).toContain(title)
+      const label = cell.getAttribute('aria-label')
+      await click(cell)
+      const cancel = button('Cancel Recording')
+      if (cancel) await click(cancel)
+      expect(native.dvrCancelRecording.mock.calls.map(([target]) => target.id)).toEqual([])
+      expect(cancel).toBeUndefined()
+      expect(label).not.toContain('recording scheduled')
+      if (ambiguous) {
+        expect(button('Schedule Recording')).toBeUndefined()
+        const review = document.querySelector('a[href="/recordings"]')!
+        expect(review.textContent).toContain('Review recordings')
+        await click(review)
+        expect(locationKey).toBe('/recordings')
+        expect(document.querySelectorAll('.recording-card')).toHaveLength(2)
+      } else {
+        expect(button('Schedule Recording')).toBeTruthy()
+      }
+    },
+  )
+
+  it('keeps the saved schedule cancellable in Recordings after removing its source', async () => {
+    const saved = savedBulletin()
+    const programmeId = saved.channelId + '@' + saved.startTime * 1000
+    const scheduled = { ...saved, programmeId, scheduledCapture: true }
+    listings['one.uk']!.programmes = [show('Current Show', -30, 30), show(saved.title, 30, 31)]
+    native.dvrGetRecordings.mockResolvedValue([scheduled])
+    const owner = { id: 'default', name: 'Owner', avatarColor: '#123abc', avatarIcon: 'user', isKids: false, createdAt: now }
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([owner]))
+    localStorage.setItem('kinora.active_profile.v1', owner.id)
+    localStorage.setItem('kinora.notifications.v1', '[]')
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ reminders: [programmeId] }))
+    await mount('/live', true, true)
+    expect(row('Channel One')).toBeTruthy()
+    expect(activeStore.library.reminders).toContain(programmeId)
+    const reminders = () => document.querySelector('.header-notif-btn')?.getAttribute('aria-label')
+    expect(reminders()).toBe('Notifications and reminders, 1 unread')
+    let result!: ReturnType<typeof activeStore.removePlaylist>
+    await act(async () => { result = activeStore.removePlaylist(playlist.id) })
+    await settle()
+    expect(await result).toBe('saved')
+    expect(activeStore.findChannel(saved.channelId)).toBeUndefined()
+    expect(reminders()).toBe('Notifications and reminders, 0 unread')
+    expect(lastState().sources).toHaveLength(0)
+    expect(native.dvrCancelRecording).not.toHaveBeenCalled()
+    await navigate('/live?group=Reminders')
+    expect(document.querySelector('.guide-row')).toBeNull()
+    expect(button('Cancel Recording')).toBeUndefined()
+    native.isTauri.mockReturnValue(true)
+    await navigate('/recordings')
+    await click(button('Scheduled'))
+    const card = () => document.querySelector('[data-testid="recording-card-saved-bulletin"]')
+    expect(card()?.textContent).toContain(saved.title)
+    const cancel = [...card()!.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Cancel')!
+    const cancelled = { ...scheduled, status: 'cancelled' as const }
+    native.dvrGetRecordings.mockResolvedValueOnce([scheduled]).mockResolvedValue([cancelled])
+    native.dvrCancelRecording.mockResolvedValueOnce(cancelled)
+    await click(cancel)
+    expect(native.dvrCancelRecording).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: saved.id, channelId: saved.channelId, programmeId, startTime: saved.startTime, scheduledCapture: true,
+    }))
+    expect(card()).toBeNull()
+    await click(button('Failed / Cancelled'))
+    expect(card()?.textContent).toContain(saved.title)
+  })
+
   it('shows or cancels only a recording belonging to the selected channel and programme', async () => {
     await mount('/live')
     const channel = activeStore.findChannel(channelId('tvg:one'))!
@@ -1492,7 +2122,7 @@ describe('Live TV with a guide', () => {
     const legacy = { ...own, id: 'legacy-channel', programmeId: null }
     native.dvrGetRecordings.mockResolvedValueOnce([legacy, scheduled, own])
     await act(async () => activeStore.refreshDvrState())
-    expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(own.id)
+    expect(activeStore.getRecordingForProgramme(p, channel.id)?.id).toBe(own.id)
     expect(button('Cancel Recording')).toBeTruthy()
 
     native.dvrCancelRecording.mockResolvedValueOnce({ ...own, status: 'cancelled' })
@@ -1505,7 +2135,7 @@ describe('Live TV with a guide', () => {
       paddingStartMins: own.paddingStartMins, paddingEndMins: own.paddingEndMins,
       seriesRuleId: own.seriesRuleId, scheduledCapture: own.scheduledCapture ?? null,
     })
-    expect(activeStore.getRecordingForProgramme(p.id, channel.id, p.start)?.id).toBe(legacy.id)
+    expect(activeStore.getRecordingForProgramme(p, channel.id)?.id).toBe(legacy.id)
   })
 
   it('holds an unconfirmed capture request across surfaces until an explicit checked read admits a new action', async () => {
@@ -1887,6 +2517,87 @@ describe('Live TV with a guide', () => {
 })
 
 describe('startup', () => {
+  it('refreshes an ended or stale cache independently of a recent source save and preserves valid siblings', async () => {
+    const saved = { ...savedGuide, lastSuccess: now - MIN }
+    const guides = ['ended', 'old', 'current', 'empty'].map(name => ({
+      ...saved, id: 'gd-' + name, name, url: 'https://guides.example/' + name + '.xml',
+    }))
+    native.loadSources.mockResolvedValue(loaded(guides))
+    native.loadGuide.mockImplementation(async (id: string) => summary({
+      fetchedAt: id === 'gd-old' ? now - 120 * MIN : now - MIN,
+      ...(id === 'gd-ended' ? { last: now } : {}),
+      ...(id === 'gd-empty' ? { first: null, last: null, programmes: 0 } : {}),
+    }))
+    native.fetchGuide.mockRejectedValue(new IngestError('network', 'Offline.'))
+    await mount('/sources')
+    expect(native.fetchGuide.mock.calls).toEqual(guides.slice(0, 2).map(g => [g.id, g.url, undefined, g.addedAt]))
+    expect(activeStore.guides.map(g => g.status)).toEqual(['failed', 'failed', 'saved', 'saved'])
+    expect(text()).toContain('Refresh failed · Listings have ended')
+    expect(text()).toContain('No programmes listed')
+    await openSource('ended')
+    expect(text()).toContain('Offline.')
+    expect(text()).not.toContain('are still shown')
+  })
+
+  it('does not submit an old startup URL after removal and checked replacement with the same ID', async () => {
+    const cache = deferred<GuideSummary>()
+    native.loadSources.mockResolvedValue({ ...loaded(), sources: [] })
+    native.loadGuide.mockReturnValue(cache.promise)
+    await mount('/sources')
+    expect(native.loadGuide).toHaveBeenCalledWith(savedGuide.id)
+    await act(async () => { void activeStore.removeGuide(savedGuide.id) })
+    await settle()
+    expect(activeStore.guides).toHaveLength(0)
+    const replacement = summary({ publication: 'b'.repeat(32), fetchedAt: now })
+    await act(async () => {
+      void activeStore.addCheckedGuide(savedGuide.id, {
+        name: 'Replacement', origin: 'url', label: 'Replacement', url: 'https://guides.example/new.xml', playlists: [],
+      }, replacement, () => true)
+    })
+    await settle()
+    expect(activeStore.guides[0]).toMatchObject({ name: 'Replacement', summary: replacement })
+    await act(async () => cache.resolve(summary()))
+    await settle()
+    expect(native.fetchGuide).not.toHaveBeenCalled()
+    expect(activeStore.guides[0]).toMatchObject({ name: 'Replacement', status: 'ready', summary: replacement })
+  })
+
+  it.each(['cache first', 'selection first'])('keeps the original file cache after a retired selection, %s', async order => {
+    const original = { ...savedGuide, origin: 'file' as const, url: null, label: 'original.xml' }
+    native.loadSources.mockResolvedValue(loaded([original]))
+    const cache = deferred<GuideSummary>()
+    const selection = deferred<GuideSummary>()
+    native.loadGuide.mockReturnValue(cache.promise)
+    native.readGuideFile.mockReturnValue(selection.promise)
+    await mount('/sources')
+    await act(async () => { void activeStore.reimportGuide(original.id, new File(['<tv/>'], 'retired.xml')) })
+    expect(activeStore.guides[0]?.status).toBe('importing')
+    const restore = () => act(async () => cache.resolve(summary()))
+    const retire = () => act(async () => selection.reject(new GuideFileAdmissionRetired()))
+    if (order === 'cache first') { await restore(); await retire() }
+    else { await retire(); await restore() }
+    await settle()
+    expect(activeStore.guides[0]).toMatchObject({
+      status: 'saved', label: original.label, lastSuccess: original.lastSuccess, summary: summary(),
+    })
+    expect(native.fetchGuide).not.toHaveBeenCalled()
+  })
+
+  it('does not claim a missing file cache contains saved programmes', async () => {
+    native.loadSources.mockResolvedValue(loaded([{ ...savedGuide, origin: 'file', url: null, label: 'offline.xml' }]))
+    const cache = deferred<GuideSummary | null>()
+    native.loadGuide.mockReturnValue(cache.promise)
+    await mount('/sources')
+    await openSource(savedGuide.name)
+    expect(text()).toContain('Loading saved listings…')
+    expect(text()).not.toContain('Listings unavailable')
+    await act(async () => cache.resolve(null))
+    await settle()
+    expect(text()).toContain('Listings unavailable · choose the file again')
+    expect(text()).not.toContain('On this device, with its programmes')
+    expect(native.fetchGuide).not.toHaveBeenCalled()
+  })
+
   it('a slow guide does not hold the app: cached programmes show while it updates', async () => {
     native.fetchGuide.mockReturnValue(new Promise(() => {}))
     await mount('/live?view=channels')
@@ -1901,7 +2612,8 @@ describe('startup', () => {
     expect(native.fetchGuide).toHaveBeenCalledWith('gd-g1', GUIDE_URL, undefined, savedGuide.addedAt)
     expect(text()).toContain('Refresh failed · 3 programmes kept')
     await openSource('UK guide')
-    expect(text()).toContain('Could not connect to guides.example. The programmes from the last successful update are still shown.')
+    expect(text()).toContain('Could not connect to guides.example.')
+    expect(text()).toContain('Refresh failed · 3 programmes kept')
     await navigate('/live')
     expect(row('Channel One').textContent).toContain('Current Show')
   })
@@ -1993,7 +2705,7 @@ describe('adding a guide', () => {
     expect(url).toBe(GUIDE_URL)
     expect(text()).toContain('Guide read: 2 channels, 3 programmes')
     expect(text()).toContain('1 of 2 guide ids in your playlists are in this guide')
-    expect(text()).toContain('Icons and links in the guide are not downloaded.')
+    expect(text()).toContain('The scan skips artwork. Kinora can load programme artwork when you view listings.')
     await typeInto(document.querySelector<HTMLInputElement>('.add-form input.input')!, 'My guide')
     await click(button('Continue'))
     expect(text()).toContain('Web lineup')
@@ -2004,6 +2716,29 @@ describe('adding a guide', () => {
     expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
     expect(text()).toContain('My guide')
   })
+
+  it.each(['unloaded', 'foreign', 'duplicate', 'omitted', 'old publication'] as const)(
+    'does not report playlist coverage from an %s Guide receipt', async (fault) => {
+      native.loadSources.mockResolvedValue(loaded([]))
+      await mount('/sources/add')
+      await chooseGuideType()
+      await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+      native.guideProgrammes.mockImplementationOnce(async ([query]: GuideQuery[], _from, _to, expected) => {
+        const { guide, ids } = query!
+        const matches = ids.map(id => ({ id, channel: id }))
+        const response = {
+          guide: fault === 'foreign' ? 'gd-other' : guide, loaded: fault !== 'unloaded',
+          publication: (fault === 'old publication' ? 'b' : 'a').repeat(32), programmes: [],
+          matches: fault === 'duplicate' ? [matches[0]!, matches[0]!] : fault === 'omitted' ? matches.slice(1) : matches,
+        }
+        return parseGuideAnswers([response], expected)
+      })
+      await click(button('Scan & Validate'))
+      expect(text()).toContain('Kinora could not verify playlist matches for this guide.')
+      expect(text()).not.toContain('guide ids in your playlists are in this guide')
+      expect(text()).toContain('Guide read: 2 channels')
+    },
+  )
 
   it('retires a held XMLTV preview after a batched owner round trip, and only admits a fresh review', async () => {
     const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
@@ -2090,16 +2825,20 @@ describe('adding a guide', () => {
 
   it('retains preview cache while a checked source commit is pending and after acknowledged save', async () => {
     native.loadSources.mockResolvedValue(loaded([]))
+    native.fetchGuide.mockResolvedValueOnce(summary({ programmes: 0, first: null, last: null }))
     await mount('/sources/add')
     await chooseGuideType()
     await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
     await click(button('Scan & Validate'))
+    expect(text()).toContain('No programmes listed')
     const [id]=native.fetchGuide.mock.calls[0]!
     await click(button('Continue'))
     const pending=deferred<void>()
     native.saveSources.mockReturnValueOnce(pending.promise)
     await click(button('Add Source'))
     expect(button('Saving…').disabled).toBe(true)
+    expect(text()).toContain('Save location')
+    expect(text()).not.toContain('On this device, with its programmes')
     expect(text()).not.toContain('Added ')
     await navigate('/sources')
     expect(native.removeGuide.mock.calls.some(([target])=>target===id)).toBe(false)
@@ -2343,7 +3082,65 @@ describe('managing a guide', () => {
     expect(lastState().guides.find((guide) => guide.id === guideA.id)?.playlists).toEqual([other.id])
     expect(title(primaryChannelId)).toBe('Second guide listing')
     expect(title(otherChannelId)).toBe('First guide listing')
-    expect(currentDayQueries()).toEqual(unchangedQueries)
+    expect(currentDayQueries()).toEqual([{ guide: guideB.id, ids: ['One.uk'] }])
+  })
+
+  const openMissingPicker = async () => {
+    await mount('/sources')
+    await openSource('UK guide')
+    const row = [...document.querySelectorAll('.guide-missing li')].find(node => node.textContent?.includes('Gone Channel'))!
+    await click(row.querySelector('button')!)
+  }
+
+  it('keeps the search through failed and short native indexes and only offers verified matches', async () => {
+    native.guideChannels.mockRejectedValueOnce(new Error('Private failure'))
+      .mockResolvedValueOnce([{ id: 'partial', name: 'Gone' }])
+      .mockResolvedValueOnce([{ id: 'Gone.Real', name: 'Gone (real id)' }, { id: 'One.uk', name: 'One' }])
+    await openMissingPicker()
+    const picker = () => document.querySelector('.match-picker')!
+    expect(picker().textContent).toContain('Could not read')
+    expect(picker().textContent).not.toMatch(/No guide channel|Private failure|Loading/)
+    await typeInto(picker().querySelector('input')!, 'gone')
+    await click(picker().querySelector('button')!)
+    expect(picker().querySelector('li')).toBeNull()
+    await click(picker().querySelector('button')!)
+    expect(picker().querySelector('input')?.value).toBe('gone')
+    expect(picker().querySelectorAll('li')).toHaveLength(1)
+    expect(native.guideChannels).toHaveBeenCalledTimes(3)
+    expect(activeStore.mappings).toEqual([])
+  })
+
+  it('retires an index when the same guide gets a new publication with the same channel count', async () => {
+    const held = deferred<{ id: string; name: string }[]>()
+    native.guideChannels.mockReturnValueOnce(held.promise)
+    await openMissingPicker()
+    expect(document.querySelector('.match-picker')?.textContent).toContain('Loading')
+    native.fetchGuide.mockResolvedValueOnce(summary({ publication: 'c'.repeat(32) }))
+    await act(async () => { await activeStore.refreshGuide(activeStore.guides[0]!) })
+    await settle()
+    await act(async () => held.resolve([{ id: 'stale', name: 'Old' }, { id: 'old', name: 'Old' }]))
+    await settle()
+    expect(native.guideChannels).toHaveBeenLastCalledWith('gd-g1', 'c'.repeat(32))
+    expect(document.querySelector('.match-picker')?.textContent).toContain('Gone.Real')
+    expect(document.querySelector('.match-picker')?.textContent).not.toContain('stale')
+    expect(activeStore.mappings).toEqual([])
+  })
+
+  it('keeps a previous index out of edit controls after a failed refresh', async () => {
+    native.fetchGuide.mockRejectedValue(new Error('Unavailable'))
+    await openMissingPicker()
+    expect(document.querySelector('.match-picker')?.textContent).toContain('Refresh this guide')
+    expect(document.querySelector('.match-picker li')).toBeNull()
+    expect(native.guideChannels).not.toHaveBeenCalled()
+  })
+
+  it('shows an unconfirmed mapping when the programme read fails after selection', async () => {
+    await openMissingPicker()
+    native.guideProgrammes.mockRejectedValue(new Error('Unavailable'))
+    await click(document.querySelectorAll('.match-picker li button')[1]!)
+    expect(text()).toContain('Unconfirmed manual mapping to Gone.Real')
+    expect(text()).not.toContain('Matched by hand to Gone.Real')
+    expect(text()).not.toContain('Checking which channels')
   })
 
   it('matching a channel by hand: searched, chosen, saved and used', async () => {
@@ -2355,7 +3152,7 @@ describe('managing a guide', () => {
     const goneRow = [...document.querySelectorAll('.guide-missing li')].find((l) => l.textContent?.includes('Gone Channel'))!
     expect(goneRow.textContent).toContain('Its guide id is not in this guide')
     await click([...goneRow.querySelectorAll('button')].find((b) => b.textContent?.includes('Match by hand'))!)
-    expect(native.guideChannels).toHaveBeenCalledWith('gd-g1')
+    expect(native.guideChannels).toHaveBeenCalledWith('gd-g1', 'a'.repeat(32))
     expect(document.querySelectorAll('.match-picker li')).toHaveLength(2) // nothing is suggested from the name: the list starts unfiltered
     await typeInto(document.querySelector<HTMLInputElement>('.match-picker input')!, 'gone')
     expect(document.querySelectorAll('.match-picker li')).toHaveLength(1)

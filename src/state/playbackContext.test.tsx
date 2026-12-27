@@ -14,6 +14,7 @@ import { dispatchKinoraCommand } from '../lib/commands'
 import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
 import { StoreProvider } from './store'
 import { ProfileProvider, useProfiles } from './profiles'
+import * as native from '../lib/native'
 import { AudioEnhancer } from '../lib/audioEnhancer'
 import { calibrationOwnerKey, calibrationStorageKey } from '../lib/playerCalibration'
 import { seedProfileRegistryFixture } from './profileRegistry.fixture'
@@ -56,6 +57,7 @@ describe('Universal PlaybackContext', () => {
   }
 
   beforeEach(() => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
     currentContext = null
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -67,6 +69,7 @@ describe('Universal PlaybackContext', () => {
       root.unmount()
     })
     host.remove()
+    vi.restoreAllMocks()
   })
 
   it('applies remembered nonzero calibration to a cold dock decoder after its actual attached source event, without requiring Player mount',async()=>{

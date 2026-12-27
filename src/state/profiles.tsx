@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { isSeriesEvaluationActive } from './seriesEvaluationOwner'
 import { reserveProfilePreferenceMutation, useProfilePreferenceAuthority } from './profilePreferenceAuthority'
 import type { ReservedPreferenceMutationLease } from './preferenceWriteAuthority'
 import type { IconName } from '../components/Icon'
@@ -329,6 +330,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     }
   }
   const persistParental=(hash:StoredPinHash|null)=>{
+    if(isSeriesEvaluationActive())throw Error(RESTORE_BUSY)
     const before=readParentalSlots()
     const registry=registryReceipt.current
     const next:ParentalPinSnapshot={secureRaw:hash?JSON.stringify(hash):null,legacyRaw:null}
@@ -384,6 +386,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     }
   }
   const persistRegistryTransition=(next:UserProfile[],nextActive:string)=>{
+    if(isSeriesEvaluationActive())throw Error(RESTORE_BUSY)
     if(!isProfileOwnershipCurrent())throw Error('Profile registry unavailable.')
     const expectedParental=latestParental.current
     const result=writeProfileRegistry(localStorage,registryReceipt.current,next,nextActive,

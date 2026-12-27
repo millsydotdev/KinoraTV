@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
 import { startOfDay } from '../data/channels'
-import type { Channel, Programme } from '../data/types'
 import { clock, useNow } from '../lib/time'
 import { recordingFeedbackKey, recordingOutcomeFeedback, recordingOwners } from '../lib/recordingPlayback'
 import { useStore } from '../state/store'
@@ -25,29 +24,42 @@ import './PageHeader.css'
 export const NavMenuContext = createContext<() => void>(() => undefined)
 
 /** Reminder ids are XMLTV-style `<channelId>@<startMs>` programme ids. */
-function parseReminder(id: string, find: (id: string) => Channel | undefined, schedule: (c: Channel, day: number) => Programme[]) {
+function parseReminder(
+  id: string,
+  now: number,
+  { findChannel, guideWindowReadiness, programmeAt, schedule }: Pick<ReturnType<typeof useStore>, 'findChannel' | 'guideWindowReadiness' | 'programmeAt' | 'schedule'>,
+) {
   const at = id.lastIndexOf('@')
-  const channel = find(id.slice(0, at))
-  const programme = channel && schedule(channel, startOfDay(Number(id.slice(at + 1)))).find((p) => p.id === id)
-  return channel && programme ? { id, channel, start: programme.start, title: programme.title } : null
+  const start = Number(id.slice(at + 1))
+  if (at <= 0 || !Number.isSafeInteger(start) || start < now - 2 * 60_000 || start > 8.64e15) return null
+  const channel = findChannel(id.slice(0, at))
+  if (!channel || guideWindowReadiness(startOfDay(start), channel) !== 'ready') return null
+  const airing = programmeAt(channel, start)
+  const programme = airing?.start === start ? airing :
+    schedule(channel, startOfDay(start), row => row.start === start).find(row => row.id === id)
+  if (!programme || programme.id !== id || programme.start !== start) return null
+  return { id, start, title: programme.title, channelId: channel.id, label: `${channel.number} ${channel.name}` }
 }
 
 function NotificationsAndReminders() {
   const store = useStore()
-  const { activeProfile } = useProfiles()
+  const { activeProfile, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
+  const snapshot = getProfileOwnershipSnapshot()
+  const actor = JSON.stringify([activeProfile.id, activeProfile.createdAt, snapshot?.epoch ?? null])
   const navigate = useNavigate()
   const { unreadCount, openCenter, push } = useNotifications()
   const now = useNow()
-  const notifiedRef = useRef<Set<string>>(new Set())
-  const armedReminderRef = useRef<{ profile: string; ids: Set<string> }>({ profile: '', ids: new Set() })
-
-  const reminders = store.library.reminders
-    .map((id) => parseReminder(id, store.findChannel, store.schedule))
-    .filter((r): r is NonNullable<typeof r> => !!r && r.start > now - 10 * 60 * 1000)
+  const reminderState = useRef({ actor, notified: new Map<string, number>(), armed: new Set<string>() })
+  const { findChannel, guideWindowReadiness, programmeAt, schedule } = store
+  const reminders = useMemo(() => store.library.reminders
+    .map(id => parseReminder(id, now, { findChannel, guideWindowReadiness, programmeAt, schedule }))
+    .filter((r): r is NonNullable<typeof r> => r !== null),
+  [store.library.reminders, now, findChannel, guideWindowReadiness, programmeAt, schedule])
 
   const recordingStateRef = useRef<{ profile: string; rows: Map<string, string> }>({ profile: '', rows: new Map() })
   useEffect(() => {
-    const prevMap = recordingStateRef.current.profile === activeProfile.id ? recordingStateRef.current.rows : new Map<string, string>()
+    if (store.dvrAvailability !== 'available' || !isProfileOwnershipCurrent()) return
+    const prevMap = recordingStateRef.current.profile === actor ? recordingStateRef.current.rows : new Map<string, string>()
     const owners = recordingOwners(store.recordings)
     if (store.prefs.recordingAlerts) {
       for (const rec of owners.values()) {
@@ -72,8 +84,8 @@ function NotificationsAndReminders() {
     }
     const nextMap = new Map<string, string>()
     for (const rec of owners.values()) if (rec) nextMap.set(rec.id, recordingFeedbackKey(rec))
-    recordingStateRef.current = { profile: activeProfile.id, rows: nextMap }
-  }, [activeProfile.id, store.recordings, store.prefs.recordingAlerts, push, navigate])
+    recordingStateRef.current = { profile: actor, rows: nextMap }
+  }, [actor, isProfileOwnershipCurrent, store.dvrAvailability, store.recordings, store.prefs.recordingAlerts, push, navigate])
 
   const sourceRefreshRef = useRef<Map<string, string>>(new Map())
   const guideRefreshRef = useRef<Map<string, GuideSource>>(new Map())
@@ -130,35 +142,41 @@ function NotificationsAndReminders() {
   }, [store.playlists, store.guides, store.prefs.refreshAlerts, push, navigate])
 
   useEffect(() => {
-    const owner = store.activeProfile.id
-    const armed = armedReminderRef.current
-    const previousIds = armed.profile === owner ? armed.ids : new Set<string>()
-    armedReminderRef.current = { profile: owner, ids: new Set() }
-    if (store.prefs.reminderAlerts === false) return
+    const previous = reminderState.current
+    const notified = previous.actor === actor ? previous.notified : new Map<string, number>()
+    for (const [id, start] of notified) if (start < now - 2 * 60_000) notified.delete(id)
+    const armed = new Set<string>()
+    reminderState.current = { actor, notified, armed }
+    if (!store.prefs.reminderAlerts || !isProfileOwnershipCurrent()) return
 
     for (const r of reminders) {
       const diff = r.start - now
-      if (diff > 5 * 60 * 1000) armedReminderRef.current.ids.add(r.id)
+      if (diff > 5 * 60 * 1000) armed.add(r.id)
       // If reminder is within 5 minutes or starting now and hasn't been notified yet
-      if (diff <= 5 * 60 * 1000 && diff >= -2 * 60 * 1000 && !notifiedRef.current.has(r.id)) {
-        notifiedRef.current.add(r.id)
-        if (previousIds.has(r.id)) playProgrammeReminderSound()
+      if (diff <= 5 * 60 * 1000 && diff >= -2 * 60 * 1000 && !notified.has(r.id)) {
+        notified.set(r.id, r.start)
+        if (previous.actor === actor && previous.armed.has(r.id)) playProgrammeReminderSound()
         const mins = Math.max(1, Math.round(diff / 60000))
         push(
           `Upcoming: ${r.title}`,
-          diff > 30000 ? `Starts in ${mins} min on ${r.channel.number} ${r.channel.name}` : `Starting now on ${r.channel.number} ${r.channel.name}`,
+          diff > 30000 ? `Starts in ${mins} min on ${r.label}` : `Starting now on ${r.label}`,
           {
             level: 'info',
             category: 'epg',
             action: {
               label: 'Tune In',
-              run: () => navigate(`/live?channel=${encodeURIComponent(r.channel.id)}`),
+              run: () => {
+                const current = getProfileOwnershipSnapshot()
+                if (isProfileOwnershipCurrent() && current?.profileId === snapshot?.profileId && current?.epoch === snapshot?.epoch) {
+                  navigate(`/live?channel=${encodeURIComponent(r.channelId)}`)
+                }
+              },
             },
           },
         )
       }
     }
-  }, [reminders, now, push, navigate, store.activeProfile.id, store.prefs.reminderAlerts])
+  }, [reminders, now, push, navigate, actor, getProfileOwnershipSnapshot, isProfileOwnershipCurrent, snapshot?.profileId, snapshot?.epoch, store.prefs.reminderAlerts])
 
   const futureReminders = reminders.filter((r) => r.start > now)
   const totalBadges = unreadCount + futureReminders.length

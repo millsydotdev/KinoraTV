@@ -26,7 +26,8 @@ import {
   APP_VERSION,
 } from '../lib/native'
 import { uniqueImportName } from '../lib/sourceIndex'
-import { readGuideForPreview } from '../state/guides'
+import { guideStatusText, readGuideForPreview, type GuideSource } from '../state/guides'
+import { validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { useSourceImportLease } from '../state/useSourceImportLease'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { defaultPrefs, prefsForViewMode, useStore, type Prefs } from '../state/store'
@@ -964,7 +965,12 @@ function GuideStep({
       },result.summary,current)
       preserveCache=receipt.status!=='failed'
       if(!current())return
-      if(receipt.status!=='saved')return setError(receipt.status==='uncertain'?'The guide save could not be verified. Restart Kinora before retrying.':'Kinora read the guide but could not save it. Check available storage and try again.')
+      if (receipt.status === 'uncertain') return setError('The guide save could not be verified. Restart Kinora before retrying.')
+      if (receipt.status === 'failed') {
+        return setError(receipt.reason === 'guide-preview-stale'
+          ? 'This guide changed before it could be saved. Read it again.'
+          : 'Kinora read the guide but could not save it. Check available storage and try again.')
+      }
       store.updateSetupDraft({ guideUrl: '' })
       onNext('completed')
     } finally {
@@ -975,6 +981,14 @@ function GuideStep({
     }
   }
 
+  const now = Date.now()
+  const listingStatus = (guide: GuideSource) => {
+    const restoring = store.isRestoringGuide(guide)
+    if (!restoring && guide.status !== 'importing' && !validXtreamPublication(guide.summary?.publication)) {
+      return guide.status === 'failed' ? 'Refresh failed · Listings unavailable' : 'Listings unavailable'
+    }
+    return guideStatusText(guide, now, restoring)
+  }
   const existingGuides = store.guides
   const canCheckGuideMatches = store.playlists.some((playlist) =>
     playlist.channels.length > 0 && existingGuides.some((guide) => guide.playlists.includes(playlist.id)),
@@ -989,7 +1003,7 @@ function GuideStep({
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved guide can be matched to channels; it does not verify their streams.</p>
       {existingGuides.length > 0 && <p className="muted">{canCheckGuideMatches
-        ? 'Channel source and guide saved. Check channel matches in TV Guide.'
+        ? 'Check channel matches and listing availability in TV Guide.'
         : 'Save a channel source before matching this guide to channels.'}</p>}
 
       {existingGuides.length > 0 && (
@@ -998,7 +1012,7 @@ function GuideStep({
           <ul style={{ margin: 0, paddingLeft: '20px' }}>
             {existingGuides.map((g) => (
               <li key={g.id}>
-                {g.name} ({g.summary?.programmes ?? 0} programmes listed)
+                {g.name} ({listingStatus(g)})
               </li>
             ))}
           </ul>

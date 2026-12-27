@@ -1,3 +1,4 @@
+import * as native from '../lib/native'
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -58,6 +59,7 @@ describe('Player overlay architecture and conflict-free keyboard shortcuts', () 
   }
 
   it('toggles Cinema Mode with Shift+H and unwinds it cleanly with Escape', async () => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
     await mountPlayer('/watch/movie%3Aharbour-lights')
 
     const playerEl = host.querySelector('.player')

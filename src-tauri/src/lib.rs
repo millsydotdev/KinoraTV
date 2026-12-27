@@ -43,6 +43,8 @@ mod pin;
 mod receiver_relay;
 mod remote_server;
 #[cfg(any(feature = "desktop", test))]
+mod series_admission;
+#[cfg(any(feature = "desktop", test))]
 mod setup_fetch;
 mod source_directory_authority;
 mod source_index;
@@ -1605,12 +1607,42 @@ mod desktop {
     }
 
     #[tauri::command]
+    fn begin_series_evaluation(
+        writer: tauri::State<'_, profile_preference_writer::ProfilePreferenceWriter>,
+        admission: tauri::State<'_, series_admission::SeriesAdmission>,
+    ) -> Option<u64> {
+        if !writer.is_held() {
+            return None;
+        }
+        admission.issue()
+    }
+
+    #[tauri::command]
+    fn retire_series_evaluation(
+        ticket: u64,
+        admission: tauri::State<'_, series_admission::SeriesAdmission>,
+    ) -> bool {
+        admission.retire(ticket)
+    }
+
+    #[tauri::command]
     fn dvr_evaluate_series_rules(
+        ticket: u64,
+        admission: tauri::State<'_, series_admission::SeriesAdmission>,
         programmes: Vec<dvr::ProgrammeCandidate>,
         dvr: tauri::State<'_, dvr::DvrEngine>,
         store: tauri::State<'_, sources::Store>,
-    ) -> Result<Vec<dvr::Recording>, ingest::IngestError> {
-        dvr.evaluate_series_rules_with_recording_sources(programmes, &store)
+    ) -> Result<dvr::SeriesEvaluation, ingest::IngestError> {
+        admission
+            .run(ticket, || {
+                dvr.evaluate_series_rules_with_recording_sources(programmes, &store)
+            })
+            .ok_or_else(|| {
+                ingest::IngestError::new(
+                    ingest::ErrorCode::Busy,
+                    "Series evaluation owner is no longer current.",
+                )
+            })
     }
 
     #[tauri::command]
@@ -2368,9 +2400,10 @@ mod desktop {
     #[tauri::command]
     fn guide_channels(
         id: String,
+        publication: Option<String>,
         guides: tauri::State<'_, guides::GuideStore>,
-    ) -> Vec<xmltv::GuideChannel> {
-        guides.channels(&id).unwrap_or_default()
+    ) -> Result<Vec<xmltv::GuideChannel>, ingest::IngestError> {
+        guides.channels(&id, publication.as_deref())
     }
 
     /// Programmes overlapping `[from, to)` (UTC ms) for the channel ids the page asks about.
@@ -2976,6 +3009,7 @@ end run"#;
                 }
                 let local_engine = local_media::LocalMediaEngine::new(app_data.clone());
                 let local_watcher = local_engine.clone();
+                app.manage(series_admission::SeriesAdmission::default());
                 app.manage(setup_fetch::Registry::default());
                 app.manage(profile_preference_writer::ProfilePreferenceWriter::new(
                     app_data.clone(),
@@ -3228,6 +3262,8 @@ end run"#;
                 dvr_get_backup_configuration,
                 dvr_save_config,
                 dvr_get_storage_info,
+                begin_series_evaluation,
+                retire_series_evaluation,
                 dvr_evaluate_series_rules,
                 test_xtream_connection,
                 xtream_vod_details,

@@ -1,6 +1,7 @@
 import { canonicalPodcastAddress, verifiedPodcastAuthor } from '../lib/podcast/types'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { startOfDay } from '../data/channels'
 import type { Channel, Source, SourceKind } from '../data/types'
 import { Dialog } from '../components/Dialog'
 import { Tabs } from '../components/design-system/Tabs'
@@ -8,6 +9,7 @@ import { ContextualTip } from '../components/ContextualTip'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
+import { validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import { DemoNote, Segmented, StateBlock, Switch } from '../components/ui'
 import { clock, dayLabel, relative, useNow } from '../lib/time'
@@ -970,18 +972,20 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
 
 /** When a guide's listings run, in local time. */
 function listings(summary: GuideSummary, now: number, format: '24h' | '12h') {
-  if (summary.first === null || summary.last === null) return 'None in the next 8 days'
+  if (summary.programmes === 0) return 'No programmes listed'
+  if (summary.first === null || summary.last === null) return 'Listing times unavailable'
   const at = (t: number) => `${dayLabel(t, now)} ${clock(t, format)}`
   return `${at(summary.first)} to ${at(summary.last)}`
 }
 
 /** One XMLTV guide in the source list. Exported for tests. */
 export function GuideRow({ guide: g, now, onOpen }: { guide: GuideSource; now: number; onOpen: () => void }) {
-  const { prefs } = useStore()
+  const { prefs, isRestoringGuide } = useStore()
+  const restoring = isRestoringGuide(g)
   const until = g.summary?.last
   return (
     <li className="source-row">
-      <button type="button" className="source-main" onClick={onOpen} aria-label={`${g.name}, programme guide, ${guideStatusText(g, now)}. Open details`}>
+      <button type="button" className="source-main" onClick={onOpen} aria-label={`${g.name}, programme guide, ${guideStatusText(g, now, restoring)}. Open details`}>
         <span className="source-icon"><Icon name="guide" /></span>
         <span className="source-id">
           <strong>{g.name}</strong>
@@ -990,7 +994,7 @@ export function GuideRow({ guide: g, now, onOpen }: { guide: GuideSource; now: n
             {until && until > now ? ` · Listings until ${dayLabel(until, now)} ${clock(until, prefs.timeFormat)}` : ''}
           </span>
         </span>
-        <span className={`pill pill-${guideStatusTone(g, now)}`}>{guideStatusText(g, now)}</span>
+        <span className={`pill pill-${guideStatusTone(g, now, restoring)}`}>{guideStatusText(g, now, restoring)}</span>
       </button>
     </li>
   )
@@ -1047,6 +1051,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
     }
   }
   const s = g.summary
+  const restoring = store.isRestoringGuide(g)
   const mine = store.channels.filter((c) => (c.sourceIds ?? (c.sourceId ? [c.sourceId] : [])).some((id) => g.playlists.includes(id)))
   const state = (c: Channel) => store.guideMatch(c)
   const here = mine.filter((c) => { const m = state(c); return m?.state === 'matched' && m.guide === g.id })
@@ -1056,11 +1061,24 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
   const filteredMissing = mf
     ? missing.filter((c) => c.name.toLowerCase().includes(mf) || (c.tvgId ?? '').toLowerCase().includes(mf))
     : missing
-  const checking = s !== null && mine.some((c) => state(c)?.state === 'no-data')
+  const day = startOfDay(now)
+  const failed = g.status === 'failed' || mine.some(c => store.guideDayFailed(day, c))
+  const incomplete = mine.some(c => {
+    const match = state(c)
+    return match?.state === 'no-data' || (match?.state === 'matched' && match.guide === g.id &&
+      store.guideWindowReadiness(day, c) !== 'ready')
+  })
   const handMatched = [...new Map(store.mappings.filter((m) => m.guide === g.id).map((m) => {
     const c = store.findChannel(m.channel)
     return [`${c?.id ?? m.channel}:${m.xmltvId}`, { m, c }] as const
   })).values()]
+  const confirmedManual = (c: Channel | undefined, id: string) => {
+    if (!c || g.status === 'failed' || busy || store.storageNotice === 'save-failed') return false
+    const match = state(c)
+    return match?.state === 'matched' && match.manual && match.guide === g.id &&
+      match.channel === id && store.guideWindowReadiness(day, c) === 'ready'
+  }
+  const manualCount = handMatched.filter(({ m, c }) => confirmedManual(c, m.xmltvId)).length
   const togglePlaylist = (id: string, on: boolean) => store.setGuidePlaylists(g.id, on ? [...g.playlists, id] : g.playlists.filter((p) => p !== id))
   const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const handleRefreshGuide = async (file?: File) => {
@@ -1085,9 +1103,9 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
   }
   return (
     <div className="source-detail">
-      <p><span className={`pill pill-${guideStatusTone(g, now)}`}>{guideStatusText(g, now)}</span></p>
+      <p><span className={`pill pill-${guideStatusTone(g, now, restoring)}`}>{guideStatusText(g, now, restoring)}</span></p>
       {g.status === 'failed' && g.error && (
-        <p className="field-error" role="alert">{g.error}{s ? ' The programmes from the last successful update are still shown.' : ''}</p>
+        <p className="field-error" role="alert">{g.error}</p>
       )}
       {testingConn && (
         <p className="pill pill-pending" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginBottom: 12 }}>
@@ -1101,10 +1119,10 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
         <div><dt>{g.origin === 'url' ? 'Address' : 'File'}</dt><dd className="source-url-full">{g.label}</dd></div>
         <div><dt>Added</dt><dd>{relative(g.addedAt, now)}</dd></div>
         <div><dt>Last update</dt><dd>{g.lastSuccess ? relative(g.lastSuccess, now) : 'Never'}</dd></div>
-        <div><dt>Listings</dt><dd className="tnum">{s ? listings(s, now, store.prefs.timeFormat) : 'Not loaded'}</dd></div>
-        {s && <div><dt>Guide</dt><dd className="tnum">{s.channels} channels, {s.programmes} programmes kept (from 7 days ago to 8 days ahead)</dd></div>}
+        <div><dt>Listings</dt><dd className="tnum">{s ? listings(s, now, store.prefs.timeFormat) : restoring ? 'Loading…' : 'Not loaded'}</dd></div>
+        {s && <div><dt>Guide</dt><dd className="tnum">{s.channels} channels, {s.programmes} programmes kept</dd></div>}
         {s && <div><dt>Skipped</dt><dd className="tnum">{s.skipped} unusable, {s.duplicates} repeats</dd></div>}
-        <div><dt>Saved</dt><dd>On this device, with its programmes. Icons and links in the guide are never downloaded.</dd></div>
+        {s && s.programmes > 0 && <div><dt>Artwork</dt><dd>Kinora can load programme artwork when you view listings.</dd></div>}
       </dl>
       <div className="title-actions">
         {g.origin === 'url' ? (
@@ -1155,13 +1173,13 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
       {mine.length > 0 && (
         <section>
           <h3 className="label">Matching</h3>
-          {!s ? (
-            <p className="faint">Channels are matched once the guide has programmes.</p>
-          ) : checking ? (
-            <p className="faint" role="status">Checking which channels this guide lists…</p>
+          {failed ? (
+            <p className="faint" role="status">Kinora could not verify current channel matches.</p>
+          ) : !s || incomplete || busy ? (
+            <p className="faint" role="status">Some channel matches are unconfirmed.</p>
           ) : (
             <ul className="check-list">
-              <li><Icon name="check" size={16} />{here.length} of {mine.length} channels matched to this guide by guide id{handMatched.length ? `, ${handMatched.length} of them by hand` : ''}</li>
+              <li><Icon name="check" size={16} />{here.length} of {mine.length} channels matched to this guide by guide id{manualCount ? `, ${manualCount} of them by hand` : ''}</li>
               {elsewhere.length > 0 && <li><Icon name="info" size={16} />{elsewhere.length} matched to another of your guides first</li>}
               {missing.length > 0 && <li><Icon name="warning" size={16} />{missing.length} not matched, so they show no programmes</li>}
             </ul>
@@ -1186,7 +1204,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
                     <li key={c.id}>
                       <span className="cell-stack">{c.name}<span className="faint">{why === 'no-id' || why === 'unmatched' || why === 'match-lost' ? MISSING_REASON[why] : ''}{c.tvgId ? ` · ${c.tvgId}` : ''}</span></span>
                       {picking === c.id
-                        ? <MatchPicker guide={g} channel={c} onDone={() => setPicking(null)} />
+                        ? <MatchPicker key={JSON.stringify([store.sourceEditOwner, g.id, c.id])} guide={g} channel={c} onDone={() => setPicking(null)} />
                         : <button type="button" className="btn btn-ghost btn-small" onClick={() => setPicking(c.id)}>Match by hand</button>}
                     </li>
                   )
@@ -1199,7 +1217,7 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
             <ul className="guide-missing">
               {handMatched.map(({ m, c }) => (
                 <li key={m.channel}>
-                  <span className="cell-stack">{c?.name ?? 'Channel'}<span className="faint">Matched by hand to {m.xmltvId}</span></span>
+                  <span className="cell-stack">{c?.name ?? 'Channel'}<span className="faint">{confirmedManual(c, m.xmltvId) ? 'Matched by hand to ' : 'Unconfirmed manual mapping to '}{m.xmltvId}</span></span>
                   <button type="button" className="btn btn-ghost btn-small" onClick={() => store.clearMapping(m.channel)}>Undo match</button>
                 </li>
               ))}
@@ -1221,33 +1239,78 @@ export function GuideDetail({ guide: g, onRemove }: { guide: GuideSource; onRemo
 /** Search a guide's channels and match one to a playlist channel. Nothing is matched until a result is chosen. */
 function MatchPicker({ guide, channel, onDone }: { guide: GuideSource; channel: Channel; onDone: () => void }) {
   const store = useStore()
-  const [list, setList] = useState<GuideChannel[] | null>(null)
   const [query, setQuery] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const publication = guide.summary?.publication
+  const writable = !store.isKidsMode && store.storageNotice !== 'unreadable' && store.storageNotice !== 'newer-version'
+  const available = writable && inNativeShell() && guide.status !== 'importing' && guide.status !== 'failed' &&
+    validXtreamPublication(publication) && store.canWriteSourceOwner()
+  const request = useMemo(() => Symbol('match-index'),
+    [guide, channel, store.sourceEditOwner, attempt, available, publication])
+  const committed = useRef<symbol | null>(null)
+  const [index, setIndex] = useState<{ request: symbol; rows: GuideChannel[] | null; editFailed?: boolean } | null>(null)
+  const current = index?.request === request ? index : null
+  const list = current?.rows
+  useLayoutEffect(() => {
+    committed.current = request
+    return () => { committed.current = null }
+  }, [request, current])
   useEffect(() => {
+    setIndex(null)
+    if (!available || !publication || committed.current !== request) return
     let live = true
-    guideChannels(guide.id).then((l) => { if (live) setList(l) }, () => { if (live) setList([]) })
+    guideChannels(guide.id, publication).catch(() => null).then(rows => {
+      if (!live || committed.current !== request) return
+      setIndex({ request, rows: rows && rows.length === guide.summary?.channels ? rows : null })
+    })
     return () => { live = false }
-  }, [guide.id])
+  }, [request, available, guide, publication])
+  const retire = () => {
+    if (committed.current !== request) return false
+    committed.current = null
+    return true
+  }
+  const close = () => { if (retire()) onDone() }
+  const choose = (id: string) => {
+    if (!available || !list || !store.canWriteSourceOwner() || !retire()) return
+    try {
+      store.setMapping(channel.id, guide.id, id)
+    } catch {
+      setIndex({ request, rows: null, editFailed: true })
+      return
+    }
+    onDone()
+  }
   const q = query.trim().toLowerCase()
   const results = (list ?? []).filter((c) => !q || c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)).slice(0, 12)
   return (
     <div className="match-picker">
       <label className="field">
         <span>Search {guide.name} for {channel.name}</span>
-        <input className="input" value={query} placeholder="Channel name or id" onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') onDone() }} autoFocus />
+        <input className="input" value={query} placeholder="Channel name or id" onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') close() }} autoFocus />
       </label>
-      {list === null ? <p className="faint" role="status">Loading the guide’s channels…</p> : results.length === 0 ? <p className="faint">No guide channel matches that search.</p> : (
-        <ul>
-          {results.map((r) => (
-            <li key={r.id}>
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.setMapping(channel.id, guide.id, r.id); onDone() }}>
-                {r.name}<span className="faint"> · {r.id}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <button type="button" className="text-link" onClick={onDone}>Cancel</button>
+      {!writable ? <p className="faint" role="status">Source editing is unavailable.</p>
+        : guide.status === 'importing' ? <p className="faint" role="status">Updating this guide…</p>
+        : !available ? <p className="faint" role="status">{guide.origin === 'file' ? 'Reimport this guide to match channels.' : 'Refresh this guide to match channels.'}</p>
+        : list === undefined ? <p className="faint" role="status">Loading the guide’s channels…</p>
+        : list === null ? (
+          <>
+            <p className="faint" role="status">{current?.editFailed ? 'Could not apply this mapping. Check Sources and try again.' : 'Could not read the guide’s channels.'}</p>
+            <button type="button" className="text-link" onClick={() => { if (retire()) setAttempt(n => n + 1) }}>Retry</button>
+          </>
+        ) : list.length === 0 ? <p className="faint" role="status">This guide has no channels.</p>
+        : results.length === 0 ? <p className="faint" role="status">No guide channel matches that search.</p> : (
+          <ul>
+            {results.map((r) => (
+              <li key={r.id}>
+                <button type="button" className="btn btn-ghost btn-small" onClick={() => choose(r.id)}>
+                  {r.name}<span className="faint"> · {r.id}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      <button type="button" className="text-link" onClick={close}>Cancel</button>
     </div>
   )
 }
@@ -1703,16 +1766,27 @@ function AddSourceFlow() {
     const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
     guideImportStarted.current=true
     guideReadPending.current=true
+    let publication: string | undefined
     const result = await readGuideForPreview(async()=>{
       const summary=await read()
-      if(summary?.publication)guidePreviewPublication.current=summary.publication
+      publication = summary?.publication
+      if (publication) guidePreviewPublication.current = publication
       return summary
     }, async () => {
       if (!owns() || owner!==sourceOwner.current || !sourcePageActive.current || token!==attempt.current) return null
       if (ids.length === 0) return { matched: 0, wanted: 0 }
+      if (!validXtreamPublication(publication)) return null
       const t = Date.now()
-      const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000)
-      return answers ? { matched: answers[0]?.matches.filter((m) => m.channel).length ?? 0, wanted: ids.length } : null
+      const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000, new Map([[guideId, publication]]))
+      const answer = answers?.[0]
+      if (!answer?.loaded || answers?.length !== 1 || answer.guide !== guideId) return null
+      const remaining = new Set(ids)
+      let matched = 0
+      for (const match of answer.matches) {
+        if (!remaining.delete(match.id)) return null
+        if (match.channel) matched++
+      }
+      return remaining.size ? null : { matched, wanted: ids.length }
     }).finally(()=>{
       guideReadPending.current=false
       if(!sourcePageActive.current && !guideAdded.current && !guideCommitPending.current) void removeGuide(guideId,guidePreviewPublication.current).catch(()=>undefined)
@@ -2484,7 +2558,7 @@ function AddSourceFlow() {
             }} />
             <p className="faint add-note" role="status">
               {!nativeSourceImportAvailable ? nativeImportUnavailable : isGuide
-                ? 'Kinora downloads or reads the XMLTV guide (plain or .gz) and matches its channels to your playlists by guide id. Icons and links in the guide are never downloaded. Guides are saved on this device.'
+                ? 'Kinora downloads or reads the XMLTV guide (plain or .gz) and matches its channels to your playlists by guide id. Kinora saves guides on this device and can load programme artwork when you view listings.'
                 : 'Kinora downloads or reads the playlist and lists its channels. It does not open or test any stream. Sources are saved on this device.'}
             </p>
           </form>
@@ -2664,12 +2738,12 @@ function AddSourceFlow() {
               <ul className="check-list">
                 {guidePreview.summary.programmes > 0
                   ? <li><Icon name="check" size={16} />Listings {listings(guidePreview.summary, Date.now(), store.prefs.timeFormat)}</li>
-                  : <li><Icon name="warning" size={16} />No programmes from 12 hours ago to 8 days ahead</li>}
-                {guidePreview.matches && (guidePreview.matches.wanted === 0
+                  : <li><Icon name="warning" size={16} />No programmes listed</li>}
+                {!guidePreview.matches ? <li role="status"><Icon name="warning" size={16} />Kinora could not verify playlist matches for this guide.</li> : (guidePreview.matches.wanted === 0
                   ? <li><Icon name="info" size={16} />None of your playlist channels has a guide id. You can match channels by hand once the guide is added.</li>
                   : <li><Icon name={guidePreview.matches.matched > 0 ? 'check' : 'warning'} size={16} />{guidePreview.matches.matched} of {guidePreview.matches.wanted} guide ids in your playlists are in this guide</li>)}
                 {guidePreview.summary.skipped > 0 && <li><Icon name="warning" size={16} />{guidePreview.summary.skipped} unusable {guidePreview.summary.skipped === 1 ? 'programme was' : 'programmes were'} skipped</li>}
-                <li><Icon name="info" size={16} />Icons and links in the guide are not downloaded.</li>
+                <li><Icon name="info" size={16} />The scan skips artwork. Kinora can load programme artwork when you view listings.</li>
               </ul>
             </div>
             <label className="field">
@@ -2705,7 +2779,7 @@ function AddSourceFlow() {
               <div><dt>Type</dt><dd>{guidePreview.origin === 'url' ? 'XMLTV guide' : 'XMLTV guide file'}</dd></div>
               <div><dt>Programmes</dt><dd className="tnum">{guidePreview.summary.programmes}</dd></div>
               <div><dt>Used for</dt><dd>{store.playlists.filter((p) => forPlaylists.includes(p.id)).map((p) => p.name).join(', ') || 'No playlists yet'}</dd></div>
-              <div><dt>Saved</dt><dd>On this device, with its programmes</dd></div>
+              <div><dt>Save location</dt><dd>On this device</dd></div>
             </dl>
             <p className="muted">Live TV shows its programmes for the channels it matches, in your local time.</p>
             {errors.url && <p className="field-error" role="alert">{errors.url}</p>}

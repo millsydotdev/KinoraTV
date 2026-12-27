@@ -1268,6 +1268,40 @@ struct ColdRecoveryReceipt {
     storage_path: String,
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesEvaluation {
+    pub recordings: Vec<SeriesScheduled>,
+    pub no_match: Vec<usize>,
+    pub existing_partial: Vec<usize>,
+    pub rejected: Vec<SeriesRejection>,
+    pub retryable: Vec<usize>,
+    pub retention_pending: bool,
+    pub retention_changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeriesScheduled {
+    pub index: usize,
+    pub recording: Recording,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeriesRejection {
+    pub index: usize,
+    pub reason: &'static str,
+}
+
+impl SeriesEvaluation {
+    fn extend(&mut self, other: Self) {
+        self.recordings.extend(other.recordings);
+        self.no_match.extend(other.no_match);
+        self.existing_partial.extend(other.existing_partial);
+        self.rejected.extend(other.rejected);
+        self.retryable.extend(other.retryable);
+    }
+}
+
 #[derive(Clone)]
 pub struct DvrEngine {
     dir: Option<PathBuf>,
@@ -3447,13 +3481,45 @@ impl DvrEngine {
     }
 
     pub fn prune_series_rule_episodes(&self, rule_id: &str, keep_max: u32) -> usize {
-        if self.ensure_recovered().is_err() {
-            return 0;
+        self.prune_series_rule_episodes_impl(rule_id, keep_max, false)
+            .unwrap_or(0)
+    }
+
+    fn prune_series_rule_episodes_impl(
+        &self,
+        rule_id: &str,
+        keep_max: u32,
+        strict: bool,
+    ) -> Result<usize, IngestError> {
+        self.ensure_recovered()?;
+        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        let mut removed = 0;
+        if strict {
+            // A failed cleanup is no longer Completed. Resume its exact durable
+            // intent before counting completed episodes or acknowledging retention.
+            let pending: Vec<_> = recs
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    row.series_rule_id.as_deref() == Some(rule_id) && row.cleanup_intent.is_some()
+                })
+                .map(|(index, _)| index)
+                .rev()
+                .collect();
+            for index in pending {
+                if recs[index].is_protected
+                    || recs[index].status != RecordingStatus::Failed
+                    || recs[index].error_message.as_deref() != Some(CLEANUP_PENDING)
+                {
+                    return Err(IngestError::new(ErrorCode::Storage, CLEANUP_PENDING));
+                }
+                self.retire_recording_at(&mut recs, index, true)?;
+                removed += 1;
+            }
         }
         if keep_max == 0 {
-            return 0;
+            return Ok(removed);
         }
-        let mut recs = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
         let mut matching: Vec<(usize, i64)> = recs
             .iter()
             .enumerate()
@@ -3465,7 +3531,7 @@ impl DvrEngine {
             .map(|(i, r)| (i, r.start_time))
             .collect();
         if matching.len() <= keep_max as usize {
-            return 0;
+            return Ok(removed);
         }
         // Sort newest first; drop oldest beyond keep_max.
         matching.sort_by_key(|item| std::cmp::Reverse(item.1));
@@ -3475,15 +3541,14 @@ impl DvrEngine {
             .map(|(i, _)| i)
             .collect();
         drop_indices.sort_unstable_by(|a, b| b.cmp(a));
-        let mut removed = 0;
         for idx in drop_indices {
-            if self.cleanup_plan(&recs, idx).is_ok()
-                && self.retire_recording_at(&mut recs, idx, true).is_ok()
-            {
-                removed += 1;
+            match self.retire_recording_at(&mut recs, idx, true) {
+                Ok(()) => removed += 1,
+                Err(error) if strict => return Err(error),
+                Err(_) => {}
             }
         }
-        removed
+        Ok(removed)
     }
 
     #[allow(dead_code)]
@@ -4232,7 +4297,7 @@ impl DvrEngine {
             .is_some_and(|owner| !owner.matches_channel(&channel_id))
         {
             return Err(IngestError::new(
-                ErrorCode::Storage,
+                ErrorCode::OwnerMismatch,
                 "Recording provider owner does not match this channel.",
             ));
         }
@@ -4270,7 +4335,7 @@ impl DvrEngine {
                     };
                     if matches {
                         if r.scheduled_xtream_owner != owner {
-                            return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                            return Err(IngestError::new(ErrorCode::OwnerMismatch,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
                         }
                         self.refuse_pending_finish(&r.id)?;
                         return Ok(r.clone());
@@ -4283,7 +4348,7 @@ impl DvrEngine {
                     if let (Some(pid_a), Some(pid_b)) = (&r.programme_id, &programme_id) {
                         if pid_a == pid_b && !pid_a.is_empty() {
                             if r.scheduled_xtream_owner != owner {
-                                return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                                return Err(IngestError::new(ErrorCode::OwnerMismatch,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
                             }
                             self.refuse_pending_finish(&r.id)?;
                             return Ok(r.clone());
@@ -4292,7 +4357,7 @@ impl DvrEngine {
                 }
                 if r.channel_id == channel_id && r.start_time == start_time && r.title == title {
                     if r.scheduled_xtream_owner != owner {
-                        return Err(IngestError::new(ErrorCode::Storage,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
+                        return Err(IngestError::new(ErrorCode::OwnerMismatch,"An existing schedule belongs to a different or unverified provider owner. Cancel and recreate it."));
                     }
                     self.refuse_pending_finish(&r.id)?;
                     return Ok(r.clone());
@@ -4508,108 +4573,194 @@ impl DvrEngine {
         Ok(())
     }
 
-    // Unit-test entry point without source admission. Production uses
-    // evaluate_series_rules_with_recording_sources instead.
+    // Unit-test entry point without source admission.
     #[cfg(test)]
     pub fn evaluate_series_rules_for_programmes(
         &self,
         programmes: &[ProgrammeCandidate],
     ) -> Vec<Recording> {
-        let active_rules: Vec<_> = self
+        let rules: Vec<_> = self
             .get_rules()
             .into_iter()
             .filter(|r| r.is_active)
             .collect();
-        let scheduled = self.evaluate_series_rules_without_retention(programmes, &active_rules);
-        self.prune_active_series_retention(&active_rules);
-        scheduled
+        let indexed: Vec<_> = programmes.iter().enumerate().collect();
+        let result = self.evaluate_series_rules_without_retention(&indexed, &rules);
+        assert!(result.retryable.is_empty() && result.rejected.is_empty());
+        self.prune_active_series_retention(&rules)
+            .expect("test retention");
+        result
+            .recordings
+            .into_iter()
+            .map(|row| row.recording)
+            .collect()
     }
 
     pub(crate) fn evaluate_series_rules_with_recording_sources(
         &self,
         programmes: Vec<ProgrammeCandidate>,
         store: &crate::sources::Store,
-    ) -> Result<Vec<Recording>, IngestError> {
-        let active_rules: Vec<_> = self
+    ) -> SeriesEvaluation {
+        let rules: Vec<_> = self
             .get_rules()
             .into_iter()
             .filter(|r| r.is_active)
             .collect();
         let (providers, generic): (Vec<_>, Vec<_>) = programmes
-            .into_iter()
-            .partition(|row| row.channel_id.starts_with("xt-"));
-        // Read checked source authority before any durable schedule or pruning.
-        // Generic admissions stay inside its writer lock; provider admissions
-        // then use the existing Xtream authority lock order independently.
-        let mut scheduled = store.with_stalker_recording_sources(|owners| {
-            let eligible = generic
-                .into_iter()
-                .filter(|row| {
-                    !stalker_recording_channel_id(&row.channel_id)
-                        && !row
-                            .channel_id
-                            .split_once('~')
-                            .is_some_and(|(source, _)| owners.contains(source))
-                })
-                .collect::<Vec<_>>();
-            self.evaluate_series_rules_without_retention(&eligible, &active_rules)
-        })?;
-        scheduled.extend(self.evaluate_series_rules_without_retention(&providers, &active_rules));
-        self.prune_active_series_retention(&active_rules);
-        Ok(scheduled)
+            .iter()
+            .enumerate()
+            .partition(|(_, row)| row.channel_id.starts_with("xt-"));
+        let mut result = match store.with_stalker_recording_sources(|owners| {
+            let mut eligible = Vec::new();
+            let mut rejected = Vec::new();
+            let mut no_match = Vec::new();
+            for &(index, row) in &generic {
+                if stalker_recording_channel_id(&row.channel_id)
+                    || row
+                        .channel_id
+                        .split_once('~')
+                        .is_some_and(|(source, _)| owners.contains(source))
+                {
+                    if rules
+                        .iter()
+                        .any(|rule| Self::series_rule_matches(row, rule))
+                    {
+                        rejected.push(SeriesRejection {
+                            index,
+                            reason: "unsupported_source",
+                        });
+                    } else {
+                        no_match.push(index);
+                    }
+                } else {
+                    eligible.push((index, row));
+                }
+            }
+            let mut result = self.evaluate_series_rules_without_retention(&eligible, &rules);
+            result.rejected.extend(rejected);
+            result.no_match.extend(no_match);
+            result
+        }) {
+            Ok(result) => result,
+            Err(_) => {
+                return SeriesEvaluation {
+                    retryable: (0..programmes.len()).collect(),
+                    retention_pending: true,
+                    ..Default::default()
+                }
+            }
+        };
+        result.extend(self.evaluate_series_rules_without_retention(&providers, &rules));
+        match self.prune_active_series_retention(&rules) {
+            Ok(removed) => result.retention_changed = removed > 0,
+            Err(_) => result.retention_pending = true,
+        }
+        result
     }
 
     fn evaluate_series_rules_without_retention(
         &self,
-        programmes: &[ProgrammeCandidate],
-        active_rules: &[SeriesRule],
-    ) -> Vec<Recording> {
-        let mut scheduled = Vec::new();
-        for p in programmes {
-            for rule in active_rules {
-                if let Some(ref cid) = rule.channel_id {
-                    if cid != &p.channel_id {
-                        continue;
-                    }
-                }
-                if rule.record_type == "new_only"
-                    && (p.is_repeat == Some(true) || p.is_new == Some(false))
-                {
-                    continue;
-                }
-                let norm_rule_title = rule.title.trim().to_lowercase();
-                let norm_prog_title = p.title.trim().to_lowercase();
-                if !norm_rule_title.is_empty() && norm_prog_title.contains(&norm_rule_title) {
-                    if let Ok(rec) = self.schedule_recording(
-                        p.channel_id.clone(),
-                        p.channel_name.clone(),
-                        p.channel_logo.clone(),
-                        Some(p.programme_id.clone()),
-                        p.title.clone(),
-                        p.description.clone(),
-                        p.start_time,
-                        p.end_time,
-                        Some(rule.padding_start_mins),
-                        Some(rule.padding_end_mins),
-                        Some(rule.id.clone()),
-                    ) {
-                        if !rec.has_partial_footage() {
-                            scheduled.push(rec);
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-        scheduled
+        programmes: &[(usize, &ProgrammeCandidate)],
+        rules: &[SeriesRule],
+    ) -> SeriesEvaluation {
+        Self::evaluate_series_rules_with(programmes, rules, |p, rule| {
+            self.schedule_series_candidate(p, rule)
+        })
     }
 
-    fn prune_active_series_retention(&self, active_rules: &[SeriesRule]) {
-        for rule in active_rules {
-            if let Some(keep_max) = rule.keep_max_episodes {
-                let _ = self.prune_series_rule_episodes(&rule.id, keep_max);
+    fn schedule_series_candidate(
+        &self,
+        p: &ProgrammeCandidate,
+        rule: &SeriesRule,
+    ) -> Result<Recording, IngestError> {
+        let recording = self.schedule_recording(
+            p.channel_id.clone(),
+            p.channel_name.clone(),
+            p.channel_logo.clone(),
+            Some(p.programme_id.clone()),
+            p.title.clone(),
+            p.description.clone(),
+            p.start_time,
+            p.end_time,
+            Some(rule.padding_start_mins),
+            Some(rule.padding_end_mins),
+            Some(rule.id.clone()),
+        )?;
+        if recording.channel_id != p.channel_id
+            || recording.programme_id.as_deref() != Some(p.programme_id.as_str())
+        {
+            return Err(IngestError::new(
+                ErrorCode::OwnerMismatch,
+                "Existing recording does not match this programme owner.",
+            ));
+        }
+        Ok(recording)
+    }
+
+    fn series_rule_matches(p: &ProgrammeCandidate, rule: &SeriesRule) -> bool {
+        if rule
+            .channel_id
+            .as_ref()
+            .is_some_and(|id| id != &p.channel_id)
+        {
+            return false;
+        }
+        if rule.record_type == "new_only" && (p.is_repeat == Some(true) || p.is_new == Some(false))
+        {
+            return false;
+        }
+        let title = rule.title.trim().to_lowercase();
+        !title.is_empty() && p.title.trim().to_lowercase().contains(&title)
+    }
+
+    fn evaluate_series_rules_with(
+        programmes: &[(usize, &ProgrammeCandidate)],
+        active_rules: &[SeriesRule],
+        mut schedule: impl FnMut(&ProgrammeCandidate, &SeriesRule) -> Result<Recording, IngestError>,
+    ) -> SeriesEvaluation {
+        let mut result = SeriesEvaluation::default();
+        for &(index, p) in programmes {
+            let Some(rule) = active_rules
+                .iter()
+                .find(|rule| Self::series_rule_matches(p, rule))
+            else {
+                result.no_match.push(index);
+                continue;
+            };
+            match schedule(p, rule) {
+                Ok(recording) if recording.has_partial_footage() => {
+                    result.existing_partial.push(index)
+                }
+                Ok(recording) => result.recordings.push(SeriesScheduled { index, recording }),
+                Err(error) if error.code == ErrorCode::OwnerMismatch => {
+                    result.rejected.push(SeriesRejection {
+                        index,
+                        reason: "owner_mismatch",
+                    });
+                }
+                Err(error) if error.code == ErrorCode::InvalidSchedule => {
+                    result.rejected.push(SeriesRejection {
+                        index,
+                        reason: "invalid_schedule",
+                    });
+                }
+                Err(_) => result.retryable.push(index),
             }
         }
+        result
+    }
+
+    fn prune_active_series_retention(
+        &self,
+        active_rules: &[SeriesRule],
+    ) -> Result<usize, IngestError> {
+        let mut removed = 0;
+        for rule in active_rules {
+            if let Some(keep_max) = rule.keep_max_episodes {
+                removed += self.prune_series_rule_episodes_impl(&rule.id, keep_max, true)?;
+            }
+        }
+        Ok(removed)
     }
 
     #[allow(dead_code)]
@@ -8575,6 +8726,65 @@ mod tests {
         assert!(folder.join("playlist.m3u8").exists());
     }
 
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn series_retention_never_acknowledges_an_unfinished_cleanup() {
+        let temp = TempDir::new("series-retention-pending");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rule = SeriesRule {
+            id: "rule".into(),
+            title: "Show".into(),
+            channel_id: None,
+            record_type: "all_episodes".into(),
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            retention_days: None,
+            keep_max_episodes: Some(1),
+            is_active: true,
+            created_at: 1,
+        };
+        {
+            let mut rows = engine.recordings.lock().unwrap();
+            for i in 0..2 {
+                let mut row =
+                    owned_cleanup_fixture(&engine, &format!("episode-{i}"), "Episode", 60 + i);
+                row.series_rule_id = Some(rule.id.clone());
+                rows.push(row);
+            }
+        }
+        engine.save_recordings_internal().unwrap();
+        *engine.cleanup_fault.lock().unwrap() = Some(CleanupFault::AfterIntent);
+        assert!(engine
+            .prune_active_series_retention(std::slice::from_ref(&rule))
+            .is_err());
+        assert!(engine
+            .get_recordings()
+            .iter()
+            .any(|row| row.cleanup_intent.is_some()));
+        engine.save_rule(rule.clone()).unwrap();
+        let unavailable_sources = crate::sources::Store::new(None);
+        let receipt =
+            engine.evaluate_series_rules_with_recording_sources(Vec::new(), &unavailable_sources);
+        assert!(receipt.retention_pending);
+        assert!(!receipt.retention_changed);
+        assert!(engine
+            .get_recordings()
+            .iter()
+            .any(|row| row.cleanup_intent.is_some()));
+        *engine.cleanup_fault.lock().unwrap() = Some(CleanupFault::AfterIntent);
+        assert!(engine
+            .prune_active_series_retention(std::slice::from_ref(&rule))
+            .is_err());
+        assert!(engine
+            .get_recordings()
+            .iter()
+            .any(|row| row.cleanup_intent.is_some()));
+        engine.prune_active_series_retention(&[rule]).unwrap();
+        let rows = engine.get_recordings();
+        assert_eq!(rows.len(), 1);
+        assert!(rows.iter().all(|row| row.cleanup_intent.is_none()));
+    }
+
     #[test]
     fn series_prune_persistence_failure_keeps_recordings_and_media() {
         let temp = TempDir::new("series_prune_persist_failure");
@@ -8602,6 +8812,9 @@ mod tests {
         )
         .unwrap();
 
+        assert!(engine
+            .prune_series_rule_episodes_impl("rule", 1, true)
+            .is_err());
         assert_eq!(engine.prune_series_rule_episodes("rule", 1), 0);
         assert_eq!(engine.get_recordings().len(), 3);
         assert!(paths.iter().all(|path| path.exists()));
@@ -11448,6 +11661,115 @@ mod tests {
     }
 
     #[test]
+    fn series_storage_failure_is_not_a_no_match_and_retry_deduplicates() {
+        let temp = TempDir::new("series-retry-storage");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rule = SeriesRule {
+            id: "rule".into(),
+            title: "Show".into(),
+            channel_id: None,
+            record_type: "all_episodes".into(),
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            retention_days: None,
+            keep_max_episodes: None,
+            is_active: true,
+            created_at: 1,
+        };
+        let rows: Vec<_> = (0..2)
+            .map(|i| ProgrammeCandidate {
+                channel_id: "channel".into(),
+                channel_name: "Channel".into(),
+                channel_logo: None,
+                programme_id: format!("programme-{i}"),
+                title: format!("Show {i}"),
+                description: None,
+                start_time: 1_900_000_000 + i * 100,
+                end_time: 1_900_000_060 + i * 100,
+                is_new: None,
+                is_repeat: None,
+            })
+            .collect();
+        let failure_path = temp
+            .path()
+            .join("dvr")
+            .join(format!("{RECORDINGS_FILE}.tmp"));
+        let indexed: Vec<_> = rows.iter().enumerate().collect();
+        let result =
+            DvrEngine::evaluate_series_rules_with(&indexed, std::slice::from_ref(&rule), |p, r| {
+                let result = engine.schedule_series_candidate(p, r);
+                if p.programme_id == "programme-0" && result.is_ok() {
+                    fs::create_dir(&failure_path).unwrap();
+                }
+                result
+            });
+        assert_eq!(result.retryable, vec![1]);
+        assert_eq!(result.recordings.len(), 1);
+        let first = engine.get_recordings();
+        assert_eq!(first.len(), 1);
+        fs::remove_dir(&failure_path).unwrap();
+        let retried = engine.evaluate_series_rules_without_retention(&indexed, &[rule]);
+        assert!(retried.retryable.is_empty() && retried.rejected.is_empty());
+        assert_eq!(retried.recordings.len(), 2);
+        assert_eq!(retried.recordings[0].recording.id, first[0].id);
+        assert_eq!(engine.get_recordings().len(), 2);
+        assert_eq!(
+            DvrEngine::new(Some(temp.path().to_path_buf()))
+                .get_recordings()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn permanent_series_owner_rejection_does_not_starve_later_rows() {
+        let temp = TempDir::new("series-owner-rejected");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let rule = SeriesRule {
+            id: "rule".into(),
+            title: "Show".into(),
+            channel_id: None,
+            record_type: "all_episodes".into(),
+            padding_start_mins: 0,
+            padding_end_mins: 0,
+            retention_days: None,
+            keep_max_episodes: None,
+            is_active: true,
+            created_at: 1,
+        };
+        let rows: Vec<_> = (0..2)
+            .map(|i| ProgrammeCandidate {
+                channel_id: "channel".into(),
+                channel_name: "Channel".into(),
+                channel_logo: None,
+                programme_id: format!("programme-{i}"),
+                title: format!("Show {i}"),
+                description: None,
+                start_time: 1_900_000_000 + i * 100,
+                end_time: 1_900_000_060 + i * 100,
+                is_new: None,
+                is_repeat: None,
+            })
+            .collect();
+        let indexed: Vec<_> = rows.iter().enumerate().collect();
+        let result = DvrEngine::evaluate_series_rules_with(&indexed, &[rule], |p, r| {
+            if p.programme_id == "programme-0" {
+                return Err(IngestError::new(
+                    ErrorCode::OwnerMismatch,
+                    "Owner mismatch.",
+                ));
+            }
+            engine.schedule_series_candidate(p, r)
+        });
+        assert_eq!(result.rejected.len(), 1);
+        assert_eq!(result.rejected[0].index, 0);
+        assert_eq!(result.rejected[0].reason, "owner_mismatch");
+        assert!(result.retryable.is_empty());
+        assert_eq!(result.recordings.len(), 1);
+        assert_eq!(engine.get_recordings().len(), 1);
+    }
+
+    #[test]
     fn test_series_rules_matching_and_tick() {
         let temp = TempDir::new("rules_matching");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
@@ -11711,9 +12033,10 @@ mod tests {
                 is_repeat: None,
             })
             .collect();
-        assert!(engine
-            .evaluate_series_rules_with_recording_sources(candidates, &store)
-            .is_err());
+        let result = engine.evaluate_series_rules_with_recording_sources(candidates, &store);
+        assert_eq!(result.retryable, vec![0, 1]);
+        assert!(result.retention_pending);
+        assert!(result.recordings.is_empty());
         assert!(engine.recordings.lock().unwrap().is_empty());
         assert!(DvrEngine::new(Some(dir.path().to_path_buf()))
             .recordings

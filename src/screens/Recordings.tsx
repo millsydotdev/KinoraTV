@@ -624,6 +624,17 @@ function RecordingsView() {
         </div>
       </div>
 
+      {store.seriesEvaluationNotice && (
+        <section className="recordings-delete-notice" aria-label="Series scheduling">
+          <Icon name="warning" size={20} />
+          <div role="status">
+            <h2>Series scheduling</h2>
+            {store.seriesEvaluationNotice.rejected > 0 && <p>Some matches were rejected. Review the source and series rule.</p>}
+            {store.seriesEvaluationNotice.retrying && <p>Some scheduling or cleanup work could not be confirmed. Retrying automatically.</p>}
+          </div>
+        </section>
+      )}
+
       {deleteFailure && (
         <section className="recordings-delete-notice" aria-label="Recording deletion">
           <Icon name="warning" size={20} />

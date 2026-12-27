@@ -1116,13 +1116,101 @@ describe('saved sources boundary', () => {
 })
 
 describe('guide boundary', () => {
-  const summary = { channels: 2, programmes: 3, first: 1000, last: 9000, fetchedAt: 500, skipped: 1, duplicates: 0, warnings: ['1 programme had no title and was skipped.'] }
+  const summary = { publication: 'a'.repeat(32), channels: 2, programmes: 3, first: 1000, last: 9000, fetchedAt: 500, skipped: 1, duplicates: 0, warnings: ['1 programme had no title and was skipped.'] }
   const programme = { channel: 'One.uk', start: 1000, stop: 2000, stopEstimated: false, title: 'News', subtitle: null, desc: 'Text', category: 'News', episode: null, icon: null }
 
   it('validates guide summaries', () => {
     expect(parseGuideSummary(summary)).toEqual(summary)
     expect(parseGuideSummary({ ...summary, first: null, last: null })).toMatchObject({ first: null })
     for (const bad of [null, { ...summary, programmes: -1 }, { ...summary, fetchedAt: 'now' }, { ...summary, warnings: [1] }]) expect(() => parseGuideSummary(bad)).toThrow()
+  })
+
+  it('requires a publication for fresh and restored XMLTV data, including an empty guide', async () => {
+    shell.inside = true
+    const { publication, ...unbound } = summary
+    const empty = { ...unbound, programmes: 0, first: null, last: null }
+    const file = new File(['<tv><channel id="one"/></tv>'], 'guide.xml')
+    for (const read of [
+      () => fetchGuide('gd-a', 'https://guide.example/guide.xml', undefined, 10),
+      () => readGuideFile('gd-a', file, 10),
+      () => loadGuide('gd-a'),
+    ]) {
+      shell.invoke.mockResolvedValueOnce(unbound).mockResolvedValueOnce(empty).mockResolvedValueOnce({ ...empty, publication })
+      await expect(read()).rejects.toMatchObject({ code: 'storage' })
+      await expect(read()).rejects.toMatchObject({ code: 'storage' })
+      await expect(read()).resolves.toEqual({ ...empty, publication })
+    }
+  })
+
+  it('requires a checked guide save in the native shell and rejects non-add replies', async () => {
+    const expected: SavedState = { sources: [], guides: [], mappings: [] }
+    const guide: SavedGuide = { id: 'gd-a', name: 'Guide', origin: 'file', url: null, label: 'guide.xml', addedAt: 1, lastSuccess: 1, playlists: [] }
+    const next = { ...expected, guides: [guide] }
+    const proof = { id: guide.id, publication: summary.publication }
+    const add = () => saveSources(next, undefined, true, expected, proof)
+    shell.inside = false
+    await expect(add()).rejects.toMatchObject({ code: 'storage' })
+    shell.inside = true
+    await expect(saveSources(next, undefined, true, undefined, proof)).rejects.toMatchObject({ code: 'storage' })
+    await expect(saveSources(next, undefined, true, expected, { ...proof, publication: '' })).rejects.toMatchObject({ code: 'storage' })
+    expect(shell.invoke).not.toHaveBeenCalled()
+    for (const reply of [false, undefined, 'removed', 'cache-pending']) {
+      shell.invoke.mockResolvedValueOnce(reply)
+      await expect(add()).rejects.toMatchObject({ code: 'storage' })
+    }
+    shell.invoke.mockResolvedValueOnce(null)
+    await expect(add()).resolves.toBeUndefined()
+    expect(shell.invoke).toHaveBeenLastCalledWith('save_sources', { saved: next, checked: true, expected, guidePreview: proof })
+  })
+
+  it('binds a channel index read to the requested publication without falling back on failure', async () => {
+    shell.inside = true
+    const publication = 'a'.repeat(32)
+    shell.invoke.mockRejectedValueOnce(new Error('retired native detail')).mockResolvedValueOnce([])
+    await expect(guideChannels('gd-a', publication)).rejects.toThrow('Guide channels are unavailable.')
+    expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('guide_channels', { id: 'gd-a', publication })
+    await expect(guideChannels('gd-a', 'bad')).rejects.toThrow()
+    expect(shell.invoke).toHaveBeenCalledTimes(1)
+    await expect(guideChannels('gd-a')).resolves.toEqual([])
+    expect(shell.invoke).toHaveBeenLastCalledWith('guide_channels', { id: 'gd-a' })
+  })
+
+  it('rejects artwork from a different guide publication while retaining a valid sibling', () => {
+    const publication = 'a'.repeat(32)
+    const origin = { guide: 'gd-a', channel: programme.channel, start: programme.start, stop: programme.stop,
+      role: 'programme-icon', publication: 'b'.repeat(32), urlDigest: 'c'.repeat(64) }
+    const answer = { guide: 'gd-a', loaded: true, publication, matches: [{ id: 'one', channel: programme.channel }],
+      programmes: [{ ...programme, icon: 'https://images.example/icon.png', artworkOrigin: origin }] }
+    const sibling = { guide: 'gd-b', loaded: true, publication: 'd'.repeat(32), matches: [], programmes: [] }
+    const owners = new Map([['gd-a', publication], ['gd-b', sibling.publication]])
+    expect(parseGuideAnswers([answer, sibling], owners)).toEqual([
+      { guide: 'gd-a', loaded: false, matches: [], programmes: [] },
+      { guide: 'gd-b', loaded: true, matches: [], programmes: [] },
+    ])
+    const current = { ...answer, programmes: [{ ...answer.programmes[0], artworkOrigin: { ...origin, publication } }] }
+    expect(parseGuideAnswers([current], owners)[0]?.programmes[0]?.artworkOrigin?.publication).toBe(publication)
+  })
+
+  it('requires the selected day publication before accepting a listing or a confirmed empty answer', async () => {
+    shell.inside = true
+    const token = 'a'.repeat(32)
+    const current = { guide: 'gd-a', loaded: true, matches: [{ id: 'one', channel: 'One.uk' }], programmes: [] }
+    const sibling = { ...current, guide: 'gd-b', publication: 'b'.repeat(32), programmes: [programme] }
+    const queries = [current, sibling].map(({ guide }) => ({ guide, ids: ['one'] }))
+    const owners = new Map([[current.guide, token], [sibling.guide, sibling.publication]])
+    for (const publication of [undefined, 'invalid', 'c'.repeat(32)]) {
+      shell.invoke.mockResolvedValueOnce([{ ...current, publication }, sibling])
+      const rows = await guideProgrammes(queries, 0, 3000, owners)
+      expect(rows?.[0]).toEqual({ guide: current.guide, loaded: false, matches: [], programmes: [] })
+      expect(rows?.[1]).toMatchObject({ loaded: true, programmes: [{ title: 'News' }] })
+    }
+    shell.invoke.mockResolvedValueOnce([{ ...current, publication: token }])
+    await expect(guideProgrammes(queries, 0, 3000, owners)).resolves.toEqual([current])
+    owners.delete(current.guide)
+    shell.invoke.mockResolvedValueOnce([{ ...current, publication: token, programmes: [programme] }])
+    await expect(guideProgrammes(queries, 0, 3000, owners)).resolves.toEqual([
+      { guide: current.guide, loaded: false, matches: [], programmes: [] },
+    ])
   })
 
   it('validates programme answers', () => {
@@ -1476,13 +1564,15 @@ describe('platform and device management boundary', () => {
   })
 
   it('does not simulate server mutations without a native bridge', async () => {
-    const { startRemoteServer, stopRemoteServer, setPlatformMode } = await import('./native')
+    const { startRemoteServer, stopRemoteServer, setPlatformMode, getPlatformMode } = await import('./native')
     shell.inside = false
     await expect(startRemoteServer()).resolves.toBeNull()
     await expect(stopRemoteServer()).resolves.toBe(false)
     await expect(setPlatformMode('server')).resolves.toBeNull()
     await expect(setPlatformMode('client')).resolves.toBeNull()
-    await expect(setPlatformMode('standalone')).resolves.toMatchObject({ mode: 'standalone', isServerActive: false })
+    await expect(getPlatformMode()).resolves.toMatchObject({ mode: 'standalone', isServerActive: false })
+    await expect(getPlatformMode(true)).rejects.toMatchObject({ code: 'blocked' })
+    await expect(setPlatformMode('standalone')).resolves.toBeNull()
     expect(shell.invoke).not.toHaveBeenCalled()
   })
 
@@ -1739,4 +1829,68 @@ describe('updater boundary', () => {
     await restartApp()
     expect(shell.invoke).toHaveBeenCalledWith('restart_app')
   })
+})
+
+it('rejects malformed series evaluation receipts instead of acknowledging an empty batch', async () => {
+  const { dvrEvaluateSeriesRules } = await import('./native')
+  shell.inside = true
+  for (const raw of [null, {}, [null], [{}], [{ id: 'partial', channelId: 'channel', title: 'Title', status: 'scheduled', startTime: 1, endTime: 2 }]]) {
+    shell.invoke.mockResolvedValueOnce(raw)
+    await expect(dvrEvaluateSeriesRules([], 1)).rejects.toThrow()
+  }
+  const receipt = { recordings: [], noMatch: [], existingPartial: [], rejected: [], retryable: [], retentionPending: false, retentionChanged: false }
+  shell.invoke.mockResolvedValueOnce(receipt)
+  await expect(dvrEvaluateSeriesRules([], 1)).resolves.toEqual(receipt)
+  expect(shell.invoke).toHaveBeenLastCalledWith('dvr_evaluate_series_rules', { programmes: [], ticket: 1 })
+})
+
+it('accepts only a native-issued safe series ticket', async () => {
+  const { beginSeriesEvaluation } = await import('./native')
+  shell.inside = true
+  for (const raw of [undefined, {}, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    shell.invoke.mockResolvedValueOnce(raw)
+    await expect(beginSeriesEvaluation()).rejects.toThrow()
+  }
+  shell.invoke.mockResolvedValueOnce(null)
+  await expect(beginSeriesEvaluation()).resolves.toBeNull()
+  shell.invoke.mockResolvedValueOnce(42)
+  await expect(beginSeriesEvaluation()).resolves.toBe(42)
+})
+
+it('rejects ambiguous or out-of-range series outcome indices', async () => {
+  const { dvrEvaluateSeriesRules } = await import('./native')
+  shell.inside = true
+  const row = { channelId: 'channel', channelName: 'Channel', programmeId: 'programme',
+    title: 'Show', startTime: 1, endTime: 2 }
+  for (const outcome of [
+    { rejected: [{ index: 0, reason: 'owner_mismatch' }], retryable: [0] },
+    { rejected: [], retryable: [1] },
+    { rejected: [{ index: 0, reason: 'unknown' }], retryable: [] },
+  ]) {
+    shell.invoke.mockResolvedValueOnce({ recordings: [], noMatch: [], existingPartial: [], retentionPending: false, retentionChanged: false, ...outcome })
+    await expect(dvrEvaluateSeriesRules([row], 1)).rejects.toThrow()
+  }
+})
+
+it('binds scheduled receipts to the exact programme and rejects incomplete outcomes', async () => {
+  const { dvrEvaluateSeriesRules } = await import('./native')
+  shell.inside = true
+  const candidate = { channelId: 'channel', channelName: 'Channel', programmeId: 'programme', title: 'Show', startTime: 1, endTime: 2 }
+  const recording = { id: 'rec', channelId: 'channel', channelName: 'Channel', programmeId: 'programme',
+    title: 'Show', startTime: 1, endTime: 2, durationSecs: 1, paddingStartMins: 0, paddingEndMins: 0,
+    createdAt: 1, fileSizeBytes: 0, channelLogo: null, description: null, errorMessage: null,
+    filePath: null, seriesRuleId: 'rule', isProtected: false, status: 'scheduled' }
+  const receipt = { recordings: [{ index: 0, recording }], noMatch: [], existingPartial: [], rejected: [], retryable: [],
+    retentionPending: false, retentionChanged: false }
+  shell.invoke.mockResolvedValueOnce(receipt)
+  await expect(dvrEvaluateSeriesRules([candidate], 1)).resolves.toEqual(receipt)
+  for (const invalid of [
+    { ...receipt, recordings: [{ index: 0, recording: { ...recording, channelId: 'other' } }] },
+    { ...receipt, recordings: [{ index: 0, recording: { ...recording, programmeId: 'other' } }] },
+    { ...receipt, noMatch: [0] }, { ...receipt, recordings: [] },
+    { ...receipt, recordings: [], rejected: [{ index: 0, reason: { toString: () => 'owner_mismatch' } }] },
+  ]) {
+    shell.invoke.mockResolvedValueOnce(invalid)
+    await expect(dvrEvaluateSeriesRules([candidate], 1)).rejects.toThrow()
+  }
 })

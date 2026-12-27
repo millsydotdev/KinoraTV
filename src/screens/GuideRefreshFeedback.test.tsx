@@ -82,11 +82,13 @@ it('retires held actual guide file bytes across profile ABA, without native subm
   ]))
   localStorage.setItem('kinora.active_profile.v1','owner')
   const summary:GuideSummary={channels:1,programmes:2,first:1,last:2,fetchedAt:3,skipped:0,duplicates:0,warnings:[]}
-  const newer={...summary,programmes:5}
+  const unbound={...summary,programmes:5}
+  const newer={...unbound,publication:'b'.repeat(32)}
+  let reply:GuideSummary=unbound
   const guide=createGuide('gd-authored',{name:'Authored guide',origin:'file',url:null,label:'original.xml',playlists:[]},summary,1000)
   native.loadSources.mockResolvedValue(null)
   shell.inside=false
-  shell.invoke.mockReset().mockImplementation(async command=>command==='import_guide_file'?newer:null)
+  shell.invoke.mockReset().mockImplementation(async command=>command==='import_guide_file'?reply:null)
   let api!:ReturnType<typeof useBackgroundTasks>,store!:ReturnType<typeof useStore>,switchProfile!:(id:string)=>void
   function Fixture(){
     api=useBackgroundTasks();store=useStore();switchProfile=useProfiles().switchProfile
@@ -116,9 +118,17 @@ it('retires held actual guide file bytes across profile ABA, without native subm
     expect(api.activeTasks).toHaveLength(0)
     expect(api.tasks.some(task=>task.status==='cancelled')).toBe(false)
     expect(store.guides[0]).toMatchObject({status:'ready',summary,label:'original.xml'})
+    await act(async()=>choose(new File(['<tv/>'],'unverified.xml')))
+    expect(admitted()).toHaveLength(1)
+    expect(store.guides[0]).toMatchObject({status:'failed',summary,label:'original.xml',lastSuccess:1000})
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('verify the guide cache')
+    expect(api.tasks.some(task=>task.status==='completed')).toBe(false)
+    expect(api.tasks.some(task=>task.status==='failed')).toBe(true)
+    reply=newer
     const fresh=new File(['<tv/>'],'fresh.xml')
     await act(async()=>choose(fresh))
-    expect(admitted()).toEqual([['import_guide_file',expect.any(Uint8Array),{headers:{'x-guide-id':guide.id,'x-guide-owner-added-at':String(guide.addedAt)}}]])
+    expect(admitted()).toHaveLength(2)
+    expect(admitted().slice(1)).toEqual([['import_guide_file',expect.any(Uint8Array),{headers:{'x-guide-id':guide.id,'x-guide-owner-added-at':String(guide.addedAt)}}]])
     expect(store.guides[0]).toMatchObject({status:'ready',summary:newer,label:'fresh.xml'})
   }finally{
     shell.inside=false

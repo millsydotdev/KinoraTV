@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel, PlaylistReport } from '../lib/native'
 import { addressLabel, createSource, removeSource, type PlaylistSource } from '../state/playlists'
+import { restoreGuide } from '../state/guides'
 import { StoreProvider } from '../state/store'
 import { Home } from './Home'
 import { LiveTV, ProgrammePanel } from './LiveTV'
@@ -58,6 +59,12 @@ describe('Live TV catalogue', () => {
     const programme:Programme={id:'independent-programme',channelId:toons.id,title:'Harbour Lights',category:'Fixture',episode:null,desc:'Different scheduled work',start:now-1000,stop:now+60_000}
     const renderRating=(p:Programme)=>parseHtml(render('/live',<ProgrammePanel programme={p} channel={toons} now={now} hasActiveStreamSession={false} isSelection onTune={()=>{}} onClear={()=>{}} onSelect={()=>{}}/>))
     expect(renderRating(programme).querySelector('.age-rating-badge')).toBeNull()
+    expect(renderRating({ ...programme, rating: 'PG-13', ratingSystem: 'MPAA' }).querySelector('.age-rating-badge')?.textContent)
+      .toBe('Source US MPA rating: PG-13')
+    expect(renderRating({ ...programme, rating: 'TV-14', ratingSystem: 'TV Parental Guidelines' }).querySelector('.age-rating-badge')?.textContent)
+      .toBe('Source US TV rating: TV-14')
+    expect(renderRating({ ...programme, rating: 'TV-14', ratingSystem: 'MPAA' }).querySelector('.age-rating-badge')).toBeNull()
+    expect(renderRating({ ...programme, rating: '15', ratingSystem: 'unknown' }).querySelector('.age-rating-badge')).toBeNull()
     expect(renderRating({...programme,rating:'15',ratingSystem:'BBFC'}).querySelector('.age-rating-badge')).toBeNull()
     expect(renderRating({...programme,rating:'15',ratingSystem:null}).querySelector('.age-rating-badge')?.textContent).toBe('Source rating (territory/authority not reported): 15')
     const prefsKey = 'kinora.prefs.v2'
@@ -80,6 +87,29 @@ describe('Live TV catalogue', () => {
     expect(t).toContain('Northlight One')
     expect(render('/live', <LiveTV />, [])).toContain('Fictional demonstration listings')
     expect(t).not.toContain('Toon Time')
+  })
+
+  it('leaves the lineup empty when an XMLTV guide exists without its own playlist', () => {
+    const guide = restoreGuide({
+      id: 'gd-only', name: 'Fixture', origin: 'file', label: 'fixture.xml', url: null, playlists: [], addedAt: 1, lastSuccess: null,
+    })
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/live']}>
+        <StoreProvider initialDemo initialGuides={[guide]}>
+          <ToastProvider><LiveTV /></ToastProvider>
+        </StoreProvider>
+      </MemoryRouter>,
+    )
+    expect(text(html)).not.toContain('Northlight One')
+    expect(html).not.toContain('Fictional demonstration listings')
+    expect(parseHtml(html).querySelector('.guide-row')).toBeNull()
+  })
+
+  it('labels a real lineup by its current mode even when the sample preference is still set', () => {
+    const html = render('/live', <LiveTV />, [lineup], '*', true)
+    expect(text(html)).toContain('Toon Time')
+    expect(html).not.toContain('Fictional demonstration listings')
+    expect(text(html)).not.toContain('Northlight One')
   })
 
   it('shows only playlist channels while a playlist source exists', () => {

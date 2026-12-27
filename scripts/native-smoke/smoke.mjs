@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { guideProofExpression, readFixtureStart } from './guide-profile-proof.mjs'
 import { readCaptionRaster } from './caption-raster.mjs'
 import { nativeControlActionableSource } from './control-readiness.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
@@ -108,6 +109,8 @@ if (phase === 'dvr-075') {
 const results = []
 const cspBeforeReload = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
+const guideOrigin = isProfiling ? await readFixtureStart(fs.createReadStream(`${FX}/guide-big.xml.gz`)) : null
+const guideProof = {}
 const profileStartedAt = new Date().toISOString()
 const profileStarted = Date.now()
 const profileSamples = []
@@ -265,6 +268,7 @@ const recordProfileSample = (label) => {
   fs.writeFileSync(profileTrace, JSON.stringify({
     startedAt: profileStartedAt,
     environment: { platform: process.platform, release: os.release(), architecture: os.arch(), cpu: os.cpus()[0]?.model ?? 'unknown' },
+    guideProof,
     samples: profileSamples,
     memoryByProcess: rssSummary(profileSamples),
   }, null, 2))
@@ -282,7 +286,7 @@ const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.
   if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
   if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
   const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
-  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: Math.round(times[Math.floor(times.length * 0.95)]), max: Math.round(times[times.length - 1]), distancePx: Math.round(Math.hypot(el.scrollLeft - startLeft, el.scrollTop - startTop)) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: times[Math.floor(times.length * 0.95)], max: Math.round(times[times.length - 1]), distancePx: Math.round(dx ? el.scrollLeft - startLeft : el.scrollTop - startTop) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
 const fileInput = (name, content, b64 = false) => js(`const data = arguments[2] ? Uint8Array.from(atob(arguments[1]), c => c.charCodeAt(0)) : arguments[1];
   const dt = new DataTransfer(); dt.items.add(new File([data], arguments[0])); const i = document.querySelector('input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true`, name, content, b64)
 const addUrl = async (url, name, opts = {}) => {
@@ -1577,7 +1581,20 @@ try {
         assert.equal(dsp.fftSize,64,'Initial playback uses the owned compact analysis graph')
         if(manualSeek250){
           const {runManualPodcastSeek250}=await import('./podcast-seek-250.mjs')
-          await runManualPodcastSeek250({owner,episodeId:matchingEpisode[0].id,episode,attachedSrc,mediaSha,js,until,clickStableNative,pressKey,capture,note})
+          const stop250=async()=>{
+            assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}],'manual seek must remain on exact admitted finite Blob without extra fetch')
+            assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact manual seek native stop control unavailable')
+            await clickStableNative('.audio-player-btn-close','250-exact-stop')
+            assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Manual seek owner decoder did not retire')
+            assert.ok(await until("(()=>{const x=window.__release250.read();return x.count===1&&x.paused&&x.empty&&x.detached})()",8000),'exact Blob and original decoder retirement')
+            await wait(600)
+            const retired=await js("return window.__release250.read()")
+            assert.deepEqual(retired,{count:1,paused:true,empty:true,detached:true})
+            assert.equal(mediaHits(),1)
+            assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}])
+            note('250 retired original decoder',JSON.stringify(retired))
+          }
+          await runManualPodcastSeek250({readVault,mediaHits,stop250,owner,episodeId:matchingEpisode[0].id,episode,attachedSrc,mediaSha,js,until,clickStableNative,pressKey,capture,note})
         }else{
         assert(await js(`const a=document.querySelector('.audio-player-bar audio'),g=window.__251Graphs.find(row=>row.element===a),nodes=window.__251DSPNodes.filter(row=>row.context===g?.context&&row.kind==='analyser');
           if(nodes.length!==1)return false;window.__251OwnedAnalyzer=nodes[0].node;return true`),'Exact owned analyzer identity must be retained')
@@ -1661,10 +1678,6 @@ try {
         await js('window.__251Restore?.(); window.__251Blobs=[]; window.__251Graphs=[];window.__251DSPNodes=[];window.__251DSPEdges=[];delete window.__251OwnedAnalyzer;delete window.__251DSPReceipt; window.__251Observer?.abort()').catch(()=>{})
       }
       if(manualSeek250){
-        assert.deepEqual(await js("return window.__251Fetch.map(f=>({status:f.status,mime:f.mime}))"),[{status:200,mime}],'manual seek must remain on exact admitted finite Blob without extra fetch')
-        assert(await until("!!document.querySelector('.audio-player-btn-close')"),'Exact manual seek native stop control unavailable')
-        await clickStableNative('.audio-player-btn-close','250-exact-stop')
-        assert(await until("(()=>{const a=document.querySelector('.audio-player-bar audio');return !a||(a.paused&&!a.hasAttribute('src')&&!a.currentSrc)})()"),'Manual seek owner decoder did not retire')
         ok('actual native finite AAC podcast pointer and keyboard seek, exact pre/post acknowledgment checkpoint and same decoder resume/retirement',true)
         continue
       }
@@ -1901,14 +1914,21 @@ try {
     const goToGuide = `() => { history.pushState({}, '', '/live'); dispatchEvent(new PopStateEvent('popstate')) }`
     const guideReady = `() => document.querySelectorAll('.guide-scroll .guide-row[aria-rowindex]').length >= 20`
     await go('/')
+    guideProof.fixtureStart = guideOrigin
     const guideMs = await timed(goToGuide, guideReady)
     note('Live TV guide first page of rows (ms)', guideMs)
-    const progMs = await timed(`() => {}`, `() => [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
+    const todayProof = guideProofExpression(guideOrigin, 0)
+    const tomorrowProof = guideProofExpression(guideOrigin, 1)
+    const progMs = await timed(`() => {}`, `() => ${todayProof}.ready`)
+    guideProof.today = await js(`return ${todayProof}`)
+    guideProof.today.listingWaitMs = progMs
+    ok('Guide fixture channels, slots and local day agree', progMs >= 0 && guideProof.today.ready, JSON.stringify(guideProof.today))
     note('then until the page shows programmes (ms)', progMs)
     note('guide DOM size', await js(`return document.querySelectorAll('.guide-row').length + ' rows, ' + document.querySelectorAll('.prog').length + ' programme cells, ' + document.getElementsByTagName('*').length + ' elements'`))
     recordProfileSample('stage:guide-ready')
     const verticalScroll = await scrollFrames('.guide-scroll', 0, 300)
     const horizontalScroll = await scrollFrames('.guide-scroll', 200, 0)
+    guideProof.scroll = { vertical: verticalScroll, horizontal: horizontalScroll }
     recordProfileSample('stage:after-scroll')
     note('vertical scroll frames (ms)', JSON.stringify(verticalScroll))
     note('horizontal scroll frames (ms)', JSON.stringify(horizontalScroll))
@@ -1923,7 +1943,12 @@ try {
         ok('horizontal scroll performance budget', horizontalFailures.length === 0, horizontalFailures.join('; ') || `p95 ${horizontalScroll.p95} ms <= ${budget.scroll.maxP95Ms} ms (${horizontalScroll.distancePx} px)`)
       }
     }
-    const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && [...document.querySelectorAll('.guide-row')].filter(r => r.querySelector('.prog')).length >= 15`)
+    const dayMs = await timed(`() => document.querySelector('[aria-label="Next day"]').click()`, `() => new URLSearchParams(location.search).get('guideDay') === '1' && ${tomorrowProof}.ready`)
+    guideProof.tomorrow = await js(`return ${tomorrowProof}`)
+    guideProof.tomorrow.listingWaitMs = dayMs
+    recordProfileSample('stage:next-day')
+    ok('Next day shows the next local fixture window', guideProof.tomorrow.ready &&
+      guideProof.tomorrow.dayStart === guideProof.today.dayEnd, JSON.stringify(guideProof.tomorrow))
     note('next day with programmes (ms)', dayMs)
     ok('next-day Guide programmes became ready', dayMs >= 0, `${dayMs} ms`)
     const tuneMs = await timed(`() => [...document.querySelectorAll('.guide-channel-tune')][10]?.click()`, `() => (document.querySelector('.pip-dock-container.is-docked .pip-title-text, .pip-title-text, .pip-min-title, .mini-player strong')?.textContent ?? '').includes('Big Channel')`)
@@ -1938,6 +1963,13 @@ try {
     note('search across 10k channels (ms)', searchMs)
     recordProfileSample('stage:after-search')
     const moreMs = await timed(goToGuide, guideReady)
+    const warmMs = moreMs < 0 ? -1 : await timed(`() => {}`, `() => ${todayProof}.ready`)
+    guideProof.returnFromSearch = await js(`return ${todayProof}`)
+    guideProof.returnFromSearch.listingWaitMs = warmMs
+    recordProfileSample('stage:guide-return')
+    ok('returning from Search restores the current local Guide window', warmMs >= 0 &&
+      guideProof.returnFromSearch.ready && guideProof.returnFromSearch.dayStart === guideProof.today.dayStart,
+      JSON.stringify(guideProof.returnFromSearch))
     const firstGuideRow = `() => Number(document.querySelector('.guide-scroll .guide-row[aria-rowindex]')?.getAttribute('aria-rowindex') ?? 0)`
     const firstRowBefore = await js(`return (${firstGuideRow})()`)
     const pageMs = moreMs < 0 || firstRowBefore < 1 ? -1 : await timed(

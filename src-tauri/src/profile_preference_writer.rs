@@ -18,6 +18,9 @@ impl ProfilePreferenceWriter {
             held: Mutex::new(None),
         }
     }
+    pub fn is_held(&self) -> bool {
+        self.held.lock().map(|held| held.is_some()).unwrap_or(false)
+    }
     pub fn admit(&self) -> bool {
         let Ok(mut held) = self.held.lock() else {
             return false;

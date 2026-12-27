@@ -9,7 +9,7 @@ import { MEDIA_TAXONOMY } from '../data/mediaTaxonomy'
 import { isExternalPodcastReference } from '../data/provenance'
 import { isEducationLesson } from '../lib/educationLessons'
 import type { MediaResource } from '../data/personalLibrary'
-import { fetchGuide, fetchPlaylist, guideProgrammes, removeGuide } from '../lib/native'
+import { fetchGuide, fetchPlaylist, removeGuide } from '../lib/native'
 import { addressLabel, readForPreview } from '../state/playlists'
 import { readGuideForPreview } from '../state/guides'
 import { useSourceImportLease } from '../state/useSourceImportLease'
@@ -187,16 +187,13 @@ export function SourcesMasterDiscovery({
     let preserveCache = false
     let publication:string|undefined
     try {
-      const ids = [...new Set(store.channels.flatMap((c) => (c.sourceId && c.tvgId ? [c.tvgId] : [])))]
       const result = await readGuideForPreview(
-        async()=>{const summary=await fetchGuide(guideId,res.url);publication=summary?.publication;return summary},
         async () => {
-          if (!lease.current()) return null
-          if (ids.length === 0) return { matched: 0, wanted: 0 }
-          const t = Date.now()
-          const answers = await guideProgrammes([{ guide: guideId, ids }], t, t + 60_000)
-          return answers ? { matched: answers[0]?.matches.filter((m) => m.channel).length ?? 0, wanted: ids.length } : null
-        }
+          const summary = await fetchGuide(guideId, res.url)
+          publication = summary?.publication
+          return summary
+        },
+        async () => null,
       )
       if (!lease.current()) return
       if ('error' in result) {
@@ -208,8 +205,20 @@ export function SourcesMasterDiscovery({
       const receipt = await store.addCheckedGuide(guideId, { name: res.name.trim(), origin: 'url', url: res.url, label: addressLabel(res.url), playlists: forPlaylists }, result.summary, lease.current)
       preserveCache = receipt.status !== 'failed'
       if (!lease.current()) return
-      if (receipt.status !== 'saved') { toast(receipt.status === 'uncertain' ? 'The guide save could not be verified. Restart Kinora before retrying.' : 'The guide could not be saved. Try again.'); return }
-      toast(`Added ${res.name.trim()}: ${result.summary.programmes} programmes.`)
+      if (receipt.status === 'uncertain') {
+        toast('The guide save could not be verified. Restart Kinora before retrying.')
+        return
+      }
+      if (receipt.status === 'failed') {
+        toast(receipt.reason === 'guide-preview-stale'
+          ? 'This guide changed before it could be saved. Read it again.'
+          : 'The guide could not be saved. Try again.', { level: 'error' })
+        return
+      }
+      const count = result.summary.programmes
+      toast(count === 0
+        ? `Added ${res.name.trim()}. No programmes listed.`
+        : `Added ${res.name.trim()}: ${count} programme${count === 1 ? '' : 's'}.`, { level: 'success' })
     } catch {
       if (lease.current()) toast('The guide could not be confirmed. Check saved sources before retrying.')
     } finally {

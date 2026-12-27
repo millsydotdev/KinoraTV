@@ -218,6 +218,13 @@ it('does not open a saved movie from an explicitly disabled provider', async () 
   expect(host.querySelector('a[href="/sources"]')).not.toBeNull()
 })
 
+async function useNativeDvrFixture() {
+  const bridge = await import('../lib/native')
+  native.isTauri.mockReturnValue(true)
+  vi.spyOn(bridge, 'inNativeShell').mockReturnValue(true)
+  vi.spyOn(bridge, 'dvrGetRules').mockResolvedValue([])
+}
+
 describe('Player DVR actions', () => {
   it('does not offer a fake record action for a playable browser stream', async () => {
     await mount(watch(one.id))
@@ -226,7 +233,7 @@ describe('Player DVR actions', () => {
   })
 
   it('passes the user-selected alternate source to DVR and hides failed provider details', async () => {
-    native.isTauri.mockReturnValue(true)
+    await useNativeDvrFixture()
     native.dvrGetConfig.mockResolvedValue({ storagePath: '/fixture-dvr' })
     native.dvrStartRecording.mockRejectedValue(new Error(UPSTREAM))
     const alternateStream = 'https://alternate.example/real.m3u8'
@@ -1340,6 +1347,29 @@ describe('language and quality choices', () => {
 describe('direct media playback', () => {
   const directUrl = 'kstream://localhost/0123456789abcdef0123456789abcdef'
 
+  it.each([
+    'kstream://localhost/local/lm_0123456789abcdef/stream',
+    'http://kstream.localhost/local/lm_0123456789abcdef/stream',
+    'kstream://localhost/dvr/qa/playlist.m3u8',
+  ])('requires a native shell before admitting %s', async (url) => {
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fetch'))
+    function Probe() {
+      const ref = useRef<HTMLVideoElement>(null)
+      const { state } = useStreamPlayback(url, ref)
+      return <><video ref={ref} /><output>{state.status}</output></>
+    }
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root.render(<Probe />) })
+    await settle()
+    expect(host.querySelector('output')?.textContent).toBe('unsupported')
+    expect(request).not.toHaveBeenCalled()
+    expect(native.openStream).not.toHaveBeenCalled()
+    expect(FakeHls.instances).toHaveLength(0)
+    expect(host.querySelector('video')?.hasAttribute('src')).toBe(false)
+  })
+
   it('aborts selected direct bytes on replacement and a late rejection closes only the original session once', async () => {
     native.openStream.mockResolvedValueOnce({ url: directUrl, session: 42, format: 'direct' })
       .mockResolvedValueOnce(opened(43))
@@ -1399,6 +1429,8 @@ describe('direct media playback', () => {
 })
 
 describe('direct DVR recording recovery', () => {
+  beforeEach(useNativeDvrFixture)
+
   const route = `/watch/${encodeURIComponent('recording:seek-test')}`
   const activeRecording = () => (window as unknown as {
     __kinoraPlayback?: { activeStream?: { ref: string; title: string; duration: number; streamUrl: string } | null }
@@ -1514,6 +1546,8 @@ describe('direct DVR recording recovery', () => {
 })
 
 describe('VOD seekability', () => {
+  beforeEach(useNativeDvrFixture)
+
   it('previews elapsed time using only the slider rail without seeking or faking a frame', async () => {
     native.dvrGetRecordings.mockResolvedValue([recording])
     await mount(`/watch/${encodeURIComponent('recording:seek-test')}`, [])

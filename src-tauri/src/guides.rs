@@ -347,6 +347,8 @@ pub struct Answer {
     pub guide: String,
     /// False when no data is held for the guide (never imported, or removed).
     pub loaded: bool,
+    /// Identifies the same held snapshot as the matches, including an empty day.
+    pub publication: Option<String>,
     pub matches: Vec<Match>,
     pub programmes: Vec<Listed>,
 }
@@ -1038,9 +1040,24 @@ impl GuideStore {
     }
 
     /// The guide's channels, for matching a playlist channel by hand.
-    pub fn channels(&self, id: &str) -> Option<Vec<GuideChannel>> {
-        self.ensure_directory_current().ok()?;
-        self.lock().held.get(id).map(|h| h.guide.channels.clone())
+    pub fn channels(
+        &self,
+        id: &str,
+        publication: Option<&str>,
+    ) -> Result<Vec<GuideChannel>, IngestError> {
+        self.ensure_directory_current()?;
+        if !guide_id_ok(id) || publication.is_some_and(|p| !valid_publication(p)) {
+            return Err(bad_input());
+        }
+        let inner = self.lock();
+        let held = inner
+            .held
+            .get(id)
+            .filter(|h| publication.is_none_or(|p| p == h.artwork_publication.as_str()))
+            .ok_or_else(|| {
+                IngestError::new(ErrorCode::Storage, "Guide channels are unavailable.")
+            })?;
+        Ok(held.guide.channels.clone())
     }
 
     /// Programmes overlapping `[from, to)` for every id that matches a channel of its guide.
@@ -1065,6 +1082,7 @@ impl GuideStore {
                     return Answer {
                         guide: q.guide.clone(),
                         loaded: false,
+                        publication: None,
                         matches: q
                             .ids
                             .iter()
@@ -1129,6 +1147,7 @@ impl GuideStore {
                 Answer {
                     guide: q.guide.clone(),
                     loaded: true,
+                    publication: Some(held.artwork_publication.clone()),
                     matches,
                     programmes,
                 }
@@ -2725,6 +2744,54 @@ mod tests {
     }
 
     #[test]
+    fn day_answers_identify_the_held_publication_even_when_the_window_is_empty() {
+        let store = GuideStore::new(None);
+        let first = store.import("gd-a", xml("Before"), NOW).unwrap();
+        let prior = ask(&store, &["one.uk"], NOW, NOW + HOUR);
+        let replacement = store.import("gd-a", xml("After"), NOW).unwrap();
+        assert_eq!(first.fetched_at, replacement.fetched_at);
+        assert_eq!(first.channels, replacement.channels);
+        assert_ne!(first.publication, replacement.publication);
+        assert_eq!(prior.publication.as_ref(), Some(&first.publication));
+        let empty = ask(&store, &["one.uk"], NOW + 48 * HOUR, NOW + 49 * HOUR);
+        assert!(empty.loaded);
+        assert!(empty.programmes.is_empty());
+        assert!(empty.matches[0].channel.is_some());
+        assert_eq!(empty.publication.as_ref(), Some(&replacement.publication));
+        let wire = serde_json::to_value(&empty).unwrap();
+        assert_eq!(
+            wire["publication"].as_str(),
+            Some(replacement.publication.as_str())
+        );
+        store.remove("gd-a").unwrap();
+        let missing = ask(&store, &["one.uk"], NOW, NOW + HOUR);
+        assert!(!missing.loaded);
+        assert!(missing.publication.is_none());
+    }
+
+    #[test]
+    fn channel_index_requires_the_requested_publication_even_at_the_same_timestamp() {
+        let store = GuideStore::new(None);
+        let first = store.import("gd-a", xml("Before"), NOW).unwrap();
+        let current = store.import("gd-a", xml("After"), NOW).unwrap();
+        assert_eq!(first.channels, current.channels);
+        assert_eq!(first.fetched_at, current.fetched_at);
+        assert_ne!(first.publication, current.publication);
+        assert!(store.channels("gd-a", Some(&first.publication)).is_err());
+        assert!(store.channels("gd-a", Some("invalid")).is_err());
+        let rows = store.channels("gd-a", Some(&current.publication)).unwrap();
+        assert_eq!(rows.len(), current.channels as usize);
+        assert_eq!(store.channels("gd-a", None).unwrap().len(), rows.len());
+        store.remove("gd-a").unwrap();
+        assert!(store.channels("gd-a", Some(&current.publication)).is_err());
+        let empty = store.import("gd-a", b"<tv></tv>".to_vec(), NOW).unwrap();
+        assert!(store
+            .channels("gd-a", Some(&empty.publication))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn removal_drops_data_and_cache() {
         let tmp = TempDir::new("remove");
         let store = GuideStore::new(Some(tmp.0.clone()));
@@ -2733,7 +2800,7 @@ mod tests {
         assert!(!tmp.0.join("guide-gd-a.json").exists());
         assert!(!ask(&store, &["one.uk"], NOW, NOW + HOUR).loaded);
         assert_eq!(store.load("gd-a").unwrap(), None);
-        assert!(store.channels("gd-a").is_none());
+        assert!(store.channels("gd-a", None).is_err());
     }
 
     #[test]

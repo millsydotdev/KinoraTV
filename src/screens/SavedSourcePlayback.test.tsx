@@ -2,9 +2,10 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as native from '../lib/native'
 import type { MediaResource } from '../data/personalLibrary'
-import { ToastProvider } from '../components/Toast'
+import { ToastContext, ToastProvider } from '../components/Toast'
 import { StoreContext, StoreProvider, useStore } from '../state/store'
 import { Library } from './Library'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
@@ -33,6 +34,61 @@ function Fixture({ Screen }: { Screen: typeof Library }) {
   }
   return <StoreContext.Provider value={value}><Screen /></StoreContext.Provider>
 }
+
+it('imports a discovered XMLTV guide without a lineup scan or programme request before the checked save', async () => {
+  const resource: MediaResource = {
+    id: 'authored-guide', name: 'Authored guide', description: 'XMLTV fixture',
+    resourceType: 'xmltv', category: 'tv', subcategory: 'guides', provider: 'Fixture',
+    url: 'https://guides.example/schedule.xml', discoveryUrl: 'https://guides.example/about',
+    dateDiscovered: '2026-12-07', lastVerified: '2026-12-07', verificationStatus: 'discovered',
+    provides: 'TV listings', supportedByKinora: true, tags: [],
+  }
+  const summary = { publication: 'a'.repeat(32), channels: 1, programmes: 0, first: null, last: null, fetchedAt: 1, skipped: 0, duplicates: 0, warnings: [] }
+  const fetch = vi.spyOn(native, 'fetchGuide').mockResolvedValue(summary)
+  const query = vi.spyOn(native, 'guideProgrammes').mockResolvedValue(null)
+  const discard = vi.spyOn(native, 'removeGuide').mockResolvedValue(undefined)
+  const save = vi.fn<ReturnType<typeof useStore>['addCheckedGuide']>()
+    .mockResolvedValueOnce({ status: 'failed', reason: 'guide-preview-stale' })
+    .mockImplementation(async (id) => ({ status: 'saved' as const, id }))
+  const notify = vi.fn()
+  const readChannels = vi.fn(() => [{
+    id: 'pl-1~one', number: 1, name: 'One', group: 'TV', categories: ['TV'], logoUrl: null,
+    mark: { text: 'O', tone: 'blue' }, streamUrl: null, hd: false, sourceId: 'pl-1', tvgId: 'one',
+  }])
+  function Directory() {
+    const store = useStore()
+    const value = {
+      ...store, get channels() { return readChannels() }, canWriteSourceOwner: () => true,
+      addCheckedGuide: save, mediaLibrary: { ...store.mediaLibrary, allResources: [resource] },
+    }
+    return <StoreContext.Provider value={value}><ToastContext.Provider value={notify}><SourcesMasterDiscovery /></ToastContext.Provider></StoreContext.Provider>
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(async () => { root.render(<MemoryRouter><ToastProvider><StoreProvider><Directory /></StoreProvider></ToastProvider></MemoryRouter>) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Open details for Authored guide"]')!.click() })
+    const add = () => act(async () => {
+      Array.from(document.querySelectorAll('button')).find(button => button.textContent?.includes('Import to XMLTV Guides'))!.click()
+    })
+    readChannels.mockClear()
+    await add()
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('guide changed'), { level: 'error' })
+    expect(discard).toHaveBeenCalledExactlyOnceWith(fetch.mock.calls[0]![0], summary.publication)
+    await add()
+    expect(save).toHaveBeenLastCalledWith(fetch.mock.calls[1]![0], expect.objectContaining({ url: resource.url }), summary, expect.any(Function))
+    expect(notify).toHaveBeenLastCalledWith('Added Authored guide. No programmes listed.', { level: 'success' })
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(readChannels).not.toHaveBeenCalled()
+    expect(query).not.toHaveBeenCalled()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    fetch.mockRestore()
+    query.mockRestore()
+    discard.mockRestore()
+  }
+})
 
 describe('saved/discovered source playback controls', () => {
   it.each([

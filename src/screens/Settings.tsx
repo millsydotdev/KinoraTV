@@ -138,7 +138,7 @@ function MaterialRange({ label, property, min, max, step, value, unit, inherited
       // The button disappears once inheritance is restored. Keep focus on
       // the still-present control for the same property.
       onReset()
-      inputRef.current?.focus({ preventScroll: true })
+      inputRef.current?.focus()
     }} aria-label={`Reset ${label} to inherited`}>Reset</button>}
   </div>
 }
@@ -182,7 +182,7 @@ export const SETTING_DIRECT_LINKS: readonly SettingDirectLink[] = [
   { label: 'Background refresh alerts', section: 'notifications', rowId: 'set-background-refresh-alerts', keywords: 'notification alert playlist xmltv guide background source refresh', description: 'Show alerts when a playlist or guide refresh finishes.', defaultValue: defaultPrefs.refreshAlerts ? 'On' : 'Off' },
   { label: 'Desktop Alerts', section: 'notifications', rowId: 'set-desktop-alerts', keywords: 'desktop notifications permission system enable reminder recording', description: 'Find the desktop notification permission control.', dependency: 'Requires notification support and permission in this environment.' },
   { label: 'Enable Kids bedtime curfew', section: 'profiles', rowId: 'set-enable-kids-bedtime-curfew', keywords: 'kids child household bedtime curfew screen time', defaultValue: 'Off' },
-  { label: 'Sample mode', section: 'data', rowId: 'set-sample-mode', keywords: 'sample mode demo fictional films playlists television onboarding', defaultValue: defaultPrefs.demoMode ? 'On' : 'Off', dependency: 'Available only when no playlists are configured.' },
+  { label: 'Sample mode', section: 'data', rowId: 'set-sample-mode', keywords: 'sample mode demo fictional films playlists television onboarding', defaultValue: defaultPrefs.demoMode ? 'On' : 'Off', dependency: 'Available without playlists, Xtream sources or XMLTV guides.' },
   { label: 'Theme presets', section: 'appearance', rowId: 'set-curated-visual-presets', keywords: 'theme appearance studio style dark light midnight dim slate oled spatial glass classic look', description: 'Choose a coordinated theme and accent in the Appearance Studio.', defaultValue: defaultPrefs.themeMode, dependency: 'Preview the look before applying it to the active profile.' },
   { label: 'Glass material controls', section: 'appearance', rowId: 'material-preset', keywords: 'material glass spatial blur translucency opacity surface refraction tint reflection elevation depth', description: 'Choose a material preset, then fine-tune the surface controls below.' },
   { label: 'Material performance tier', section: 'appearance', rowId: 'material-performance-tier', keywords: 'performance rendering quality tier full optical balanced lightweight solid fallback backdrop sampling', description: 'Choose which backdrop effects this appearance requests.' },
@@ -1447,7 +1447,7 @@ function AppearanceSection({
             setPref('geometry', defaultPrefs.geometry)
             setPref('typography', defaultPrefs.typography)
             setPref('motion', defaultPrefs.motion)
-          }}>Reset</button>
+          }} aria-label="Reset geometry, typography and motion">Reset</button>
         </div>
         <div className="appearance-foundations-grid">
           <div className="appearance-foundation-control">
@@ -1473,7 +1473,7 @@ function AppearanceSection({
                     const overrides = { ...prefs.geometry.overrides }
                     delete overrides[role]
                     setPref('geometry', { ...prefs.geometry, overrides })
-                    input?.focus({ preventScroll: true })
+                    input?.focus()
                   }}>Reset to preset</button>}
                 </div>
               ))}
@@ -1636,7 +1636,7 @@ function AppearanceSection({
           </span>
           {prefs.appearance.secondaryAccentMode !== 'automatic' && <button type="button" className="btn btn-secondary" onClick={(event) => {
             const source = event.currentTarget.parentElement?.querySelector<HTMLSelectElement>('#appearance-secondary-source')
-            source?.focus({ preventScroll: true })
+            source?.focus()
             setPref('appearance', { ...prefs.appearance, secondaryAccentMode: 'automatic', secondaryAccent: null })
           }}>Reset to Automatic</button>}
         </div>
@@ -1652,7 +1652,7 @@ function AppearanceSection({
           />
           {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={(event) => {
             const colour = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('#appearance-environment-tint')
-            colour?.focus({ preventScroll: true })
+            colour?.focus()
             setPref('appearance', { ...prefs.appearance, environmentTint: null })
           }}>Clear tint</button>}
         </div>
@@ -1665,7 +1665,7 @@ function AppearanceSection({
               const receiver = prefs.appearance.accentDistribution === 'custom'
                 ? event.currentTarget.closest('.settings-appearance-roles')?.querySelector<HTMLInputElement>('input[type="range"]')
                 : event.currentTarget.closest('#set-colour-environment')?.querySelector<HTMLSelectElement>('#appearance-accent-distribution')
-              receiver?.focus({ preventScroll: true })
+              receiver?.focus()
               setPref('appearance', { ...prefs.appearance, roleOverrides: {} })
             }}>Reset all roles</button>}
           </div>
@@ -1683,7 +1683,7 @@ function AppearanceSection({
                 const receiver = lastOverrideOutsideCustom
                   ? event.currentTarget.closest('#set-colour-environment')?.querySelector<HTMLSelectElement>('#appearance-accent-distribution')
                   : event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
-                receiver?.focus({ preventScroll: true })
+                receiver?.focus()
                 setPref('appearance', { ...prefs.appearance, roleOverrides })
               }}>Reset</button>}
             </div>
@@ -1743,19 +1743,19 @@ function AppearanceSection({
           <p className="settings-appearance-value">Requested surface performance tier: {selectedMaterial.requested.tier}; effective: {selectedMaterial.effective.tier}. {selectedMaterial.requestedOverride.tier !== undefined ? 'This surface has a saved tier override.' : 'Inherits the global performance tier.'}</p>
           {selectedMaterial.requestedOverride.tier !== undefined && <button type="button" className="btn btn-secondary" onClick={() => {
             resetSurfaceProperty(prefs.material, setPref, materialSurface, 'tier')
-            document.getElementById('material-surface')?.focus({ preventScroll: true })
+            document.getElementById('material-surface')?.focus()
           }}>Reset surface performance tier to inherited</button>}
           <div className="settings-material-actions">
             <button type="button" className="btn btn-secondary" disabled={!Object.keys(selectedMaterial.requestedOverride).length} onClick={() => {
               const surfaces = { ...prefs.material.surfaces }
               delete surfaces[materialSurface]
               setPref('material', { ...prefs.material, surfaces })
-              document.getElementById('material-surface')?.focus({ preventScroll: true })
+              document.getElementById('material-surface')?.focus()
             }}>Inherit role defaults</button>
             <button type="button" className="btn btn-secondary" onClick={() => setPref('material', defaultSpatialMaterial)}>Reset all materials</button>
             <button type="button" className="btn btn-secondary" disabled={!Object.keys(resolvedMaterial.surfaceValues).length} onClick={() => {
               setPref('material', { ...prefs.material, surfaces: {} })
-              document.getElementById('material-surface')?.focus({ preventScroll: true })
+              document.getElementById('material-surface')?.focus()
             }}>Clear all overrides</button>
           </div>
           <div className="settings-material-previews" aria-label="Material previews on contrasting backdrops">
@@ -4261,9 +4261,9 @@ function DataSection() {
           >{needsSetupRecovery ? 'Review setup recovery' : canResumeSetup ? 'Resume setup' : 'Open setup'}</Link>
         </Row>
         <Row id="set-sample-mode" title="Sample mode" hint="Fills Kinora with fictional films, series and channels so you can look around. Nothing streams. Your real library is kept apart, and sample mode ends when you add a source.">
-          {store.playlists.length === 0 ? (
+          {store.sampleModeAvailable ? (
             <Switch checked={store.prefs.demoMode} onChange={(v) => store.setPref('demoMode', v)} label="Sample mode" />
-          ) : <span className="muted">Unavailable while playlists are configured.</span>}
+          ) : <span className="muted">Unavailable while a playlist, Xtream source or XMLTV guide is configured.</span>}
         </Row>
         {store.channelMode === 'demo' && (
           <>

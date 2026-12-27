@@ -249,8 +249,8 @@ describe('kinoraCapabilities unified service', () => {
     expect(parseNaturalLanguageIntent('Add Inception to my watchlist')).toEqual({ type: 'watchlist', action: 'add', itemRef: 'Inception' })
 
     const devStatus = await executeAgentIntent({ type: 'device_status' })
-    expect(devStatus.success).toBe(true)
-    expect(devStatus.message).toContain('Kinora v')
+    expect(devStatus.success).toBe(false)
+    expect(devStatus.message).toMatch(/unavailable|desktop|could not/i)
   })
 
   it('keeps microphone push-to-talk strictly opt-in and off by default', async () => {

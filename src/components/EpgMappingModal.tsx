@@ -2,10 +2,11 @@
 // Allows users to match playlist channels to XMLTV guide channels with live fuzzy ranking.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Channel } from '../data/types'
 import type { SavedMapping, GuideChannel } from '../lib/native'
 import { guideChannels } from '../lib/native'
+import { validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { useStore } from '../state/store'
 import { rankGuideChannels, cleanChannelForMatching, type ScoredGuideChannel } from '../lib/epgFuzzy'
 import { Icon } from './Icon'
@@ -20,95 +21,110 @@ export interface EpgMappingModalProps {
   onClearMapping: (channelId: string) => void
 }
 
-export function EpgMappingModal({
-  open,
+export function EpgMappingModal(props: EpgMappingModalProps) {
+  if (!props.open) return null
+  const { channel, currentMapping } = props
+  const key = JSON.stringify([channel.id, channel.sourceId, channel.tvgId, currentMapping?.guide, currentMapping?.xmltvId])
+  return <MappingSession key={key} {...props} />
+}
+
+function MappingSession({
   channel,
   currentMapping,
   onClose,
   onSaveMapping,
   onClearMapping,
 }: EpgMappingModalProps) {
-  const store = useStore()
-  const availableGuides = store.guides.filter((g) => g.status === 'ready' || g.summary)
+  const { guides } = useStore()
+  const availableGuides = guides.filter((g) => g.status === 'ready' || g.summary)
+  const [selectedGuideId, setSelectedGuideId] = useState(currentMapping?.guide ?? availableGuides[0]?.id)
+  const activeGuide = availableGuides.find((g) => g.id === selectedGuideId) ?? availableGuides[0]
+  const mappedGuide = guides.find((g) => g.id === currentMapping?.guide)
+  const savedId = activeGuide && activeGuide === mappedGuide ? currentMapping?.xmltvId : undefined
+  const [searchTerm, setSearchTerm] = useState(() => cleanChannelForMatching(channel.name))
+  const [attempt, setAttempt] = useState(0)
+  const publication = activeGuide?.summary?.publication
+  const request = useMemo(() => ({ guide: activeGuide, publication, attempt }), [activeGuide, publication, attempt])
+  const [index, setIndex] = useState<{
+    request: typeof request; channels: GuideChannel[] | null; selected: string
+  } | null>(null)
 
-  const [selectedGuideId, setSelectedGuideId] = useState<string>(() => {
-    return currentMapping?.guide || availableGuides[0]?.id || ''
-  })
+  const receipt = index?.request === request ? index : null
+  const current = receipt?.channels ? receipt : null
+  const selectedXmltvId = current?.selected
+  const committed = useRef<typeof request | null>(null)
+  const selection = useRef<typeof current>(null)
 
-  const [searchTerm, setSearchTerm] = useState('')
-  const [guideChannelList, setGuideChannelList] = useState<GuideChannel[]>([])
-  const [loadingChannels, setLoadingChannels] = useState(false)
-  const [selectedXmltvId, setSelectedXmltvId] = useState<string>(() => {
-    return currentMapping?.xmltvId || ''
-  })
+  // Retire the old controls immediately, even if React has yet to commit their replacements.
+  useLayoutEffect(() => {
+    committed.current = request
+    return () => { committed.current = null }
+  }, [request])
+  useLayoutEffect(() => { selection.current = current }, [current])
+  const retire = useCallback(() => {
+    if (committed.current !== request) return false
+    committed.current = null
+    return true
+  }, [request])
+  const close = useCallback(() => {
+    if (retire()) onClose()
+  }, [retire, onClose])
+  const readAgain = (guideId: string) => {
+    if (!retire()) return
+    setSelectedGuideId(guideId)
+    setAttempt((n) => n + 1)
+  }
 
   useEffect(() => {
-    if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        close()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose])
+  }, [close])
 
   useEffect(() => {
-    if (!open) return
-    setSelectedGuideId(currentMapping?.guide || availableGuides[0]?.id || '')
-    setSelectedXmltvId(currentMapping?.xmltvId || '')
-    setSearchTerm(cleanChannelForMatching(channel.name))
-  }, [open, channel, currentMapping, availableGuides])
-
-  // Load guide channels when selected guide changes
-  useEffect(() => {
-    if (!open || !selectedGuideId) return
+    setIndex(null)
+    if (!activeGuide || activeGuide.status === 'importing' || !validXtreamPublication(publication) ||
+        committed.current !== request) return
     let active = true
-    setLoadingChannels(true)
+    guideChannels(activeGuide.id, publication).catch(() => null).then((channels) => {
+      if (!active || committed.current !== request) return
+      if (!channels || (activeGuide.summary && channels.length !== activeGuide.summary.channels)) {
+        setIndex({ request, channels: null, selected: '' })
+        return
+      }
+      const selected = savedId && channels.some((c) => c.id === savedId) ? savedId : ''
+      setIndex({ request, channels, selected })
+    })
+    return () => { active = false }
+  }, [activeGuide, savedId, publication, request])
 
-    guideChannels(selectedGuideId)
-      .then((chans) => {
-        if (active) {
-          setGuideChannelList(chans)
-          setLoadingChannels(false)
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setGuideChannelList([])
-          setLoadingChannels(false)
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [open, selectedGuideId])
-
+  const guideChannelList = current?.channels
   const rankedCandidates = useMemo<ScoredGuideChannel[]>(() => {
-    if (!searchTerm.trim()) return []
+    if (!guideChannelList || !searchTerm.trim()) return []
     return rankGuideChannels(searchTerm, guideChannelList, 0.2, 50)
   }, [searchTerm, guideChannelList])
 
-  if (!open) return null
-
   const handleSave = () => {
-    if (!selectedXmltvId || !selectedGuideId) return
-    onSaveMapping(channel.id, selectedGuideId, selectedXmltvId)
+    if (!activeGuide || !current || selection.current !== current || !selectedXmltvId ||
+        !validXtreamPublication(publication) || !retire()) return
+    onSaveMapping(channel.id, activeGuide.id, selectedXmltvId)
     onClose()
   }
 
   const handleClear = () => {
+    if (!retire()) return
     onClearMapping(channel.id)
     onClose()
   }
 
-  const activeGuide = availableGuides.find((g) => g.id === selectedGuideId)
-
   return (
-    <div className="epg-mapping-overlay" onClick={onClose} role="presentation">
+    <div className="epg-mapping-overlay" onClick={close} role="presentation">
       <div
         className="epg-mapping-modal"
         role="dialog"
@@ -131,7 +147,7 @@ export function EpgMappingModal({
           <button
             type="button"
             className="icon-btn"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close dialog"
           >
             <Icon name="close" size={16} />
@@ -145,7 +161,7 @@ export function EpgMappingModal({
               <span className="epg-mapping-current-label">Active Guide Mapping</span>
               <span className="epg-mapping-current-val">
                 {currentMapping
-                  ? `${currentMapping.xmltvId} (${activeGuide?.name || 'Assigned Guide'})`
+                  ? `${currentMapping.xmltvId} (${mappedGuide?.name || 'Assigned Guide'})`
                   : 'No manual mapping assigned'}
               </span>
             </div>
@@ -170,8 +186,8 @@ export function EpgMappingModal({
               <select
                 id="epg-guide-select"
                 className="input"
-                value={selectedGuideId}
-                onChange={(e) => setSelectedGuideId(e.target.value)}
+                value={activeGuide?.id}
+                onChange={(e) => readAgain(e.target.value)}
               >
                 {availableGuides.map((g) => (
                   <option key={g.id} value={g.id}>
@@ -198,11 +214,28 @@ export function EpgMappingModal({
 
           {/* Results list */}
           <div className="epg-mapping-results-list">
-            {loadingChannels ? (
-              <div className="epg-mapping-empty-state">
+            {!activeGuide ? (
+              <div className="epg-mapping-empty-state" role="status">No guide is available.</div>
+            ) : activeGuide.status !== 'importing' && !validXtreamPublication(publication) ? (
+              <div className="epg-mapping-empty-state" role="status">
+                {activeGuide.origin === 'file'
+                  ? 'Guide channels are unavailable. Reimport this guide in Sources.'
+                  : 'Guide channels are unavailable. Refresh this guide in Sources.'}
+              </div>
+            ) : !receipt ? (
+              <div className="epg-mapping-empty-state" role="status">
                 <Icon name="refresh" size={20} className="spin" />
                 <span>Reading guide channel index...</span>
               </div>
+            ) : !current ? (
+              <div className="epg-mapping-empty-state">
+                <span role="status">Could not load this guide’s channels.</span>
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => readAgain(activeGuide.id)}>
+                  Retry
+                </button>
+              </div>
+            ) : guideChannelList?.length === 0 ? (
+              <div className="epg-mapping-empty-state" role="status">This guide has no channels.</div>
             ) : rankedCandidates.length === 0 ? (
               <div className="epg-mapping-empty-state">
                 <Icon name="warning" size={20} />
@@ -227,7 +260,11 @@ export function EpgMappingModal({
                     key={cand.id}
                     type="button"
                     className={`epg-mapping-result-item ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => setSelectedXmltvId(cand.id)}
+                    onClick={() => {
+                      if (!current || committed.current !== request || selection.current !== current) return
+                      selection.current = null
+                      setIndex({ ...current, selected: cand.id })
+                    }}
                   >
                     <div className="epg-mapping-result-meta">
                       <span className="epg-mapping-result-name">{cand.name}</span>
@@ -254,7 +291,7 @@ export function EpgMappingModal({
             )}
           </div>
           <div className="epg-mapping-footer-end">
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary" onClick={close}>
               Cancel
             </button>
             <button

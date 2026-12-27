@@ -38,6 +38,8 @@ pub enum ErrorCode {
     NotCatalogue,
     /// A DVR recording's time range is invalid or cannot be represented safely.
     InvalidSchedule,
+    /// An existing schedule is bound to a different or unverified provider.
+    OwnerMismatch,
 }
 
 /// Safe to show the user: messages name at most the host, never a path, query or credential.

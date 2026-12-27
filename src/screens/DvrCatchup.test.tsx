@@ -236,6 +236,25 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
   })
 
   it('creates, pauses, and deletes recurring Series Rules in the Recordings screen', async () => {
+    let rules: native.SeriesRule[] = []
+    const reads = [
+      vi.spyOn(native, 'dvrGetRecordings').mockResolvedValue([]),
+      vi.spyOn(native, 'dvrGetRules').mockImplementation(async () => rules),
+      vi.spyOn(native, 'dvrGetConfig').mockResolvedValue({
+        storagePath: '/test/recordings', maxStorageBytes: 0, minFreeDiskSpaceBytes: 0,
+        defaultPaddingStartMins: 0, defaultPaddingEndMins: 0, retentionDays: 7,
+        autoDeleteUnprotected: false, timeshiftBufferMins: 0,
+      }),
+      vi.spyOn(native, 'dvrSaveRule').mockImplementation(async rule => {
+        rules = [...rules.filter(item => item.id !== rule.id), rule]
+        return rule
+      }),
+      vi.spyOn(native, 'dvrDeleteRule').mockImplementation(async id => {
+        rules = rules.filter(rule => rule.id !== id)
+      }),
+    ]
+    onTestFinished(() => reads.forEach(spy => spy.mockRestore()))
+
     const { host, unmount } = mount('/recordings')
 
     await act(async () => {

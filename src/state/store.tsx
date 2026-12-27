@@ -14,23 +14,25 @@ import {
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
   removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
-  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources,
+  dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources, beginSeriesEvaluation, retireSeriesEvaluation,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
   type XtreamCategory, type XtreamLiveStream, type XtreamUserInfo, type XtreamServerInfo, type XtreamCapabilities, type XtreamEpisode,
-  type Recording, type SeriesRule, type DvrConfig, type StorageInfo, type ProgrammeCandidate,
+  type Recording, type SeriesRule, type DvrConfig, type StorageInfo,
 } from '../lib/native'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { ownedXtreamStreamUrl, validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { mapPairedXtreamCatalogue,projectPairedXtreamMedia } from '../lib/pairedXtreamArtwork'
-import { scheduledSourceBindings } from './scheduledSources'
+import { runOwnedSeriesEvaluation } from './seriesEvaluationOwner'
+import { SeriesWorkQueue } from './seriesWorkQueue'
+import { scheduledSourceBindings, seriesGuideCandidates } from './scheduledSources'
 import { canProtectRecording, confirmedRecordingProtection, recordingFinishPending, recordingOwners } from '../lib/recordingPlayback'
 import { captureActionEligible, recordingCaptureFeedback, recheckRecordingCapture, type RecordingCaptureAction } from '../lib/recordingCaptureFeedback'
 import { createGuideRequestTracker, withoutGuideDays } from './guideRequests'
 import { DEFAULT_TASK_FEEDBACK_DETAIL, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../lib/taskFeedback'
-import { createGuideScope, readGuideScopeReceipts, type GuideWindowReadiness } from './guideScope'
+import { changedGuideMembers, createGuideScope, guideDisplayBindings, readGuideScopeReceipts, retainGuideFallback, withoutGuideMembers, type GuideWindowReadiness } from './guideScope'
 import { createGuideReadQueue } from './guideReadQueue'
 import { sameSourceDocument, sourceAddPreimage, sourceDocument } from './sourceAddReceipt'
-import { createGuide, guideQueries, includePlaylistsInGuides, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
+import { createGuide, guideQueries, includePlaylistsInGuides, needsGuideRefresh, programmesFor, resolveMatches, restoreGuide, runGuideImport, toSavedGuide, type GuideImportOutcome, type GuideMatch, type GuideSource, type Mapping } from './guides'
 import { ACCENTS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_BG, THEME_PRESETS, defaultAppearance, safeHex, type AccentName, type AppearanceConfig, type ThemeName } from '../lib/theme'
 import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '../lib/material'
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
@@ -462,7 +464,6 @@ type SourceRemoval = SourceRemovalTarget & { started: boolean; resolve: (result:
 const toggleIn = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [item, ...list])
 
 type Epg = {
-  key: string
   matches: Map<string, GuideMatch>
   days: Map<number, Map<string, Programme[]>>
   failed: Map<number, Set<string>>
@@ -480,6 +481,8 @@ function fingerprintJson(json: string): string {
   }
   return `${json.length}:${h1.toString(16)}:${h2.toString(16)}`
 }
+
+const newGuideOwner = () => ({ registration: Symbol(), op: 0, running: false })
 
 function sameGuideMatch(previous: GuideMatch | undefined, next: GuideMatch): boolean {
   if (!previous || previous.state !== next.state) return false
@@ -995,7 +998,7 @@ function useStoreValue(
   }, [restored])
   // XMLTV guides (definitions and hand-picked matches); their programmes are held by Rust.
   const [guides, setGuides] = useState<GuideSource[]>(initialGuides)
-  const guideImportOwners = useRef(new Map<string, { op: number; running: boolean }>(initialGuides.map((g) => [g.id, { op: 0, running: false }])))
+  const guideImportOwners = useRef(new Map(initialGuides.map(g => [g.id, newGuideOwner()])))
   const runOwnedGuideImport = useCallback(async (
     id: string,
     load: (current:()=>boolean) => Promise<GuideSummary | null>,
@@ -1006,7 +1009,8 @@ function useStoreValue(
     if(sourceRestoreGate.current||(admission&&!admission.current()))return {kind:'ignored'}
     const previous = guideImportOwners.current.get(id)
     if (!previous || previous.running || (onlyUntouched && previous.op !== 0)) return { kind: 'ignored' }
-    const owner = { op: ++lastOp.current, running: true }
+    const owner = { registration: previous.registration, op: ++lastOp.current, running: true }
+    let settled = previous
     guideImportOwners.current.set(id, owner)
     const isCurrent = () => guideImportOwners.current.get(id) === owner
     try {
@@ -1014,9 +1018,11 @@ function useStoreValue(
       if(!isCurrent())return {kind:'superseded'}
       if(admission&&!admission.current())return {kind:'ignored'}
       const current=()=>!sourceRestoreGate.current&&isCurrent()&&(!admission||admission.current())&&!sourceRestoreGate.current&&isCurrent()
-      return await runGuideImport(setGuides,id,owner.op,()=>load(current),Date.now,isCurrent,appliedFileLabel,admission?.priorStatus)
+      const result = await runGuideImport(setGuides,id,owner.op,()=>load(current),Date.now,isCurrent,appliedFileLabel,admission?.priorStatus)
+      if (result.kind !== 'ignored') settled = { ...owner, running: false }
+      return result
     } finally {
-      if (isCurrent()) guideImportOwners.current.set(id, { op: owner.op, running: false })
+      if (isCurrent()) guideImportOwners.current.set(id, settled)
     }
   }, [])
   const [restoringGuideIds, setRestoringGuideIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -1330,7 +1336,7 @@ function useStoreValue(
         }))
         setPlaylists((current) => (current.length > 0 ? current : list))
         for (const { id } of restoredGuides) {
-          if (!guideImportOwners.current.has(id)) guideImportOwners.current.set(id, { op: 0, running: false })
+          if (!guideImportOwners.current.has(id)) guideImportOwners.current.set(id, newGuideOwner())
         }
         setGuides((current) => (current.length > 0 ? current : restoredGuides))
         setMappings((current) => (current.length > 0 ? current : loaded.mappings))
@@ -1343,38 +1349,36 @@ function useStoreValue(
         if (loaded.guides.length > 0) setRestoringGuideIds(new Set(loaded.guides.map((g) => g.id)))
         setRestored(true)
         // Guides: restore cached programmes immediately; only re-download stale/uncached address guides in bounded parallel.
-        const GUIDE_FRESH_CACHE_MS = 2 * 60 * 60 * 1000
         void (async () => {
-          const loadedSummaries = new Map(
-            await Promise.all(
-              loaded.guides.map(async (g) => [g.id, await loadGuide(g.id).catch(() => null)] as const),
-            ),
-          )
+          const owners = new Map(guideImportOwners.current)
+          const stillRegistered = (id: string) => {
+            const initial = owners.get(id)
+            return initial !== undefined && initial.registration === guideImportOwners.current.get(id)?.registration
+          }
+          const reads = await Promise.all(loaded.guides.map(async guide => ({
+            guide, summary: await loadGuide(guide.id).catch(() => null),
+          })))
           if (!live) return
           if (loaded.guides.length > 0) setRestoringGuideIds(new Set())
-          if ([...loadedSummaries.values()].some(Boolean)) {
-            setGuides((l) => l.map((x) => {
-              const summary = loadedSummaries.get(x.id)
-              return summary && x.status === 'saved' && !x.summary ? { ...x, summary } : x
+          const current = reads.filter(({ guide }) => stillRegistered(guide.id))
+          if (current.some(({ summary }) => summary)) {
+            const byId = new Map(current.map(read => [read.guide.id, read]))
+            setGuides(list => list.map(row => {
+              const read = byId.get(row.id)
+              if (!read?.summary || (row.status !== 'saved' && row.status !== 'importing') || row.summary || row.addedAt !== read.guide.addedAt ||
+                  row.origin !== read.guide.origin || row.url !== read.guide.url) return row
+              return { ...row, summary: read.summary }
             }))
           }
           const nowMs = Date.now()
-          const staleGuides = loaded.guides.filter((g) => {
-            if (g.origin !== 'url' || !g.url) return false
-            const cached = loadedSummaries.get(g.id)
-            if (cached && g.lastSuccess && nowMs - g.lastSuccess < GUIDE_FRESH_CACHE_MS) {
-              return false
-            }
-            return true
-          })
-          // Bounded parallel guide refreshes (2 at a time)
+          const staleGuides = current.filter(({ guide, summary }) => needsGuideRefresh(guide, summary, nowMs))
+          // A preceding batch may have outlived removal and reuse of the same ID.
           for (let i = 0; i < staleGuides.length; i += 2) {
             if (!live) return
-            await Promise.all(
-              staleGuides.slice(i, i + 2).map((g) =>
-                runOwnedGuideImport(g.id, () => fetchGuide(g.id, g.url!, undefined, g.addedAt), true),
-              ),
-            )
+            await Promise.all(staleGuides.slice(i, i + 2).map(({ guide }) => {
+              if (!stillRegistered(guide.id)) return
+              return runOwnedGuideImport(guide.id, () => fetchGuide(guide.id, guide.url!, undefined, guide.addedAt), true)
+            }))
           }
         })()
         // Xtream: restore ALL cached catalogues in parallel and commit ONE batched state update (avoids N re-indexes).
@@ -1494,7 +1498,7 @@ function useStoreValue(
           setPlaylists(current=>[...current,intent.source])
           setGuides(current=>includePlaylistsInGuides(current,[source.id]))
         }else{
-          guideImportOwners.current.set(source.id,{op:0,running:false})
+          guideImportOwners.current.set(source.id, newGuideOwner())
           setGuides(current=>[...current,{...intent.source,playlists:intent.source.playlists.filter(id=>playlistAuthority.current.some(row=>row.id===id))}])
         }
         setStorageNotice(notice=>notice==='save-failed'?null:notice)
@@ -1648,7 +1652,8 @@ function useStoreValue(
   }, [xtreamSources, xtreamCatalogue.liveStreams, xtreamCatalogue.liveCategories])
 
   // Sample content needs an explicit opt-in, and goes away as soon as there is a real source.
-  const demoActive = prefs.demoMode && playlists.length === 0 && xtreamSources.length === 0
+  const sampleModeAvailable = playlists.length === 0 && xtreamSources.length === 0 && guides.length === 0
+  const demoActive = prefs.demoMode && sampleModeAvailable
   const library = demoActive ? demoLib : realLib
   const libraryAccess = demoActive || realReceipt.status === 'ready' ? 'ready' as const : 'unavailable' as const
   const setLibrary = useCallback((updater: Library | ((prev: Library)=>Library)):boolean => {
@@ -2026,36 +2031,44 @@ function useStoreValue(
     const timer = window.setTimeout(() => setToday(startOfDay(Date.now())), addDays(today, 1) - Date.now() + 1000)
     return () => window.clearTimeout(timer)
   }, [today])
-  const queries = useMemo(() => guideQueries(allChannels, guides, mappings), [allChannels, guides, mappings])
-  // Channel-to-guide associations and hand-map status can change without changing query IDs.
-  // Hash into a compact fingerprint instead of retaining a multi-megabyte JSON string in state/refs.
-  const epgKey = useMemo(() => fingerprintJson(JSON.stringify([
-    queries, guides.map((g) => [g.id, g.summary?.fetchedAt ?? null, g.summary?.publication ?? null, [...g.playlists].sort()]),
-    mappings.map(({ channel, guide, xmltvId }) => [channel, guide, xmltvId]),
-  ])), [queries, guides, mappings])
-  const currentKey = useRef(epgKey)
+  const [displayOwners, setDisplayOwners] = useState(() => guideDisplayBindings(guides, mappings, allChannelsById.values()))
+  const bindings = useMemo(() => guideDisplayBindings(guides, mappings, allChannelsById.values(), displayOwners),
+    [guides, mappings, allChannelsById, displayOwners])
+  const committedOwners = useRef(displayOwners)
   const guideAuthorityEpochRef=useRef(0)
   const [guideAuthorityEpoch,setGuideAuthorityEpoch]=useState(0)
+  const epgKey = String(guideAuthorityEpoch)
   const [requested] = useState(createGuideRequestTracker)
   const [guideReads] = useState(createGuideReadQueue<NonNullable<Awaited<ReturnType<typeof guideProgrammes>>>>)
-  const [epg, setEpg] = useState<Epg>({ key: '', matches: new Map(), days: NO_DAYS, failed: NO_FAILURES, observed: NO_GUIDE_OBSERVATIONS, incomplete: NO_FAILURES })
+  const [storedEpg, setEpg] = useState<Epg>({ matches: new Map(), days: NO_DAYS, failed: NO_FAILURES, observed: NO_GUIDE_OBSERVATIONS, incomplete: NO_FAILURES })
+  const transition = useMemo(() => {
+    if (displayOwners === bindings) return null
+    const changed = changedGuideMembers(displayOwners, bindings)
+    const retain = (snapshot: Epg): Epg => ({
+      ...retainGuideFallback(snapshot, displayOwners, bindings),
+      failed: withoutGuideMembers(snapshot.failed, changed),
+      observed: withoutGuideMembers(snapshot.observed, changed),
+      incomplete: withoutGuideMembers(snapshot.incomplete, changed),
+    })
+    return { changed, retain, visible: retain(storedEpg) }
+  }, [displayOwners, bindings, storedEpg])
+  const epg = transition?.visible ?? storedEpg
   useLayoutEffect(() => {
-    if (currentKey.current === epgKey) return
-    currentKey.current = epgKey
-    // Equality of fingerprints cannot revive an older producer after A→B→A.
-    // Advance only at the committed tracker authority boundary, never per row receipt.
+    if (!transition || committedOwners.current === bindings) return
+    committedOwners.current = bindings
+    // Stop superseded producers, including A-B-A, while unchanged members keep their day tickets.
     const epoch=++guideAuthorityEpochRef.current
     setGuideAuthorityEpoch(epoch)
-    requested.advanceGeneration(epgKey)
+    requested.rebind(String(epoch), transition.changed, guideReads.retireOwners)
     guideReads.reconsider()
-    // Keep last-known listings for read-only display. Returning to the same
-    // fingerprint after a committed detach still requires a fresh day receipt.
-    setEpg((snapshot) => snapshot.key ? { ...snapshot, key: '' } : snapshot)
-  }, [epgKey, requested, guideReads])
+    setDisplayOwners(bindings)
+    setEpg(snapshot => snapshot === storedEpg ? transition.visible : transition.retain(snapshot))
+  }, [bindings, requested, guideReads, transition, storedEpg])
   const guideScope = useMemo(() => createGuideScope(guides, mappings), [guides, mappings])
+  const guidePublications = useMemo(() => new Map(guides.map(g => [g.id, g.summary?.publication])), [guides])
   const unloadedMatches = useMemo(() => resolveMatches(allChannels, guides, mappings, []), [allChannels, guides, mappings])
   const requestGuideWindow = useCallback((day: number, channelIds?: string[], retry = false) => {
-    if (currentKey.current !== epgKey || guideAuthorityEpoch!==guideAuthorityEpochRef.current) return
+    if (committedOwners.current !== bindings || guideAuthorityEpoch !== guideAuthorityEpochRef.current) return
     let scopedChannels: Channel[]
     if (channelIds) {
       scopedChannels = []
@@ -2095,7 +2108,7 @@ function useStoreValue(
     const join = (own?: Promise<void>) => previousReads.length
       ? Promise.all(own ? [...previousReads, own] : previousReads).then(() => undefined)
       : own
-    const failedIds = knownDay && epg.key === epgKey ? epg.failed.get(day) : undefined
+    const failedIds = knownDay ? epg.failed.get(day) : undefined
     const pendingIds = ids.filter((id) => !requestedIds.has(id) && (retry || !failedIds?.has(id)))
     if (pendingIds.length === 0) return join()
     const pending = new Set(pendingIds)
@@ -2104,62 +2117,70 @@ function useStoreValue(
     if (scopedQueries.length === 0) return join()
     const requestedChannelIds = channelsToLoad.map((c) => c.id)
     requestedChannelIds.forEach((id) => requestedIds.add(id))
-    const release = () => requestedChannelIds.forEach((id) => requestedIds.delete(id))
-    const valid = () => guideAuthorityEpoch===guideAuthorityEpochRef.current && currentKey.current === epgKey && requested.isCurrent(epgKey, day, requestedIds)
+    const owns = (id: string) => bindings.has(id) && committedOwners.current.get(id) === bindings.get(id)
+    const release = () => requestedChannelIds.forEach((id) => { if (owns(id)) requestedIds.delete(id) })
+    const valid = () => requested.isCurrent(String(guideAuthorityEpochRef.current), day, requestedIds) && requestedChannelIds.some(owns)
     const completion = guideReads.read(requestedIds, scopedQueries, valid,
-      () => guideProgrammes(scopedQueries, day, addDays(day, 1))).then((answers) => {
+      async () => {
+        const answer = await guideProgrammes(scopedQueries, day, addDays(day, 1), guidePublications)
+        if (answer === null) throw new Error('Guide data is unavailable.')
+        return answer
+      }, requestedChannelIds).then((answers) => {
       if (!answers || !valid()) {
         release()
         return
       }
-      const { checked, incomplete } = readGuideScopeReceipts(channelsToLoad, guideScope, answers)
-      const resolved = resolveMatches(channelsToLoad, guides, mappings, answers)
+      const { checked, incomplete, admitted } = readGuideScopeReceipts(channelsToLoad, guideScope, answers)
+      const resolved = resolveMatches(channelsToLoad, guides, mappings, admitted)
       // Publish any safely parsed available listings, but distinguish incomplete coverage from a
       // confirmed empty window. Older complete listings remain visible throughout a failed refresh.
-      const dayProgrammes = programmesFor(resolved, answers)
-      incomplete.forEach((id) => requestedIds.delete(id))
+      const dayProgrammes = programmesFor(resolved, admitted)
+      incomplete.forEach((id) => { if (owns(id)) requestedIds.delete(id) })
       setEpg((e) => {
         if (!valid()) return e
-        const previousMatches = e.key === epgKey ? e.matches : unloadedMatches
+        const previousMatches = e.matches
         let matches = previousMatches
         for (const id of pendingIds) {
+          if (!owns(id)) continue
           const match = resolved.get(id)
           if (!match || sameGuideMatch(previousMatches.get(id), match)) continue
           // New listings for another day do not necessarily change channel identities.
           if (matches === previousMatches) matches = new Map(previousMatches)
           matches.set(id, match)
         }
-        const days = new Map(e.key === epgKey ? e.days : NO_DAYS)
+        const days = new Map(e.days)
         const programmes = new Map(days.get(day))
         // Each owner returns a whole day. A retry can select a different owner,
         // so replace its predecessor's slots. Only a complete reply can clear them.
-        for (const id of checked) programmes.set(id, dayProgrammes.get(id) ?? [])
-        for (const id of incomplete) {
+        const confirmed = checked.filter(owns)
+        const missing = incomplete.filter(owns)
+        for (const id of confirmed) programmes.set(id, dayProgrammes.get(id) ?? [])
+        for (const id of missing) {
           const items = dayProgrammes.get(id)
           if (items && (items.length > 0 || !programmes.has(id))) programmes.set(id, items)
         }
         days.set(day, programmes)
-        let failed = e.key === epgKey ? e.failed : NO_FAILURES
+        let failed = e.failed
         const previousFailures = failed.get(day)
-        if (checked.some((id) => previousFailures?.has(id))) {
+        if (confirmed.some((id) => previousFailures?.has(id))) {
           failed = new Map(failed)
           const failedDay = new Set(previousFailures)
-          checked.forEach((id) => failedDay.delete(id))
+          confirmed.forEach((id) => failedDay.delete(id))
           if (failedDay.size) failed.set(day, failedDay)
           else failed.delete(day)
         }
-        const observed = new Map(e.key === epgKey ? e.observed : NO_GUIDE_OBSERVATIONS)
+        const observed = new Map(e.observed)
         const ids = new Set(observed.get(day))
-        checked.forEach((id) => ids.add(id))
-        incomplete.forEach((id) => ids.delete(id))
+        confirmed.forEach((id) => ids.add(id))
+        missing.forEach((id) => ids.delete(id))
         observed.set(day, ids)
-        const incompleteByDay = new Map(e.key === epgKey ? e.incomplete : NO_FAILURES)
+        const incompleteByDay = new Map(e.incomplete)
         const gaps = new Set(incompleteByDay.get(day))
-        checked.forEach((id) => gaps.delete(id))
-        incomplete.forEach((id) => gaps.add(id))
+        confirmed.forEach((id) => gaps.delete(id))
+        missing.forEach((id) => gaps.add(id))
         if (gaps.size) incompleteByDay.set(day, gaps)
         else incompleteByDay.delete(day)
-        return { key: epgKey, matches, days, failed, observed, incomplete: incompleteByDay }
+        return { matches, days, failed, observed, incomplete: incompleteByDay }
       })
     }, () => {
       const current = valid()
@@ -2167,25 +2188,23 @@ function useStoreValue(
       if (!current) return
       setEpg((e) => {
         if (!valid()) return e
-        const failed = new Map(e.key === epgKey ? e.failed : NO_FAILURES)
+        const affected = requestedChannelIds.filter(owns)
+        const failed = new Map(e.failed)
         const previous = failed.get(day)
-        if (requestedChannelIds.every((id) => previous?.has(id))) return e
+        if (affected.every((id) => previous?.has(id))) return e
         const ids = new Set(previous)
-        requestedChannelIds.forEach((id) => ids.add(id))
+        affected.forEach((id) => ids.add(id))
         failed.set(day, ids)
-        const observed = new Map(e.key === epgKey ? e.observed : NO_GUIDE_OBSERVATIONS)
+        const observed = new Map(e.observed)
         const before = new Set(observed.get(day))
-        requestedChannelIds.forEach((id) => before.delete(id))
+        affected.forEach((id) => before.delete(id))
         observed.set(day, before)
-        return {
-          key: epgKey, matches: e.key === epgKey ? e.matches : unloadedMatches,
-          days: e.key === epgKey ? e.days : NO_DAYS, failed, observed, incomplete: e.key === epgKey ? e.incomplete : NO_FAILURES,
-        }
+        return { ...e, failed, observed }
       })
     })
     guideReads.trackOwners(requestedIds, requestedChannelIds, completion)
     return join(completion)
-  }, [epgKey, guideAuthorityEpoch, allChannels, allChannelsById, guides, mappings, guideScope, requested, guideReads, today, unloadedMatches, epg.key, epg.failed])
+  }, [epgKey, guideAuthorityEpoch, bindings, allChannels, allChannelsById, guides, mappings, guideScope, guidePublications, requested, guideReads, today, epg.failed])
   // Existing callers dispatch and continue; agenda Retry can wait for acknowledgement.
   const requestGuideDay = useCallback((day: number, channelIds?: string[], retry = false) => {
     void requestGuideWindow(day, channelIds, retry)
@@ -2195,18 +2214,13 @@ function useStoreValue(
     requestGuideDay(today, ids)
     requestGuideDay(addDays(today, 1), ids)
   }, [requestGuideDay, today, allChannels])
-  const current = epg.key === epgKey
-  const hasPreviousEpg = queries.length > 0 && epg.days.size > 0
-  const days = current ? epg.days : (hasPreviousEpg ? epg.days : NO_DAYS)
+  const days = epg.days
   const matches = useMemo(() => {
-    if (current) return epg.matches
-    if (!hasPreviousEpg) return unloadedMatches
+    if (!epg.matches.size) return unloadedMatches
     const merged = new Map(unloadedMatches)
-    for (const [id, m] of epg.matches) {
-      if (unloadedMatches.get(id)?.state === 'no-data') merged.set(id, m)
-    }
+    for (const [id, m] of epg.matches) merged.set(id, m)
     return merged
-  }, [current, hasPreviousEpg, epg.matches, unloadedMatches])
+  }, [epg.matches, unloadedMatches])
   const effectiveXtreamCatalogue = useMemo<XtreamCatalogueState>(() => {
     if (clientSync.status === 'connected') {
       const movies: XtreamTitle[] = []
@@ -2567,8 +2581,6 @@ function useStoreValue(
       const programmes = days.get(day)
       if (!programmes) return []
       for (const id of c.memberIds ?? [c.id]) {
-        // A stale window is useful during a refresh, not after the guide binding was removed.
-        if (!current && unloadedMatches.get(id)?.state !== 'no-data') continue
         const found = programmes.get(id)
         if (found?.length) return found
       }
@@ -2620,9 +2632,9 @@ function useStoreValue(
       /** Why a playlist channel has guide data or not; `undefined` for demo channels. */
       guideMatch: (c: Channel): GuideMatch | undefined => channelMatch(c),
       /** False while a day's programmes are still being fetched. */
-      guideDayLoaded: (day: number) => queries.length === 0 || days.has(day) || clientSync.status === 'connected',
+      guideDayLoaded: (day: number) => !guides.some(g => g.summary) || days.has(day) || clientSync.status === 'connected',
       guideDayFailed: (day: number, c: Channel) => {
-        const failed = current && epg.failed.get(day)
+        const failed = epg.failed.get(day)
         return !!failed && (c.memberIds ?? [c.id]).some((id) => failed.has(id) && ['matched', 'no-data'].includes(matches.get(id)?.state ?? ''))
       },
       guideWindowReadiness: (day: number, c: Channel): GuideWindowReadiness => {
@@ -2630,9 +2642,9 @@ function useStoreValue(
         if (c.sourceId === 'kinora-server') return listed(c, day).length > 0 ? 'ready' : 'unavailable'
         if (!inNativeShell()) return 'unavailable'
         const members = c.memberIds ?? [c.id]
-        const checked = current ? epg.observed.get(day) : undefined
-        const failed = current ? epg.failed.get(day) : undefined
-        const incomplete = current ? epg.incomplete.get(day) : undefined
+        const checked = epg.observed.get(day)
+        const failed = epg.failed.get(day)
+        const incomplete = epg.incomplete.get(day)
         if (members.some((id) => failed?.has(id) || incomplete?.has(id))) return 'failed'
         let covered = false
         for (const id of members) {
@@ -2647,9 +2659,11 @@ function useStoreValue(
       requestGuideDay,
       requestGuideWindow,
       guideAuthorityEpoch,
+      isRestoringGuide: (guide: GuideSource) => guide.status === 'saved' && !guide.summary && restoringGuideIds.has(guide.id),
+      guideMemberOwner: (id: string): object | undefined => bindings.get(id),
       retainGuideDays: requested.retainDays,
     }
-  }, [allChannelsById, clientEpgByChannel, clientSync.status, current, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, queries, requestGuideDay, requestGuideWindow, guideAuthorityEpoch, requested, restoringGuideIds, unloadedMatches])
+  }, [allChannelsById, bindings, clientEpgByChannel, clientSync.status, days, epg.failed, epg.incomplete, epg.observed, guideScope, isKidsMode, matches, guides, requestGuideDay, requestGuideWindow, guideAuthorityEpoch, requested, restoringGuideIds])
   const playlistActions = useMemo(() => {
     return {
       addPlaylist: (input: { name: string; origin: PlaylistSource['origin']; url: string | null; label: string }, report: PlaylistReport) => {
@@ -3561,7 +3575,7 @@ function useStoreValue(
     },
     importPrefs: (p: Partial<Prefs>,lease?:ProfileRestoreLease) => persistCheckedProfilePrefs(previous => ({ ...previous, ...p }),lease),
     resetProfilePrefs: () => writeCheckedProfilePrefs(defaultPrefs),
-    enableSampleModeChecked: () => persistCheckedProfilePrefs(previous => ({ ...previous, demoMode: true })),
+    enableSampleModeChecked: () => sampleModeAvailable && persistCheckedProfilePrefs(previous => ({ ...previous, demoMode: true })),
     importPortableSettings: (sections: { prefs?: Partial<Prefs>; library?: Library; userPreferences?: object; streamOffsets?: unknown; subtitleAppearance?: unknown }) => {
       const preferenceWriteLease=sections.userPreferences?reserveProfilePreferenceMutation():null
       if(sections.userPreferences&&!preferenceWriteLease)return 'rolled-back' as const
@@ -3656,7 +3670,7 @@ function useStoreValue(
     removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
     queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
     resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
+  }), [demoActive, sampleModeAvailable, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -3709,48 +3723,75 @@ function useStoreValue(
     void dvrBindScheduledSources(bindings).catch(() => {})
   }, [recordings, allChannelsById])
 
-  const lastRuleEvalSigRef = useRef<string>('')
+  const seriesRuleIdentity = useMemo(() => JSON.stringify([renderedWriteOwner, today, seriesRules.filter(r => r.isActive)]),
+    [renderedWriteOwner, today, seriesRules])
+  const [seriesContinuation, setSeriesContinuation] = useState(0)
+  const [seriesEvaluationNotice, setSeriesEvaluationNotice] = useState<{ rejected: number; retrying: boolean } | null>(null)
+  const seriesEvaluation = useRef<{
+    key: string; queue: SeriesWorkQueue<Programme>; rejected: Set<string>; busy: boolean;
+    wake?: ReturnType<typeof setTimeout>
+  }>({ key: '', queue: new SeriesWorkQueue(), rejected: new Set(), busy: false })
   useEffect(() => {
-    const activeRules = seriesRules.filter((r) => r.isActive)
-    if (activeRules.length === 0 || channels.length === 0) return
-    const nowMs = Date.now()
-    const today = startOfDay(nowMs)
-    const sig = `${activeRules.map((r) => `${r.id}:${r.title}:${r.channelId ?? ''}:${r.recordType}`).join('|')}@${days.size}@${channels.length}`
-    if (sig === lastRuleEvalSigRef.current) return
-    lastRuleEvalSigRef.current = sig
-
-    const candidates: ProgrammeCandidate[] = []
-    for (const ch of channels) {
-      const ruleMatchesChannel = activeRules.some((r) => !r.channelId || r.channelId === ch.id)
-      if (!ruleMatchesChannel) continue
-      const progs = [
-        ...guide.schedule(ch, today),
-        ...guide.schedule(ch, addDays(today, 1)),
-      ]
-      for (const p of progs) {
-        if (p.stop <= nowMs) continue
-        candidates.push({
-          channelId: ch.id,
-          channelName: ch.name,
-          channelLogo: ch.logoUrl ?? undefined,
-          programmeId: p.id,
-          title: p.title,
-          description: p.desc || undefined,
-          startTime: Math.floor(p.start / 1000),
-          endTime: Math.floor(p.stop / 1000),
-          isNew: p.isNew,
-          isRepeat: p.isRepeat,
-        })
-      }
-      if (candidates.length >= 2000) break
+    if (seriesEvaluation.current.key !== seriesRuleIdentity) {
+      if (seriesEvaluation.current.wake) clearTimeout(seriesEvaluation.current.wake)
+      seriesEvaluation.current = { key: seriesRuleIdentity, queue: new SeriesWorkQueue(), rejected: new Set(), busy: false }
+      setSeriesEvaluationNotice(null)
     }
-    if (candidates.length === 0) return
-    void dvrEvaluateSeriesRules(candidates).then((scheduled) => {
-      if (scheduled.length > 0) {
-        void refreshDvrState()
+    if (dvrAvailability !== 'available' || !seriesRules.length || !channels.length ||
+        sourceRestoreGate.current || !canPublishProfileRestore()) return
+    const now = Date.now()
+    if (startOfDay(now) !== today) return
+    const owner = seriesEvaluation.current
+    if (owner.busy) return
+    if (owner.wake) { clearTimeout(owner.wake); owner.wake = undefined }
+    const collect = (seen: WeakSet<Programme>, include?: (row: Programme) => boolean) =>
+      seriesGuideCandidates(channels, seriesRules, guide, days, [today, addDays(today, 1)], now, seen, include)
+    let work = collect(owner.queue.seen)
+    if (!work.candidates.length) {
+      work = collect(new WeakSet(), row => owner.queue.isDue(row, now))
+      if (!work.candidates.length && owner.queue.discardAbsentDue(now) && !owner.queue.hasPending) {
+        setSeriesEvaluationNotice(owner.rejected.size ? { rejected: owner.rejected.size, retrying: false } : null)
       }
-    }).catch(() => {})
-  }, [seriesRules, channels, days.size, guide, refreshDvrState])
+    }
+    const retentionOnly = !work.candidates.length && owner.queue.retentionDue(now)
+    if (!work.candidates.length && !retentionOnly) {
+      const due = owner.queue.nextWake()
+      if (due !== null) owner.wake = setTimeout(() => {
+        owner.wake = undefined
+        if (seriesEvaluation.current === owner) setSeriesContinuation(n => n + 1)
+      }, Math.max(1, due - now))
+      return
+    }
+    const { candidates, claimed } = work
+    const current = () => seriesEvaluation.current === owner && canPublishProfileRestore()
+    owner.busy = true
+    void runOwnedSeriesEvaluation(candidates, current, {
+      begin: beginSeriesEvaluation, evaluate: dvrEvaluateSeriesRules, retire: retireSeriesEvaluation,
+    }).then(receipt => {
+      if (!current()) return
+      owner.queue.accept(claimed, new Set(receipt.retryable), receipt.retentionPending, Date.now())
+      const rejected = new Set(receipt.rejected.map(row => row.index))
+      const retryable = new Set(receipt.retryable)
+      claimed.forEach((row, index) => {
+        if (rejected.has(index)) owner.rejected.add(row.id)
+        else if (!retryable.has(index)) owner.rejected.delete(row.id)
+      })
+      // Retention can remove recordings even when no programmes were submitted.
+      if (receipt.recordings.length || receipt.retentionChanged || retentionOnly || receipt.retentionPending) void refreshDvrState()
+      setSeriesEvaluationNotice(owner.rejected.size || owner.queue.hasPending
+        ? { rejected: owner.rejected.size, retrying: owner.queue.hasPending } : null)
+    }).catch(() => {
+      if (!current()) return
+      owner.queue.fail(claimed, Date.now())
+      setSeriesEvaluationNotice({ rejected: owner.rejected.size, retrying: true })
+    }).finally(() => {
+      owner.busy = false
+      if (current()) setSeriesContinuation(n => n + 1)
+    })
+  }, [seriesContinuation, seriesRuleIdentity, seriesRules, channels, today, guide, days, refreshDvrState, dvrAvailability, canPublishProfileRestore])
+  useEffect(() => () => {
+    if (seriesEvaluation.current.wake) clearTimeout(seriesEvaluation.current.wake)
+  }, [])
 
   // This shared renderer-level review fence survives route and profile switches.
   // A separate explicit read may retire it, never an automatic retry/mutation.
@@ -3871,18 +3912,22 @@ function useStoreValue(
       await refreshDvrState()
       return updated
     },
-    getRecordingForProgramme: (programmeId?: string, channelId?: string, startTimeMs?: number) => {
-      const startSecs = startTimeMs ? Math.floor(startTimeMs / 1000) : undefined
-      let legacy: Recording | undefined
+    getRecordingForProgramme: (programme: Programme, channelId: string | undefined) => {
+      if (!channelId) return undefined
+      const startSecs = Math.floor(programme.start / 1000)
+      let exact: Recording | undefined
+      let legacy: Recording | null | undefined
       for (const r of recordings) {
-        if ((!recordingFinishPending(r) && (r.status === 'cancelled' || r.status === 'failed')) || (channelId && r.channelId !== channelId)) continue
-        if (programmeId && r.programmeId === programmeId) return r
-        // A nearby timestamp can match older records without a programme identity, but must not
-        // override conflicting identities or another channel's scheduled recording.
-        if (!legacy && channelId && startSecs !== undefined && (!programmeId || !r.programmeId) &&
-          Math.abs(r.startTime - startSecs) < 120) legacy = r
+        if (r.channelId !== channelId || (!recordingFinishPending(r) && (r.status === 'cancelled' || r.status === 'failed'))) continue
+        if (r.programmeId) {
+          if (r.programmeId !== programme.id) continue
+          if (exact) return null
+          exact = r
+        } else if (r.startTime === startSecs && r.title === programme.title) {
+          legacy = legacy === undefined ? r : null
+        }
       }
-      return legacy
+      return exact ?? legacy
     },
   }), [refreshDvrState, recordings, dvrAvailability, clientSync, findChannel, withRecordingScheduleChange, canWriteProfileOwner, canPublishProfileRestore, publishCaptureReview])
 
@@ -4044,6 +4089,7 @@ function useStoreValue(
     seriesRules,
     dvrConfig,
     dvrAvailability,
+    seriesEvaluationNotice,
     dvrStorageInfo,
     recordingScheduleChangeIds,
     recordingCaptureReviewIds,
@@ -4066,7 +4112,7 @@ function useStoreValue(
     findXtreamEpisode,
     channelMode: (playlists.length > 0 || xtreamChannels.length > 0 || (clientSync.status === 'connected' && clientChannels.length > 0)) ? 'playlists' as const : demoActive ? 'demo' as const : 'none' as const,
     /** The fictional films and series exist only in sample mode. */
-    demoTitles: demoActive,
+    demoTitles: demoActive, sampleModeAvailable,
     mediaLibrary,
     userPreferences,
     streamFailures,

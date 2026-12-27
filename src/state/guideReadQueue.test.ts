@@ -10,6 +10,26 @@ const hold = <T,>() => {
 }
 
 describe('owned local Guide admission', () => {
+  it('keeps a queued sibling alive but never joins a replacement to the retired read', async () => {
+    const queue = createGuideReadQueue<string>()
+    const blocked = hold<string>()
+    const ticket = new Set(['changed', 'sibling'])
+    const blockers = ['a', 'b'].map(id => queue.read(ticket, query(id), () => true, () => blocked.future))
+    await flush()
+    let first = true
+    const old = queue.read(ticket, query('shared'), () => first, async () => 'prior', ['changed'])
+    const sibling = queue.read(ticket, query('shared'), () => true, async () => 'duplicate', ['sibling'])
+    expect(sibling).toBe(old)
+    first = false
+    queue.retireOwners(ticket, new Set(['changed']))
+    expect(queue.read(ticket, query('a'), () => true, async () => 'duplicate')).toBe(blockers[0])
+    const replacement = queue.read(ticket, query('shared'), () => true, async () => 'fresh', ['changed'])
+    blocked.release('done')
+    await Promise.all(blockers)
+    expect(await sibling).toBe('prior')
+    expect(await replacement).toBe('fresh')
+  })
+
   it('preserves two active and eight valid waiting reads, refuses excess, then admits an explicit retry', async () => {
     const queue = createGuideReadQueue<string>()
     const held = hold<string>()

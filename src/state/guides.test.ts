@@ -3,7 +3,7 @@ import type { Channel } from '../data/types'
 import { IngestError, parseGuideAnswers, type GuideAnswer, type GuideSummary } from '../lib/native'
 import {
   checkGuideUrl, createGuide, guideQueries, guideStatusText, guideStatusTone, includePlaylistsInGuides, noListingsText, programmesFor, readGuideForPreview, resolveMatches,
-  restoreGuide, runGuideImport, toSavedGuide, type GuideSource, type Mapping,
+  needsGuideRefresh, restoreGuide, runGuideImport, toSavedGuide, type GuideSource, type Mapping,
 } from './guides'
 
 const NOW = 1_800_000_000_000
@@ -51,8 +51,8 @@ describe('saving and restoring guides', () => {
   it('restores as saved, with no programme data until Rust reports its cache', () => {
     const r = restoreGuide(toSavedGuide(guide('gd-a', ['pl-1'])))
     expect(r).toMatchObject({ status: 'saved', summary: null, error: null, playlists: ['pl-1'] })
-    expect(guideStatusText(r, NOW)).toBe('No programmes yet')
-    expect(guideStatusText({ ...r, origin: 'file' }, NOW)).toBe('No programmes · choose the file again')
+    expect(guideStatusText(r, NOW)).toBe('Listings unavailable · update the guide')
+    expect(guideStatusText({ ...r, origin: 'file' }, NOW)).toBe('Listings unavailable · choose the file again')
   })
 
   it('includes new playlists in each existing guide without duplicating assignments', () => {
@@ -165,6 +165,24 @@ describe('refreshing a guide', () => {
   })
 })
 
+describe('startup guide freshness', () => {
+  const saved = toSavedGuide(guide('gd-url', []))
+  it('requires recent source and cache times and a listing horizon that has not ended', () => {
+    expect(needsGuideRefresh(saved, null, NOW)).toBe(true)
+    expect(needsGuideRefresh(saved, summary({ last: NOW }), NOW)).toBe(true)
+    expect(needsGuideRefresh(saved, summary({ last: NOW + 1 }), NOW)).toBe(false)
+    for (const timestamp of [NOW - 2 * HOUR, NOW + 1]) {
+      expect(needsGuideRefresh(saved, summary({ fetchedAt: timestamp }), NOW)).toBe(true)
+      expect(needsGuideRefresh({ ...saved, lastSuccess: timestamp }, summary(), NOW)).toBe(true)
+    }
+    const inside = NOW - 2 * HOUR + 1
+    expect(needsGuideRefresh({ ...saved, lastSuccess: inside }, summary({ fetchedAt: inside }), NOW)).toBe(false)
+    expect(needsGuideRefresh(saved, summary({ last: null }), NOW)).toBe(true)
+    expect(needsGuideRefresh(saved, summary({ first: null, last: null, programmes: 0 }), NOW)).toBe(false)
+    expect(needsGuideRefresh({ ...saved, origin: 'file', url: null }, null, NOW)).toBe(false)
+  })
+})
+
 describe('guide status', () => {
   it('distinguishes updating, current, saved, empty and ended listings', () => {
     const g = guide('gd-a', [])
@@ -176,6 +194,8 @@ describe('guide status', () => {
     const ended = { ...g, summary: summary({ last: NOW - 1 }) }
     expect(guideStatusText(ended, NOW)).toBe('Listings have ended')
     expect(guideStatusTone(ended, NOW)).toBe('degraded')
+    expect(guideStatusText({ ...ended, status: 'failed' }, NOW)).toBe('Refresh failed · Listings have ended')
+    expect(guideStatusText({ ...g, status: 'failed', summary: summary({ programmes: 0, first: null, last: null }) }, NOW)).toBe('Refresh failed · No programmes listed')
     expect(guideStatusText({ ...g, status: 'failed', summary: null }, NOW)).toBe('Import failed')
   })
 })

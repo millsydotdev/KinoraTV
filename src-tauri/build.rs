@@ -86,6 +86,8 @@ fn main() {
             "dvr_get_backup_configuration",
             "dvr_save_config",
             "dvr_get_storage_info",
+            "begin_series_evaluation",
+            "retire_series_evaluation",
             "dvr_evaluate_series_rules",
             "test_xtream_connection",
             "xtream_vod_details",

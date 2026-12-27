@@ -502,11 +502,11 @@ export function Search() {
     groups.tv = libraryChannelRefs ? [] : eligibleLiveChannels
       .flatMap((c) => store.schedule(c, guideDay, (p) => p.stop > now && has(p.title, p.category)).map((p) => ({ c, p })))
       .sort((a, b) => a.p.start - b.p.start)
-      .filter(({ c, p }) => !seen.has(c.id + p.title) && !!seen.add(c.id + p.title))
+      .filter(({ p }) => !seen.has(p.id) && !!seen.add(p.id))
       .map(({ c, p }) => ({
         key: p.id,
         ref: channelRef(c.id),
-        to: `/live?channel=${c.id}`,
+        to: '/live?' + new URLSearchParams({ guideDay: '0', focusChannel: c.id, programme: p.id }),
         thumb: <ProgrammeArtworkThumbnail programme={p} channel={c} allowed={prefs.guideArt !== false} />,
         title: p.title,
         sub: `${p.start <= now ? 'On now' : clock(p.start, prefs.timeFormat)} · ${c.name} · ${p.category}`,

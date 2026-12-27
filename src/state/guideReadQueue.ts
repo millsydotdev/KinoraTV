@@ -66,7 +66,8 @@ export function createGuideReadQueue<T>() {
   let active = 0
   let scheduled = false
   const waiting: Read<T>[] = []
-  const exactReads = new WeakMap<Ticket, Map<string, Promise<T | null>>>()
+  type SharedRead = { result: Promise<T | null>; owners: Map<Read<T>['valid'], readonly string[]> }
+  const exactReads = new WeakMap<Ticket, Map<string, SharedRead>>()
   const ownerReads = new WeakMap<Ticket, Map<string, Promise<void>>>()
 
   const releaseInvalidated = () => {
@@ -109,7 +110,20 @@ export function createGuideReadQueue<T>() {
 
   return {
     reconsider,
-    read(ticket: Ticket, queries: GuideQuery[], valid: Read<T>['valid'], run: Read<T>['run']): Promise<T | null> {
+    retireOwners(ticket: Ticket, ids: ReadonlySet<string>) {
+      const reads = exactReads.get(ticket)
+      if (reads) for (const [key, read] of reads) {
+        for (const members of read.owners.values()) {
+          if (members.some(id => ids.has(id))) {
+            reads.delete(key)
+            break
+          }
+        }
+      }
+      const owners = ownerReads.get(ticket)
+      if (owners) for (const id of ids) owners.delete(id)
+    },
+    read(ticket: Ticket, queries: GuideQuery[], valid: Read<T>['valid'], run: Read<T>['run'], members: readonly string[] = []): Promise<T | null> {
       if (!valid()) return Promise.resolve(null)
       let table = exactReads.get(ticket)
       if (!table) {
@@ -118,7 +132,10 @@ export function createGuideReadQueue<T>() {
       }
       const key = signature(queries)
       const existing = table.get(key)
-      if (existing) return existing
+      if (existing) {
+        existing.owners.set(valid, members)
+        return existing.result
+      }
       releaseInvalidated()
       // The pump runs in a microtask: reserve free launch slots for work it
       // can admit immediately, without exceeding two active plus eight waiting.
@@ -129,9 +146,14 @@ export function createGuideReadQueue<T>() {
       if (waiting.length >= availableSlots + GUIDE_MAX_WAITING_READS) {
         return Promise.reject(new GuideReadCapacityError())
       }
-      const result = new Promise<T | null>((resolve, reject) => { waiting.push({ valid, run, resolve, reject }) })
-      table.set(key, result)
-      const clear = () => { if (table.get(key) === result) table.delete(key) }
+      const owners = new Map([[valid, members]])
+      const activeOwner = () => {
+        for (const owns of owners.keys()) if (owns()) return true
+        return false
+      }
+      const result = new Promise<T | null>((resolve, reject) => { waiting.push({ valid: activeOwner, run, resolve, reject }) })
+      table.set(key, { result, owners })
+      const clear = () => { if (table.get(key)?.result === result) table.delete(key) }
       void result.then(clear, clear)
       reconsider()
       return result

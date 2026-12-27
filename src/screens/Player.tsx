@@ -33,7 +33,7 @@ import { isResolvedPlaybackRestrictedForKids } from '../lib/resolvedKidsMode'
 import { EDUCATION_LESSON_REF, resolveEducationLesson } from '../lib/educationLessons'
 
 import { useSubtitleAppearance } from '../state/useSubtitleAppearance'
-import type { Channel, Programme, StreamVariant } from '../data/types'
+import type { Channel, StreamVariant } from '../data/types'
 import { testStreamVariant, type StreamTestRecord } from '../lib/streamTesting'
 import { CollapsibleSection } from '../components/CollapsibleSection'
 import { TitleClassificationBadge } from '../components/AgeRatingBadge'
@@ -504,7 +504,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   const toast = useToast()
   const membership = useSavedMembershipAction()
   const dismissNoticeByKey = useContext(NotificationContext)?.dismissByKey
-  const now = useNow()
+  const clockTick = useNow()
+  const [timeCheck, setTimeCheck] = useState<{ tick: number; at: number } | null>(null)
+  const now = timeCheck?.tick === clockTick ? timeCheck.at : clockTick
   const { prefs, library } = store
   useArtworkRegistryRevision()
   const location = useLocation()
@@ -1036,7 +1038,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     playerRecordingFor(target)
     || (target.sourceId && /^(?:https?|xtream|stalker):\/\//i.test(recordingStreamFor(target) ?? '')),
   )
-  const togglePlayerRecording = async (target: Channel, selected?: Programme) => {
+  const togglePlayerRecording = async (target: Channel) => {
     const review = playerCaptureReview(target)
     if (review && playerDvrAvailable) {
       const owner = recordingProfiles.getProfileOwnershipSnapshot()
@@ -1066,6 +1068,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           () => store.changeRecordingCapture(existing, 'stop'))
         if (result.isCurrent()) toast(result.ok ? result.warning ? result.message : `Stopped recording "${existing.title}"` : result.message)
       } else {
+        const at = Date.now()
+        const airing = store.programmeAt(target, at)
+        const selected = airing?.channelId === target.id && airing.start <= at && at < airing.stop ? airing : undefined
+        setTimeCheck({ tick: clockTick, at })
         const title = selected?.title ?? `${target.name} Live Broadcast`
         const result = await runRecording({ action: 'start', channelId: target.id, programmeId: selected?.id },
           () => store.startRecording(target.id, target.name, title, {
@@ -3543,7 +3549,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
                     type="button"
                     className={`dock-pill-btn ${activeChannelRecording ? 'is-rec' : ''}`}
                     disabled={store.recordingScheduleChangeIds.has(playerCaptureReview(channelItem)?.id ?? '')}
-                    onClick={() => void togglePlayerRecording(channelItem, programme)}
+                    onClick={() => void togglePlayerRecording(channelItem)}
                     aria-label={playerCaptureReview(channelItem) ? 'Check recording state' : activeChannelRecording ? 'Stop recording' : 'Record live TV'}
                     data-tip={playerCaptureReview(channelItem) ? 'Check recording state' : activeChannelRecording ? 'Stop Recording' : 'Record Live TV'}
                     data-testid="player-record-btn"
@@ -4431,7 +4437,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
               onOpenMiniGuide={() => setActiveDrawer('epg')}
               isRecording={Boolean(activeChannelRecording)}
               onToggleRecord={channelItem && canTogglePlayerRecording(channelItem)
-                ? () => void togglePlayerRecording(channelItem, programme)
+                ? () => void togglePlayerRecording(channelItem)
                 : undefined}
               streamOptions={streamOptions}
               onOpenServersDrawer={() => setActiveDrawer('servers')}
@@ -4961,8 +4967,15 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
             nextProgramme={(ch, at) => store.nextProgramme(ch, at)}
             scheduleFor={(ch, dayStart) => store.schedule(ch, dayStart)}
             hasReminder={(progId) => store.library.reminders.includes(progId)}
-            onToggleReminder={membership.unavailable ? undefined : (_ch, prog) => {
+            onToggleReminder={membership.unavailable ? undefined : (channel, prog) => {
               const active = store.library.reminders.includes(prog.id)
+              const at = Date.now()
+              if (prog.channelId !== channel.id || (!active && at >= prog.start)) {
+                setTimeCheck({ tick: clockTick, at })
+                toast(prog.channelId !== channel.id ? 'This listing is unavailable.' :
+                  at >= prog.stop ? 'This programme has ended.' : 'This programme has started.')
+                return
+              }
               if (store.toggleReminder(prog.id) === false) { toast('Could not save the reminder.'); return }
               toast(active ? `Removed reminder for "${prog.title}"` : `Reminder set for "${prog.title}"`)
             }}
@@ -4976,7 +4989,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
               ? 'unavailable'
               : playerRecordingFor(channel) ? 'stop' : 'start'}
             onToggleRecord={playerDvrAvailable
-              ? (channel, selected) => void togglePlayerRecording(channel, selected)
+              ? (channel) => void togglePlayerRecording(channel)
               : undefined}
             onTogglePin={() => dispatchOverlay({ type: 'TOGGLE_HUB_PIN' })}
             onTuneChannel={(targetChan) => {

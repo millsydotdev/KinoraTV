@@ -783,6 +783,47 @@ describe('BroadcastHub (progressive 30-state channel and programme hub)', () => 
     expect(tune).toHaveBeenCalledExactlyOnceWith(second)
   })
 
+  it('does not revive a removed Now and Next preview or its old airing when the channel returns', async () => {
+    const now = Date.UTC(2026, 0, 1, 12, 20)
+    const active = demoChannels[0]!
+    const other = demoChannels[1]!
+    const openGuide = vi.fn()
+    const tune = vi.fn()
+    const next = (channel: Channel): Programme => ({
+      channelId: channel.id, id: channel.id + '@' + (now + 60000), start: now + 60000, stop: now + 120000,
+      title: channel === other ? 'Preview edition' : 'Active edition', desc: '', category: '', episode: null,
+    })
+    function Hub({ channels }: { channels: Channel[] }) {
+      const [level, setLevel] = useState<Exclude<BroadcastHubLevel, 'hidden'>>('now-next')
+      return <BroadcastHub level={level} activeChannel={active} channels={channels} recentChannelIds={[]} favouriteIds={[]}
+        now={now} timeFormat="24h" programmeAt={() => undefined} nextProgramme={next} scheduleFor={channel => [next(channel)]}
+        onTuneChannel={tune} onOpenFullGuide={openGuide} onOpenSources={vi.fn()} onSetLevel={setLevel} onClose={vi.fn()} />
+    }
+    const render = (channels: Channel[]) => act(async () => root.render(<Hub channels={channels} />))
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    const title = () => host.querySelector('.bh-synopsis-title')?.textContent
+    await render([active, other])
+    await click('[aria-label="Preview next channel"]')
+    await click('.bh-next-details')
+    expect(title()).toBe('Preview edition')
+    await render([other, active])
+    expect(title()).toBe('Preview edition')
+    await render([active])
+    expect(title()).toBe('Selected programme unavailable')
+    await render([active, other])
+    expect(title()).toBe('Selected programme unavailable')
+    const fullGuide = [...host.querySelectorAll<HTMLButtonElement>('.bh-footer button')].find(b => b.textContent?.trim() === 'Full Guide')!
+    await act(async () => fullGuide.click())
+    expect(openGuide).toHaveBeenLastCalledWith(active, undefined, '')
+    expect(tune).not.toHaveBeenCalled()
+    const back = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Return to Now & Next')!
+    await act(async () => back.click())
+    expect(host.querySelector('.bh-slot-next')?.textContent).toContain('Active edition')
+    await click('[aria-label="Preview next channel"]')
+    await click('.bh-next-details')
+    expect(title()).toBe('Preview edition')
+  })
+
   it('refreshes the exact selected airing and retires a removed selection without substituting a neighbour', async () => {
     const now = Date.UTC(2026, 0, 1, 12, 20)
     const channel = demoChannels[0]!

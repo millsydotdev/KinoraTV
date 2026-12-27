@@ -30,6 +30,14 @@ export function createGuideRequestTracker() {
 
   return {
     advanceGeneration,
+    rebind(key: string, changed: ReadonlySet<string>, retire: (ticket: Set<string>, ids: ReadonlySet<string>) => void) {
+      generation = key
+      for (const ticket of windows.values()) {
+        if (!ticket) continue
+        for (const id of changed) ticket.delete(id)
+        retire(ticket, changed)
+      }
+    },
     retainDays(days: readonly number[]): () => void {
       const owner = Symbol()
       leases.set(owner, new Set(days))

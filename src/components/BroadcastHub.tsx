@@ -158,6 +158,7 @@ export function BroadcastHub({
     () => channels.find((c) => c.id === previewChannelId) ?? activeChannel,
     [channels, previewChannelId, activeChannel],
   )
+  if (previewChannel.id !== previewChannelId) setPreviewChannelId(previewChannel.id)
   const isPreviewingOther = previewChannel.id !== activeChannel.id
   const previewRecordingAction = recordingActionFor?.(previewChannel)
     ?? (isRecording && !isPreviewingOther ? 'stop' : 'start')

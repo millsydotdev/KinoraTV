@@ -534,7 +534,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       try {
         if (streamUrl.startsWith('kstream://') || streamUrl.startsWith('http://kstream.localhost/')) {
           const isDirect = streamUrl.includes('/stream') || (!streamUrl.endsWith('.m3u8') && !streamUrl.endsWith('.mpd'))
-          opened = { url: streamUrl, session: 0, format: isDirect ? ('direct' as const) : ('hls' as const) }
+          opened = inNativeShell() ? { url: streamUrl, session: 0, format: isDirect ? ('direct' as const) : ('hls' as const) } : null
         } else if (streamUrl.startsWith('catchup://m3u/')) {
           const parsed = new URL(streamUrl)
           const baseStreamUrl = parsed.searchParams.get('url') || ''

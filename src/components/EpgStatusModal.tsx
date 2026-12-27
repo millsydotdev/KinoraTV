@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { Icon } from './Icon'
 import type { Channel } from '../data/types'
 import type { GuideSource, Mapping, GuideMatch } from '../state/guides'
 import { guideChannels, type GuideChannel } from '../lib/native'
+import { validXtreamPublication } from '../lib/xtreamPlaybackRef'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import './EpgStatusModal.css'
 
@@ -22,33 +23,34 @@ export function normalizeMatchName(raw: string): string {
     .replace(/[^a-z0-9]+/g, '')
 }
 
-export function computeAutoMatchProposals(
-  unmatchedChannels: Channel[],
-  guideChannelLists: Array<{ guideId: string; channels: GuideChannel[] }>,
-): BulkMappingProposal[] {
-  const index = new Map<string, { guideId: string; channel: GuideChannel }>()
-  for (const { guideId, channels } of guideChannelLists) {
+function autoMatchIndex(unmatchedChannels: Channel[]) {
+  const wanted = new Set<string>()
+  const targets = unmatchedChannels.map((ch) => {
+    const keys = [normalizeMatchName(ch.name)]
+    if (ch.tvgId) keys.push(normalizeMatchName(ch.tvgId))
+    for (const key of keys) if (key.length >= 3) wanted.add(key)
+    return { channelId: ch.id, channelName: ch.name, keys }
+  })
+  const hits = new Map<string, { guideId: string; channel: GuideChannel }>()
+  function add(guideId: string, channels: GuideChannel[]) {
     for (const gc of channels) {
-      const candidates = [gc.name, gc.id]
-      for (const label of candidates) {
+      if (!wanted.size) break
+      for (const label of [gc.name, gc.id]) {
         const key = normalizeMatchName(label)
-        if (key.length >= 3 && !index.has(key)) {
-          index.set(key, { guideId, channel: gc })
-        }
+        if (wanted.delete(key)) hits.set(key, { guideId, channel: gc })
       }
     }
   }
-  const proposals: BulkMappingProposal[] = []
-  for (const ch of unmatchedChannels) {
-    const keys = [normalizeMatchName(ch.name)]
-    if (ch.tvgId) keys.push(normalizeMatchName(ch.tvgId))
-    for (const k of keys) {
-      if (k.length < 3) continue
-      const hit = index.get(k)
-      if (hit) {
+  function finish() {
+    const proposals: BulkMappingProposal[] = []
+    for (const { channelId, channelName, keys } of targets) {
+      // A later guide's name match still outranks an earlier ID fallback.
+      for (const key of keys) {
+        const hit = hits.get(key)
+        if (!hit) continue
         proposals.push({
-          channelId: ch.id,
-          channelName: ch.name,
+          channelId,
+          channelName,
           guideId: hit.guideId,
           guideChannelId: hit.channel.id,
           guideChannelName: hit.channel.name,
@@ -56,8 +58,22 @@ export function computeAutoMatchProposals(
         break
       }
     }
+    return proposals
   }
-  return proposals
+  return { add, finish, complete: () => wanted.size === 0 }
+}
+
+export function computeAutoMatchProposals(
+  unmatchedChannels: Channel[],
+  guideChannelLists: Array<{ guideId: string; channels: GuideChannel[] }>,
+): BulkMappingProposal[] {
+  const index = autoMatchIndex(unmatchedChannels)
+  for (const { guideId, channels } of guideChannelLists) index.add(guideId, channels)
+  return index.finish()
+}
+
+function canAutoMatch(match: GuideMatch | undefined) {
+  return match?.state === 'no-id' || match?.state === 'unmatched' || match?.state === 'match-lost'
 }
 
 export interface EpgStatusModalProps {
@@ -90,15 +106,40 @@ export function EpgStatusModal({
   const [activeTab, setActiveTab] = useState<FilterTab>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [matchingBusy, setMatchingBusy] = useState(false)
-  const [proposals, setProposals] = useState<BulkMappingProposal[] | null>(null)
+  const [preview, setPreview] = useState<BulkMappingProposal[] | null>(null)
   const [matchNotice, setMatchNotice] = useState<string | null>(null)
+  const scan = useRef<symbol | null>(null)
+  const canApply = Boolean(onApplyBulkMappings)
+  const reviewed = useRef<BulkMappingProposal[] | null>(null)
+  const dismiss = useCallback(() => {
+    reviewed.current = null
+    setPreview(null)
+  }, [])
+  const close = useCallback(() => {
+    scan.current = null
+    setMatchingBusy(false)
+    dismiss()
+    onClose()
+  }, [dismiss, onClose])
 
-  useEffect(() => {
-    if (!open) {
-      setProposals(null)
-      setMatchNotice(null)
-    }
-  }, [open])
+  useLayoutEffect(() => {
+    setPreview(null)
+    setMatchingBusy(false)
+    setMatchNotice(null)
+    return () => { scan.current = null }
+  }, [open, channels, guides, mappings, canApply])
+
+  const proposals = useMemo(() => {
+    if (!preview?.length || !open || !canApply) return null
+    const eligible = new Set<string>()
+    for (const ch of channels) if (canAutoMatch(getMatch(ch))) eligible.add(ch.id)
+    return preview.filter((p) => eligible.has(p.channelId))
+  }, [preview, channels, getMatch, open, canApply])
+
+  useLayoutEffect(() => {
+    reviewed.current = proposals
+    return () => { reviewed.current = null }
+  }, [proposals])
 
   useEffect(() => {
     if (!open) return
@@ -106,12 +147,12 @@ export function EpgStatusModal({
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        close()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [open, onClose])
+  }, [open, close])
 
   // Compute stats across all channels
   const stats = useMemo(() => {
@@ -178,33 +219,56 @@ export function EpgStatusModal({
   if (!open) return null
 
   const handlePreviewAutoMatch = async () => {
-    const unmatched = channels.filter((ch) => getMatch(ch)?.state !== 'matched')
-    if (unmatched.length === 0 || guides.length === 0) {
+    if (!canApply || scan.current) return
+    const unmatched = channels.filter((ch) => canAutoMatch(getMatch(ch)))
+    const loaded = guides.filter((guide) => guide.summary && guide.status !== 'importing')
+    dismiss()
+    if (unmatched.length === 0 || loaded.length === 0) {
       setMatchNotice('All channels are already matched or no active guides are loaded.')
-      setProposals([])
       return
     }
+    const owner = Symbol()
+    scan.current = owner
     setMatchingBusy(true)
     setMatchNotice(null)
     try {
-      const lists = await Promise.all(
-        guides.map(async (g) => ({
-          guideId: g.id,
-          channels: await guideChannels(g.id).catch(() => [] as GuideChannel[]),
-        })),
-      )
-      const computed = computeAutoMatchProposals(unmatched, lists)
-      setProposals(computed)
-      if (computed.length === 0) {
+      const index = autoMatchIndex(unmatched)
+      let incomplete = false
+      for (const guide of loaded) {
+        if (index.complete()) break
+        const publication = guide.summary?.publication
+        if (!validXtreamPublication(publication)) {
+          incomplete = true
+          continue
+        }
+        const rows = await guideChannels(guide.id, publication).catch(() => null)
+        if (scan.current !== owner) return
+        if (!rows || rows.length !== guide.summary?.channels) {
+          incomplete = true
+          continue
+        }
+        index.add(guide.id, rows)
+      }
+      const computed = index.finish()
+      setPreview(computed)
+      if (incomplete) {
+        setMatchNotice(computed.length
+          ? 'Scan incomplete. Review matches from the guides Kinora could read.'
+          : 'Scan incomplete. Check your guides in Sources and try Auto-Match again.')
+      } else if (computed.length === 0) {
         setMatchNotice('No additional high-confidence name matches were found in the loaded guides.')
       }
     } finally {
-      setMatchingBusy(false)
+      if (scan.current === owner) {
+        scan.current = null
+        setMatchingBusy(false)
+      }
     }
   }
 
   const handleApplyProposals = () => {
-    if (!proposals || proposals.length === 0 || !onApplyBulkMappings) return
+    if (!proposals?.length || reviewed.current !== proposals || !onApplyBulkMappings) return
+    dismiss()
     onApplyBulkMappings(
       proposals.map((p) => ({
         channelId: p.channelId,
@@ -212,7 +276,6 @@ export function EpgStatusModal({
         guideChannelId: p.guideChannelId,
       })),
     )
-    setProposals(null)
     setMatchNotice(null)
   }
 
@@ -222,7 +285,7 @@ export function EpgStatusModal({
       role="dialog"
       aria-modal="true"
       aria-label="EPG Guide Health and Match Diagnostics"
-      onClick={onClose}
+      onClick={close}
     >
       <div
         ref={dialogRef}
@@ -238,7 +301,7 @@ export function EpgStatusModal({
           <button
             type="button"
             className="epg-status-close-btn"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close EPG diagnostics"
           >
             <Icon name="close" size={16} />
@@ -305,7 +368,7 @@ export function EpgStatusModal({
             </div>
 
             {matchNotice && (
-              <p className="muted" style={{ margin: '8px 0 0', fontSize: '0.82rem' }}>{matchNotice}</p>
+              <p role="status" className="muted" style={{ margin: '8px 0 0', fontSize: '0.82rem' }}>{matchNotice}</p>
             )}
 
             {proposals && proposals.length > 0 && (
@@ -318,7 +381,7 @@ export function EpgStatusModal({
                     <button type="button" className="btn btn-primary btn-small" onClick={handleApplyProposals}>
                       Apply All ({proposals.length})
                     </button>
-                    <button type="button" className="btn btn-ghost btn-small" onClick={() => setProposals(null)}>
+                    <button type="button" className="btn btn-ghost btn-small" onClick={dismiss}>
                       Dismiss
                     </button>
                   </div>

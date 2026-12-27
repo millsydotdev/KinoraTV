@@ -1,5 +1,6 @@
 // Real native manual podcast seek receipt. No decoder or event fabrication.
 import assert from 'node:assert/strict'
+import {watchPointer,watchRelease,verifyLifecycle} from './observe-250.mjs'
 
 export function validateManualSeekGesture(trace,baseline,{minTarget,maxTarget}){
   assert.ok(Array.isArray(trace)&&trace.length>0&&trace.length<=128,'bounded actual seek trace')
@@ -25,7 +26,7 @@ export function validateManualSeekGesture(trace,baseline,{minTarget,maxTarget}){
   return {target,acknowledgedTime:ack.time,checkpoint:saved.after,eventCount:trace.length,seekedSequence:ack.n,writeSequence:saved.n}
 }
 
-export async function runManualPodcastSeek250({owner,episodeId,episode,attachedSrc,mediaSha,js,until,clickStableNative,pressKey,capture,note}){
+export async function runManualPodcastSeek250({readVault,mediaHits,stop250,owner,episodeId,episode,attachedSrc,mediaSha,js,until,clickStableNative,pressKey,capture,note}){
   assert.ok(typeof episodeId==='string'&&episodeId&&typeof owner==='string'&&owner)
   assert.ok(attachedSrc.startsWith('blob:'),'exact admitted finite native decoder Blob')
   const selector='.audio-player-bar input[aria-label="Seek audio position"]'
@@ -74,14 +75,17 @@ export async function runManualPodcastSeek250({owner,episodeId,episode,attachedS
     state.current=current;window.__KinoraNative250=state;return proto.setItem===writer&&current()`,key,episodeId,owner,attachedSrc),'actual transparent progress observer admission')
   let originalError=null
   try{
+    assert.ok(await js('return ('+watchRelease.toString()+')(...arguments)',attachedSrc),'watch original Blob lifetime')
     const gesture=async(label,previous,act,minTarget,maxTarget)=>{
       assert.ok(await js('return window.__KinoraNative250.reset()'),'exact current paused native owner')
-      await act()
+      if(label==='pointer')await watchPointer({js,act,note,validate:validateManualSeekGesture,baseline:previous})
+      else await act()
       const completed=await until(`(()=>{const s=window.__KinoraNative250;return s?.current()&&!s.overflow&&!s.error&&s.trace.some(e=>e.type==='write')&&s.trace.some(e=>e.type==='seeked'&&e.trusted)&&s.a.paused&&!s.a.seeking?s.trace:null})()`,7000)
       const observed=await js('const s=window.__KinoraNative250;return {trace:s.trace,overflow:s.overflow,error:s.error,current:s.current()}')
       note('250 actual manual '+label+' ordered receipt',JSON.stringify(observed))
       assert.ok(completed&&observed.current&&!observed.error&&!observed.overflow,'native seek and actual checkpoint must settle without instrumentation error')
       const result=validateManualSeekGesture(observed.trace,previous,{minTarget,maxTarget})
+      if(label==='pointer')assert.equal(result.target,15,'actual midpoint request')
       const after=await read()
       assert.ok(after.current&&after.paused&&!after.seeking&&after.title===episode&&Math.abs(after.time-result.acknowledgedTime)<=.05)
       assert.deepEqual(after.row,result.checkpoint)
@@ -105,10 +109,12 @@ export async function runManualPodcastSeek250({owner,episodeId,episode,attachedS
     const played=await until(`(()=>{const s=window.__KinoraNative250;return s?.current()&&!s.a.paused&&s.a.currentTime>${keyboard.acknowledgedTime+.25}&&s.trace.some(e=>e.type==='playing'&&e.trusted&&e.sameOwner)&&s.trace.some(e=>e.type==='timeupdate'&&e.trusted&&e.sameOwner&&e.time>${keyboard.acknowledgedTime+.25})?{time:s.a.currentTime}:null})()`,7000)
     assert.ok(played,'same exact native decoder resumed and advanced after manual seek')
     note('250 native ordered checkpoint summary',JSON.stringify({mediaSha,pointer,keyboard,resumed:played.time,classification:'actual authored AAC native finite Blob seek; no HLS/DASH/physical claim'}))
+    await verifyLifecycle({js,until,note,readVault,clickStableNative,read,mediaHits,attachedSrc})
+    await stop250()
     return {pointer,keyboard,resumed:played.time}
   }catch(error){originalError=error;await capture('250-native-manual-seek-failure.png').catch(()=>{});throw error}
   finally{
-    try{assert.ok(await js('const s=window.__KinoraNative250;if(!s)return false;const ok=s.stop();delete window.__KinoraNative250;return ok'),'transparent storage observer restored')}
+    try{assert.ok(await js('const s=window.__KinoraNative250;if(!s)return false;const release=window.__release250?.stop()??false;const ok=s.stop();delete window.__KinoraNative250;return ok&&release'),'transparent storage observer restored')}
     catch(cleanup){if(originalError)note('250 cleanup failed separately',String(cleanup?.message??cleanup));else throw cleanup}
   }
 }

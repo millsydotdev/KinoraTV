@@ -139,7 +139,7 @@ export interface PlaylistReport {
 const INGEST_CODES = [
   'invalid-url', 'blocked', 'too-many-redirects', 'timeout', 'too-large', 'too-many-entries',
   'http-status', 'web-page', 'hls-media', 'hls-master', 'not-playlist', 'network', 'busy', 'cancelled', 'unsupported-stream', 'storage',
-  'not-guide', 'not-catalogue', 'invalid-schedule', 'internal',
+  'not-guide', 'not-catalogue', 'invalid-schedule', 'owner-mismatch', 'internal',
 ] as const
 /** Codes from `ErrorCode` in ingest.rs. */
 export type IngestErrorCode = (typeof INGEST_CODES)[number]
@@ -1067,7 +1067,7 @@ export async function resumeDownload(id: string): Promise<DownloadItem | null> {
 }
 
 export async function cancelDownload(id: string): Promise<void> {
-  if (!isTauri()) return
+  if (!isTauri()) throw new IngestError('blocked', 'Downloads are only available in the native app.')
   try {
     await invoke('cancel_download', { id })
   } catch (e) {
@@ -1076,7 +1076,7 @@ export async function cancelDownload(id: string): Promise<void> {
 }
 
 export async function deleteDownload(id: string): Promise<void> {
-  if (!isTauri()) return
+  if (!isTauri()) throw new IngestError('blocked', 'Downloads are only available in the native app.')
   try {
     await invoke('delete_download', { id })
   } catch (e) {
@@ -1085,7 +1085,10 @@ export async function deleteDownload(id: string): Promise<void> {
 }
 
 export async function getDownloads(strict = false): Promise<DownloadItem[]> {
-  if (!isTauri()) return []
+  if (!isTauri()) {
+    if (strict) throw new IngestError('blocked', 'This status is only available in the native app.')
+    return []
+  }
   try {
     const raw = await invoke('get_downloads')
     if (!Array.isArray(raw)) throw new Error('Download list was not confirmed.')
@@ -1219,12 +1222,7 @@ export async function openM3uCatchup(
   durationMins: number,
   stopTimestamp: number,
 ): Promise<OpenedStream | null> {
-  if (!isTauri()) {
-    return {
-      url: `kstream://localhost/mock-m3u-catchup-${startTimestamp}`,
-      session: 1,
-    }
-  }
+  if (!isTauri()) return null
   return queued(async () => {
     let raw: unknown
     try {
@@ -1309,21 +1307,8 @@ export interface StorageInfo {
   isLowDisk: boolean
 }
 
-let mockRecordings: Recording[] = []
-let mockRules: SeriesRule[] = []
-let mockDvrConfig: DvrConfig = {
-  storagePath: '/mock/kinora/recordings',
-  maxStorageBytes: 100 * 1024 * 1024 * 1024,
-  minFreeDiskSpaceBytes: 5 * 1024 * 1024 * 1024,
-  defaultPaddingStartMins: 2,
-  defaultPaddingEndMins: 5,
-  retentionDays: 30,
-  autoDeleteUnprotected: true,
-  timeshiftBufferMins: 60,
-}
-
 export async function dvrGetRecordings(): Promise<Recording[]> {
-  if (!isTauri()) return [...mockRecordings]
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_get_recordings')
     if (!Array.isArray(raw)) throw new Error('Recording list was not confirmed.')
@@ -1345,32 +1330,7 @@ export async function dvrStartRecording(
     streamUrl?: string | null
   },
 ): Promise<Recording> {
-  if (!isTauri()) {
-    const now = Math.floor(Date.now() / 1000)
-    const rec: Recording = {
-      id: `rec_${now}_${Math.random().toString(16).slice(2, 8)}`,
-      channelId,
-      channelName,
-      channelLogo: opts?.channelLogo ?? null,
-      programmeId: opts?.programmeId ?? null,
-      title,
-      description: opts?.description ?? null,
-      startTime: now,
-      endTime: now + (opts?.durationSecs ?? 3600),
-      durationSecs: opts?.durationSecs ?? 3600,
-      paddingStartMins: 0,
-      paddingEndMins: 0,
-      status: 'recording',
-      errorMessage: null,
-      filePath: `/mock/recordings/${channelName}/${title}/playlist.m3u8`,
-      fileSizeBytes: 1024 * 1024 * 25,
-      isProtected: false,
-      seriesRuleId: null,
-      createdAt: now,
-    }
-    mockRecordings.unshift(rec)
-    return rec
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_start_recording', {
       channelId,
@@ -1395,17 +1355,7 @@ export function recordingStopOwner(row: Recording): RecordingStopOwner {
 }
 
 export async function dvrStopRecording(expected: RecordingStopOwner): Promise<Recording> {
-  if (!isTauri()) {
-    const matches = mockRecordings.filter((r) => r.id === expected.schedule.id)
-    const rec = matches.length === 1 ? matches[0] : undefined
-    if (!rec || rec.status !== 'recording' || JSON.stringify(recordingStopOwner(rec)) !== JSON.stringify(expected)) {
-      throw new IngestError('storage', 'Recording owner or capture state changed; stop refused.')
-    }
-    rec.status = 'completed'
-    rec.endTime = Math.floor(Date.now() / 1000)
-    rec.durationSecs = Math.max(1, rec.endTime - rec.startTime)
-    return { ...rec }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_stop_recording', { expected })
     return raw as Recording
@@ -1430,32 +1380,7 @@ export async function dvrScheduleRecording(
     streamUrl?: string | null
   },
 ): Promise<Recording> {
-  if (!isTauri()) {
-    const now = Math.floor(Date.now() / 1000)
-    const rec: Recording = {
-      id: `rec_${startTime}_${Math.random().toString(16).slice(2, 8)}`,
-      channelId,
-      channelName,
-      channelLogo: opts?.channelLogo ?? null,
-      programmeId: opts?.programmeId ?? null,
-      title,
-      description: opts?.description ?? null,
-      startTime,
-      endTime,
-      durationSecs: Math.max(60, endTime - startTime),
-      paddingStartMins: opts?.paddingStart ?? 2,
-      paddingEndMins: opts?.paddingEnd ?? 5,
-      status: 'scheduled',
-      errorMessage: null,
-      filePath: null,
-      fileSizeBytes: 0,
-      isProtected: false,
-      seriesRuleId: opts?.seriesRuleId ?? null,
-      createdAt: now,
-    }
-    mockRecordings.unshift(rec)
-    return rec
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_schedule_recording', {
       channelId,
@@ -1490,15 +1415,7 @@ export function recordingCancelOwner(row: Recording): RecordingCancelOwner {
 }
 
 export async function dvrCancelRecording(expected: RecordingCancelOwner): Promise<Recording> {
-  if (!isTauri()) {
-    const matches = mockRecordings.filter((r) => r.id === expected.id)
-    const rec = matches.length === 1 ? matches[0] : undefined
-    if (!rec || rec.status !== 'scheduled' || JSON.stringify(recordingCancelOwner(rec)) !== JSON.stringify(expected)) {
-      throw new IngestError('storage', 'Recording owner or schedule state changed; cancellation refused.')
-    }
-    rec.status = 'cancelled'
-    return { ...rec }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_cancel_recording', { expected })
     return raw as Recording
@@ -1508,10 +1425,7 @@ export async function dvrCancelRecording(expected: RecordingCancelOwner): Promis
 }
 
 export async function dvrDeleteRecording(recordingId: string, deleteFiles = true): Promise<void> {
-  if (!isTauri()) {
-    mockRecordings = mockRecordings.filter((r) => r.id !== recordingId)
-    return
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     await invoke('dvr_delete_recording', { recordingId, deleteFiles })
   } catch (e) {
@@ -1520,12 +1434,7 @@ export async function dvrDeleteRecording(recordingId: string, deleteFiles = true
 }
 
 export async function dvrProtectRecording(recordingId: string, isProtected: boolean): Promise<Recording> {
-  if (!isTauri()) {
-    const rec = mockRecordings.find((r) => r.id === recordingId)
-    if (!rec) throw new IngestError('storage', 'Recording not found.')
-    rec.isProtected = isProtected
-    return { ...rec }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_protect_recording', { recordingId, isProtected })
     return raw as Recording
@@ -1535,12 +1444,7 @@ export async function dvrProtectRecording(recordingId: string, isProtected: bool
 }
 
 export async function dvrOpenRecording(recordingId: string): Promise<OpenedStream> {
-  if (!isTauri()) {
-    return {
-      url: `kstream://localhost/dvr/${recordingId}/playlist.m3u8`,
-      session: 0,
-    }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   return queued(async () => {
     let raw: unknown
     try {
@@ -1576,10 +1480,7 @@ export async function dvrGetBackupConfiguration(): Promise<{ config: DvrConfig; 
 }
 
 export async function dvrGetRules(options?: { requireReceipt?: boolean }): Promise<SeriesRule[]> {
-  if (!isTauri()) {
-    if (options?.requireReceipt) throw new Error('DVR rule storage is only available in the native app.')
-    return [...mockRules]
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_get_rules')
     if (options?.requireReceipt && (!Array.isArray(raw) || !raw.every(rule => rule && typeof rule.id === 'string' &&
@@ -1595,15 +1496,7 @@ export async function dvrGetRules(options?: { requireReceipt?: boolean }): Promi
 }
 
 export async function dvrSaveRule(rule: SeriesRule): Promise<SeriesRule> {
-  if (!isTauri()) {
-    const idx = mockRules.findIndex((r) => r.id === rule.id)
-    if (idx >= 0) {
-      mockRules[idx] = { ...rule }
-    } else {
-      mockRules.unshift({ ...rule })
-    }
-    return { ...rule }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_save_rule', { rule })
     return raw as SeriesRule
@@ -1613,10 +1506,7 @@ export async function dvrSaveRule(rule: SeriesRule): Promise<SeriesRule> {
 }
 
 export async function dvrDeleteRule(ruleId: string): Promise<void> {
-  if (!isTauri()) {
-    mockRules = mockRules.filter((r) => r.id !== ruleId)
-    return
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     await invoke('dvr_delete_rule', { ruleId })
   } catch (e) {
@@ -1625,10 +1515,7 @@ export async function dvrDeleteRule(ruleId: string): Promise<void> {
 }
 
 export async function dvrGetConfig(options?: { requireReceipt?: boolean }): Promise<DvrConfig> {
-  if (!isTauri()) {
-    if (options?.requireReceipt) throw new Error('DVR configuration is only available in the native app.')
-    return { ...mockDvrConfig }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_get_config')
     if (options?.requireReceipt) {
@@ -1647,10 +1534,7 @@ export async function dvrGetConfig(options?: { requireReceipt?: boolean }): Prom
 }
 
 export async function dvrSaveConfig(config: DvrConfig): Promise<DvrConfig> {
-  if (!isTauri()) {
-    mockDvrConfig = { ...config }
-    return { ...mockDvrConfig }
-  }
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
     const raw = await invoke('dvr_save_config', { config })
     return raw as DvrConfig
@@ -1678,7 +1562,7 @@ export interface ScheduledSourceBinding {
 }
 
 export async function dvrBindScheduledSources(bindings: ScheduledSourceBinding[]): Promise<void> {
-  if (!isTauri()) return
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   await invoke('dvr_bind_scheduled_sources', { bindings })
 }
 
@@ -1695,13 +1579,70 @@ export interface ProgrammeCandidate {
   isRepeat?: boolean
 }
 
-export async function dvrEvaluateSeriesRules(programmes: ProgrammeCandidate[]): Promise<Recording[]> {
-  if (!isTauri()) {
-    return []
+function isSeriesRecordingReceipt(value: unknown): value is Recording {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  const text = (v: unknown) => typeof v === 'string' && v.length > 0
+  const nullableText = (v: unknown) => v === null || typeof v === 'string'
+  const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+  return text(r.id) && text(r.channelId) && text(r.channelName) && text(r.title) &&
+    nullableText(r.channelLogo) && nullableText(r.programmeId) && nullableText(r.description) &&
+    nullableText(r.errorMessage) && nullableText(r.filePath) && nullableText(r.seriesRuleId) &&
+    count(r.startTime) && count(r.endTime) && count(r.durationSecs) && count(r.createdAt) &&
+    count(r.paddingStartMins) && count(r.paddingEndMins) && count(r.fileSizeBytes) &&
+    typeof r.isProtected === 'boolean' && typeof r.status === 'string' &&
+    ['scheduled', 'recording', 'completed', 'failed', 'cancelled'].includes(r.status)
+}
+
+export async function beginSeriesEvaluation(): Promise<number | null> {
+  if (!isTauri()) return null
+  const ticket = await invoke('begin_series_evaluation')
+  if (ticket === null) return null
+  if (typeof ticket !== 'number' || !Number.isSafeInteger(ticket) || ticket <= 0) {
+    throw new Error('Series ticket was not confirmed.')
   }
+  return ticket
+}
+
+export async function retireSeriesEvaluation(ticket: number): Promise<boolean> {
+  return await invoke('retire_series_evaluation', { ticket }) === true
+}
+
+export interface SeriesEvaluationReceipt {
+  recordings: Array<{ index: number; recording: Recording }>
+  noMatch: number[]
+  existingPartial: number[]
+  rejected: Array<{ index: number; reason: 'owner_mismatch' | 'invalid_schedule' | 'unsupported_source' }>
+  retryable: number[]
+  retentionPending: boolean
+  retentionChanged: boolean
+}
+
+export async function dvrEvaluateSeriesRules(programmes: ProgrammeCandidate[], ticket: number): Promise<SeriesEvaluationReceipt> {
+  if (!isTauri()) throw new IngestError('blocked', 'DVR is only available in the native app.')
   try {
-    const raw = await invoke('dvr_evaluate_series_rules', { programmes })
-    return Array.isArray(raw) ? (raw as Recording[]) : []
+    const raw = await invoke<Record<string, unknown>>('dvr_evaluate_series_rules', { programmes, ticket })
+    if (!raw || !Array.isArray(raw.recordings) || !Array.isArray(raw.noMatch) || !Array.isArray(raw.existingPartial) ||
+        !Array.isArray(raw.rejected) || !Array.isArray(raw.retryable) || typeof raw.retentionPending !== 'boolean' ||
+        typeof raw.retentionChanged !== 'boolean') {
+      throw new Error('Invalid series receipt.')
+    }
+    const seen = new Set<number>()
+    const index = (value: unknown): value is number => {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value >= programmes.length || seen.has(value)) return false
+      seen.add(value)
+      return true
+    }
+    if (!raw.recordings.every((row: { index?: unknown; recording?: unknown } | null) => {
+      if (!row || !index(row.index) || !isSeriesRecordingReceipt(row.recording)) return false
+      const candidate = programmes[row.index]!
+      return row.recording.channelId === candidate.channelId && row.recording.programmeId === candidate.programmeId
+    }) || !raw.rejected.every((r: { index?: unknown; reason?: unknown } | null) =>
+      r && typeof r.reason === 'string' && ['owner_mismatch', 'invalid_schedule', 'unsupported_source'].includes(r.reason) && index(r.index)
+    ) || !raw.retryable.every(index) || !raw.noMatch.every(index) || !raw.existingPartial.every(index) || seen.size !== programmes.length) {
+      throw new Error('Invalid series outcomes.')
+    }
+    return raw as unknown as SeriesEvaluationReceipt
   } catch (e) {
     throw toIngestError(e, 'Kinora could not evaluate series recording rules.')
   }
@@ -2258,7 +2199,7 @@ export async function clearArtworkCache(): Promise<number | null> {
   typedArtworkCache.clear()
   localArtworkCache.clear()
   artworkFailures.clear()
-  if (!isTauri()) return 0
+  if (!isTauri()) return null
   try {
     const freed = await invoke('clear_artwork_cache', {})
     return typeof freed === 'number' ? freed : 0
@@ -2271,7 +2212,7 @@ export async function retryFailedArtwork(): Promise<boolean> {
   programmeArtCache.clear()
   typedArtworkCache.clear()
   artworkFailures.clear()
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     await invoke('retry_failed_artwork', {})
     return true
@@ -2595,10 +2536,15 @@ export async function saveSources(saved: SavedState, lease?: SavedSourceWriteLea
   }
   if (expected !== undefined && !checked) throw new IngestError('storage', 'A conditional source save must be checked.')
   if ((lease && replaceGuideDefinitions) || ((lease || replaceGuideDefinitions) && (expected !== undefined || guidePreview !== undefined))) throw new IngestError('storage', 'Source restoration cannot replace an admitted guide preview.')
-  if (!isTauri()) return
+  const native = isTauri()
+  if (guidePreview !== undefined && (!native || !checked || !expected || !validXtreamPublication(guidePreview.publication))) {
+    throw new IngestError('storage', 'Kinora could not verify the guide save.')
+  }
+  if (!native) return
   await saves(async () => {
     try {
-      await invoke('save_sources', { saved, ...(checked ? {checked:true} : {}), ...(expected === undefined ? {} : { expected }), ...(guidePreview ? { guidePreview } : {}), ...(lease ? { replaceGuideDefinitions: 'restore' } : replaceGuideDefinitions ? { replaceGuideDefinitions: 'reset' } : {}) })
+      const result = await invoke('save_sources', { saved, ...(checked ? {checked:true} : {}), ...(expected === undefined ? {} : { expected }), ...(guidePreview ? { guidePreview } : {}), ...(lease ? { replaceGuideDefinitions: 'restore' } : replaceGuideDefinitions ? { replaceGuideDefinitions: 'reset' } : {}) })
+      if (guidePreview !== undefined && result !== null) throw new IngestError('storage', 'Kinora could not verify the guide save.')
     } catch (e) {
       throw toIngestError(e)
     }
@@ -2645,8 +2591,10 @@ export function parseGuideSummary(raw: unknown): GuideSummary {
       !Array.isArray(v.warnings) || v.warnings.length > 20 || !v.warnings.every((w): w is string => isText(w, 300))) {
     throw new Error('The native shell returned a guide summary in an unexpected shape.')
   }
-  if (v.publication !== undefined && !validXtreamPublication(v.publication)) throw new Error('The native guide publication is invalid.')
-  return { channels: v.channels, programmes: v.programmes, first: v.first, last: v.last, fetchedAt: v.fetchedAt, skipped: v.skipped, duplicates: v.duplicates, warnings: [...v.warnings], ...(typeof v.publication === 'string' ? { publication: v.publication } : {}) }
+  if (!validXtreamPublication(v.publication)) {
+    throw new IngestError('storage', 'Kinora could not verify the guide cache. Refresh the guide or choose its file again.')
+  }
+  return { channels: v.channels, programmes: v.programmes, first: v.first, last: v.last, fetchedAt: v.fetchedAt, skipped: v.skipped, duplicates: v.duplicates, warnings: [...v.warnings], publication: v.publication }
 }
 
 async function guideCall(command: string, args: Parameters<typeof invoke>[1], options?: Parameters<typeof invoke>[2]): Promise<GuideSummary> {
@@ -2694,9 +2642,15 @@ export async function loadGuide(id: string): Promise<GuideSummary | null> {
 /** Mirrors `GuideChannel` in src-tauri/src/xmltv.rs. */
 export interface GuideChannel { id: string; name: string }
 
-export async function guideChannels(id: string): Promise<GuideChannel[]> {
+export async function guideChannels(id: string, publication?: string): Promise<GuideChannel[]> {
   if (!isTauri()) return []
-  const raw: unknown = await invoke('guide_channels', { id })
+  if (publication !== undefined && !validXtreamPublication(publication)) throw new Error('Invalid guide publication.')
+  let raw: unknown
+  try {
+    raw = await invoke('guide_channels', publication === undefined ? { id } : { id, publication })
+  } catch {
+    throw new Error('Guide channels are unavailable.')
+  }
   if (!Array.isArray(raw) || raw.length > 20_000) throw new Error('The native shell returned guide channels in an unexpected shape.')
   return raw.map((c: unknown) => {
     const v = c as Record<string, unknown> | null
@@ -2726,10 +2680,10 @@ export interface GuideProgramme {
   credits?: string[] | null
 }
 
-/** Mirrors `Answer` in guides.rs. */
+/** The bridge consumes the native publication before exposing matches to the store. */
 export interface GuideAnswer {
   guide: string
-  /** False when Rust holds no data for the guide. */
+  /** False when the requested guide snapshot is unavailable. */
   loaded: boolean
   matches: { id: string; channel: string | null }[]
   programmes: GuideProgramme[]
@@ -2776,24 +2730,37 @@ function parseGuideProgramme(raw: unknown, guide: string): GuideProgramme {
   }
 }
 
-export function parseGuideAnswers(raw: unknown): GuideAnswer[] {
+type GuidePublications = ReadonlyMap<string, string | undefined>
+
+export function parseGuideAnswers(raw: unknown, expected?: GuidePublications): GuideAnswer[] {
   if (!Array.isArray(raw) || raw.length > MAX_GUIDES) throw new Error('The native shell returned guide data in an unexpected shape.')
   return raw.map((a: unknown) => {
     const v = a as Record<string, unknown> | null
     if (typeof v !== 'object' || v === null || !isText(v.guide, 48) || typeof v.loaded !== 'boolean' || !Array.isArray(v.matches) || !Array.isArray(v.programmes)) {
       throw new Error('The native shell returned guide data in an unexpected shape.')
     }
+    // Preserve the failed owner in the receipt so duplicates cannot authenticate each other.
+    if (expected && (!v.loaded || !validXtreamPublication(v.publication) || expected.get(v.guide) !== v.publication)) {
+      return { guide: v.guide, loaded: false, matches: [], programmes: [] }
+    }
     const matches = v.matches.map((m: unknown) => {
       const x = m as Record<string, unknown> | null
       if (typeof x !== 'object' || x === null || !isText(x.id, 1024) || !isOptText(x.channel, 1024)) throw new Error('The native shell returned a guide match in an unexpected shape.')
       return { id: x.id, channel: x.channel }
     })
-    return { guide: v.guide, loaded: v.loaded, matches, programmes: v.programmes.map(p=>parseGuideProgramme(p,v.guide as string)) }
+    const programmes = v.programmes.map(p => parseGuideProgramme(p, v.guide as string))
+    // A valid guide receipt cannot authenticate artwork from another publication.
+    if (expected && programmes.some(p => p.artworkOrigin && p.artworkOrigin.publication !== v.publication)) {
+      return { guide: v.guide, loaded: false, matches: [], programmes: [] }
+    }
+    return { guide: v.guide, loaded: v.loaded, matches, programmes }
   })
 }
 
 /** Programmes overlapping `[from, to)` for the channel ids asked about, per guide. `null` outside the native shell. */
-export async function guideProgrammes(queries: GuideQuery[], from: number, to: number): Promise<GuideAnswer[] | null> {
+export async function guideProgrammes(
+  queries: GuideQuery[], from: number, to: number, expected?: GuidePublications,
+): Promise<GuideAnswer[] | null> {
   if (!isTauri()) return null
   let raw: unknown
   try {
@@ -2801,7 +2768,7 @@ export async function guideProgrammes(queries: GuideQuery[], from: number, to: n
   } catch (e) {
     throw toIngestError(e)
   }
-  return parseGuideAnswers(raw)
+  return parseGuideAnswers(raw, expected)
 }
 
 /** Deletes what Rust holds for a guide (programmes and cache); any import still running is dropped. */
@@ -3880,13 +3847,7 @@ export async function openLocalMediaFolder(folderPath: string): Promise<boolean>
 }
 
 export async function openLocalMediaStream(mediaId: string): Promise<OpenedStream | null> {
-  if (!isTauri()) {
-    return {
-      url: `kstream://localhost/local/${mediaId}/stream`,
-      session: 0,
-      format: 'direct',
-    }
-  }
+  if (!isTauri()) return null
   try {
     const raw = await invoke<{ url: string; session: number; format?: string }>('open_local_media_stream', { mediaId })
     if (raw && typeof raw.url === 'string') {
@@ -4016,17 +3977,8 @@ export async function stopRemoteServer(): Promise<boolean> {
 
 export async function getRemoteServerStatus(strict = false): Promise<RemoteServerStatus | null> {
   if (!isTauri()) {
-    return {
-      running: false,
-      port: 5198,
-      localIp: '127.0.0.1',
-      pairingPin: '7492',
-      serverUrl: 'https://127.0.0.1:5198',
-      tlsFingerprint: '',
-      connectedClients: 0,
-      mode: 'standalone',
-      trustedDevicesCount: 0,
-    }
+    if (strict) throw new IngestError('blocked', 'This status is only available in the native app.')
+    return null
   }
   try {
     return await invoke<RemoteServerStatus>('get_remote_server_status')
@@ -4037,7 +3989,7 @@ export async function getRemoteServerStatus(strict = false): Promise<RemoteServe
 }
 
 export async function updateRemotePlaybackState(state: RemotePlaybackState): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     await invoke('update_remote_playback_state', { state })
     return true
@@ -4047,7 +3999,10 @@ export async function updateRemotePlaybackState(state: RemotePlaybackState): Pro
 }
 
 export async function getTrustedDevices(strict = false): Promise<TrustedDevice[]> {
-  if (!isTauri()) return []
+  if (!isTauri()) {
+    if (strict) throw new IngestError('blocked', 'This status is only available in the native app.')
+    return []
+  }
   try {
     const result = await invoke<TrustedDevice[]>('get_trusted_devices')
     if (strict && (!Array.isArray(result) || result.some((row) =>
@@ -4064,7 +4019,7 @@ export async function getTrustedDevices(strict = false): Promise<TrustedDevice[]
 }
 
 export async function revokeTrustedDevice(deviceId: string): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('revoke_trusted_device', { deviceId })
   } catch {
@@ -4073,7 +4028,7 @@ export async function revokeTrustedDevice(deviceId: string): Promise<boolean> {
 }
 
 export async function renameTrustedDevice(deviceId: string, newName: string): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('rename_trusted_device', { deviceId, newName })
   } catch {
@@ -4092,6 +4047,7 @@ if (devPlatformReceiptProbe) Object.defineProperty(window, '__kinora_dev_platfor
 
 export async function getPlatformMode(strict = false, readOwner?: 'settings'): Promise<PlatformModeInfo | null> {
   if (!isTauri()) {
+    if (strict) throw new IngestError('blocked', 'Platform status is only available in the native app.')
     return {
       mode: 'standalone',
       serverUrl: null,
@@ -4110,7 +4066,7 @@ export async function getPlatformMode(strict = false, readOwner?: 'settings'): P
 }
 
 export async function setPlatformMode(mode: PlatformMode, serverUrl?: string | null): Promise<PlatformModeInfo | null> {
-  if (!isTauri()) return mode === 'standalone' ? getPlatformMode() : null
+  if (!isTauri()) return null
   try {
     return await invoke<PlatformModeInfo>('set_platform_mode', { mode, serverUrl })
   } catch {
@@ -4119,7 +4075,10 @@ export async function setPlatformMode(mode: PlatformMode, serverUrl?: string | n
 }
 
 export async function getAuditLog(strict = false): Promise<AuditedAction[]> {
-  if (!isTauri()) return []
+  if (!isTauri()) {
+    if (strict) throw new IngestError('blocked', 'This status is only available in the native app.')
+    return []
+  }
   try {
     const result = await invoke<AuditedAction[]>('get_audit_log')
     if (strict && (!Array.isArray(result) || result.some((row) =>
@@ -4135,7 +4094,7 @@ export async function getAuditLog(strict = false): Promise<AuditedAction[]> {
 }
 
 export async function updateRemoteChannels(channels: RemoteChannelSummary[]): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('update_remote_channels', { channels })
   } catch {
@@ -4221,7 +4180,7 @@ export interface RemoteMediaItem {
 }
 
 export async function updateRemoteSources(sources: RemoteSourceSummary[]): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('update_remote_sources', { sources })
   } catch {
@@ -4230,7 +4189,7 @@ export async function updateRemoteSources(sources: RemoteSourceSummary[]): Promi
 }
 
 export async function updateRemoteLibrary(library: RemoteLibrarySummary): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('update_remote_library', { library })
   } catch {
@@ -4239,7 +4198,7 @@ export async function updateRemoteLibrary(library: RemoteLibrarySummary): Promis
 }
 
 export async function updateRemoteEpg(programmes: RemoteEpgProgramme[]): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('update_remote_epg', { programmes })
   } catch {
@@ -4248,7 +4207,7 @@ export async function updateRemoteEpg(programmes: RemoteEpgProgramme[]): Promise
 }
 
 export async function updateRemoteMedia(media: RemoteMediaItem[]): Promise<boolean> {
-  if (!isTauri()) return true
+  if (!isTauri()) return false
   try {
     return await invoke<boolean>('update_remote_media', { media })
   } catch {
