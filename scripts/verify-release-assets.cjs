@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { checkBuildIdentity } = require('./release-build-identity.cjs');
 
 const args = process.argv.slice(2);
 let distDir = path.resolve(__dirname, '..', 'release-dist');
@@ -120,6 +121,9 @@ if (errors.length === 0) {
     if (manifest) {
       check(manifest.version === authVersion, `latest.json version (${manifest.version}) does not match package.json (${authVersion}).`);
       check(typeof manifest.pub_date === 'string' && !Number.isNaN(Date.parse(manifest.pub_date)), 'latest.json pub_date is missing or invalid ISO-8601.');
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        checkBuildIdentity(manifest, process.env.GITHUB_SHA, check);
+      }
       if (manifest.build_commit !== undefined) {
         check(typeof manifest.build_commit === 'string' && /^[0-9a-f]{7,40}$/i.test(manifest.build_commit), `latest.json build_commit (${manifest.build_commit}) is invalid.`);
       }
