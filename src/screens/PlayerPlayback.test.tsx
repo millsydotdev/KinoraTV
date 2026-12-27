@@ -282,12 +282,28 @@ it.each([
   [false,'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'],
   [true,'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0 Safari/537.36'],
   [true,'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0 Mobile Safari/537.36'],
+  [true,'Mozilla/5.0 (X11; Linux x64) AppleWebKit/537.36 (KHTML, like Gecko) HappyDOM/21.0.4'],
 ])('does not change HLS startup padding outside native Linux WebKit: %s %s',async(nativeShell,userAgent)=>{
   const bridge=await import('../lib/native')
   vi.spyOn(bridge,'inNativeShell').mockReturnValue(nativeShell)
   vi.spyOn(window.navigator,'userAgent','get').mockReturnValue(userAgent)
   await mount(watch(one.id))
   expect((latest().config as {skipBufferHolePadding?:number}).skipBufferHolePadding).toBeUndefined()
+})
+
+it('keeps playback attach intact when the native engine exposes no restorable gap policy',async()=>{
+  const bridge=await import('../lib/native')
+  vi.spyOn(bridge,'inNativeShell').mockReturnValue(true)
+  vi.spyOn(window.navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')
+  const previous=FakeHls.DefaultConfig
+  Object.defineProperty(FakeHls,'DefaultConfig',{configurable:true,value:undefined})
+  try{
+    await mount(watch(one.id))
+    const instance=latest()
+    expect(instance.source).toBe(opened(1).url)
+    expect((instance.config as {skipBufferHolePadding?:number}).skipBufferHolePadding).toBeUndefined()
+    expect(video().currentSrc).toContain('blob:https://fixture.invalid/hls-')
+  }finally{Object.defineProperty(FakeHls,'DefaultConfig',{configurable:true,value:previous})}
 })
 
 it('does not open a saved movie from an explicitly disabled provider', async () => {

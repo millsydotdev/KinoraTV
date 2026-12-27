@@ -248,6 +248,7 @@ export const HLS_MSE_BUFFER_LIMITS = {
 // exact playback evidence. The HLS engine still owns all seeks and retries.
 function nativeWebKitStartupGapPadding(native: boolean, userAgent: string): number | undefined {
   return native && /\bLinux\b/i.test(userAgent) && /AppleWebKit\//i.test(userAgent)
+    && /\bVersion\//i.test(userAgent) && /\bSafari\//i.test(userAgent)
     && !/(?:Android|Chrome|Chromium|Edg)\b/i.test(userAgent) ? 0.001 : undefined
 }
 
@@ -947,8 +948,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         typeof bufferMins === 'number' && bufferMins > 0
           ? Math.min(bufferMins * 60, HLS_MSE_BUFFER_LIMITS.backBufferLength)
           : HLS_MSE_BUFFER_LIMITS.backBufferLength
-      const nativeStartupPadding = nativeWebKitStartupGapPadding(inNativeShell(), navigator.userAgent)
-      const normalGapPadding = nativeStartupPadding === undefined ? undefined : Hls.DefaultConfig.skipBufferHolePadding
+      const desiredStartupPadding = nativeWebKitStartupGapPadding(inNativeShell(), navigator.userAgent)
+      // Only override a supported, restorable vendor policy. An unknown
+      // runtime/default must keep the ordinary HLS configuration.
+      const normalGapPadding = desiredStartupPadding === undefined ? undefined : Hls.DefaultConfig?.skipBufferHolePadding
+      const nativeStartupPadding = desiredStartupPadding !== undefined
+        && typeof normalGapPadding === 'number' && Number.isFinite(normalGapPadding)
+        && normalGapPadding > desiredStartupPadding ? desiredStartupPadding : undefined
       const player = new Hls({
         enableWorker: false,
         lowLatencyMode: false,
@@ -958,7 +964,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       })
       hls = player
       hlsRef.current = player
-      if (normalGapPadding !== undefined) {
+      if (nativeStartupPadding !== undefined && normalGapPadding !== undefined) {
         restoreHlsStartupGapPolicy = () => {
           if (!live || hls !== player || hlsRef.current !== player || !decoderCurrent()
               || el.readyState < 2 || el.seeking || el.paused || userPaused.current) return
