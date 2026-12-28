@@ -459,6 +459,23 @@
   cursor: pointer;
 }
 .anp-seek-feedback-action:hover { background: rgb(235 243 255 / .15); }
+.anp-error-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block: 4px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger, #e5484d);
+  border-radius: var(--geometry-radius-control, 10px);
+  background: rgb(229 72 77 / .12);
+  color: var(--anp-ink, var(--text));
+  font-size: .85rem;
+}
+.anp-error-feedback > [role='alert'] { flex: 1 1 12rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.anp-error-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.anp-repeat-one { font-size: .68rem; font-weight: 700; margin-inline-start: 2px; }
+.anp-controls .anp-eq-btn { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 44px; padding-inline: 10px; }
 .audio-phone-sheet .anp-seek-feedback {
   max-inline-size: 27rem;
   margin: 4px auto 8px;

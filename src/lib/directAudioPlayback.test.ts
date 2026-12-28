@@ -14,6 +14,12 @@ describe('guarded finite audio decoder bytes', () => {
     expect(request).toHaveBeenCalledWith(root, { cache: 'no-store', redirect: 'error', credentials: 'omit', signal: owner })
     expect(result.type).toBe('audio/mp4')
     expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    const flacResult = await readGuardedDirectAudio(
+      root,
+      owner,
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array([4, 5]), { headers: { 'content-type': 'audio/flac' } })),
+    )
+    expect(flacResult.type).toBe('audio/flac')
     for (const bad of [root + '/file', root + '?query', 'https://localhost/a.mp3', 'http://kstream.localhost/' + 'a'.repeat(32), 'kstream://localhost/downloads/1/a.mp3']) {
       await expect(readGuardedDirectAudio(bad, owner, request)).rejects.toThrow('Could not open')
     }

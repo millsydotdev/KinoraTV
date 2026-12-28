@@ -3,7 +3,7 @@ import { orderAlbumTracks } from './localMusicBrowse'
 import { MAX_LOCAL_PLAYLISTS, MAX_PLAYLIST_TRACKS, playlistName } from './localMusicPlaylists'
 
 export const MAX_SMART_MUSIC_RULE = 120
-export type SmartMusicField = 'title' | 'artist' | 'album'
+export type SmartMusicField = 'any' | 'title' | 'artist' | 'album'
 export type SmartMusicSort = 'title' | 'album'
 export type SmartMusicDraft = { name: string; field: SmartMusicField; query: string; sort: SmartMusicSort }
 export type SmartMusicPlaylist = SmartMusicDraft & { id: string }
@@ -19,7 +19,7 @@ export function smartMusicDraft(draft: SmartMusicDraft): SmartMusicDraft | null 
   const name = playlistName(draft.name)
   const query = draft.query.replace(/[\u0000-\u001f\u007f]/g, '').trim()
   if (!name || !query || query.length > MAX_SMART_MUSIC_RULE ||
-      !['title', 'artist', 'album'].includes(draft.field) ||
+      !['any', 'title', 'artist', 'album'].includes(draft.field) ||
       !['title', 'album'].includes(draft.sort)) return null
   return { name, field: draft.field, query, sort: draft.sort }
 }
@@ -81,7 +81,9 @@ export function resolveSmartMusic(
     !!track && libraryIds.has(track.libraryId) &&
     track.streamUrl === localOrigin + '/local/' + track.id + '/stream' &&
     (track.format === 'wav' || track.format === 'flac') &&
-    normalize(track[rule.field] ?? '').includes(needle),
+    (rule.field === 'any'
+      ? [track.title, track.artist, track.album].some((value) => normalize(value ?? '').includes(needle))
+      : normalize(track[rule.field] ?? '').includes(needle)),
   )
   if (rule.sort === 'title') {
     matches.sort((a, b) => compare(a.title, b.title) || a.id.localeCompare(b.id))

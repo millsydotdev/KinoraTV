@@ -32,6 +32,23 @@ describe('smart local Music playlists', () => {
     expect(result.tracks.at(-1)?.id).toBe('la_t500')
   })
 
+  it('matches across title, artist, and album when field is any while preserving ownership checks', () => {
+    const tracks = [
+      song('la_title', { title: 'Midnight Echo', artist: 'Other', album: 'Plain' }),
+      song('la_artist', { title: 'Plain', artist: 'Midnight Collective', album: 'Plain' }),
+      song('la_album', { title: 'Plain', artist: 'Other', album: 'After Midnight' }),
+      song('la_unowned', { title: 'Midnight', libraryId: 'missing' }),
+    ]
+    const result = resolveSmartMusic(
+      { name: 'Midnight Mix', field: 'any', query: 'midnight', sort: 'title' },
+      tracks,
+      new Set(['mine']),
+      origin,
+    )
+    expect(result.count).toBe(3)
+    expect(result.tracks.map((track) => track.id)).toEqual(['la_title', 'la_album', 'la_artist'])
+  })
+
   it('never rewrites the sibling profile, manual playlists, or a refused/stale/unknown record', () => {
     const manual = 'kinora.local_music_playlists.v1.owner'
     const data = new Map([[manual, 'manual bytes'], [smartMusicStorageKey('guest'), '{"version":1,"lists":[]}']])

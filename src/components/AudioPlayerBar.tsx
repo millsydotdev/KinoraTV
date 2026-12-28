@@ -3,6 +3,8 @@ import { AudioQueuePersistenceNotice } from './AudioQueuePersistenceNotice'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IngestError, isTauri, isKstreamUrl, kstreamOrigin, openStream, closeStream } from '../lib/native'
+import { mediaServerManager, parseMediaServerMusicStreamRef } from '../lib/mediaServer'
+import { MediaServerCatalogueAccessError } from '../lib/mediaServer/transport'
 import { attachHlsMedia } from '../lib/playback'
 import { attachDashAudio, isDashAudioManifest, isLocalDashPreview } from '../lib/dashAudio'
 import { clearMediaSessionPositionState, updateMediaSessionPositionState } from '../lib/mediaSession'
@@ -144,6 +146,7 @@ interface AudioPlayerBarProps {
   onCycleRepeatMode?: () => void
   onRemoveFromQueue?: (snapshot: readonly AudioTrackState[], index: number) => void
   onMoveInQueue?: (snapshot: readonly AudioTrackState[], index: number, direction: QueueMove) => void
+  onPlayQueuedTrack?: (snapshot: readonly AudioTrackState[], index: number) => void
   onClearQueue?: () => void
   sleepTimerRemaining?: number | null
   onSetSleepTimer?: (mins: number | null) => void
@@ -179,6 +182,7 @@ export function AudioPlayerBar({
   onCycleRepeatMode,
   onRemoveFromQueue,
   onMoveInQueue,
+  onPlayQueuedTrack,
   onClearQueue,
   sleepTimerRemaining = null,
   onSetSleepTimer,
@@ -221,9 +225,11 @@ export function AudioPlayerBar({
   const [confirmedAudio, setConfirmedAudio] = useState<AudioTrackState | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
   // The actual native admission determines whether this will use a finite
-  // Blob. Before that admission, do not bind Linux spoken-audio to DSP.
+  // Blob. Before that admission, do not bind Linux external direct audio to DSP.
   const nativeExternalSpoken = Boolean(track && isTauri() && typeof navigator !== 'undefined' && /\bLinux\b/i.test(navigator.userAgent) &&
-    (track.mediaType === 'podcast' || track.mediaType === 'audiobook') && !isKstreamUrl(track.streamUrl) && !track.streamUrl.startsWith('blob:'))
+    (track.mediaType === 'podcast' || track.mediaType === 'audiobook' ||
+      (track.mediaType === 'music' && !/^la_[A-Za-z0-9]{1,32}$/.test(track.id))) &&
+    !isKstreamUrl(track.streamUrl) && !track.streamUrl.startsWith('blob:'))
   // A previously routed MediaElementAudioSourceNode remains bound to its
   // element. Give each potentially deferred native owner its own decoder.
   const audioElementKey = nativeExternalSpoken && track
@@ -386,6 +392,12 @@ export function AudioPlayerBar({
     playOccurrenceRef.current += 1
     if (!isPlaying && !sourceReadyRef.current && !loading) setRetryAttempt((attempt) => attempt + 1)
     onTogglePlay()
+  }
+  const handleRetryPlayback = () => {
+    playOccurrenceRef.current += 1
+    setError(null)
+    setRetryAttempt((attempt) => attempt + 1)
+    if (!isPlaying) onTogglePlay()
   }
   const transportToggleRef = useRef(handleTogglePlay)
   transportToggleRef.current = handleTogglePlay
@@ -1137,12 +1149,22 @@ export function AudioPlayerBar({
       let transport: 'dash' | 'hls' | 'direct' = isDashAudioManifest(src) ? 'dash' : /\.m3u8(\?|$)/i.test(src) ? 'hls' : 'direct'
       try {
         if (irreversibleGraphFailureRef.current === audioRef.current) throw new DirectAudioOpenError(AUDIO_GRAPH_REFUSAL)
+        let forceDirectStream = false
+        const msAudio = parseMediaServerMusicStreamRef(src)
+        if (msAudio) {
+          setPlaybackPhase('resolving')
+          const resolved = await mediaServerManager.resolveMusicTrackStream(msAudio.serverId, msAudio.libraryId, msAudio.trackId)
+          if (!active) return
+          src = resolved.streamUrl
+          forceDirectStream = resolved.direct
+          transport = 'direct'
+        }
         const native = isTauri()
         const localTrack = currentTrack.mediaType === 'music' && /^la_[A-Za-z0-9]{1,32}$/.test(currentTrack.id)
           && src === `${kstreamOrigin()}/local/${currentTrack.id}/stream`
         if (native && !localTrack && !isKstreamUrl(src) && !src.startsWith('blob:')) {
           setPlaybackPhase('resolving')
-          const opened = await openStream(src)
+          const opened = forceDirectStream ? await openStream(src, { direct: true }) : await openStream(src)
           if (!active) {
             if (opened && opened.session > 0) closeStream(opened.session).catch(() => {})
             return
@@ -1152,7 +1174,7 @@ export function AudioPlayerBar({
             src = opened.url
             transport = opened.format ?? (transport === 'dash' ? 'dash' : 'direct')
             directAudioBridge = native && /\bLinux\b/i.test(navigator.userAgent) && opened.format === 'direct'
-              && (currentTrack.mediaType === 'podcast' || currentTrack.mediaType === 'audiobook')
+              && (currentTrack.mediaType === 'podcast' || currentTrack.mediaType === 'audiobook' || (currentTrack.mediaType === 'music' && !localTrack))
           }
         }
 
@@ -1296,7 +1318,21 @@ export function AudioPlayerBar({
         }
       } catch (error) {
         if (active) {
-          const refusal = error instanceof SavedWavOpenError || error instanceof DirectAudioOpenError ? error.message : audioOpenRefusal(error)
+          const refusal = error instanceof SavedWavOpenError || error instanceof DirectAudioOpenError
+            ? error.message
+            : error instanceof MediaServerCatalogueAccessError
+              ? (error.status === 401 || error.status === 403
+                  ? 'This audio source requires sign-in or permission. Check the connected source.'
+                  : undefined)
+              : error instanceof Error && (
+                  error.message.startsWith('Connect and enable') ||
+                  error.message.startsWith('Music source changed') ||
+                  error.message.startsWith('Cached information only') ||
+                  error.message.startsWith('Plex track does not expose') ||
+                  error.message.startsWith('Plex returned an unowned')
+                )
+                ? error.message
+                : audioOpenRefusal(error)
           if (directAudioBridge || irreversibleGraphFailureRef.current === audioRef.current) {
             sourceReadyRef.current = null
             releaseActiveSession()
@@ -1619,6 +1655,14 @@ export function AudioPlayerBar({
                 <span className="audio-queue-item-provider">{item.collectionTitle || catalogueTrackPublisherLabel(item)}</span>
               </div>
               <div className="audio-queue-item-actions">
+                {onPlayQueuedTrack && (
+                  <button type="button" className="icon-btn" data-queue-play
+                    title="Play now"
+                    aria-label={`Play ${item.name} from queue (queue item ${idx + 1})`}
+                    onClick={() => onPlayQueuedTrack(queue, idx)}>
+                    <Icon name="play" size={14} />
+                  </button>
+                )}
                 {onMoveInQueue && queue.length > 1 && ([-1, 1] as const).map((direction) => (
                   <button key={direction} type="button" className="icon-btn" data-queue-move={direction}
                     disabled={idx + direction < 0 || idx + direction >= queue.length}
@@ -1684,6 +1728,9 @@ export function AudioPlayerBar({
       track={track}
       isPlaying={isPlaying}
       playbackStatus={status}
+      playbackError={error}
+      onRetryPlayback={handleRetryPlayback}
+      onDismissError={() => setError(null)}
       seekFeedback={seekFeedback}
       volume={volume}
       onTogglePlay={handleTogglePlay}
@@ -2261,6 +2308,9 @@ export function AudioPlayerBar({
                 <Icon name="close" size={14} />
               </button>
             </div>
+            <button type="button" className="btn btn-secondary btn-small audio-player-retry" onClick={handleRetryPlayback}>
+              Retry
+            </button>
           </div>
         )}
         {!error && playbackPhase && (

@@ -98,6 +98,23 @@ function RecordingTiming({ rec, format, diagnostics = false }: { rec: Recording;
   </div>
 }
 
+type DeleteOutcome = 'checking' | 'still-present' | 'removed' | 'changed' | 'unknown'
+type DeleteFeedback = {
+  expected: Recording
+  outcome: DeleteOutcome
+  rejected: boolean
+  awaitingAvailabilityChange: boolean
+}
+
+function classifyDeleteReadback(expected: Recording, rows: readonly Recording[] | undefined): Exclude<DeleteOutcome, 'checking'> {
+  if (rows === undefined) return 'unknown'
+  if (rows.every((entry) => Boolean(entry.id) && entry.id !== expected.id)) return 'removed'
+  const current = recordingOwners(rows).get(expected.id)
+  if (!current) return 'unknown'
+  if (!sameRecordingLogicalOwner(expected, current) || expected.title !== current.title) return 'changed'
+  return 'still-present'
+}
+
 export function Recordings() {
   const profiles = useProfiles()
   const { id, createdAt } = profiles.activeProfile
@@ -108,7 +125,7 @@ export function Recordings() {
 function RecordingsView() {
   const store = useStore()
   const toast = useToast()
-  const { startTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
+  const { startTask, updateTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const profiles = useProfiles()
   const latestProfiles = useRef(profiles)
   latestProfiles.current = profiles
@@ -165,7 +182,8 @@ function RecordingsView() {
   }, [linkedDiagnosticId, routeParams, setRouteParams])
   const [deletingRecordingId, setDeletingRecordingId] = useState<string | null>(null)
   const deleteLock = useRef(false)
-  const [deleteFailure, setDeleteFailure] = useState<{ id: string; title: string } | null>(null)
+  const deleteCheckSeq = useRef(0)
+  const [deleteFeedback, setDeleteFeedback] = useState<DeleteFeedback | null>(null)
   const dismissDelete = () => {
     if (!deleteLock.current) setDeleteTarget(null)
   }
@@ -206,18 +224,78 @@ function RecordingsView() {
   const linkedAuthority = linkedDiagnosticId === null || (nativeDvr && store.dvrAvailability === 'available')
   const diagnosticRecording = diagnosticId !== null && linkedAuthority ? owners.get(diagnosticId) ?? undefined : undefined
   const diagnosticTarget = diagnosticRecording?.status === 'failed' ? diagnosticRecording : undefined
-  const unknownDeleteStatus = deleteFailure && (isCheckingDvr || cannotReadDvr) ? deleteFailure.id : null
+  const unknownDeleteStatus = deleteFeedback && (deleteFeedback.outcome === 'checking' || deleteFeedback.outcome === 'unknown')
+    ? deleteFeedback.expected.id
+    : null
   const pendingDvrUpdates = recordings.some((rec) => rec.status === 'scheduled' || rec.status === 'recording')
   const refreshInFlight = useRef(false)
+  const reconcileDeleteReadback = useCallback((readback: Recording[] | undefined) => {
+    if (!currentView() || readback === undefined) return
+    setDeleteFeedback((previous) => {
+      if (!previous || (previous.outcome !== 'unknown' && previous.outcome !== 'checking' && previous.outcome !== 'still-present')) {
+        return previous
+      }
+      const nextOutcome = classifyDeleteReadback(previous.expected, readback)
+      if (previous.outcome === 'still-present' && nextOutcome === 'still-present') return previous
+      if (nextOutcome === 'unknown') return previous
+      return { ...previous, outcome: nextOutcome, awaitingAvailabilityChange: false }
+    })
+  }, [])
   const refreshDvr = useCallback(async () => {
     if (!nativeDvr || refreshInFlight.current) return
     refreshInFlight.current = true
     try {
-      await store.refreshDvrState()
+      const readback = await store.refreshDvrState()
+      reconcileDeleteReadback(readback)
     } finally {
       refreshInFlight.current = false
     }
-  }, [nativeDvr, store.refreshDvrState])
+  }, [nativeDvr, store.refreshDvrState, reconcileDeleteReadback])
+  const recheckDelete = useCallback(async () => {
+    if (refreshInFlight.current || !deleteFeedback || deleteFeedback.outcome !== 'unknown') return
+    const seq = ++deleteCheckSeq.current
+    const expected = deleteFeedback.expected
+    const wasRejected = deleteFeedback.rejected
+    refreshInFlight.current = true
+    setDeleteFeedback({ expected, outcome: 'checking', rejected: wasRejected, awaitingAvailabilityChange: false })
+    try {
+      const readback = await store.refreshDvrState()
+      if (!currentView() || seq !== deleteCheckSeq.current) return
+      const nextOutcome = classifyDeleteReadback(expected, readback)
+      setDeleteFeedback({
+        expected,
+        outcome: nextOutcome,
+        rejected: wasRejected,
+        awaitingAvailabilityChange: nextOutcome === 'unknown' ? store.dvrAvailability !== 'available' : false,
+      })
+    } catch {
+      if (!currentView() || seq !== deleteCheckSeq.current) return
+      setDeleteFeedback({
+        expected,
+        outcome: 'unknown',
+        rejected: wasRejected,
+        awaitingAvailabilityChange: store.dvrAvailability !== 'available',
+      })
+    } finally {
+      refreshInFlight.current = false
+    }
+  }, [deleteFeedback, store.refreshDvrState, store.dvrAvailability])
+
+  useEffect(() => {
+    if (!deleteFeedback) return
+    if (deleteFeedback.outcome === 'unknown' && !deleteFeedback.awaitingAvailabilityChange && (isCheckingDvr || cannotReadDvr)) {
+      setDeleteFeedback((previous) => previous && previous.outcome === 'unknown'
+        ? { ...previous, awaitingAvailabilityChange: true }
+        : previous)
+      return
+    }
+    if (deleteFeedback.outcome === 'unknown' && deleteFeedback.awaitingAvailabilityChange && !isCheckingDvr && !cannotReadDvr) {
+      const nextOutcome = classifyDeleteReadback(deleteFeedback.expected, recordings)
+      setDeleteFeedback((previous) => previous && previous.outcome === 'unknown'
+        ? { ...previous, outcome: nextOutcome, awaitingAvailabilityChange: false }
+        : previous)
+    }
+  }, [deleteFeedback, isCheckingDvr, cannotReadDvr, recordings])
 
   useEffect(() => {
     if (!nativeDvr) return
@@ -248,41 +326,110 @@ function RecordingsView() {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [ruleModalOpen, deleteTarget, diagnosticId, dismissDiagnostics])
 
+  const settleRejectedDeleteReadback = (
+    task: string,
+    rec: Recording,
+    outcome: Exclude<DeleteOutcome, 'checking'>,
+    seq: number,
+  ) => {
+    if (!currentView() || seq !== deleteCheckSeq.current) {
+      unconfirmTask(task, 'The originating view or profile changed before this deletion could be confirmed.')
+      return
+    }
+    if (outcome === 'still-present') {
+      failTask(task, 'Could not delete the recording.')
+      setDeleteFeedback({ expected: rec, outcome: 'still-present', rejected: true, awaitingAvailabilityChange: false })
+      toast(`Could not delete "${rec.title}"`)
+      return
+    }
+    if (outcome === 'removed') {
+      unconfirmTask(task, 'The recording is no longer present, though the delete request did not confirm cleanly.')
+      setDeleteFeedback({ expected: rec, outcome: 'removed', rejected: true, awaitingAvailabilityChange: false })
+      toast(`"${rec.title}" is no longer in Recordings.`)
+      return
+    }
+    if (outcome === 'changed') {
+      unconfirmTask(task, 'The recording changed before this deletion could be confirmed. Check Recordings before trying again.')
+      setDeleteFeedback({ expected: rec, outcome: 'changed', rejected: true, awaitingAvailabilityChange: false })
+      toast('Recording changed. Check Recordings before trying again.')
+      return
+    }
+    unconfirmTask(task, 'Could not confirm whether the recording was deleted. Refresh Recordings to check.')
+    setDeleteFeedback({ expected: rec, outcome: 'unknown', rejected: true, awaitingAvailabilityChange: false })
+    toast('Deletion could not be confirmed. Refresh Recordings to check.')
+  }
+
   const executeDelete = async (rec: Recording) => {
-    if (deleteLock.current || deleteConsentChanged || pendingDeleteTargetChange || isCheckingDvr || cannotReadDvr) return
+    if (!currentView() || !hasExactOwner(rec) || deleteLock.current || deleteConsentChanged || pendingDeleteTargetChange || isCheckingDvr || cannotReadDvr || unknownDeleteStatus === rec.id) return
+    const seq = ++deleteCheckSeq.current
     deleteLock.current = true
     setDeletingRecordingId(rec.id)
-    setDeleteFailure(null)
+    setDeleteFeedback(null)
     const task = startTask('Delete recording', 'Waiting for the recorder…', undefined, 'profile', 'recording-delete')
+    let lockReleased = false
+    const releaseLock = () => {
+      if (lockReleased) return
+      lockReleased = true
+      deleteLock.current = false
+      if (currentView()) setDeletingRecordingId(null)
+    }
     try {
       const snapshot = await store.deleteRecording(rec.id, true)
-      const removed = snapshot !== undefined && snapshot.every((entry) => entry.id && entry.id !== rec.id)
-      if (removed) completeTask(task, 'Recording removed.')
+      if (!currentView() || seq !== deleteCheckSeq.current) {
+        unconfirmTask(task, 'The originating view or profile changed before this deletion could be confirmed.')
+        return
+      }
+      const outcome = classifyDeleteReadback(rec, snapshot)
+      if (outcome === 'removed') completeTask(task, 'Recording removed.')
+      else if (outcome === 'changed') unconfirmTask(task, 'The recording changed before this deletion could be confirmed. Check Recordings before trying again.')
       else unconfirmTask(task, 'The recording list could not confirm the deletion. Open Recordings to check its current state.')
-      if (!currentView()) return
       requestAnimationFrame(() => {
         if (currentView() && document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
       })
-      toast(removed ? `Deleted "${rec.title}"` : 'Deletion could not be confirmed. Refresh Recordings to check.')
+      toast(
+        outcome === 'removed'
+          ? `Deleted "${rec.title}"`
+          : outcome === 'changed'
+            ? 'Recording changed. Check Recordings before trying again.'
+            : 'Deletion could not be confirmed. Refresh Recordings to check.',
+      )
       setDeleteTarget(null)
-    } catch {
-      failTask(task, 'Could not delete the recording.')
-      if (!currentView()) return
-      setDeleteFailure({ id: rec.id, title: rec.title })
-      try {
-        await store.refreshDvrState()
-      } finally {
-        if (currentView()) setDeleteTarget(null)
+      if (outcome !== 'removed') {
+        setDeleteFeedback({ expected: rec, outcome, rejected: false, awaitingAvailabilityChange: false })
       }
+    } catch {
+      if (!currentView() || seq !== deleteCheckSeq.current) {
+        unconfirmTask(task, 'The originating view or profile changed before this deletion could be confirmed.')
+        return
+      }
+      updateTask(task, { stage: 'Checking current recording status…' })
+      setDeleteTarget(null)
+      releaseLock()
+      setDeleteFeedback({ expected: rec, outcome: 'checking', rejected: true, awaitingAvailabilityChange: false })
+      let readback: Recording[] | undefined
+      let readbackFailed = false
+      try {
+        readback = await store.refreshDvrState()
+      } catch {
+        readbackFailed = true
+      }
+      if (!currentView() || seq !== deleteCheckSeq.current) {
+        unconfirmTask(task, 'The originating view or profile changed before this deletion could be confirmed.')
+        return
+      }
+      const outcome = readbackFailed ? 'unknown' : classifyDeleteReadback(rec, readback)
+      settleRejectedDeleteReadback(task, rec, outcome, seq)
+      requestAnimationFrame(() => {
+        if (currentView() && document.activeElement === document.body) searchRef.current?.focus({ preventScroll: true })
+      })
     } finally {
-      deleteLock.current = false
-      if (currentView()) setDeletingRecordingId(null)
+      releaseLock()
     }
   }
   const storage = store.dvrStorageInfo
   const config = store.dvrConfig
 
-  const lastKnownUnconfirmed = unknownDeleteStatus ? recordings.find(rec => rec.id === unknownDeleteStatus) : undefined
+  const lastKnownUnconfirmed = unknownDeleteStatus ? owners.get(unknownDeleteStatus) ?? undefined : undefined
   const unconfirmedTab = lastKnownUnconfirmed?.status === 'cancelled' ? 'failed' : lastKnownUnconfirmed?.status
   const counts = useMemo(() => {
     const confirmed = recordings.filter(row=>!recordingFinishPending(row))
@@ -415,7 +562,9 @@ function RecordingsView() {
   }
 
   const handleDelete = (rec: Recording) => {
-    if (hasExactOwner(rec) && !cannotReadDvr && !scheduleChangePending(rec.id)) setDeleteTarget(rec)
+    if (hasExactOwner(rec) && !cannotReadDvr && unknownDeleteStatus !== rec.id && !scheduleChangePending(rec.id) && !captureBlocked(rec)) {
+      setDeleteTarget(rec)
+    }
   }
 
   const openRuleForm = (rule: SeriesRule | null, opener: HTMLButtonElement) => {
@@ -640,19 +789,41 @@ function RecordingsView() {
         </section>
       )}
 
-      {deleteFailure && (
+      {deleteFeedback && (
         <section className="recordings-delete-notice" aria-label="Recording deletion">
           <Icon name="warning" size={20} />
-          <div role="alert">
-            <h2>Could not delete “{deleteFailure.title}”.</h2>
-            <p>{isCheckingDvr
-              ? 'Checking the recording’s current status…'
-              : cannotReadDvr
-                ? 'Its current status is unconfirmed. Refresh before trying again.'
-                : 'The list now shows its current DVR status.'}</p>
+          <div role={deleteFeedback.outcome === 'still-present' && deleteFeedback.rejected ? 'alert' : 'status'}>
+            <h2>
+              {deleteFeedback.outcome === 'checking'
+                ? `Checking “${deleteFeedback.expected.title}”…`
+                : deleteFeedback.outcome === 'removed'
+                  ? `“${deleteFeedback.expected.title}” is no longer in Recordings.`
+                  : deleteFeedback.outcome === 'changed'
+                    ? `“${deleteFeedback.expected.title}” changed before deletion was confirmed.`
+                    : deleteFeedback.outcome === 'unknown'
+                      ? `Deletion of “${deleteFeedback.expected.title}” could not be confirmed.`
+                      : deleteFeedback.rejected
+                        ? `Could not delete “${deleteFeedback.expected.title}”.`
+                        : `Deletion of “${deleteFeedback.expected.title}” could not be confirmed.`}
+            </h2>
+            <p>
+              {deleteFeedback.outcome === 'checking'
+                ? 'The delete request did not confirm. Checking current DVR status before allowing retry.'
+                : deleteFeedback.outcome === 'removed'
+                  ? (deleteFeedback.rejected
+                    ? 'The delete request did not return confirmation, but a fresh DVR check shows the recording is gone.'
+                    : 'A fresh DVR check shows the recording is gone.')
+                  : deleteFeedback.outcome === 'changed'
+                    ? 'The current entry with this ID does not match the recording you selected. Review the current recording before taking any action.'
+                    : deleteFeedback.outcome === 'unknown'
+                      ? 'Current DVR status could not be checked. Refresh before trying again.'
+                      : deleteFeedback.rejected
+                        ? 'Fresh DVR status confirms this recording is still present. You can try deleting it again.'
+                        : 'This recording is still present in Recordings. Check its current state before trying again.'}
+            </p>
           </div>
-          {cannotReadDvr && (
-            <button type="button" className="btn btn-secondary btn-small" onClick={() => { void refreshDvr() }}>
+          {deleteFeedback.outcome === 'unknown' && (
+            <button type="button" className="btn btn-secondary btn-small" disabled={isCheckingDvr} onClick={() => { void recheckDelete() }}>
               Refresh DVR status
             </button>
           )}
@@ -845,7 +1016,7 @@ function RecordingsView() {
                   </button>
                 )}
 
-                {hasExactOwner(rec) && rec.status === 'scheduled' && (
+                {hasExactOwner(rec) && rec.status === 'scheduled' && unknownDeleteStatus !== rec.id && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-small"
@@ -880,7 +1051,7 @@ function RecordingsView() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  disabled={!hasExactOwner(rec) || isCheckingDvr || cannotReadDvr || scheduleChangePending(rec.id) || captureBlocked(rec)}
+                  disabled={!hasExactOwner(rec) || isCheckingDvr || cannotReadDvr || unknownDeleteStatus === rec.id || scheduleChangePending(rec.id) || captureBlocked(rec)}
                   onClick={() => handleDelete(rec)}
                   aria-label={`Delete ${rec.title}`}
                 >
@@ -1061,7 +1232,13 @@ function RecordingsView() {
                   : 'This will remove the entry from your DVR list. This action cannot be undone.'}
             </p>
             {!deletingRecordingId && (deleteConsentChanged && !isCheckingDvr && !cannotReadDvr ? (
-              <p role="alert">This recording changed. Close this dialog and review the current recording before deleting it.</p>
+              <p role="alert">
+                {owners.get(deleteTarget.id) === undefined
+                  ? 'This recording is no longer in Recordings. Close this dialog to view the current list.'
+                  : owners.get(deleteTarget.id) === null
+                    ? 'This recording identity could not be confirmed. Close this dialog and refresh Recordings.'
+                    : 'This recording changed. Close this dialog and review the current recording before deleting it.'}
+              </p>
             ) : cannotReadDvr ? (
               <p role="alert">The current DVR status could not be checked. Close this dialog and refresh Recordings before trying again.</p>
             ) : isCheckingDvr || pendingDeleteTargetChange ? (

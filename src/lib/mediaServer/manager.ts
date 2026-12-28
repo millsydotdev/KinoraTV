@@ -625,6 +625,47 @@ export class MediaServerManager {
     return Boolean(receipt&&this.ownsMusicCatalogue(receipt.owner,catalogue.libraryId,receipt.token,receipt.operation))
   }
 
+  /** Resolves an authenticated direct audio stream URL for an enabled music library track. */
+  async resolveMusicTrackStream(serverId: string, libraryId: string, trackId: string): Promise<{ streamUrl: string; direct: true }> {
+    await this.ensureCredentials()
+    if (!musicCatalogueId(serverId) || !musicCatalogueId(libraryId) || !musicCatalogueId(trackId)) {
+      throw Error('Invalid media-server music track identity.')
+    }
+    const owner = this.readServersStrict().find(row => row.id === serverId)
+    const token = this.credentialTokens.get(serverId) || ''
+    const accessIssue = this.getCatalogueAccessIssue(serverId)
+    if (accessIssue) throw Error(describeMediaServerCatalogueAccess(accessIssue))
+    if (!owner || this.isGuarded(owner) || !usableToken(token) || !this.hasMusicLibrary(owner, libraryId) || this.catalogueMutations.has(serverId)) {
+      throw Error('Connect and enable the exact music library in Sources before playing.')
+    }
+    const owns = () => {
+      if (this.catalogueMutations.has(serverId) || (this.credentialTokens.get(serverId) || '') !== token || this.getCatalogueAccessIssue(serverId)) {
+        return false
+      }
+      try {
+        const current = this.readServersStrict().find(row => row.id === serverId)
+        return Boolean(current && !this.isGuarded(current) && sameCatalogueScope(current, owner) && this.hasMusicLibrary(current, libraryId))
+      } catch {
+        return false
+      }
+    }
+    try {
+      if (!owns()) throw new CatalogueSourceChanged()
+      const resolved = await this.getAdapter({ ...owner, authToken: token }).resolveMusicStream(trackId, owns)
+      if (!owns()) throw new CatalogueSourceChanged()
+      return { streamUrl: resolved.streamUrl, direct: true }
+    } catch (error) {
+      const retired = !owns()
+      if (!retired && error instanceof MediaServerCatalogueAccessError && error.status === 401) {
+        this.musicCatalogueOperations.delete(serverId)
+      }
+      if (error instanceof CatalogueSourceChanged || retired) {
+        throw Error('Music source changed before playback was ready.')
+      }
+      throw error
+    }
+  }
+
   private hasMusicLibrary(owner:MediaServerConfig,libraryId:string):boolean{
     const libraries=owner.libraries
     if(!Array.isArray(libraries)||libraries.some(library=>!library||!musicCatalogueId(library.id))||

@@ -3,7 +3,16 @@
 // The native stream still owns the URL, network policy and cancellation.
 export const MAX_DIRECT_AUDIO_BYTES = 32 * 1024 * 1024
 const opaqueRoot = /^kstream:\/\/localhost\/[a-f0-9]{32}$/
-const audioTypes = new Set(['audio/mp4', 'audio/mpeg', 'audio/aac'])
+const audioTypes = new Set([
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/aac',
+  'audio/flac',
+  'audio/x-flac',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+])
 
 export class DirectAudioOpenError extends Error {}
 const unavailable = () => new DirectAudioOpenError('Could not open this audio source. Check the connection, then try again.')

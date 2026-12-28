@@ -975,4 +975,138 @@ describe('DownloadsModal', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(host.textContent).toContain('Dune: Part Two')
   })
+
+  it('shows a fallback reason when a failed download has no errorMessage', async () => {
+    const failedWithoutMessage = { ...mockItems[0]!, status: 'failed' as const, errorMessage: null }
+    vi.mocked(nativeModule.getDownloads).mockResolvedValueOnce([failedWithoutMessage])
+
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+
+    expect(host.querySelector('.download-status-badge')?.textContent).toBe('Failed')
+    expect(host.textContent).toContain('Download failed. Select Retry to try again.')
+    expect(host.querySelector('button[aria-label="Retry download Interstellar"]')).not.toBeNull()
+  })
+
+  it('reports failed retries honestly and recovers when a subsequent retry succeeds', async () => {
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Connection interrupted' }
+    const started = { ...failed, status: 'downloading' as const, errorMessage: null }
+    const failedAgain = { ...failed, status: 'failed' as const, errorMessage: 'HTTP 404 Not Found' }
+    let settleRetry!: (item: nativeModule.DownloadItem) => void
+
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([failed])
+      .mockResolvedValueOnce([failedAgain])
+      .mockResolvedValueOnce([started])
+    vi.mocked(nativeModule.resumeDownload)
+      .mockImplementationOnce(() => new Promise((resolve) => { settleRetry = resolve }))
+      .mockResolvedValueOnce(started)
+
+    try {
+      await act(async () => root.render(
+        <BackgroundTaskProvider>
+          <DownloadsModal open onClose={vi.fn()} />
+          <BackgroundTaskTrigger />
+        </BackgroundTaskProvider>,
+      ))
+
+      const retryBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label="Retry download Interstellar"]')!
+      await act(async () => retryBtn().click())
+
+      expect(host.querySelector('.download-status-badge')?.textContent).toBe('Retrying')
+      expect(retryBtn().getAttribute('aria-disabled')).toBe('true')
+
+      await act(async () => settleRetry(started))
+
+      expect(host.querySelector('.download-status-badge')?.textContent).toBe('Failed')
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe('Retry failed: HTTP 404 Not Found')
+      expect(host.textContent).toContain('HTTP 404 Not Found')
+      expect(retryBtn().getAttribute('aria-disabled')).toBe('false')
+
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskPop = host.querySelector('.ds-task-pop')!
+      expect(taskPop.textContent).toContain('Failed')
+      expect(taskPop.textContent).toContain('Could not retry this download.')
+      expect(taskPop.textContent).not.toContain('Not confirmed')
+      expect(taskPop.textContent).not.toContain('HTTP 404 Not Found')
+
+      await act(async () => retryBtn().click())
+
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('.download-status-badge')?.textContent).toBe('Downloading')
+      expect(taskPop.textContent).toContain('Download in progress.')
+    } finally {
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('surfaces IngestError retry failures without leaking raw non-IngestError paths', async () => {
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    const failed = { ...mockItems[0]!, status: 'failed' as const, errorMessage: 'Connection interrupted' }
+    vi.mocked(nativeModule.getDownloads).mockResolvedValue([failed])
+    vi.mocked(nativeModule.resumeDownload)
+      .mockRejectedValueOnce(new nativeModule.IngestError('network', 'Could not reach the source.'))
+      .mockRejectedValueOnce(new Error('/secret/path/file.mp4 failed'))
+
+    try {
+      await act(async () => root.render(
+        <BackgroundTaskProvider>
+          <DownloadsModal open onClose={vi.fn()} />
+          <BackgroundTaskTrigger />
+        </BackgroundTaskProvider>,
+      ))
+
+      const retryBtn = () => host.querySelector<HTMLButtonElement>('button[aria-label="Retry download Interstellar"]')!
+      await act(async () => retryBtn().click())
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not reach the source.')
+
+      await act(async () => retryBtn().click())
+      const alertText = host.querySelector('[role="alert"]')?.textContent
+      expect(alertText).toBe('Could not retry this download. Check its status and try again.')
+      expect(alertText).not.toContain('/secret/path')
+    } finally {
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('shows loading state without false empty state when retrying a failed load with cached rows', async () => {
+    vi.useFakeTimers()
+    const downloading = { ...mockItems[0]!, totalBytes: 0, etaSeconds: null }
+    const completed = mockItems[1]!
+    let resolveRetryLoad!: (items: nativeModule.DownloadItem[]) => void
+
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([downloading])
+      .mockRejectedValueOnce(new Error('Transient poll failure'))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRetryLoad = resolve }))
+
+    await act(async () => root.render(<DownloadsModal open onClose={vi.fn()} />))
+    expect(host.querySelector('.download-progress-fill-indeterminate')).not.toBeNull()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load downloads')
+    expect(host.querySelector('.download-progress-fill-indeterminate')).toBeNull()
+
+    // Polling must stop while loadError is active.
+    await act(async () => vi.advanceTimersByTimeAsync(1500))
+    expect(nativeModule.getDownloads).toHaveBeenCalledTimes(2)
+
+    const completedTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((tab) => tab.textContent?.includes('Completed'))!
+    await act(async () => completedTab.click())
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Retry loading downloads"]')!.click()
+    })
+    expect(host.textContent).toContain('Loading downloads...')
+    expect(host.textContent).not.toContain('No completed downloads yet')
+
+    await act(async () => resolveRetryLoad([completed]))
+    expect(host.textContent).not.toContain('Loading downloads...')
+    expect(host.textContent).toContain('Dune: Part Two')
+  })
 })

@@ -1257,4 +1257,71 @@ let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
     expect(currentLib.sleepTimerRemaining).toBeNull()
     expect(currentLib.audioQueue.map((track) => track.id)).toEqual(['beta-track'])
   })
+
+  it('isolates shuffle, repeat, server music favourites, and persistent music history per profile and supports exact queue jump', async () => {
+    const trackA: AudioTrackState = {
+      id: 'ms:srv-1:lib-1:t1', name: 'Server One', provider: 'Artist A · Album A',
+      streamUrl: 'kinora-ms-audio://srv-1/lib-1/t1', mediaType: 'music',
+    }
+    const trackB: AudioTrackState = {
+      id: 'la_local2', name: 'Local Two', provider: 'Artist B · Album B',
+      streamUrl: 'kstream://localhost/local/la_local2/stream', mediaType: 'music',
+    }
+    const trackC: AudioTrackState = { ...trackA, name: 'Server One Copy' }
+
+    currentProfileId = 'alpha-music'
+    await act(async () => root.render(<TestHookComponent />))
+
+    await act(async () => {
+      currentLib.toggleAudioShuffle()
+      currentLib.cycleAudioRepeatMode()
+      currentLib.cycleAudioRepeatMode()
+      expect(currentLib.setServerMusicFavourite('ms:srv-1:lib-1:t1', true)).toBe(true)
+      expect(currentLib.setServerMusicFavourite('ms:../bad:lib:id', true)).toBe(false)
+      expect(currentLib.addAllToQueue([trackA, trackB, trackC])).toBe(true)
+    })
+
+    expect(currentLib.audioShuffle).toBe(true)
+    expect(currentLib.audioRepeatMode).toBe('one')
+    expect([...currentLib.serverMusicFavourites]).toEqual(['ms:srv-1:lib-1:t1'])
+    expect(currentLib.mySources.some((item) => item.resourceId.includes('server-music-favourite'))).toBe(false)
+
+    // Jump directly to index 2 (trackC) using exact queue snapshot; stale snapshot is refused.
+    const snapshot = currentLib.audioQueue
+    await act(async () => {
+      expect(currentLib.playQueuedTrack([...snapshot], 2)).toBe(false)
+      expect(currentLib.playQueuedTrack(snapshot, 2)).toBe(true)
+    })
+    expect(currentLib.currentAudio).toBe(trackC)
+    expect(currentLib.audioQueue).toEqual([trackA, trackB])
+
+    // Confirm playback twice for the same occurrence -> recorded once with playCount 1.
+    await act(async () => {
+      currentLib.reportMusicHistoryPlayback(currentLib.musicHistoryOccurrence!)
+      currentLib.reportMusicHistoryPlayback(currentLib.musicHistoryOccurrence!)
+    })
+    expect(currentLib.musicHistory).toHaveLength(1)
+    expect(currentLib.musicHistory[0]).toMatchObject({ track: { id: 'ms:srv-1:lib-1:t1' }, playCount: 1 })
+
+    // Switch to beta-music: shuffle, repeat, favourites, and listening history must be isolated.
+    currentProfileId = 'beta-music'
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.audioShuffle).toBe(false)
+    expect(currentLib.audioRepeatMode).toBe('off')
+    expect(currentLib.serverMusicFavourites.size).toBe(0)
+    expect(currentLib.musicHistory).toEqual([])
+
+    // Switch back to alpha-music: shuffle, repeat, favourites, and history reload intact.
+    currentProfileId = 'alpha-music'
+    await act(async () => root.render(<TestHookComponent />))
+    expect(currentLib.audioShuffle).toBe(true)
+    expect(currentLib.audioRepeatMode).toBe('one')
+    expect([...currentLib.serverMusicFavourites]).toEqual(['ms:srv-1:lib-1:t1'])
+    expect(currentLib.musicHistory).toHaveLength(1)
+
+    await act(async () => {
+      expect(currentLib.removeMusicHistoryEntry(trackC)).toBe(true)
+    })
+    expect(currentLib.musicHistory).toEqual([])
+  })
 })

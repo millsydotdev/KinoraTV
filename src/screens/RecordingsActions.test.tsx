@@ -549,6 +549,7 @@ describe('Recordings action recovery', () => {
     })
     store.refreshDvrState.mockImplementation(async () => {
       store.recordings = [{ ...active, status: 'failed', errorMessage: 'Fixture capture stopped while deleting' }, decoy]
+      return store.recordings
     })
     const { host, unmount } = mount(store)
     const deleteButton = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!
@@ -594,5 +595,257 @@ describe('Recordings action recovery', () => {
     expect(exactCard()).toBeNull()
     expect(host.textContent).toContain('Untouched recording')
     unmount()
+  })
+
+  it('withholds definitive failure and retry while readback is pending, and reports removed when readback shows recording gone', async () => {
+    const deleteAction = deferred<Recording[] | undefined>()
+    const readbackAction = deferred<Recording[] | undefined>()
+    const decoy: Recording = { ...recording, id: 'rec-decoy', title: 'Untouched recording' }
+    const store = storeWith([recording, decoy])
+    store.deleteRecording.mockReturnValueOnce(deleteAction.promise)
+    store.refreshDvrState.mockReturnValueOnce(readbackAction.promise)
+    const { host, unmount } = mount(store, true)
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click())
+      const confirm = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Confirm Delete Recording"] button')]
+        .find(b => b.textContent?.trim() === 'Delete Permanently')!
+      await act(async () => confirm.click())
+
+      await act(async () => {
+        deleteAction.reject(new Error('IPC timeout after delete'))
+        await deleteAction.promise.catch(() => undefined)
+      })
+
+      expect(host.querySelector('[aria-label="Confirm Delete Recording"]')).toBeNull()
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('[aria-label="Recording deletion"]')?.textContent).toContain('Checking “Fixture Programme”…')
+      expect(host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')?.disabled).toBe(true)
+      expect(host.querySelector('[data-testid="recording-card-rec-fixture"]')?.textContent).toContain('Status unconfirmed')
+
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskItem = () => host.querySelector('.ds-task-item')!
+      expect(taskItem().textContent).toContain('Active')
+      expect(taskItem().textContent).not.toContain('Failed')
+
+      store.recordings = [decoy]
+      await act(async () => readbackAction.resolve([decoy]))
+
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(host.querySelector('[aria-label="Recording deletion"]')?.textContent).toContain('“Fixture Programme” is no longer in Recordings.')
+      expect(host.querySelector('[data-testid="recording-card-rec-fixture"]')).toBeNull()
+      expect(taskItem().textContent).toContain('Not confirmed')
+      expect(taskItem().textContent).not.toContain('Failed')
+      expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+    } finally {
+      unmount()
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('keeps retry blocked during unknown delete readback and unlocks only after fresh readback confirms the same recording', async () => {
+    const deleteAction = deferred<Recording[] | undefined>()
+    const saved: Recording = { ...recording, status: 'completed', filePath: '/fixture/saved.mp4', durationSecs: 45, fileSizeBytes: 4096 }
+    const store = storeWith([saved])
+    store.deleteRecording.mockReturnValueOnce(deleteAction.promise).mockImplementationOnce(async () => {
+      store.recordings = []
+      return []
+    })
+    store.refreshDvrState
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([saved])
+    const { host, unmount } = mount(store, true)
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    try {
+      const deleteBtn = () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!
+      await act(async () => deleteBtn().click())
+      const confirmBtn = () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Confirm Delete Recording"] button')]
+        .find(b => b.textContent?.trim() === 'Delete Permanently')!
+      await act(async () => confirmBtn().click())
+
+      await act(async () => {
+        deleteAction.reject(new Error('transport failed'))
+        await deleteAction.promise.catch(() => undefined)
+      })
+
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      const notice = () => host.querySelector('[aria-label="Recording deletion"]')!
+      expect(notice().textContent).toContain('Deletion of “Fixture Programme” could not be confirmed.')
+      expect(deleteBtn().disabled).toBe(true)
+      expect(host.querySelector('[data-testid="recording-card-rec-fixture"]')?.textContent).toContain('Status unconfirmed')
+      expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Watch')).toBe(false)
+
+      await act(async () => deleteBtn().click())
+      expect(host.querySelector('[aria-label="Confirm Delete Recording"]')).toBeNull()
+      expect(store.deleteRecording).toHaveBeenCalledTimes(1)
+
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      expect(host.querySelector('.ds-task-item')?.textContent).toContain('Not confirmed')
+      expect(host.querySelector('.ds-task-item')?.textContent).not.toContain('Failed')
+
+      const refreshBtn = [...notice().querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Refresh DVR status')!
+      await act(async () => refreshBtn.click())
+
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not delete “Fixture Programme”.')
+      expect(deleteBtn().disabled).toBe(false)
+
+      await act(async () => deleteBtn().click())
+      await act(async () => confirmBtn().click())
+      expect(store.deleteRecording).toHaveBeenCalledTimes(2)
+      expect(toast).toHaveBeenCalledWith('Deleted "Fixture Programme"')
+    } finally {
+      unmount()
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('reports changed owner truthfully without reporting definitive failure or retrying the old delete', async () => {
+    const deleteAction = deferred<Recording[] | undefined>()
+    const replacement: Recording = {
+      ...recording,
+      createdAt: recording.createdAt + 500,
+      title: 'Replacement Programme',
+      filePath: '/fixture/replacement.mp4',
+    }
+    const store = storeWith([recording])
+    store.deleteRecording.mockReturnValueOnce(deleteAction.promise)
+    store.refreshDvrState.mockImplementationOnce(async () => {
+      store.recordings = [replacement]
+      return [replacement]
+    })
+    const { host, unmount } = mount(store, true)
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click())
+      const confirm = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Confirm Delete Recording"] button')]
+        .find(b => b.textContent?.trim() === 'Delete Permanently')!
+      await act(async () => confirm.click())
+
+      await act(async () => {
+        deleteAction.reject(new Error('delete interrupted'))
+        await deleteAction.promise.catch(() => undefined)
+      })
+
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      const notice = host.querySelector('[aria-label="Recording deletion"]')!
+      expect(notice.textContent).toContain('“Fixture Programme” changed before deletion was confirmed.')
+      expect(notice.textContent).not.toContain('Could not delete')
+      expect(host.textContent).toContain('Replacement Programme')
+
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskText = host.querySelector('.ds-task-item')?.textContent ?? ''
+      expect(taskText).toContain('Not confirmed')
+      expect(taskText).not.toContain('Failed')
+    } finally {
+      unmount()
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('retires a rejected delete cleanly on stale owner (profile switch and view unmount)', async () => {
+    const profileKey = 'kinora.profiles.v1'
+    const activeKey = 'kinora.active_profile.v1'
+    const profiles = localStorage.getItem(profileKey)
+    const active = localStorage.getItem(activeKey)
+    const previouslyStored = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    localStorage.setItem(profileKey, JSON.stringify([
+      { id: 'default', name: 'Owned recorder', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'qa_guest', name: 'Guest recorder', avatarColor: '#345678', avatarIcon: 'user', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem(activeKey, 'default')
+
+    const deleteAction = deferred<Recording[] | undefined>()
+    const store = storeWith([recording])
+    store.deleteRecording.mockReturnValueOnce(deleteAction.promise)
+    const { host, unmount } = mount(store, true)
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click())
+      const confirm = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Confirm Delete Recording"] button')]
+        .find(b => b.textContent?.trim() === 'Delete Permanently')!
+      await act(async () => confirm.click())
+
+      await act(async () => host.querySelector<HTMLButtonElement>('#guest-rec-profile')!.click())
+      expect(host.querySelector('.ds-task-btn')).toBeNull()
+
+      await act(async () => {
+        deleteAction.reject(new Error('late delete failure'))
+        await deleteAction.promise.catch(() => undefined)
+      })
+
+      expect(store.refreshDvrState).not.toHaveBeenCalled()
+      expect(toast).not.toHaveBeenCalled()
+      expect(host.querySelector('.ds-task-btn')).toBeNull()
+
+      await act(async () => host.querySelector<HTMLButtonElement>('#owner-rec-profile')!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskText = host.querySelector('.ds-task-item')?.textContent ?? ''
+      expect(taskText).toContain('Not confirmed')
+      expect(taskText).not.toContain('Failed')
+      expect(host.querySelector('[aria-label="Recording deletion"]')).toBeNull()
+    } finally {
+      unmount()
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !previouslyStored.has(key)) localStorage.removeItem(key)
+      }
+      if (profiles === null) localStorage.removeItem(profileKey)
+      else localStorage.setItem(profileKey, profiles)
+      if (active === null) localStorage.removeItem(activeKey)
+      else localStorage.setItem(activeKey, active)
+    }
+
+    // Same-profile route unmount while post-reject readback is in flight must also settle as Not confirmed.
+    const secondDelete = deferred<Recording[] | undefined>()
+    const secondReadback = deferred<Recording[] | undefined>()
+    const secondStore = storeWith([recording])
+    secondStore.deleteRecording.mockReturnValueOnce(secondDelete.promise)
+    secondStore.refreshDvrState.mockReturnValueOnce(secondReadback.promise)
+    const host2 = document.createElement('div')
+    document.body.appendChild(host2)
+    const root2 = createRoot(host2)
+    let showRecordings = true
+    function Harness() {
+      return (
+        <ProfileProvider>
+          <BackgroundTaskProvider>
+            <BackgroundTaskTrigger />
+            {showRecordings && (
+              <MemoryRouter initialEntries={['/recordings']}>
+                <StoreContext.Provider value={secondStore as never}>
+                  <Routes><Route path="/recordings" element={<Recordings />} /></Routes>
+                </StoreContext.Provider>
+              </MemoryRouter>
+            )}
+          </BackgroundTaskProvider>
+        </ProfileProvider>
+      )
+    }
+    try {
+      await act(async () => root2.render(<Harness />))
+      await act(async () => host2.querySelector<HTMLButtonElement>('[aria-label="Delete Fixture Programme"]')!.click())
+      const confirm = [...host2.querySelectorAll<HTMLButtonElement>('[aria-label="Confirm Delete Recording"] button')]
+        .find(b => b.textContent?.trim() === 'Delete Permanently')!
+      await act(async () => confirm.click())
+      await act(async () => {
+        secondDelete.reject(new Error('rejected before unmount'))
+        await secondDelete.promise.catch(() => undefined)
+      })
+      showRecordings = false
+      await act(async () => root2.render(<Harness />))
+      await act(async () => secondReadback.resolve([recording]))
+      await act(async () => host2.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const text = host2.querySelector('.ds-task-item')?.textContent ?? ''
+      expect(text).toContain('Not confirmed')
+      expect(text).not.toContain('Failed')
+      expect(toast).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root2.unmount())
+      host2.remove()
+    }
   })
 })

@@ -12,7 +12,22 @@ import {
   publishAudioQueueOrder, restoreAudioQueueOrder, type QueueMove, type StoredAudioQueueTrack,
 } from '../lib/audioQueueOrder'
 
-import { localMusicFavouriteIds, localMusicFavouriteRef, localMusicFavouriteTrackId } from '../lib/localMusicFavourites'
+import {
+  localMusicFavouriteIds,
+  localMusicFavouriteRef,
+  localMusicFavouriteTrackId,
+  serverMusicFavouriteIds,
+  serverMusicFavouriteRef,
+  serverMusicFavouriteTrackId,
+} from '../lib/localMusicFavourites'
+import {
+  isPersistableMusicHistoryTrack,
+  musicHistoryStorageKey,
+  readMusicHistory,
+  recordMusicHistoryEntry,
+  writeMusicHistory,
+  type MusicHistoryEntry,
+} from '../lib/musicHistory'
 import { isPublisherFeed, publisherFeedUrl, readPublisherSourceReceipt } from '../lib/publisherFeeds'
 import { canBindRadioSchedule, importedRadioScheduleEndpoint, radioScheduleEndpoint } from '../lib/radioSchedule'
 import { mergePortablePersonalMediaItems, portablePersonalMediaItems } from '../lib/portablePersonalMedia'
@@ -101,6 +116,31 @@ function getQueueOrderStorageKey(profileId: string): string {
 
 function getRecentStationsStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.recently_played_stations.v1' : `kinora.recently_played_stations.v1.${profileId}`
+}
+
+function getAudioShuffleStorageKey(profileId: string): string {
+  return `kinora.audio_shuffle.v1.${profileId}`
+}
+
+function getAudioRepeatStorageKey(profileId: string): string {
+  return `kinora.audio_repeat.v1.${profileId}`
+}
+
+function readAudioShuffle(profileId: string): boolean {
+  try {
+    return localStorage.getItem(getAudioShuffleStorageKey(profileId)) === '1'
+  } catch {
+    return false
+  }
+}
+
+function readAudioRepeatMode(profileId: string): 'off' | 'all' | 'one' {
+  try {
+    const raw = localStorage.getItem(getAudioRepeatStorageKey(profileId))
+    return raw === 'all' || raw === 'one' ? raw : 'off'
+  } catch {
+    return 'off'
+  }
 }
 
 export type AudioQueueSaveStatus = 'idle' | 'saving' | 'saved' | 'unconfirmed' | 'session-only' | 'unavailable' | 'order-unavailable' | 'conflict' | 'retired-legacy' | 'retired-legacy-reviewed'
@@ -291,16 +331,91 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   const activeSelection = audioStateProfileId === profileId && (!currentAudio || mayPlay(currentAudio.track)) ? currentAudio : null
   const isAudioPlaying = audioStateProfileId === profileId && isAudioPlayingState && (!currentAudio || activeSelection !== null)
   const activeAudio = activeSelection?.track ?? null
+  const activeAudioRef = useRef(activeAudio)
+  activeAudioRef.current = activeAudio
   const musicHistoryOccurrence = activeAudio?.mediaType === 'music' ? activeSelection?.occurrence ?? null : null
   const currentMusicHistoryOccurrence = useRef<object | null>(null)
   const heardMusicOccurrences = useRef(new WeakSet<object>())
+  const recordedMusicHistoryOccurrences = useRef(new WeakSet<object>())
   useLayoutEffect(() => {
     currentMusicHistoryOccurrence.current = musicHistoryOccurrence
     return () => { currentMusicHistoryOccurrence.current = null }
   }, [musicHistoryOccurrence])
+  const [musicHistoryRecord, setMusicHistoryRecord] = useState<{
+    profileId: string
+    entries: MusicHistoryEntry[]
+    unavailable: boolean
+    saveError: boolean
+  }>(() => {
+    const loaded = readMusicHistory(localStorage, profileId)
+    return { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
+  })
+  const musicHistoryView = useMemo(() => {
+    if (musicHistoryRecord.profileId === profileId) return musicHistoryRecord
+    const loaded = readMusicHistory(localStorage, profileId)
+    return { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
+  }, [musicHistoryRecord, profileId])
+  const committedMusicHistory = useRef(musicHistoryView)
+  useLayoutEffect(() => {
+    committedMusicHistory.current = musicHistoryView
+  }, [musicHistoryView])
   const reportMusicHistoryPlayback = useCallback((occurrence: object) => {
-    if (currentMusicHistoryOccurrence.current === occurrence) heardMusicOccurrences.current.add(occurrence)
-  }, [])
+    if (currentMusicHistoryOccurrence.current !== occurrence) return
+    heardMusicOccurrences.current.add(occurrence)
+    if (!ownerCurrent() || recordedMusicHistoryOccurrences.current.has(occurrence)) return
+    const active = activeAudioRef.current
+    const currentHistory = committedMusicHistory.current
+    if (!active || !isPersistableMusicHistoryTrack(active) || currentHistory.profileId !== profileId || currentHistory.unavailable) return
+    recordedMusicHistoryOccurrences.current.add(occurrence)
+    const nextEntries = recordMusicHistoryEntry(currentHistory.entries, active, Date.now())
+    const saved = writeMusicHistory(localStorage, profileId, nextEntries)
+    const nextState = saved
+      ? { profileId, entries: nextEntries, unavailable: false, saveError: false }
+      : { ...currentHistory, saveError: true }
+    committedMusicHistory.current = nextState
+    setMusicHistoryRecord(nextState)
+  }, [ownerCurrent, profileId])
+  const reloadMusicHistory = useCallback(() => {
+    if (!ownerCurrent()) return
+    const loaded = readMusicHistory(localStorage, profileId)
+    const next = { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
+    committedMusicHistory.current = next
+    setMusicHistoryRecord(next)
+  }, [ownerCurrent, profileId])
+  const clearMusicHistory = useCallback((): boolean => {
+    if (!ownerCurrent() || committedMusicHistory.current.profileId !== profileId) return false
+    try {
+      localStorage.removeItem(musicHistoryStorageKey(profileId))
+      if (localStorage.getItem(musicHistoryStorageKey(profileId)) !== null) return false
+    } catch {
+      const failed = { ...committedMusicHistory.current, saveError: true }
+      committedMusicHistory.current = failed
+      setMusicHistoryRecord(failed)
+      return false
+    }
+    const next = { profileId, entries: [], unavailable: false, saveError: false }
+    committedMusicHistory.current = next
+    setMusicHistoryRecord(next)
+    return true
+  }, [ownerCurrent, profileId])
+  const removeMusicHistoryEntry = useCallback((track: AudioTrackState): boolean => {
+    const currentHistory = committedMusicHistory.current
+    if (!ownerCurrent() || currentHistory.profileId !== profileId || currentHistory.unavailable) return false
+    const nextEntries = currentHistory.entries.filter(
+      (entry) => !(entry.track.id === track.id && entry.track.streamUrl === track.streamUrl),
+    )
+    if (nextEntries.length === currentHistory.entries.length) return true
+    if (!writeMusicHistory(localStorage, profileId, nextEntries)) {
+      const failed = { ...currentHistory, saveError: true }
+      committedMusicHistory.current = failed
+      setMusicHistoryRecord(failed)
+      return false
+    }
+    const next = { profileId, entries: nextEntries, unavailable: false, saveError: false }
+    committedMusicHistory.current = next
+    setMusicHistoryRecord(next)
+    return true
+  }, [ownerCurrent, profileId])
   const [audioHistoryState, setAudioHistory] = useState<AudioTrackState[]>([])
   const audioHistory = audioStateProfileId === profileId ? audioHistoryState : []
   const [audioQueueState, setAudioQueueState] = useState(() => newQueueState(profileId,queueOwner))
@@ -368,8 +483,10 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     }
     void retry()
   }, [profileId, ownerCurrent,queueOwner,audioQueueStatus])
-  const [audioShuffle, setAudioShuffle] = useState(false)
-  const [audioRepeatMode, setAudioRepeatMode] = useState<'off' | 'all' | 'one'>('off')
+  const [audioShuffleRecord, setAudioShuffleRecord] = useState(() => ({ profileId, value: readAudioShuffle(profileId) }))
+  const audioShuffle = audioShuffleRecord.profileId === profileId ? audioShuffleRecord.value : readAudioShuffle(profileId)
+  const [audioRepeatRecord, setAudioRepeatRecord] = useState(() => ({ profileId, value: readAudioRepeatMode(profileId) }))
+  const audioRepeatMode = audioRepeatRecord.profileId === profileId ? audioRepeatRecord.value : readAudioRepeatMode(profileId)
   const [queuedMusicReplay, setQueuedMusicReplay] = useState<QueuedMusicReplay | null>(null)
   const [recentlyPlayedState, setRecentlyPlayedState] = useState(() => ({ profileId, tracks: loadRecentStations(profileId) }))
   const recentlyPlayedStations = (recentlyPlayedState.profileId === profileId ? recentlyPlayedState.tracks : loadRecentStations(profileId)).filter(mayPlay)
@@ -418,6 +535,10 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     importedAudioOccurrence.current = null
     setQueuedMusicReplay(null)
     setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
+    const loadedHistory = readMusicHistory(localStorage, profileId)
+    setMusicHistoryRecord({ profileId, entries: loadedHistory.entries, unavailable: loadedHistory.unavailable, saveError: false })
+    setAudioShuffleRecord({ profileId, value: readAudioShuffle(profileId) })
+    setAudioRepeatRecord({ profileId, value: readAudioRepeatMode(profileId) })
     setCurrentAudio(null)
     setHeardStation(null)
     setIsAudioPlaying(false)
@@ -529,6 +650,14 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     return true
   }, [updateAudioQueue, ownerCurrent, queueView.available,queueOwner,audioQueueStatus])
 
+  const addAllToQueue = useCallback((tracks: readonly AudioTrackState[]): boolean => {
+    const valid = tracks.filter((track) => !isImportedRadio(track) && !track.podcastPreview)
+    if (!valid.length || !ownerCurrent() || currentQueueView.current.owner !== queueOwner || !queueView.available ||
+      currentQueueStatus.current === 'conflict' || currentQueueStatus.current === 'retired-legacy') return false
+    updateAudioQueue((prev) => [...prev, ...valid], true)
+    return true
+  }, [updateAudioQueue, ownerCurrent, queueView.available, queueOwner, audioQueueStatus])
+
   const removeFromQueue = useCallback((snapshot: readonly AudioTrackState[], index: number) => {
     // Bind the selected occurrence to the exact current render, just as a
     // move is bound. A stale index or owner cannot remove its replacement.
@@ -581,18 +710,36 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setAudioError(null)
   }, [profileId, mayPlay])
 
-  const playAudio = useCallback((track: AudioTrackState) => selectAudio(track), [selectAudio])
+  const playAudio = useCallback((track: AudioTrackState) => {
+    if (!ownerCurrent()) return
+    selectAudio(track)
+  }, [ownerCurrent, selectAudio])
 
   // Promote the selected object, not every queued entry with the same ID.
   const promoteQueuedAudio = useCallback((track: AudioTrackState) => {
-    if (isImportedRadio(track)||track.podcastPreview) return
+    if (!ownerCurrent() || isImportedRadio(track)||track.podcastPreview) return
     updateAudioQueue((previous) => {
       const selected = previous.indexOf(track)
       if (selected < 0) return previous
       return previous.filter((_, index) => index !== selected)
     },true)
     playAudio(track)
-  }, [playAudio, updateAudioQueue])
+  }, [ownerCurrent, playAudio, updateAudioQueue])
+
+  // Jump directly to a specific queue slot occurrence, retiring only that slot.
+  const playQueuedTrack = useCallback((snapshot: readonly AudioTrackState[], index: number): boolean => {
+    if (!ownerCurrent() || currentQueueView.current.owner !== queueOwner || !queueView.available ||
+        currentQueueStatus.current === 'conflict' || currentQueueStatus.current === 'retired-legacy') return false
+    if (currentQueueView.current.tracks !== snapshot || !Number.isSafeInteger(index) || index < 0 || index >= snapshot.length) {
+      return false
+    }
+    const target = snapshot[index]
+    if (!target || isImportedRadio(target) || target.podcastPreview) return false
+    updateAudioQueue((current) => current !== snapshot ? current : current.filter((_, i) => i !== index), true)
+    const sameMusicSource = activeAudio?.mediaType === 'music' && target.mediaType === 'music' && sameAudioMembership(activeAudio, target)
+    selectAudio(target, sameMusicSource)
+    return true
+  }, [ownerCurrent, queueOwner, queueView.available, updateAudioQueue, activeAudio, selectAudio])
 
   const reportRadioPlayback = useCallback((station: AudioTrackState, playbackStarted: boolean, analyser?: AnalyserNode) => {
     const imported = isImportedRadio(station)
@@ -669,12 +816,30 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [updateAudioQueue])
 
   const toggleAudioShuffle = useCallback(() => {
-    setAudioShuffle((s) => !s)
-  }, [])
+    if (!ownerCurrent()) return
+    setAudioShuffleRecord((prev) => {
+      if (!ownerCurrent()) return prev
+      const current = prev.profileId === profileId ? prev.value : readAudioShuffle(profileId)
+      const next = !current
+      try {
+        localStorage.setItem(getAudioShuffleStorageKey(profileId), next ? '1' : '0')
+      } catch {}
+      return { profileId, value: next }
+    })
+  }, [ownerCurrent, profileId])
 
   const cycleAudioRepeatMode = useCallback(() => {
-    setAudioRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
-  }, [])
+    if (!ownerCurrent()) return
+    setAudioRepeatRecord((prev) => {
+      if (!ownerCurrent()) return prev
+      const current = prev.profileId === profileId ? prev.value : readAudioRepeatMode(profileId)
+      const next = current === 'off' ? 'all' : current === 'all' ? 'one' : 'off'
+      try {
+        localStorage.setItem(getAudioRepeatStorageKey(profileId), next)
+      } catch {}
+      return { profileId, value: next }
+    })
+  }, [ownerCurrent, profileId])
 
   const toggleAudioPlay = useCallback(() => {
     setIsAudioPlaying((prev) => !prev)
@@ -751,7 +916,9 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
 
   // Resolve personal library items with full resource details
   const mySources = useMemo(() => {
-    return Object.values(libraryState.items).filter((item) => !localMusicFavouriteTrackId(item.resourceId)).map((item) => {
+    return Object.values(libraryState.items)
+      .filter((item) => !localMusicFavouriteTrackId(item.resourceId) && !serverMusicFavouriteTrackId(item.resourceId))
+      .map((item) => {
       const resolved = allResources.find((r) => r.id === item.resourceId)
       const resource = resolved ?? (item.customResource ? presentResourceArtwork(item.customResource) : undefined)
       return {
@@ -762,9 +929,9 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [libraryState.items, allResources])
 
   const localMusicFavourites = useMemo(() => localMusicFavouriteIds(libraryState.items), [libraryState.items])
+  const serverMusicFavourites = useMemo(() => serverMusicFavouriteIds(libraryState.items), [libraryState.items])
 
-  const setLocalMusicFavourite = useCallback((trackId: string, favourite: boolean): boolean => {
-    const ref = localMusicFavouriteRef(trackId)
+  const commitMusicFavouriteRef = useCallback((ref: string | null, favourite: boolean): boolean => {
     if (!ownerCurrent() || !ref || committedLibrary.current.profileId !== profileId) return false
     const changedAt = Date.now()
     const apply = (current: PersonalMediaLibraryState) => {
@@ -788,6 +955,12 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setLibraryState(apply)
     return true
   }, [profileId, setLibraryState, ownerCurrent])
+
+  const setLocalMusicFavourite = useCallback((trackId: string, favourite: boolean): boolean =>
+    commitMusicFavouriteRef(localMusicFavouriteRef(trackId), favourite), [commitMusicFavouriteRef])
+
+  const setServerMusicFavourite = useCallback((trackId: string, favourite: boolean): boolean =>
+    commitMusicFavouriteRef(serverMusicFavouriteRef(trackId), favourite), [commitMusicFavouriteRef])
 
   const isInPersonalLibrary = useCallback((resourceId: string): boolean => {
     return !!libraryState.items[resourceId]
@@ -1257,6 +1430,8 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     mySources,
     localMusicFavourites,
     setLocalMusicFavourite,
+    serverMusicFavourites,
+    setServerMusicFavourite,
     isInPersonalLibrary,
     isResourceFavourite,
     getResourceNotes,
@@ -1285,6 +1460,12 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     audioQueueStatus,
     retryAudioQueue,
     audioHistory,
+    musicHistory: musicHistoryView.entries,
+    musicHistoryUnavailable: musicHistoryView.unavailable,
+    musicHistorySaveError: musicHistoryView.saveError,
+    reloadMusicHistory,
+    clearMusicHistory,
+    removeMusicHistoryEntry,
     musicHistoryOccurrence,
     reportMusicHistoryPlayback,
     audioShuffle,
@@ -1297,6 +1478,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     sleepTimerRemaining,
     playAudio,
     promoteQueuedAudio,
+    playQueuedTrack,
     playAudioSequence,
     stopAudio,
     toggleAudioPlay,
@@ -1305,6 +1487,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     setAudioVolume,
     setAudioError,
     addToQueue,
+    addAllToQueue,
     removeFromQueue,
     moveInQueue,
     clearQueue,

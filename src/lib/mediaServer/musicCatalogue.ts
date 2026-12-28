@@ -4,6 +4,7 @@
  */
 import {mediaServerFetch,requireMediaServerCatalogueAccess} from './transport'
 import type {MediaServerType} from './types'
+import type {AudioTrackState} from '../../state/mediaLibrary'
 
 export interface MediaServerMusicTrack {
   readonly serverId: string
@@ -31,6 +32,41 @@ const MAX_PAGES=256
 const CONTROL=/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 export const musicCatalogueId=(value:unknown):value is string => typeof value==='string'&&
   /^[A-Za-z0-9._-]{1,256}$/.test(value)&&value!=='.'&&value!=='..'
+
+export const MEDIA_SERVER_AUDIO_REF_PREFIX = 'kinora-ms-audio://'
+
+export function makeMediaServerMusicTrackId(track: Pick<MediaServerMusicTrack, 'serverId' | 'libraryId' | 'id'>): string {
+  return `ms:${track.serverId}:${track.libraryId}:${track.id}`
+}
+
+export function makeMediaServerMusicStreamRef(serverId: string, libraryId: string, trackId: string): string {
+  if (!musicCatalogueId(serverId) || !musicCatalogueId(libraryId) || !musicCatalogueId(trackId)) {
+    throw Error('Invalid media-server music track identity.')
+  }
+  return `${MEDIA_SERVER_AUDIO_REF_PREFIX}${serverId}/${libraryId}/${trackId}`
+}
+
+export function parseMediaServerMusicStreamRef(
+  value: string | null | undefined,
+): { serverId: string; libraryId: string; trackId: string } | null {
+  if (typeof value !== 'string' || !value.startsWith(MEDIA_SERVER_AUDIO_REF_PREFIX)) return null
+  const parts = value.slice(MEDIA_SERVER_AUDIO_REF_PREFIX.length).split('/')
+  if (parts.length !== 3) return null
+  const [serverId, libraryId, trackId] = parts
+  if (!musicCatalogueId(serverId) || !musicCatalogueId(libraryId) || !musicCatalogueId(trackId)) return null
+  return { serverId, libraryId, trackId }
+}
+
+export function mediaServerMusicAudioTrack(track: MediaServerMusicTrack, serverName?: string): AudioTrackState {
+  const provider = [track.artist, track.album].filter(Boolean).join(' · ') || serverName?.trim() || 'Media Server Music'
+  return {
+    id: makeMediaServerMusicTrackId(track),
+    name: track.title,
+    provider,
+    streamUrl: makeMediaServerMusicStreamRef(track.serverId, track.libraryId, track.id),
+    mediaType: 'music',
+  }
+}
 
 function mappingError():never{throw Error('Media server returned an invalid music catalogue.')}
 function text(value:unknown,max=1024):string|null{

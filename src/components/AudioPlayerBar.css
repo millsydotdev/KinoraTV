@@ -763,3 +763,8 @@
   background: transparent;
   border: 1px solid var(--line);
 }
+
+.audio-player-retry {
+  flex: none;
+  min-height: 44px;
+}

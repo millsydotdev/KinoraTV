@@ -4,7 +4,12 @@ import {JellyfinAdapter} from './jellyfin'
 import {EmbyAdapter} from './emby'
 import {PlexAdapter} from './plex'
 import {MediaServerManager,MEDIA_SERVER_ITEMS_STORAGE_KEY,MEDIA_SERVERS_STORAGE_KEY} from './manager'
-import {readMusicTrack} from './musicCatalogue'
+import {
+  makeMediaServerMusicStreamRef,
+  mediaServerMusicAudioTrack,
+  parseMediaServerMusicStreamRef,
+  readMusicTrack,
+} from './musicCatalogue'
 import type {MediaServerConfig,MediaServerType} from './types'
 
 const base='https://media.example.invalid'
@@ -281,5 +286,73 @@ describe('owned media-server music metadata is separate from video and transport
     await refused
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(manager.getCachedItems()).toEqual([])
+  })
+
+  it('builds credential-free stream refs and resolves Jellyfin, Emby and Plex audio streams under owner checks', async () => {
+    const audio = mediaServerMusicAudioTrack({
+      serverId: 'source-a',
+      serverType: 'plex',
+      libraryId: musicLibrary.id,
+      id: 'track-9',
+      title: 'Night Drive',
+      artist: 'Fixture Artist',
+      album: 'Fixture Album',
+      durationMs: 1250,
+      trackNumber: 1,
+      discNumber: 1,
+    })
+    expect(audio.streamUrl).toBe('kinora-ms-audio://source-a/music-lib/track-9')
+    expect(JSON.stringify(audio)).not.toContain(auth)
+    expect(JSON.stringify(audio)).not.toContain('https://')
+    expect(parseMediaServerMusicStreamRef(audio.streamUrl)).toEqual({
+      serverId: 'source-a',
+      libraryId: musicLibrary.id,
+      trackId: 'track-9',
+    })
+    expect(parseMediaServerMusicStreamRef('kinora-ms-audio://../music-lib/track-9')).toBeNull()
+    expect(makeMediaServerMusicStreamRef('source-a', musicLibrary.id, 'track-9')).toBe(audio.streamUrl)
+
+    const manager = new MediaServerManager()
+    await manager.saveServer(config('source-a'))
+    const jfResolved = await manager.resolveMusicTrackStream('source-a', musicLibrary.id, 'track-1')
+    expect(jfResolved).toEqual({
+      streamUrl: `${base}/Audio/track-1/stream?static=true&api_key=${encodeURIComponent(auth)}`,
+      direct: true,
+    })
+
+    await manager.saveServer({ ...config('source-emby'), serverType: 'emby' })
+    const embyResolved = await manager.resolveMusicTrackStream('source-emby', musicLibrary.id, 'track-2')
+    expect(embyResolved.streamUrl).toBe(`${base}/Audio/track-2/stream?static=true&api_key=${encodeURIComponent(auth)}`)
+
+    await manager.saveServer({ ...config('source-plex'), serverType: 'plex' })
+    let releasePlex!: (res: Response) => void
+    let plexStarted!: () => void
+    const plexPromise = new Promise<Response>(resolve => { releasePlex = resolve })
+    const plexStart = new Promise<void>(resolve => { plexStarted = resolve })
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        MediaContainer: {
+          Metadata: [{ type: 'track', ratingKey: 'track-9', Media: [{ Part: [{ key: '/library/parts/9/file.flac' }] }] }],
+        },
+      }), { status: 200 }))
+      .mockImplementationOnce(() => { plexStarted(); return plexPromise })
+    vi.stubGlobal('fetch', fetch)
+
+    const plexResolved = await manager.resolveMusicTrackStream('source-plex', musicLibrary.id, 'track-9')
+    expect(plexResolved.streamUrl).toBe(`${base}/library/parts/9/file.flac?X-Plex-Token=${encodeURIComponent(auth)}`)
+
+    // Asynchronous library disable while Plex metadata is in flight must refuse stale resolution.
+    const inflight = manager.resolveMusicTrackStream('source-plex', musicLibrary.id, 'track-9')
+    const rejected = expect(inflight).rejects.toThrow(/Music source changed before playback was ready/)
+    await plexStart
+    await manager.updateServerSettings('source-plex', { libraries: [{ ...musicLibrary, enabled: false }] })
+    releasePlex(new Response(JSON.stringify({
+      MediaContainer: {
+        Metadata: [{ type: 'track', ratingKey: 'track-9', Media: [{ Part: [{ key: '/library/parts/9/file.flac' }] }] }],
+      },
+    }), { status: 200 }))
+    await rejected
+    await expect(manager.resolveMusicTrackStream('source-plex', musicLibrary.id, 'track-9'))
+      .rejects.toThrow(/Connect and enable the exact music library/)
   })
 })

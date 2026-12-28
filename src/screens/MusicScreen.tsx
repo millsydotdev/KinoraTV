@@ -8,8 +8,11 @@ import { useLocalMedia } from '../state/localMedia'
 import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
 import { localMusicFavouriteRef } from '../lib/localMusicFavourites'
 import { inNativeShell, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
+import { parseMediaServerMusicStreamRef } from '../lib/mediaServer'
+import { useMediaServers } from '../state/mediaServers'
 import { LocalMusicPlaylists } from './LocalMusicPlaylists'
 import { LocalSmartMusicPlaylists } from './LocalSmartMusicPlaylists'
+import { MediaServerMusicPanel } from './MediaServerMusicPanel'
 import { Icon } from '../components/Icon'
 import { Art } from '../components/ui'
 import { loadCustomArtworks } from '../state/customArtwork'
@@ -110,13 +113,16 @@ export function MusicScreen() {
         {showSmartPlaylists ? <div id={filterId + '-smart'}>
           <LocalSmartMusicPlaylists key={store.activeProfile.id} profileId={store.activeProfile.id} tracks={tracks}
             libraries={libraries} ready={smartReady} checking={smartChecking}
-            onPlay={sequence => store.mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
+            onPlay={sequence => store.mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))}
+            onQueue={sequence => store.mediaLibrary.addAllToQueue(sequence.map(localMusicTrack))} />
         </div> : (catalogueStatus === 'ready' || tracks.length > 0) && (tracks.length > 0 || !folderId ? (
           <LocalMusicBrowser key={JSON.stringify([store.activeProfile.id, folderId])} tracks={tracks} allFolders={!folderId}
             libraries={libraries} catalogueLoading={loading || catalogueStatus === 'checking'} catalogueUnavailable={catalogueStatus === 'unavailable'} manualPlaylistReady={smartReady} />
         ) : <p>No local music tracks indexed in this folder.</p>)}
       </section>
     )}
+    {!folderId && !store.isKidsMode && <MediaServerMusicPanel />}
+    {!folderId && !store.isKidsMode && <MusicListeningHistoryPanel ownedLocalTracks={ownedTracks} localReady={librariesStatus === 'ready' && catalogueStatus === 'ready'} />}
     </>
   )
 
@@ -161,6 +167,7 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
   const [localFilter, setLocalFilter] = useState('')
   const [localLimit, setLocalLimit] = useState(50)
   const [favouriteError, setFavouriteError] = useState('')
+  const [queueStatus, setQueueStatus] = useState('')
   const favouritesOpener = useRef<HTMLButtonElement>(null)
   const filterInput = useRef<HTMLInputElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
@@ -248,14 +255,31 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
       {(Object.keys(modeLabels) as BrowseMode[]).filter((view) => allFolders || (view !== 'playlists' && view !== 'favourites')).map((view) => (
         <button type="button" key={view} ref={view === 'favourites' ? favouritesOpener : undefined}
           className="btn btn-secondary btn-small" aria-pressed={mode === view}
-          onClick={() => { setMode(view); setAllArtistTracks(false); setArtistKey(null); setAlbumKey(null); setFavouriteError(''); resetList() }}>
+          onClick={() => { setMode(view); setAllArtistTracks(false); setArtistKey(null); setAlbumKey(null); setFavouriteError(''); setQueueStatus(''); resetList() }}>
           {modeLabels[view]}
         </button>
       ))}
+      {showTracks && visibleTracks.length > 0 && mode !== 'playlists' && (
+        <>
+          <button type="button" className="btn btn-secondary btn-small"
+            onClick={() => mediaLibrary.playAudioSequence(visibleTracks.map(localMusicTrack))}>
+            <Icon name="play" size={15} /> Play all
+          </button>
+          <button type="button" className="btn btn-secondary btn-small"
+            onClick={() => {
+              const ok = mediaLibrary.addAllToQueue(visibleTracks.map(localMusicTrack))
+              setQueueStatus(ok ? `Added ${countLabel(visibleTracks.length, 'track')} to Up Next.` : 'Could not update Up Next. Check the queue status in the player bar.')
+            }}>
+            <Icon name="queue" size={15} /> Add all to Up Next
+          </button>
+        </>
+      )}
     </div>
     {favouriteError && <p role="alert">{favouriteError}</p>}
+    {queueStatus && <p role="status" className="local-music-playlist-status">{queueStatus}</p>}
     {mode === 'playlists' ? <LocalMusicPlaylists tracks={tracks} profileId={activeProfile.id} ready={manualPlaylistReady}
-      onPlay={(sequence) => mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))} />
+      onPlay={(sequence) => mediaLibrary.playAudioSequence(sequence.map(localMusicTrack))}
+      onQueue={(sequence) => mediaLibrary.addAllToQueue(sequence.map(localMusicTrack))} />
       : <>
       {(artist || album) && <div className="local-music-browse">
         <button type="button" className="btn btn-secondary btn-small"
@@ -266,10 +290,19 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
           : artist && <LocalMusicArtwork key={artist.key} artworkKey={artist.key} role="artist-artwork" saved={customArtwork} />}
         <h3 ref={resultHeading} tabIndex={-1}>{album?.name ?? artist?.name}</h3>
         {albumSource && <span className="faint local-music-source">From {albumSource}</span>}
-        {album && <button type="button" className="btn btn-secondary btn-small"
-          onClick={() => mediaLibrary.playAudioSequence(orderAlbumTracks(album.tracks).map(localMusicTrack))}>
-          <Icon name="play" size={15} /> Play album
-        </button>}
+        {album && <>
+          <button type="button" className="btn btn-secondary btn-small"
+            onClick={() => mediaLibrary.playAudioSequence(orderAlbumTracks(album.tracks).map(localMusicTrack))}>
+            <Icon name="play" size={15} /> Play album
+          </button>
+          <button type="button" className="btn btn-secondary btn-small"
+            onClick={() => {
+              const ok = mediaLibrary.addAllToQueue(orderAlbumTracks(album.tracks).map(localMusicTrack))
+              setQueueStatus(ok ? `Added ${album.name} to Up Next.` : 'Could not update Up Next. Check the queue status in the player bar.')
+            }}>
+            <Icon name="queue" size={15} /> Add album to Up Next
+          </button>
+        </>}
         {artist && !album && artistAlbums.length > 0 && <button type="button" className="btn btn-secondary btn-small"
           onClick={() => { setAllArtistTracks(!allArtistTracks); resetList(); filterInput.current?.focus() }}>
           {allArtistTracks ? 'Show artist albums' : 'Show all artist tracks'}
@@ -358,6 +391,13 @@ function LocalMusicBrowser({ tracks, allFolders, libraries, catalogueLoading, ca
                       }}>
                       <Icon name="heart" size={16} /> <span>{favourite ? 'Favourited' : 'Favourite'}</span>
                     </button>}
+                    <button type="button" className="btn btn-secondary btn-small" aria-label={`Add ${track.title} to Up Next`}
+                      onClick={() => {
+                        const ok = mediaLibrary.addToQueue(localMusicTrack(track))
+                        setQueueStatus(ok ? `Added ${track.title} to Up Next.` : 'Could not update Up Next. Check the queue status in the player bar.')
+                      }}>
+                      <Icon name="queue" size={15} /> Up Next
+                    </button>
                     <button type="button" className="btn btn-secondary btn-small" aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
                       onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(localMusicTrack(track))}>
                       <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
@@ -383,4 +423,134 @@ function LocalTrackCover({track}:{track:LocalMusicTrack}) {
   return <span ref={ref} hidden={!artwork.src&&!track.embeddedCoverSha256} className={artwork.src || track.embeddedCoverSha256 ? 'local-music-track-art' : undefined} aria-hidden="true">
     {(artwork.src || track.embeddedCoverSha256) && <Art key={artwork.imageKey} src={artwork.src} candidateSrcs={artwork.candidateSrcs} fallbackIcon="music" />}
   </span>
+}
+
+function MusicListeningHistoryPanel({ ownedLocalTracks, localReady }: {
+  ownedLocalTracks: readonly LocalMusicTrack[]
+  localReady: boolean
+}) {
+  const { mediaLibrary } = useStore()
+  const { servers } = useMediaServers()
+  const headingId = useId()
+  const [notice, setNotice] = useState('')
+  const entries = mediaLibrary.musicHistory
+  const ownedLocalSet = useMemo(() => new Set(ownedLocalTracks.map((track) => track.id)), [ownedLocalTracks])
+  const serverLibrarySet = useMemo(() => {
+    const owned = new Set<string>()
+    for (const server of servers) {
+      if (server.requiresReauthentication) continue
+      for (const lib of server.libraries ?? []) {
+        if (lib.kind === 'music' && lib.enabled !== false) {
+          owned.add(JSON.stringify([server.id, lib.id]))
+        }
+      }
+    }
+    return owned
+  }, [servers])
+
+  if (entries.length === 0 && !mediaLibrary.musicHistoryUnavailable && !mediaLibrary.musicHistorySaveError) {
+    return null
+  }
+
+  return (
+    <section className="local-music-panel material-surface" aria-labelledby={headingId}>
+      <div className="local-music-header">
+        <div>
+          <h2 id={headingId}>Listening History</h2>
+          <p className="faint">Recently confirmed music tracks for this profile.</p>
+        </div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => {
+              if (mediaLibrary.clearMusicHistory()) setNotice('Listening history cleared.')
+              else setNotice('Could not clear listening history. Check storage and try again.')
+            }}
+          >
+            Clear history
+          </button>
+        )}
+      </div>
+
+      {mediaLibrary.musicHistoryUnavailable && (
+        <div className="local-music-error-row" role="alert">
+          <span>Could not read saved listening history. The stored copy has not been changed.</span>
+          <button type="button" className="btn btn-secondary btn-small" onClick={() => mediaLibrary.reloadMusicHistory()}>
+            Reload history
+          </button>
+        </div>
+      )}
+      {mediaLibrary.musicHistorySaveError && (
+        <p role="alert">Could not save listening history changes. Check browser storage and try again.</p>
+      )}
+      {notice && <p role="status" className="local-music-playlist-status">{notice}</p>}
+
+      {entries.length > 0 && (
+        <ul className="local-music-tracks">
+          {entries.map((entry) => {
+            const track = entry.track
+            const isLocal = /^la_[A-Za-z0-9]{1,32}$/.test(track.id)
+            const msRef = parseMediaServerMusicStreamRef(track.streamUrl)
+            const unavailableReason = isLocal
+              ? (!inNativeShell() ? 'Requires the Kinora desktop app'
+                : localReady && !ownedLocalSet.has(track.id) ? 'Music folder unavailable' : null)
+              : msRef
+                ? (!serverLibrarySet.has(JSON.stringify([msRef.serverId, msRef.libraryId])) ? 'Media server library unavailable' : null)
+                : null
+            const current = mediaLibrary.currentAudio?.id === track.id && mediaLibrary.currentAudio.streamUrl === track.streamUrl
+            const active = current && mediaLibrary.isAudioPlaying
+            const playedLabel = new Date(entry.playedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
+            const meta = [track.provider, `${entry.playCount} ${entry.playCount === 1 ? 'play' : 'plays'}`, playedLabel]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <li key={`${track.id}:${track.streamUrl}`}>
+                <div className="local-music-track-copy">
+                  <strong>{track.name}</strong>
+                  <span className="faint tnum">{meta}</span>
+                  {unavailableReason && <span className="faint">{unavailableReason}</span>}
+                </div>
+                <div className="local-music-track-actions">
+                  {!unavailableReason && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        aria-label={`Add ${track.name} to Up Next`}
+                        onClick={() => {
+                          const ok = mediaLibrary.addToQueue(track)
+                          setNotice(ok ? `Added ${track.name} to Up Next.` : 'Could not update Up Next. Check the queue status in the player bar.')
+                        }}
+                      >
+                        <Icon name="queue" size={15} /> Up Next
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        aria-label={`${active ? 'Pause' : 'Play'} ${track.name}`}
+                        onClick={() => current ? mediaLibrary.toggleAudioPlay() : mediaLibrary.playAudio(track)}
+                      >
+                        <Icon name={active ? 'pause' : 'play'} size={15} /> {active ? 'Pause' : 'Play'}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    aria-label={`Remove ${track.name} from listening history`}
+                    onClick={() => {
+                      if (mediaLibrary.removeMusicHistoryEntry(track)) setNotice(`Removed ${track.name} from listening history.`)
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
 }

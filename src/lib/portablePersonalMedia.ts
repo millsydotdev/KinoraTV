@@ -1,5 +1,5 @@
 import type { PersonalResourceItem } from '../data/personalLibrary'
-import { localMusicFavouriteTrackId } from './localMusicFavourites'
+import { localMusicFavouriteTrackId, serverMusicFavouriteTrackId } from './localMusicFavourites'
 
 type ItemMap = Record<string, PersonalResourceItem>
 
@@ -12,7 +12,7 @@ export function portablePersonalMediaItems(
   return Object.fromEntries(Object.entries(items).flatMap(([id, item]) => {
     if (!item || item.resourceId !== id || !Number.isFinite(item.addedAt) ||
         typeof item.isFavourite !== 'boolean' || sourceIds.has(id) ||
-        (!knownDiscoveryIds.has(id) && !localMusicFavouriteTrackId(id))) return []
+        (!knownDiscoveryIds.has(id) && !localMusicFavouriteTrackId(id) && !serverMusicFavouriteTrackId(id))) return []
     return [[id, { resourceId: id, addedAt: item.addedAt, isFavourite: item.isFavourite }] as const]
   }))
 }

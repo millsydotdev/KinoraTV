@@ -1125,6 +1125,7 @@ function Shell() {
           onCycleRepeatMode={mediaLibrary.cycleAudioRepeatMode}
           onRemoveFromQueue={mediaLibrary.removeFromQueue}
           onMoveInQueue={mediaLibrary.moveInQueue}
+          onPlayQueuedTrack={mediaLibrary.playQueuedTrack}
           onClearQueue={mediaLibrary.clearQueue}
           sleepTimerRemaining={mediaLibrary.sleepTimerRemaining}
           onSetSleepTimer={mediaLibrary.setSleepTimer}

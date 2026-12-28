@@ -9,4 +9,12 @@ export * from './jellyfin'
 export * from './emby'
 export * from './plex'
 export * from './manager'
-export type {MediaServerMusicCatalogue,MediaServerMusicTrack} from './musicCatalogue'
+export {
+  MEDIA_SERVER_AUDIO_REF_PREFIX,
+  makeMediaServerMusicStreamRef,
+  makeMediaServerMusicTrackId,
+  mediaServerMusicAudioTrack,
+  parseMediaServerMusicStreamRef,
+  type MediaServerMusicCatalogue,
+  type MediaServerMusicTrack,
+} from './musicCatalogue'

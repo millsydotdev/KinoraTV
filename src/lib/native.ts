@@ -2282,6 +2282,8 @@ export interface StreamOptions {
   headers?: Record<string, string> | null
   /** Keep already-open Rust sessions alive (up to 4 concurrent streams, e.g. Live Mosaic). */
   keepExisting?: boolean
+  /** Open extensionless media endpoints directly instead of parsing as HLS playlists. */
+  direct?: boolean
 }
 
 /**

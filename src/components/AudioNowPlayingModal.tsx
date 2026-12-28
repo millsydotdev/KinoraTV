@@ -31,6 +31,9 @@ export interface AudioNowPlayingModalProps {
   isPlaying: boolean
   seekFeedback?: { notice: string; action?: { label: string; run: () => void } }
   playbackStatus?: 'Connecting' | 'Buffering' | 'Resolving' | 'Playing' | 'Paused' | 'Ended' | 'Unavailable'
+  playbackError?: string | null
+  onRetryPlayback?: () => void
+  onDismissError?: () => void
   volume: number
   onTogglePlay: () => void
   onVolumeChange: (vol: number) => void
@@ -95,6 +98,9 @@ export function AudioNowPlayingModal({
   isPlaying,
   seekFeedback,
   playbackStatus = isPlaying ? 'Playing' : 'Paused',
+  playbackError,
+  onRetryPlayback,
+  onDismissError,
   volume,
   onTogglePlay,
   onVolumeChange,
@@ -357,6 +363,23 @@ export function AudioNowPlayingModal({
                 <span className="anp-volume-value">{Math.round(volume * 100)}%</span>
               </div>
   )
+  const errorFeedbackNode = playbackError ? (
+    <div className="anp-error-feedback">
+      <span role="alert">{playbackError}</span>
+      <div className="anp-error-actions">
+        {onRetryPlayback && (
+          <button type="button" className="anp-seek-feedback-action" onClick={onRetryPlayback}>
+            Retry
+          </button>
+        )}
+        {onDismissError && (
+          <button type="button" className="anp-seek-feedback-action" onClick={onDismissError} aria-label="Dismiss audio playback error">
+            Dismiss
+          </button>
+        )}
+      </div>
+    </div>
+  ) : null
   const seekFeedbackNode = seekFeedback ? (
     <div className="anp-seek-feedback">
       <span role="status">{seekFeedback.notice}</span>
@@ -420,6 +443,7 @@ export function AudioNowPlayingModal({
                   <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
                 </div>
               )}
+              {errorFeedbackNode}
               {seekFeedbackNode}
               <div className="audio-phone-transport" role="group" aria-label="Playback controls">
                 {phoneSeekable && onSkip && <button type="button" className="audio-phone-minor-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">−15s</button>}
@@ -476,9 +500,33 @@ export function AudioNowPlayingModal({
             <span className="anp-time tnum">{`${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, '0')}`}</span>
           </div>
         )}
+        {errorFeedbackNode}
         {seekFeedbackNode}
         <div className="anp-transport-row">
           <div className="anp-controls" role="group" aria-label="Playback controls">
+            {onToggleShuffle && (
+              <button
+                type="button"
+                className={`anp-eq-btn${shuffle ? ' is-active' : ''}`}
+                onClick={onToggleShuffle}
+                aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+                aria-pressed={shuffle}
+                title={shuffle ? 'Shuffle On' : 'Shuffle Off'}
+              >
+                <Icon name="swap" size={16} />
+              </button>
+            )}
+            {onPrevious && (
+              <button
+                type="button"
+                className="anp-btn-skip"
+                onClick={onPrevious}
+                aria-label="Previous track or restart"
+                title="Previous track"
+              >
+                <Icon name="left" size={18} />
+              </button>
+            )}
             {!radio && Number.isFinite(duration) && duration > 0 && onSeek && onSkip && <button type="button" className="anp-eq-btn" onClick={() => onSkip(-15)} aria-label="Rewind 15 seconds">-15s</button>}
             <button type="button" className="anp-btn-play" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} title={isPlaying ? 'Pause' : 'Play'}>
               <Icon name={isPlaying ? 'pause' : 'play'} size={24} />
@@ -490,6 +538,19 @@ export function AudioNowPlayingModal({
             )}
             {hasQueue && onPlayNext && (
               <button type="button" className="anp-btn-skip" onClick={onPlayNext} aria-label="Skip to next track" title="Next track"><Icon name="skip" size={20} /></button>
+            )}
+            {onCycleRepeatMode && (
+              <button
+                type="button"
+                className={`anp-eq-btn${repeatMode && repeatMode !== 'off' ? ' is-active' : ''}`}
+                onClick={onCycleRepeatMode}
+                aria-label={`Repeat mode: ${repeatMode ?? 'off'}`}
+                aria-pressed={Boolean(repeatMode && repeatMode !== 'off')}
+                title={repeatMode === 'one' ? 'Repeat One' : repeatMode === 'all' ? 'Repeat All' : 'Repeat Off'}
+              >
+                <Icon name="refresh" size={16} />
+                {repeatMode === 'one' && <span className="anp-repeat-one">1</span>}
+              </button>
             )}
           </div>
           {volumeControls}

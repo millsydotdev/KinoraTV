@@ -95,6 +95,10 @@ pub struct StreamOptions {
     /// budget). Defaults to `false` so standard single-player opens still replace the active session.
     #[serde(default)]
     pub keep_existing: bool,
+    /// Open extensionless audio/media endpoints (such as media-server track streams) directly rather
+    /// than parsing them as HLS playlists.
+    #[serde(default)]
+    pub direct: bool,
 }
 
 #[derive(Clone)]
@@ -151,6 +155,7 @@ pub struct Streams {
 /// Direct media containers that play as direct streams rather than HLS playlists.
 const DIRECT_MEDIA: &[&str] = &[
     ".ts", ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".flv", ".mp3", ".aac", ".m4a",
+    ".flac", ".wav", ".ogg", ".opus",
 ];
 const PLAYLIST_TYPE: &str = "application/vnd.apple.mpegurl";
 /// Upstream content types passed through for segments and direct media; anything else becomes octet-stream.
@@ -166,6 +171,9 @@ const MEDIA_TYPES: &[&str] = &[
     "audio/mpeg",
     "audio/ogg",
     "audio/wav",
+    "audio/x-wav",
+    "audio/flac",
+    "audio/x-flac",
     "video/iso.segment",
     "application/octet-stream",
 ];
@@ -305,9 +313,10 @@ impl Streams {
             }
         })?;
         let path = url.path().to_ascii_lowercase();
+        let force_direct = options.as_ref().is_some_and(|opts| opts.direct);
         let root_kind = if path.ends_with(".mpd") {
             Kind::Manifest
-        } else if DIRECT_MEDIA.iter().any(|ext| path.ends_with(ext)) {
+        } else if force_direct || DIRECT_MEDIA.iter().any(|ext| path.ends_with(ext)) {
             Kind::Direct
         } else {
             Kind::Playlist { depth: 0 }
@@ -1682,6 +1691,7 @@ mod tests {
             referrer: Some("https://portal.example/".into()),
             headers: Some(custom_headers),
             keep_existing: false,
+            direct: false,
         };
 
         // Open with pipe headers overriding user agent
@@ -1760,5 +1770,51 @@ mod tests {
         assert_eq!(s.lock().sessions.len(), 1);
         assert_eq!(get(&s, &handle_of(&opened[0].url)).status, 404);
         assert_eq!(get(&s, &handle_of(&single.url)).status, 200);
+    }
+
+    #[test]
+    fn direct_audio_extensions_and_forced_direct_option_serve_audio_mime_types() {
+        let (port, _) = server(|path, _, _| {
+            if path.starts_with("/Audio/42/stream") {
+                http_bytes("200 OK", "Content-Type: audio/flac\r\n", b"fLaC-track")
+            } else if path == "/album/song.ogg" {
+                http_bytes("200 OK", "Content-Type: audio/ogg\r\n", b"OggS-track")
+            } else {
+                http("404 Not Found", "", "missing")
+            }
+        });
+        let s = streams(small());
+
+        // Extensionless media-server endpoint requires direct: true so it is not parsed as HLS.
+        let opened_extensionless = s
+            .open_with_options(
+                &format!("http://127.0.0.1:{port}/Audio/42/stream?static=true"),
+                Some(StreamOptions {
+                    direct: true,
+                    ..StreamOptions::default()
+                }),
+            )
+            .unwrap();
+        assert_eq!(opened_extensionless.format, "direct");
+        let reply = get(&s, &handle_of(&opened_extensionless.url));
+        assert_eq!(reply.status, 200);
+        assert_eq!(
+            header(&reply, "Content-Type").as_deref(),
+            Some("audio/flac")
+        );
+        assert_eq!(reply.body, b"fLaC-track");
+
+        // .ogg / .flac / .wav / .opus URLs default to direct format automatically.
+        let opened_ogg = s
+            .open(&format!("http://127.0.0.1:{port}/album/song.ogg"))
+            .unwrap();
+        assert_eq!(opened_ogg.format, "direct");
+        let reply_ogg = get(&s, &handle_of(&opened_ogg.url));
+        assert_eq!(reply_ogg.status, 200);
+        assert_eq!(
+            header(&reply_ogg, "Content-Type").as_deref(),
+            Some("audio/ogg")
+        );
+        assert_eq!(reply_ogg.body, b"OggS-track");
     }
 }

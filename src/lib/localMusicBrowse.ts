@@ -72,7 +72,13 @@ export function localAlbumSourceLabels(albums: readonly Album[], libraries: read
   return labels
 }
 
-export function orderAlbumTracks(tracks: readonly LocalMusicTrack[]) {
+export interface OrderableMusicTrack {
+  readonly discNumber?: number | null
+  readonly trackNumber?: number | null
+  readonly title: string
+}
+
+export function orderAlbumTracks<T extends OrderableMusicTrack>(tracks: readonly T[]): T[] {
   return [...tracks].sort((a, b) =>
     (a.discNumber ?? Infinity) - (b.discNumber ?? Infinity) ||
     (a.trackNumber ?? Infinity) - (b.trackNumber ?? Infinity) || compare(a.title, b.title),

@@ -214,6 +214,33 @@ export class PlexAdapter {
     return readMusicLibraryPages(url,this.headers(),'plex',serverId,libraryId,isCurrent)
   }
 
+  /** Resolves an authenticated direct audio part URL for one Plex music track. */
+  async resolveMusicStream(itemId: string, isCurrent: () => boolean = () => true): Promise<{ streamUrl: string }> {
+    if (!musicCatalogueId(itemId) || !this.token) throw Error('Invalid music track stream request.')
+    if (!isCurrent()) throw Error('Music source changed before playback was ready.')
+    const url = `${this.baseUrl}/library/metadata/${encodeURIComponent(itemId)}`
+    const res = await mediaServerFetch(url, { headers: this.headers() })
+    if (!isCurrent()) throw Error('Music source changed before playback was ready.')
+    requireMediaServerCatalogueAccess(res, 'Could not verify Plex music track.')
+    const data = await res.json<unknown>()
+    if (!isCurrent()) throw Error('Music source changed before playback was ready.')
+    const container = data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>).MediaContainer : null
+    const metadata = container && typeof container === 'object' && !Array.isArray(container)
+      ? (container as Record<string, unknown>).Metadata : null
+    const row = Array.isArray(metadata) ? metadata[0] as Record<string, unknown> | undefined : undefined
+    const rawId = row?.ratingKey
+    const rowId = typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0 ? String(rawId) : rawId
+    if (!row || row.type !== 'track' || rowId !== itemId) {
+      throw Error('Plex returned an unowned music track.')
+    }
+    const media = Array.isArray(row.Media) ? row.Media[0] as Record<string, unknown> | undefined : undefined
+    const part = media && Array.isArray(media.Part) ? media.Part[0] as Record<string, unknown> | undefined : undefined
+    const streamUrl = qualifiedPlexMediaUrl(part?.key, this.baseUrl, 'stream', this.token)
+    if (!streamUrl) throw Error('Plex track does not expose a playable audio stream.')
+    return { streamUrl }
+  }
+
   /**
    * Retrieves seasons for a TV show.
    */

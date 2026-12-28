@@ -18,6 +18,7 @@ import { readPlaybackSourceEvidence, type MediaServerPlaybackSourceEvidence } fr
 import {
   extractTicksChapters,
   admitPlaybackStopPosition,
+  qualifiedMediaServerUrl,
   readSourceClassification,
   ticksServerArtworkUrl,
   type MediaServerConnectionTest,
@@ -242,6 +243,21 @@ export class EmbyAdapter {
     const query=new URLSearchParams({ParentId:libraryId,IncludeItemTypes:'Audio',Recursive:'true',SortBy:'SortName',SortOrder:'Ascending',EnableImages:'false',EnableUserData:'false'})
     const url=`${this.baseUrl}/Users/${encodeURIComponent(this.userId)}/Items?${query}`
     return readMusicLibraryPages(url,this.headers(),'emby',serverId,libraryId,isCurrent)
+  }
+
+  /** Resolves an authenticated direct audio stream URL for one music track. */
+  async resolveMusicStream(itemId: string, _isCurrent: () => boolean = () => true): Promise<{ streamUrl: string }> {
+    if (!musicCatalogueId(itemId) || !this.token) throw Error('Invalid music track stream request.')
+    const streamUrl = qualifiedMediaServerUrl(
+      `${this.baseUrl}/Audio/${encodeURIComponent(itemId)}/stream?static=true`,
+      this.baseUrl,
+      'stream',
+      this.token,
+      'emby',
+      true,
+    )
+    if (!streamUrl) throw Error('Could not prepare Emby audio stream.')
+    return { streamUrl }
   }
 
   /**

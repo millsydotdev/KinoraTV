@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
 import { IngestError } from '../lib/native'
+import { mediaServerManager } from '../lib/mediaServer'
 import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
 import { StoreProvider } from '../state/store'
@@ -2485,6 +2486,61 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
       expect(toggle).toHaveBeenCalledTimes(hasQueue?0:1)
       expect(podcastProgress.save).not.toHaveBeenCalled()
     } finally {vi.useRealTimers()}
+  })
+
+  it('resolves media-server music refs through guarded direct stream and supports Retry recovery and queue Play', async () => {
+    const serverTrack: AudioTrackState = {
+      id: 'ms:srv-1:lib-music:track-42',
+      name: 'Media Server Song',
+      provider: 'Artist · Album',
+      streamUrl: 'kinora-ms-audio://srv-1/lib-music/track-42',
+      mediaType: 'music',
+    }
+    const resolveSpy = vi.spyOn(mediaServerManager, 'resolveMusicTrackStream')
+      .mockRejectedValueOnce(new Error('Music source changed before playback was ready.'))
+      .mockResolvedValueOnce({ streamUrl: 'https://server.example.invalid/Audio/track-42/stream?static=true&api_key=SECRET', direct: true })
+    native.openStream.mockResolvedValueOnce({
+      url: 'kstream://localhost/' + 'f'.repeat(32),
+      session: 99,
+      format: 'direct',
+    })
+    const onPlayQueued = vi.fn()
+    function Harness() {
+      const [playing, setPlaying] = useState(true)
+      return (
+        <AudioPlayerBar
+          track={serverTrack}
+          isPlaying={playing}
+          volume={0.8}
+          queue={[serverTrack]}
+          onPlayQueuedTrack={onPlayQueued}
+          onTogglePlay={() => setPlaying((prev) => !prev)}
+          onStop={() => {}}
+          onVolumeChange={() => {}}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    await settle()
+    expect(resolveSpy).toHaveBeenCalledWith('srv-1', 'lib-music', 'track-42')
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Music source changed before playback was ready.')
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('.audio-player-retry')!
+    expect(retryBtn).not.toBeNull()
+    await act(async () => retryBtn.click())
+    await settle()
+    expect(native.openStream).toHaveBeenCalledWith(
+      'https://server.example.invalid/Audio/track-42/stream?static=true&api_key=SECRET',
+      { direct: true },
+    )
+    expect(host.querySelector('audio')?.getAttribute('src')).toBe('kstream://localhost/' + 'f'.repeat(32))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Audio queue"]')?.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-play]')?.click())
+    expect(onPlayQueued).toHaveBeenCalledWith([serverTrack], 0)
+    resolveSpy.mockRestore()
   })
 
 })

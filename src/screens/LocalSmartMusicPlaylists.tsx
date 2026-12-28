@@ -10,13 +10,14 @@ const initialDraft: SmartMusicDraft = { name: '', field: 'artist', query: '', so
 const stale = 'Saved smart playlists changed. Reload them before saving or playing.'
 const unreadable = 'Could not read saved smart playlists. The stored copy has not changed.'
 
-export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, checking, onPlay }: {
+export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, checking, onPlay, onQueue }: {
   tracks: readonly LocalMusicTrack[]
   libraries: readonly LocalLibrary[]
   profileId: string
   ready: boolean
   checking: boolean
   onPlay: (tracks: LocalMusicTrack[]) => void
+  onQueue?: (tracks: LocalMusicTrack[]) => boolean
 }) {
   const id = useId()
   const [snapshot, setSnapshot] = useState<SmartMusicSnapshot | null>(() => {
@@ -95,7 +96,7 @@ export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, 
     }
   }
 
-  function play() {
+  function play(enqueueOnly = false) {
     if (!snapshot || !saved || !hasSavedDraft || !ready) return
     try {
       if (readSmartMusic(localStorage, profileId).raw !== snapshot.raw) {
@@ -103,7 +104,17 @@ export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, 
       }
     } catch { setError(unreadable); setStatus(''); return }
     const resolved = resolveSmartMusic(saved, tracks, new Set(knownFolders.keys()), kstreamOrigin())
-    if (resolved.tracks.length) onPlay(resolved.tracks)
+    if (!resolved.tracks.length) return
+    if (enqueueOnly) {
+      if (onQueue?.(resolved.tracks)) {
+        setError('')
+        setStatus(`Added ${resolved.tracks.length} ${resolved.tracks.length === 1 ? 'track' : 'tracks'} to Up Next.`)
+      } else {
+        setError('Could not update Up Next. Check the audio queue status.')
+      }
+    } else {
+      onPlay(resolved.tracks)
+    }
   }
 
   return <section aria-label="Local smart playlists">
@@ -135,6 +146,7 @@ export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, 
             <label htmlFor={id + '-field'}>Track field</label>
             <select id={id + '-field'} className="input" value={draft.field}
               onChange={event => updateDraft({ ...draft, field: event.target.value as SmartMusicField })}>
+              <option value="any">Any tag (title, artist or album)</option>
               <option value="artist">Artist</option><option value="album">Album</option><option value="title">Track title</option>
             </select>
           </div>
@@ -155,7 +167,9 @@ export function LocalSmartMusicPlaylists({ tracks, libraries, profileId, ready, 
           <button type="submit" className="btn btn-secondary btn-small" disabled={!validated || hasSavedDraft ||
             (selected !== null && !saved) || (!saved && snapshot.lists.length >= MAX_LOCAL_PLAYLISTS)}>Save smart playlist</button>
           <button type="button" className="btn btn-secondary btn-small" disabled={!hasSavedDraft || !preview?.tracks.length}
-            onClick={play}>Play smart playlist</button>
+            onClick={() => play(false)}>Play smart playlist</button>
+          {onQueue && <button type="button" className="btn btn-secondary btn-small" disabled={!hasSavedDraft || !preview?.tracks.length}
+            onClick={() => play(true)}>Add to Up Next</button>}
           {saved && <button type="button" className="btn btn-secondary btn-small" onClick={() => setDeleteArmed(!deleteArmed)}>
             {deleteArmed ? 'Keep smart playlist' : 'Delete smart playlist'}
           </button>}

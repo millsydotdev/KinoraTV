@@ -12,11 +12,12 @@ const loadError = 'Could not read saved playlists. The stored copy has not been 
 const staleError='Saved playlists changed. Reload them before editing or playing.'
 const retiredError='The playlist owner changed. Reload saved playlists before editing or playing.'
 
-export function LocalMusicPlaylists({ tracks, profileId, ready, onPlay }: {
+export function LocalMusicPlaylists({ tracks, profileId, ready, onPlay, onQueue }: {
   tracks: readonly LocalMusicTrack[]
   profileId: string
   ready: boolean
   onPlay: (tracks: LocalMusicTrack[]) => void
+  onQueue?: (tracks: LocalMusicTrack[]) => boolean
 }) {
   const prefix = useId()
   const {activeProfile,getProfileOwnershipSnapshot}=useProfiles()
@@ -126,7 +127,7 @@ export function LocalMusicPlaylists({ tracks, profileId, ready, onPlay }: {
       :'Could not read saved playlists before saving. No changes were submitted.')
     return false
   }
-  function play(){
+  function play(enqueueOnly = false){
     if(!snapshot||!playlist||blockedRef.current||!canUseCatalogue()||!playable.length)return
     try{
       if(localStorage.getItem(localMusicPlaylistStorageKey(profileId))!==snapshot.raw){if(current())refuse(staleError);return}
@@ -134,7 +135,14 @@ export function LocalMusicPlaylists({ tracks, profileId, ready, onPlay }: {
       // Profile checks can themselves reenter storage; check the saved raw
       // again then revalidate exact ownership before handing off to playback.
       if(localStorage.getItem(localMusicPlaylistStorageKey(profileId))!==snapshot.raw){if(current())refuse(staleError);return}
-      if(canUseCatalogue()&&!blockedRef.current)onPlay(playable)
+      if(canUseCatalogue()&&!blockedRef.current){
+        if(enqueueOnly){
+          if(onQueue?.(playable))setStatus(`Added ${playable.length} ${playable.length===1?'track':'tracks'} to Up Next.`)
+          else setError('Could not update Up Next. Check the audio queue status.')
+        }else{
+          onPlay(playable)
+        }
+      }
     }catch{if(current())refuse(loadError)}
   }
 
@@ -194,9 +202,14 @@ export function LocalMusicPlaylists({ tracks, profileId, ready, onPlay }: {
     {playlist && <>
       <div className="local-music-browse">
         <h3 ref={heading} tabIndex={-1}>{playlist.name}</h3>
-        <button type="button" className="btn btn-secondary btn-small" disabled={actionsBlocked||!ready||!playable.length} onClick={play}>
+        <button type="button" className="btn btn-secondary btn-small" disabled={actionsBlocked||!ready||!playable.length} onClick={() => play(false)}>
           <Icon name="play" size={15} /> Play playlist
         </button>
+        {onQueue && (
+          <button type="button" className="btn btn-secondary btn-small" disabled={actionsBlocked||!ready||!playable.length} onClick={() => play(true)}>
+            <Icon name="queue" size={15} /> Add to Up Next
+          </button>
+        )}
         <button type="button" className="btn btn-secondary btn-small" disabled={actionsBlocked} onClick={() => setDeleteArmed(!deleteArmed)}>
           {deleteArmed ? 'Cancel deletion' : 'Delete playlist'}
         </button>

@@ -434,4 +434,56 @@ describe('AudioNowPlayingModal visualizer status', () => {
     expect(onPhoneStop).toHaveBeenCalledOnce()
   })
 
+  it('exposes shuffle, previous, repeat, and error recovery controls in desktop expanded Now Playing', async () => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const onToggleShuffle = vi.fn()
+    const onPrevious = vi.fn()
+    const onCycleRepeatMode = vi.fn()
+    const onRetryPlayback = vi.fn()
+    const onDismissError = vi.fn()
+
+    await act(async () => root.render(
+      <AudioNowPlayingModal
+        isOpen
+        onClose={() => {}}
+        track={{
+          id: 'ms:srv:lib:1',
+          name: 'Symphony No. 5',
+          provider: 'Orchestra · Live',
+          streamUrl: 'kinora-ms-audio://srv/lib/1',
+          mediaType: 'music',
+        }}
+        isPlaying={false}
+        playbackStatus="Unavailable"
+        playbackError="Could not reach the audio source."
+        onRetryPlayback={onRetryPlayback}
+        onDismissError={onDismissError}
+        volume={0.8}
+        onTogglePlay={() => {}}
+        onVolumeChange={() => {}}
+        onToggleShuffle={onToggleShuffle}
+        shuffle={true}
+        onPrevious={onPrevious}
+        onCycleRepeatMode={onCycleRepeatMode}
+        repeatMode="one"
+      />,
+    ))
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not reach the audio source.')
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Disable shuffle"]')?.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Previous track or restart"]')?.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Repeat mode: one"]')?.click())
+    const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Retry')
+    await act(async () => retry?.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss audio playback error"]')?.click())
+
+    expect(onToggleShuffle).toHaveBeenCalledOnce()
+    expect(onPrevious).toHaveBeenCalledOnce()
+    expect(onCycleRepeatMode).toHaveBeenCalledOnce()
+    expect(onRetryPlayback).toHaveBeenCalledOnce()
+    expect(onDismissError).toHaveBeenCalledOnce()
+  })
+
 })

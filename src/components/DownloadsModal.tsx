@@ -11,6 +11,7 @@ import {
   deleteDownload,
   getDownloads,
   getDownloadStorageCapacity,
+  IngestError,
   inNativeShell,
   type DownloadStorageCapacity,
   pauseDownload,
@@ -81,7 +82,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   const showMoreRef = useRef<HTMLButtonElement>(null)
   const titleSearchRef = useRef<HTMLInputElement>(null)
   const titleSearchId = useId()
-  const [loading, setLoading] = useState(open)
+  const [loading, setLoading] = useState(open && nativeAvailable)
   const [loadError, setLoadError] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmation, setConfirmation] = useState<DownloadConfirmation | null>(null)
@@ -127,6 +128,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     if (showLoading) {
       setLoading(true)
       setLoadError(false)
+      setActionError(null)
     }
     try {
       const list = await getDownloads(true)
@@ -159,6 +161,9 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
   useLayoutEffect(() => {
     if (!open) return
+    setActionError(null)
+    setLoadError(false)
+    setLoading(nativeAvailable)
     // Re-keying the dialog for a profile switch invalidates probes at unmount,
     // before a promise from the old view can navigate the new one.
     return () => {
@@ -168,7 +173,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       confirmationOpener.current = null
       restoreConfirmationFocus.current = false
     }
-  }, [open])
+  }, [open, nativeAvailable])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -198,6 +203,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   }, [open, revealId])
 
   useEffect(() => {
+    setActionError(null)
     if (open) {
       setPendingActions(new Map())
       setConfirmation(null)
@@ -215,11 +221,13 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       void refreshCapacity()
       return () => { refreshSequence.current++ }
     }
+    setLoading(false)
+    setLoadError(false)
   }, [open, nativeAvailable])
 
   // Polling loop for active downloads
   useEffect(() => {
-    if (!open || !nativeAvailable) return
+    if (!open || !nativeAvailable || loadError || pendingActions.size > 0) return
 
     const hasActive = items.some(
       (i) => i.status === 'downloading' || i.status === 'queued'
@@ -228,13 +236,13 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
     let polling = false
     const timer = setInterval(() => {
-      if (polling) return
+      if (polling || actionsInFlight.current.size > 0) return
       polling = true
       void refreshDownloads().finally(() => { polling = false })
     }, 1500)
 
     return () => clearInterval(timer)
-  }, [open, items, nativeAvailable])
+  }, [open, items, nativeAvailable, loadError, pendingActions])
 
   // Native modal dialogs inert the page but some browsers let reverse-Tab leave
   // a nested top-layer dialog. Keep the keyboard loop on this topmost dialog.
@@ -286,6 +294,14 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
   if (!open) return null
 
+  const taskFailureMessages: Record<ReportedDownloadAction, string> = {
+    pause: 'Could not pause this download.',
+    resume: 'Could not resume this download.',
+    retry: 'Could not retry this download.',
+    cancel: 'Could not cancel this download.',
+    delete: 'Could not delete this download.',
+  }
+
   const runAction = async (
     id: string,
     label: string,
@@ -294,7 +310,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       requiresItem?: boolean
       skipSuccessRefresh?: boolean
       task?: ReportedDownloadAction
-      failureMessage?: (current: DownloadItem[] | undefined) => string
+      failureMessage?: (current: DownloadItem[] | undefined, safeError: string | null) => string
     } = {},
   ) => {
     if (actionsUnavailable || actionsInFlight.current.has(id)) return
@@ -308,11 +324,19 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
     )
     try {
       const result = await action()
-      const responseCorrelated = !options.requiresItem || Boolean(result && typeof result === 'object' &&
-        'id' in result && result.id === id && 'status' in result &&
-        (options.task === 'pause' ? result.status === 'paused'
+      const resultObj = result && typeof result === 'object'
+        ? (result as { id?: unknown; status?: unknown; errorMessage?: unknown })
+        : null
+      const resultMatchesId = resultObj !== null && resultObj.id === id
+      const responseCorrelated = !options.requiresItem || (
+        resultMatchesId &&
+        (options.task === 'pause'
+          ? resultObj.status === 'paused'
           : (options.task === 'resume' || options.task === 'retry') &&
-            (result.status === 'queued' || result.status === 'downloading' || result.status === 'completed')))
+            (resultObj.status === 'queued' || resultObj.status === 'downloading' || resultObj.status === 'completed'))
+      )
+      const responseFailed = (options.task === 'resume' || options.task === 'retry') &&
+        resultMatchesId && resultObj.status === 'failed'
       const list = !options.skipSuccessRefresh && generation === viewGeneration.current
         ? await refreshDownloads() : undefined
       if (options.task) {
@@ -324,7 +348,21 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
               : operation === 'delete' ? !item
                 : item?.status === 'queued' || item?.status === 'downloading' || item?.status === 'completed'
         )
-        if (!accepted) {
+        const confirmedFailure = !accepted && (operation === 'retry' || operation === 'resume') && (
+          (responseFailed && list === undefined) ||
+          ((responseCorrelated || responseFailed) && list !== undefined && generation === viewGeneration.current && item?.status === 'failed')
+        )
+        if (confirmedFailure) {
+          if (taskId) failTask(taskId, taskFailureMessages[operation])
+          if (generation === viewGeneration.current) {
+            const reason = item?.errorMessage?.trim() ||
+              (typeof resultObj?.errorMessage === 'string' && resultObj.errorMessage.trim()) || ''
+            const labelPrefix = operation === 'retry' ? 'Retry failed' : 'Resume failed'
+            setActionError(reason
+              ? `${labelPrefix}: ${reason}`
+              : `${labelPrefix}. Check the download’s status before trying again.`)
+          }
+        } else if (!accepted) {
           if (taskId) unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
           if (generation === viewGeneration.current) {
             const unconfirmed = {
@@ -350,18 +388,21 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
           )
         }
       }
-    } catch {
+    } catch (error) {
       const genericMessage = 'Could not update this download. Check its status and try again.'
-      if (taskId) failTask(taskId, genericMessage)
+      if (taskId) failTask(taskId, options.task ? taskFailureMessages[options.task] : genericMessage)
       if (generation === viewGeneration.current) {
         const current = await refreshDownloads()
         if (generation === viewGeneration.current) {
           const pending = current?.find((entry) => entry.id === id)
+          const safeErrorMessage = error instanceof IngestError && error.message.trim()
+            ? error.message.trim()
+            : null
           setActionError(options.task === 'cancel' && pending && downloadCleanupPending(pending)
             ? 'Cancellation cleanup is not confirmed. Use Retry cleanup to finish it.'
             : options.task === 'delete' && pending && downloadCleanupPending(pending)
               ? 'Removal is not confirmed. Use Retry removal to finish it.'
-              : options.failureMessage?.(current) ?? genericMessage)
+              : options.failureMessage?.(current, safeErrorMessage) ?? safeErrorMessage ?? genericMessage)
         }
       }
     } finally {
@@ -373,7 +414,25 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
   }
 
   const handlePause = (id: string) => runAction(id, 'Pausing', () => pauseDownload(id), { requiresItem: true, task: 'pause' })
-  const handleResume = (id: string, retry: boolean) => runAction(id, retry ? 'Retrying' : 'Resuming', () => resumeDownload(id), { requiresItem: true, task: retry ? 'retry' : 'resume' })
+  const handleResume = (id: string, retry: boolean) => runAction(
+    id,
+    retry ? 'Retrying' : 'Resuming',
+    () => resumeDownload(id),
+    {
+      requiresItem: true,
+      task: retry ? 'retry' : 'resume',
+      failureMessage: (current, safeError) => {
+        if (safeError) return safeError
+        const entry = current?.find((item) => item.id === id)
+        if (entry?.status === 'completed') return 'This download has already finished.'
+        if (entry?.status === 'cancelled') return 'This download was cancelled. Start a new download instead.'
+        if (current && !entry) return 'This download is no longer in the queue.'
+        return retry
+          ? 'Could not retry this download. Check its status and try again.'
+          : 'Could not resume this download. Check its status and try again.'
+      },
+    },
+  )
   const requestConfirmation = (item: DownloadItem, action: DestructiveDownloadAction, opener: HTMLButtonElement) => {
     if (actionsUnavailable || actionsInFlight.current.has(item.id)) return
     confirmationOpener.current = opener
@@ -421,12 +480,15 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       }
       void runAction(intent.id, 'Cancelling', () => cancelDownload(intent.id), {
         task: 'cancel',
-        failureMessage: (updated) => updated?.some((entry) => entry.id === intent.id && entry.status === 'completed')
+        failureMessage: (updated, safeError) => updated?.some((entry) => entry.id === intent.id && entry.status === 'completed')
           ? completedCancelMessage
-          : 'Could not cancel this download. Check its status and try again.',
+          : safeError ?? 'Could not cancel this download. Check its status and try again.',
       })
     } else {
-      void runAction(intent.id, 'Deleting', () => deleteDownload(intent.id), { task: 'delete' })
+      void runAction(intent.id, 'Deleting', () => deleteDownload(intent.id), {
+        task: 'delete',
+        failureMessage: (_current, safeError) => safeError ?? 'Could not delete this download. Check its status and try again.',
+      })
     }
   }
 
@@ -583,9 +645,10 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
               </button>
             </div>
           )}
-          {!nativeAvailable ? null : loading && items.length === 0 ? (
-            <p role="status">Loading downloads...</p>
-          ) : filteredItems.length === 0 ? loadError ? null : (
+          {nativeAvailable && loading && (
+            <p className="downloads-loading-state" role="status">Loading downloads...</p>
+          )}
+          {!nativeAvailable || (loading && items.length === 0) ? null : filteredItems.length === 0 ? (loading || loadError) ? null : (
             <div className="downloads-empty-state">
               <Icon name={hasNoTitleMatch ? 'search' : 'download'} size={32} />
               <p className="downloads-empty-title">
@@ -649,7 +712,7 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
 
                       {showsTransferProgress && (
                         <div className="download-progress-container">
-                          {(totalKnown || isDownloading) && (
+                          {(totalKnown || (isDownloading && !actionsUnavailable)) && (
                             <div
                               className="download-progress-bar"
                               role="progressbar"
@@ -698,10 +761,16 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
                         </div>
                       )}
 
-                      {item.errorMessage && (
+                      {(item.errorMessage?.trim() || isFailed) && (
                         <div className="download-error-text">
                           <Icon name="alertCircle" size={12} />
-                          <span>{cleanupPending === 'delete' ? 'Download removal is pending. Saved data may remain; select Retry removal.' : item.errorMessage}</span>
+                          <span>
+                            {cleanupPending === 'delete'
+                              ? 'Download removal is pending. Saved data may remain; select Retry removal.'
+                              : item.errorMessage?.trim() || (actionsUnavailable
+                                ? 'Last recorded as failed; check storage or retry loading.'
+                                : 'Download failed. Select Retry to try again.')}
+                          </span>
                         </div>
                       )}
                     </div>
