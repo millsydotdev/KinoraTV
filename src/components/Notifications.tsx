@@ -1,6 +1,7 @@
 import { getTopOverlay } from '../lib/overlayFocus'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { OpticalNotificationLayer } from './OpticalNotificationLayer'
+import type { PrismSceneOptions } from './prism-controls/PrismSceneDecoration'
 import { Icon, type IconName } from './Icon'
 import { IconCircleX } from '@tabler/icons-react'
 import { APP_VERSION } from '../lib/native'
@@ -133,7 +134,14 @@ function useNotificationAnnouncements() {
   return { politeRef, assertiveRef, enqueue }
 }
 
-export function NotificationProvider({ children }: { children: ReactNode }) {
+/** An explicit paint slot can replace the default decoration. The queue
+ * retains ownership of timing, focus recovery, announcements and actions. */
+export function NotificationProvider({ children, toastDecoration, toastOptics }: {
+  children: ReactNode
+  toastDecoration?: ReactNode
+  /** Exact authorized stage publication and Appearance role for optional toast glass. */
+  toastOptics?: PrismSceneOptions
+}) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
@@ -419,10 +427,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               onFocus={() => setToastReadingHold(t.id, 'focus', true)}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastReadingHold(t.id, 'focus', false) }}
             >
-              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer />}
+              {toasts.at(-1)?.id === t.id && (toastDecoration === undefined ? <OpticalNotificationLayer optical={toastOptics} /> : toastDecoration)}
               <NoticeIcon level={t.level} />
               <span data-glass-skip className="kinora-notice-message">{t.message}</span>
               {t.action && <button type="button" data-glass-skip onClick={event => { rememberExit(event, t.id); runAction(t.id) }}>{t.action.label}</button>}
+              {/* Dismiss is independent of Undo and the lifetime of its paint.
+                  Notices without an action remain pointer-transparent. */}
+              {t.level === 'info' && t.action && (
+                <button
+                  type="button"
+                  className="ds-toast-close-btn"
+                  data-glass-skip
+                  aria-label="Dismiss toast"
+                  onClick={event => { rememberExit(event, t.id); dismissToast(t.id) }}
+                >
+                  <Icon name="close" size={16} stroke={2.2} />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -439,7 +460,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
               onFocus={() => setToastReadingHold(t.id, 'focus', true)}
               onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastReadingHold(t.id, 'focus', false) }}
             >
-              {toasts.at(-1)?.id === t.id && <OpticalNotificationLayer standard />}
+              {toasts.at(-1)?.id === t.id && (toastDecoration === undefined ? <OpticalNotificationLayer optical={toastOptics} /> : toastDecoration)}
               <NoticeIcon level={t.level} />
               <div className="ds-toast-content" data-glass-skip>
                 <strong className="ds-toast-title">{t.title}</strong>

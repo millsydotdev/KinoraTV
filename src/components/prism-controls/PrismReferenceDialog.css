@@ -1,0 +1,142 @@
+/* Separate optical comparison finish. Native <dialog> owns the modal top
+   layer. The scrim dims the actual page without blurring or replacing it. */
+.kp-reference-dialog {
+  box-sizing: border-box;
+  position: fixed; inset: 0; margin: auto;
+  inline-size: min(448px, calc(100% - 32px));
+  max-inline-size: calc(100% - 32px);
+  max-block-size: calc(100dvh - 32px);
+  block-size: max-content;
+  padding: 23px 22px 14px;
+  border: 1px solid transparent;
+  /* Map the stock 20px structural role to its larger modal family contour. */
+  --kp-dialog-radius: clamp(0px, calc(var(--geometry-radius-dialog, 20px) * 1.9), 56px);
+  border-radius: var(--kp-dialog-radius);
+  background: var(--surface-modal, var(--surface-1, Canvas));
+  color: var(--text-primary, CanvasText);
+  box-shadow: 0 28px 70px color-mix(in srgb, black calc(var(--material-dialog-shadow-effective, 54%) * .2963), transparent),
+    inset 0 1px 2px rgb(255 255 255 / calc(var(--material-dialog-highlight-effective, .52) * .23077)),
+    inset 0 -1px 2px rgb(255 255 255 / calc(var(--material-dialog-edge-effective, .44) * .20455));
+  font-family: var(--font-body, var(--font, system-ui, sans-serif));
+  font-size: calc(15px * var(--type-scale-body, 1));
+  line-height: calc(var(--type-line-body, 1.45) + .05);
+  font-weight: calc(var(--type-weight-body, 450) - 50);
+  overflow: auto;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  outline: none;
+  --kp-dialog-pigment: var(--surface-modal, var(--surface-1, Canvas));
+}
+.kp-reference-dialog:not([open]) { display: none; }
+.kp-reference-dialog[open] { display: flex; flex-direction: column; gap: 16px; }
+.kp-reference-dialog[data-reference-alert='true'] { inline-size: min(320px, calc(100% - 32px)); }
+.kp-reference-dialog::backdrop {
+  background: rgb(0 0 0 / .30);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.kp-reference-dialog[data-reference-study='true'] {
+  font-family: Geist, ParityGeist, var(--font, system-ui, sans-serif);
+  --kp-dialog-pigment: #000;
+  border-width: 0; padding: 24px 23px 15px;
+}
+:root[data-theme='light'] .kp-reference-dialog[data-reference-study='true'] { --kp-dialog-pigment: #fff; }
+:root[data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive']
+.kp-reference-dialog[data-reference-dialog-material='backdrop-fallback'] {
+  background: color-mix(in srgb, var(--kp-dialog-pigment) var(--kp-dialog-opacity), transparent);
+  backdrop-filter: var(--kp-dialog-filter); -webkit-backdrop-filter: var(--kp-dialog-filter);
+}
+.kp-reference-dialog-heading { display: grid; gap: 6px; min-inline-size: 0; }
+.kp-reference-dialog-heading h2 { margin: 0; font-size: calc(17px * var(--type-scale-heading, 1)); line-height: calc(22px * var(--type-scale-heading, 1)); font-weight: calc(var(--type-weight-heading, 650) - 50); overflow-wrap: anywhere; }
+.kp-reference-dialog-heading p { margin: 0; font-size: calc(15px * var(--type-scale-supporting, 1)); line-height: calc(20px * var(--type-scale-supporting, 1)); color: color-mix(in srgb, currentColor 70%, transparent); overflow-wrap: anywhere; }
+.kp-reference-dialog-body { min-inline-size: 0; min-block-size: 0; overflow: auto; overflow-wrap: anywhere; }
+.kp-reference-dialog-actions {
+  display: flex; flex-wrap: wrap-reverse; gap: 10px;
+  margin: 10px -8px 0;
+}
+.kp-reference-dialog-actions button {
+  display: inline-flex; justify-content: center; align-items: center;
+  flex: 1 1 calc(50% - 5px);
+  min-inline-size: min(100%, 112px); min-block-size: 48px;
+  box-sizing: border-box; padding: 0 20px; border: 0; border-radius: calc(var(--geometry-radius-control, 8px) * 3);
+  color: inherit; font-family: inherit; font-weight: calc(var(--type-weight-heading, 650) - 50); font-size: calc(15px * var(--type-scale-body, 1)); line-height: calc(20px * var(--type-scale-body, 1));
+  overflow-wrap: anywhere; cursor: pointer; text-align: center;
+  transition: background-color var(--motion-fast, 150ms) ease-out;
+}
+/* The pinned reference action controls use the same 1.5 body line rhythm as
+   their 15px labels. Keep this normalization limited to the parity specimen;
+   normal dialogs continue to follow the application control metrics above. */
+.kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-actions button {
+  line-height: calc(22.5px * var(--type-scale-body, 1));
+}
+.kp-reference-dialog-cancel { background: color-mix(in srgb, currentColor 10%, transparent); }
+.kp-reference-dialog-cancel:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+.kp-reference-dialog-apply { background: var(--role-primary-action, ButtonFace); color: var(--role-primary-action-ink, ButtonText) !important; }
+.kp-reference-dialog-apply:hover:not(:disabled) { background: var(--role-primary-action-hover, var(--role-primary-action, ButtonFace)); color: var(--role-primary-action-hover-ink, var(--role-primary-action-ink, ButtonText)) !important; }
+.kp-reference-dialog-actions button:focus-visible { outline: 2px solid var(--focus-color, var(--focus, Highlight)); outline-offset: 2px; }
+.kp-reference-dialog-actions button:disabled { cursor: not-allowed; opacity: .4; }
+.kp-reference-dialog[data-reference-dialog-motion='enabled'][open] { animation: kp-reference-dialog-enter calc(var(--motion-panel, 260ms) * 2.3077) cubic-bezier(.2,.84,.28,1.04) both; }
+@keyframes kp-reference-dialog-enter {
+  from { opacity: 0; transform: scale(.92); }
+  70% { opacity: 1; transform: scale(1.012); }
+  to { opacity: 1; transform: scale(1); }
+}
+:root:is([data-mode='tv'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'],[data-material-style='solid'],[data-material-capability='unsupported'],[data-material-tier='lightweight'],[data-material-tier='solid']) .kp-reference-dialog {
+  background: var(--surface-modal, var(--surface-1, Canvas)) !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+:root[data-motion='reduce'] .kp-reference-dialog { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .kp-reference-dialog { animation: none !important; }
+  .kp-reference-dialog-actions button { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active), (prefers-contrast: more) {
+  .kp-reference-dialog { background: var(--surface-modal, var(--surface-1, Canvas)) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; animation: none !important; }
+}
+@media (forced-colors: active), (prefers-contrast: more) {
+  .kp-reference-dialog { background: Canvas !important; color: CanvasText; border-color: CanvasText; box-shadow: none; }
+  .kp-reference-dialog-heading p { color: CanvasText; }
+  .kp-reference-dialog-cancel { background: ButtonFace; color: ButtonText; border: 1px solid ButtonText !important; }
+  .kp-reference-dialog-apply { background: Highlight !important; color: HighlightText !important; border: 1px solid Highlight !important; }
+  .kp-reference-dialog-actions button:focus-visible { outline-color: Highlight; }
+}
+/* The settled, explicitly leased scene can replace only its own backdrop
+   fallback after actual renderer readback. The content stays native above it. */
+.kp-reference-dialog > .kp-reference-dialog-optical { z-index: 0; border-radius: max(0px, calc(var(--kp-dialog-radius) - 1px)); pointer-events: none; }
+.kp-reference-dialog > :is(.kp-reference-dialog-heading,.kp-reference-dialog-body,.kp-reference-dialog-actions) { position: relative; z-index: 1; }
+:root[data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive']
+.kp-reference-dialog[data-reference-dialog-optics='scene-requested']:has(> .kp-reference-dialog-optical[data-optical-ready]) {
+  background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+:root:is([data-mode='tv'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'],[data-material-style='solid'],[data-material-capability='unsupported'],[data-material-tier='lightweight'],[data-material-tier='solid']) .kp-reference-dialog-optical { display: none !important; }
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active), (prefers-contrast: more) {
+  .kp-reference-dialog-optical { display: none !important; }
+}
+@media (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none) and (prefers-contrast:no-preference) {
+  :root[data-theme='dark'][data-material-style='optical'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-material-capability='backdrop']
+  .kp-reference-dialog[data-reference-study='true'][data-reference-dialog-optics='scene-requested']:has(> .kp-reference-dialog-optical[data-optical-ready]) {
+    /* The modal scrim darkens the page behind the top layer. Recover the
+       undimmed diffuse input once, before applying the role's own tint. */
+    --kp-dialog-diffuse: brightness(calc(1 / .70)) var(--kp-dialog-filter);
+    -webkit-backdrop-filter:var(--kp-dialog-diffuse);
+    backdrop-filter:var(--kp-dialog-diffuse);
+  }
+  .kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-body input::selection {
+    background:color-mix(in srgb,var(--focus-color,Highlight) 25%,transparent);
+    color:inherit;
+  }
+}
+/* Dedicated comparison adapter trigger. Real action, never a duplicate
+   trigger over the modal; the native top layer dims and inerts it. */
+.kp-reference-dialog-study .kp-reference-dialog-trigger {
+  min-block-size: 40px; padding-inline: 20px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text-primary, CanvasText) 20%, transparent);
+  background: var(--surface-input, ButtonFace); color: var(--text-primary, ButtonText);
+  font: 600 14px/20px Geist, ParityGeist, var(--font, system-ui, sans-serif);
+  cursor: pointer;
+}
+.kp-reference-dialog-study .kp-reference-dialog-trigger:focus-visible { outline: 2px solid var(--focus-color, var(--focus, Highlight)); outline-offset: 2px; }
+@media (pointer: coarse), (hover: none) {
+  .kp-reference-dialog-study .kp-reference-dialog-trigger { min-inline-size: 44px; min-block-size: 44px; }
+}
+@media (forced-colors: active) {
+  .kp-reference-dialog-study .kp-reference-dialog-trigger { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+}

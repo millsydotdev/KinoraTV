@@ -33,9 +33,11 @@ import { LabMediaScene } from './labMediaScene'
 import { PrismFloatingTabBar, PrismFloatingTabBarPanel } from './PrismFloatingTabBar'
 import { Icon } from '../Icon'
 import './lab.css'
+import { LabParityBenchmark } from './LabParityBenchmark'
 
 function Lab() {
-  const [tier, setTier] = useState<MaterialTier>('balanced')
+  const inputStudy=new URLSearchParams(window.location.search).get('study')==='input'
+  const [tier, setTier] = useState<MaterialTier>(inputStudy?'full':'balanced')
   const [theme, setTheme] = useState<string>(LAB_DEFAULT_APPEARANCE)
   const [compactDate,setCompactDate]=useState('2026-12-25T09:05')
   const [popoverResult,setPopoverResult]=useState('No action')
@@ -45,7 +47,7 @@ function Lab() {
   const [customRole, setCustomRole] = useState<AccentRole>('navigationSelection')
   const [customSurface,setCustomSurface]=useState<MaterialSurface>('menu')
   const [reduceTransparency, setReduceTransparency] = useState(false)
-  const [contentOpticalStudy,setContentOpticalStudy]=useState(false)
+  const [contentOpticalStudy,setContentOpticalStudy]=useState(inputStudy)
   const [playOptics, setPlayOptics] = useState('trial')
   const [playLongLabel, setPlayLongLabel] = useState(false)
   const [playDisabled, setPlayDisabled] = useState(false)
@@ -94,6 +96,14 @@ function Lab() {
   const [playCount, setPlayCount] = useState(0)
   const sourcePlay = playOptics === 'source-template' && opticalStage === 'preset' && playVisual === 'aligned'
   const playEvents = useLabPlayPull(playPull && !ownedStage, () => { setAction('Playing'); setPlayCount(count => count + 1) })
+  useEffect(()=>{
+    // This is the dedicated desktop Lab document, not the app's device
+    // policy or a coarse-pointer bypass. Native renderer media checks remain.
+    if(!import.meta.env.DEV||window.location.pathname!=='/prism-controls-lab.html'||(!inputStudy&&!contentOpticalStudy))return
+    const root=document.documentElement,previous=root.dataset.mode
+    root.dataset.mode='desktop'
+    return()=>{if(root.dataset.mode==='desktop'){if(previous===undefined)delete root.dataset.mode;else root.dataset.mode=previous}}
+  },[inputStudy,contentOpticalStudy])
   useEffect(() => {
     const update = () => resolveLabAppearance(document.documentElement, theme, tier, reduceTransparency, customAppearance, contentOpticalStudy)
     update()
@@ -109,11 +119,14 @@ function Lab() {
       <option value="full">Full (optical diagnostic)</option><option value="balanced">Balanced</option><option value="lightweight">Lightweight</option><option value="solid">Solid</option>
     </select></label>
   </>
-  if (new URLSearchParams(window.location.search).get('study') === 'input') {
+  if (inputStudy) {
     return (
       <main className="kp-lab" data-study="input">
         <header><h1>Input study</h1></header>
-        <div className="kp-lab-settings">{appearanceControls}</div>
+        <div className="kp-lab-settings">{appearanceControls}
+          <label><input type="checkbox" checked={contentOpticalStudy} disabled={tier!=='full'||theme==='kinora-classic'||theme==='custom-roles'} onChange={event=>setContentOpticalStudy(event.currentTarget.checked)}/> Explicit content optics study (Lab only)</label>
+          <label><input type="checkbox" checked={reduceTransparency} onChange={event=>setReduceTransparency(event.currentTarget.checked)}/> Reduce transparency</label>
+        </div>
         <LabInputStudy />
       </main>
     )
@@ -295,5 +308,5 @@ function Lab() {
 
 const root = document.getElementById('controls-lab')
 if (import.meta.env.DEV && root) {
-  createRoot(root).render(<Lab />)
+  createRoot(root).render(new URLSearchParams(window.location.search).get('study') === 'component-parity' ? <LabParityBenchmark /> : <Lab />)
 }

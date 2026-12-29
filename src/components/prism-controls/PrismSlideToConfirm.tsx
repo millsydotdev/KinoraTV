@@ -1,48 +1,87 @@
 import * as ReactKit from 'react'
 import {useState,useId} from 'react'
 import {PrismButton} from './PrismControls'
+import {PrismSceneDecoration, type PrismSceneOptions} from './PrismSceneDecoration'
 import './PrismSlideToConfirm.css'
-export function PrismSlideToConfirm({onConfirm,hintId,label,confirmLabel,slideLabel,releaseLabel,disabled=false}:{onConfirm:()=>void;hintId:string;label:string;confirmLabel:string;slideLabel:string;releaseLabel:string;disabled?:boolean}){
- const drag=ReactKit.useRef<{id:number,x:number,y:number,span:number;rtl:boolean}|null>(null)
+interface SlideProps {
+ onConfirm:()=>void
+ /** Stable throughout one operation even if its callback changes. */
+ occurrenceAuthority?:string|number|object
+ hintId:string
+ label:string
+ confirmLabel:string
+ slideLabel:string
+ releaseLabel:string
+ disabled?:boolean
+ /** Only the caller's operation can publish a pending or successful result. */
+ outcome?:{state:'pending'|'success';label:string}
+ optical?:PrismSceneOptions
+}
+export function PrismSlideToConfirm({onConfirm,hintId,label,confirmLabel,slideLabel,releaseLabel,disabled=false,optical,outcome,occurrenceAuthority}:SlideProps){
+ const owner=occurrenceAuthority??onConfirm
+ const sceneOptical=!!optical&&!disabled
+ const inline=sceneOptical&&!!optical.scene
+ const locked=disabled||!!outcome
+ const drag=ReactKit.useRef<{id:number,x:number,y:number,span:number;rtl:boolean;target:HTMLButtonElement}|null>(null)
  const [progress,setProgress]=useState(0)
  const [armed,arm]=useState(false)
  const committed=ReactKit.useRef(false)
- function reset(){drag.current=null;setProgress(0);arm(false)}
- function commit(){if(!committed.current){committed.current=true;reset();onConfirm()}}
- ReactKit.useEffect(()=>{
-   if(disabled)reset()
+ function retirePointer(){
+   const active=drag.current;drag.current=null
+   if(active&&active.target.hasPointerCapture?.(active.id)){
+     try{active.target.releasePointerCapture(active.id)}catch{}
+   }
+ }
+ function reset(){
+   retirePointer()
+   setProgress(0);arm(false)
+ }
+ function commit(){if(!locked&&!committed.current){committed.current=true;reset();onConfirm()}}
+ ReactKit.useLayoutEffect(()=>{
+   reset()
    window.addEventListener('blur',reset)
+   return ()=>{window.removeEventListener('blur',reset);retirePointer()}
+ },[owner,hintId,locked])
+ ReactKit.useEffect(()=>{
    const timer=armed?window.setTimeout(reset,5000):undefined
-   return ()=>{clearTimeout(timer);window.removeEventListener('blur',reset)}
- },[armed,disabled])
+   return ()=>clearTimeout(timer)
+ },[armed])
  function move(e:ReactKit.PointerEvent<HTMLButtonElement>){
    const d=drag.current
-   if(!d||d.id!==e.pointerId)return false
+   if(locked||!d||d.id!==e.pointerId)return false
    const f=(e.clientX-d.x)*(d.rtl?-1:1)/d.span
    if(Math.abs(e.clientY-d.y)>24||f>1.15){reset();return false}
    setProgress(Math.max(0,Math.min(1,f)))
    return f>=.95
  }
- return <div className="kitTrack" style={{"--sweep":"calc(24px + "+progress+" * (100% - 48px))"} as ReactKit.CSSProperties}>
- <button className="kp-control kitHandle" aria-label={armed?confirmLabel:label} data-armed={armed?'true':undefined} aria-describedby={hintId} disabled={disabled}
- style={{insetInlineStart:'calc(2px + '+progress+' * (100% - 48px))'}}
+ const travel=outcome?1:progress
+ const stock=optical?.profile==='slide-thumb-dark'&&optical.edgeFamily==='slider'&&optical.light!=='light'&&
+   optical.material==='hybrid'&&!!optical.tint
+ const thumb=stock?{...optical,
+    tint:outcome?.state==='pending'?[255,255,255] as const:optical.tint,
+    tintAmount:outcome?.state==='success'?1:travel>0?.8:0}:optical
+ return <div className="kitTrack" data-stock-thumb={stock?'':undefined} data-outcome={outcome?.state} data-inline-confirm={inline ? '' : undefined} data-progress={travel>0?'active':undefined} style={{"--sweep":"calc(24px + "+travel+" * (100% - 48px))"} as ReactKit.CSSProperties}>
+ <button className={`kp-control kitHandle${sceneOptical?' kp-scene-host':''}`} aria-label={outcome?.label??(armed?confirmLabel:label)}
+ aria-disabled={locked||undefined} aria-busy={outcome?.state==='pending'||undefined} data-armed={armed?'true':undefined} aria-describedby={hintId} disabled={disabled}
+ style={{insetInlineStart:'calc(2px + '+travel+' * (100% - 48px))'}}
  onPointerDown={e=>{
-   if(disabled||!e.isPrimary||e.button!==0)return
+   if(locked||drag.current||!e.isPrimary||e.button!==0)return
    const span=e.currentTarget.parentElement!.clientWidth-48
    if(span<=0)return
-   reset();committed.current=false;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,span,rtl:getComputedStyle(e.currentTarget).direction==='rtl'}
-   e.currentTarget.setPointerCapture(e.pointerId)
+   reset();committed.current=false;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,span,rtl:getComputedStyle(e.currentTarget).direction==='rtl',target:e.currentTarget}
+   try{e.currentTarget.setPointerCapture(e.pointerId)}catch{reset()}
  }}
- onPointerMove={move} onPointerCancel={reset} onLostPointerCapture={()=>{if(drag.current)reset()}}
- onPointerUp={e=>{if(move(e))commit();else reset()}}
+ onPointerMove={move} onPointerCancel={e=>{if(drag.current?.id===e.pointerId)reset()}} onLostPointerCapture={e=>{if(drag.current?.id===e.pointerId)reset()}}
+ onPointerUp={e=>{if(drag.current?.id!==e.pointerId)return;if(move(e))commit();else reset()}}
  onBlur={reset}
  onKeyDown={e=>{if(e.key==='Escape')reset();if((e.repeat||drag.current)&&(e.key==='Enter'||e.key===' '))e.preventDefault()}}
- onClick={e=>{if(!disabled&&e.detail===0&&!drag.current){if(armed)commit();else {committed.current=false;arm(true)}}}}
+ onClick={e=>{if(!locked&&e.detail===0&&!drag.current){if(armed)commit();else {committed.current=false;arm(true)}}}}
  >
- <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
- <path d={armed?'M5 12l5 5 9-10':'M4 12h16M13 5l7 7-7 7'}/>
- </svg></button>
- <span aria-hidden="true">{armed?confirmLabel:progress>=.95?releaseLabel:slideLabel}</span></div>
+ {sceneOptical&&thumb&&<PrismSceneDecoration options={thumb} defaultRadius={22} defaultMaterial="hybrid" family="button" />}
+ {outcome?.state==='pending'?<span className="kp-action-spinner" aria-hidden="true"/>:<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+ <path d={stock&&outcome?.state==='success'?'M5.4 12.3 11 17.8 18.7 5.4':armed||outcome?'M5 12l5 5 9-10' :inline?'M9.5 5.5L16 12L9.5 18.5':'M4 12h16M13 5l7 7-7 7'}/>
+ </svg>}</button>
+ <span aria-hidden={outcome?undefined:true} role={outcome?'status':undefined}>{outcome?.label??(armed?confirmLabel:progress>=.95?releaseLabel:slideLabel)}</span></div>
 }
 export function PrismSlideToConfirmStudy(){
  const hintId=useId()

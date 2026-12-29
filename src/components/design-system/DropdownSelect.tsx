@@ -1,7 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { getTopOverlay } from '../../lib/overlayFocus'
 import { Icon } from '../Icon'
 import './design-system.css'
+import './DropdownSelectReference.css'
+
+// Some engines deliver a compatibility MouseEvent for a tap. Only use
+// evidence on that event, never a prior touch or a device-wide media query.
+function fromTouch(event: MouseEvent) {
+  if ('pointerType' in event && event.pointerType === 'touch') return true
+  const capabilities = (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } | null }).sourceCapabilities
+  return capabilities?.firesTouchEvents === true
+}
 
 export interface DropdownSelectOption {
   value: string
@@ -22,6 +31,8 @@ export interface DropdownSelectProps {
   variant?: 'default' | 'compact' | 'ghost'
   className?: string
   align?: 'left' | 'right'
+  /** Opt-in first-party parity face; production defaults and owners are unchanged. */
+  reference?: { label: string; triggerDecoration?: ReactNode; menuDecoration?: ReactNode; showSelectionIndicator?: boolean }
 }
 
 /**
@@ -41,12 +52,37 @@ export function DropdownSelect({
   variant = 'default',
   className = '',
   align = 'left',
+  reference,
 }: DropdownSelectProps) {
   const effectiveAriaLabel = ariaLabel ?? ariaLabelAttr
   const generatedId = useId()
   const triggerId = externalId || `ds-dropdown-${generatedId}`
   const listboxId = `${triggerId}-listbox`
-  const [open, setOpen] = useState(false)
+  const visibleLabelId = `${triggerId}-label`
+  const accessibleLabelledBy = ariaLabelledBy ?? (reference && !effectiveAriaLabel ? visibleLabelId : undefined)
+  const referenceFace = !!reference
+  const [requestedOpen, setOpen] = useState(false)
+  const open = requestedOpen && !disabled && options.length > 0
+  // A touch-open list has an accessible current option, but the finger
+  // has not pointed at a row yet. Track presentation independently.
+  const [touchOpened, setTouchOpened] = useState(false)
+  const focusRows = useRef(false)
+  const menuOwnedFocus = useRef(false)
+  const previousOptions = useRef(options)
+  useLayoutEffect(() => {
+    if (!open && requestedOpen) {
+      setOpen(false)
+      // Emptying a live list removes its focused option. Keep focus with the
+      // still-enabled combobox; don't steal it from a real external target.
+      if (referenceFace && options.length === 0 && !disabled && menuOwnedFocus.current) {
+        triggerRef.current?.focus({ preventScroll: true })
+      }
+    }
+    if (!open) {
+      menuOwnedFocus.current = false
+      setTouchOpened(false)
+    }
+  }, [open, requestedOpen, referenceFace, options.length, disabled])
   const [openAbove, setOpenAbove] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
   const [floatingStyle, setFloatingStyle] = useState<CSSProperties>()
@@ -82,24 +118,28 @@ export function DropdownSelect({
         setOpen(false)
         return
       }
-      const gap = 6
+      const gap = referenceFace ? 12 : 6
       const gutter = 8
       const spaceBelow = window.innerHeight - rect.bottom - gap - gutter
       const spaceAbove = rect.top - gap - gutter
       const above = spaceBelow < Math.min(280, menu.scrollHeight || 220) && spaceAbove > spaceBelow
       setOpenAbove(above)
       if (!useTopLayer) return
-      const minWidth = Math.min(window.innerWidth - 2 * gutter, Math.max(rect.width, 172))
+      const minWidth = Math.max(0, Math.min(window.innerWidth - 2 * gutter, referenceFace ? rect.width : Math.max(rect.width, 172)))
       const edge = Math.max(gutter, Math.min(window.innerWidth - minWidth - gutter,
         align === 'right' ? window.innerWidth - rect.right : rect.left))
+      // Align the optical menu to a physical pixel, even when its
+      // trigger sits on a fractional text baseline. Keep the outer gutter.
+      const offset = above ? window.innerHeight - rect.top + gap : rect.bottom + gap
+      const ratio = window.devicePixelRatio || 1
+      const anchor = referenceFace ? Math.round(offset * ratio) / ratio : offset
       setFloatingStyle({
         [align]: edge,
-        ...(above
-          ? { bottom: window.innerHeight - rect.top + gap }
-          : { top: rect.bottom + gap }),
+        ...(above ? { bottom: anchor } : { top: anchor }),
         minWidth,
+        ...(referenceFace ? { width: minWidth } : {}),
         maxWidth: window.innerWidth - edge - gutter,
-        maxHeight: Math.min(280, Math.max(0, above ? spaceAbove : spaceBelow)),
+        maxHeight: Math.min(280, Math.max(0, window.innerHeight - anchor - gutter)),
       })
     }
     updatePosition()
@@ -109,17 +149,54 @@ export function DropdownSelect({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [open, align, useTopLayer])
+  }, [open, align, useTopLayer, referenceFace])
 
   useLayoutEffect(() => {
+    const priorOptions = previousOptions.current
+    const optionsChanged = priorOptions !== options
+    previousOptions.current = options
     const menu = menuRef.current
-    const option = menu?.children[activeIndex] as HTMLElement | undefined
-    if (!open || !menu || !option) return
+    const scrollOwner = referenceFace ? menu?.querySelector<HTMLElement>('.ds-reference-select-scroll') : menu
+    if (!open || !scrollOwner) return
+
+    let index = activeIndex
+    if (referenceFace && optionsChanged) {
+      const priorActive = priorOptions[activeIndex]
+      const preserved = priorActive
+        ? options.findIndex(option => option.value === priorActive.value && !option.disabled)
+        : -1
+      if (preserved >= 0) index = preserved
+      else if (index < 0 || index >= options.length || options[index]?.disabled) {
+        index = -1
+        if (options.length) {
+          const start = Math.min(Math.max(activeIndex, 0), options.length - 1)
+          for (let offset = 0; offset < options.length; offset++) {
+            const candidate = (start + offset) % options.length
+            if (!options[candidate]?.disabled) { index = candidate; break }
+          }
+        }
+      }
+      if (index !== activeIndex) setActiveIndex(index)
+      if (menuOwnedFocus.current) {
+        const changedOption = index >= 0 ? menu?.querySelectorAll<HTMLElement>('[role="option"]')[index] : undefined
+        const target = focusRows.current && changedOption ? changedOption : menu
+        if (target && document.activeElement !== target) target.focus({ preventScroll: true })
+      }
+    }
+
+    const option = menu?.querySelectorAll<HTMLElement>('[role="option"]')[index]
+    if (!option) return
+    // The top layer owns scrolling. DOM focus follows keyboard navigation
+    // without moving the trigger or allowing the page to pan on touch.
+    if (referenceFace && (menuOwnedFocus.current || document.activeElement === triggerRef.current)) {
+      const target = focusRows.current && !option.matches(':disabled') ? option : menu
+      if (document.activeElement !== target) target?.focus({ preventScroll: true })
+    }
     const optionRect = option.getBoundingClientRect()
-    const menuRect = menu.getBoundingClientRect()
-    if (optionRect.top < menuRect.top) menu.scrollTop += optionRect.top - menuRect.top
-    else if (optionRect.bottom > menuRect.bottom) menu.scrollTop += optionRect.bottom - menuRect.bottom
-  }, [open, activeIndex, floatingStyle])
+    const menuRect = scrollOwner.getBoundingClientRect()
+    if (optionRect.top < menuRect.top) scrollOwner.scrollTop += optionRect.top - menuRect.top
+    else if (optionRect.bottom > menuRect.bottom) scrollOwner.scrollTop += optionRect.bottom - menuRect.bottom
+  }, [open, activeIndex, floatingStyle, referenceFace, options, touchOpened])
 
   useEffect(() => {
     if (!open) return
@@ -135,7 +212,7 @@ export function DropdownSelect({
         e.preventDefault()
         e.stopPropagation()
         setOpen(false)
-        triggerRef.current?.focus()
+        triggerRef.current?.focus({ preventScroll: true })
       }
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -156,10 +233,10 @@ export function DropdownSelect({
 
   const commitIndex = (idx: number) => {
     const opt = options[idx]
-    if (!opt || opt.disabled) return
+    if (!open || !opt || opt.disabled) return
     onChange(opt.value)
     setOpen(false)
-    triggerRef.current?.focus()
+    triggerRef.current?.focus({ preventScroll: true })
   }
 
   const moveActive = (delta: number) => {
@@ -174,8 +251,14 @@ export function DropdownSelect({
     }
   }
 
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (disabled) return
+    if (touchOpened) {
+      const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey
+      if (!printable && !['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', 'Escape', 'Tab'].includes(e.key)) return
+      setTouchOpened(false)
+    }
+    focusRows.current = true
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (!open) openMenu()
@@ -207,8 +290,11 @@ export function DropdownSelect({
       e.preventDefault()
       e.stopPropagation()
       setOpen(false)
-      triggerRef.current?.focus()
+      triggerRef.current?.focus({ preventScroll: true })
     } else if (e.key === 'Tab' && open) {
+      // Let native Tab/Shift+Tab continue from the persistent trigger
+      // rather than the option that is about to leave the top layer.
+      if (referenceFace) triggerRef.current?.focus({ preventScroll:true })
       setOpen(false)
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const ch = e.key.toLowerCase()
@@ -229,26 +315,38 @@ export function DropdownSelect({
   return (
     <div
       ref={rootRef}
-      className={`ds-dropdown ds-dropdown-${variant}${open ? ' is-open' : ''} ${className}`.trim()}
+      className={`ds-dropdown ds-dropdown-${variant}${open ? ' is-open' : ''}${referenceFace ? ' ds-reference-select' : ''} ${className}`.trim()}
     >
+      {reference && <label id={visibleLabelId} htmlFor={triggerId} className="ds-reference-select-label">{reference.label}</label>}
       <button
         ref={triggerRef}
         id={triggerId}
         type="button"
         role="combobox"
         aria-label={effectiveAriaLabel}
-        aria-labelledby={ariaLabelledBy}
+        aria-labelledby={accessibleLabelledBy}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
         aria-activedescendant={open && activeIndex >= 0 && options[activeIndex] && !options[activeIndex]?.disabled ? `${listboxId}-opt-${activeIndex}` : undefined}
         disabled={disabled}
         className="ds-dropdown-trigger"
-        onClick={() => (open ? setOpen(false) : openMenu())}
+        onClick={event => {
+          if (open) setOpen(false)
+          else {
+            // Use this activation, never a pending pointerdown that might
+            // have ended in pointercancel or an unrelated keyboard click.
+            const touch = referenceFace && fromTouch(event.nativeEvent)
+            focusRows.current = !touch && event.detail === 0
+            setTouchOpened(touch)
+            openMenu()
+          }
+        }}
         onKeyDown={onKeyDown}
       >
+        {reference?.triggerDecoration && <span aria-hidden="true" className="ds-reference-select-decoration">{reference.triggerDecoration}</span>}
         <span className="ds-dropdown-value">{selectedOption?.label ?? placeholder}</span>
-        <Icon name="down" size={14} className="ds-dropdown-caret" aria-hidden="true" />
+        {reference ? <svg className="ds-dropdown-caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg> : <Icon name="down" size={14} className="ds-dropdown-caret" aria-hidden="true" />}
       </button>
 
       {open && (
@@ -256,14 +354,36 @@ export function DropdownSelect({
           ref={menuRef}
           id={listboxId}
           role="listbox"
+          data-touch-open={(referenceFace && touchOpened) || undefined}
+          aria-activedescendant={referenceFace && activeIndex >= 0 && options[activeIndex] && !options[activeIndex]?.disabled ? `${listboxId}-opt-${activeIndex}` : undefined}
+          tabIndex={referenceFace ? -1 : undefined}
+          onKeyDown={referenceFace ? onKeyDown : undefined}
+          onFocusCapture={referenceFace ? () => { menuOwnedFocus.current = true } : undefined}
+          onBlurCapture={referenceFace ? event => {
+            const next = event.relatedTarget
+            if (next instanceof Node && event.currentTarget.contains(next)) return
+            // Explicit blur from a connected row ends this focus occurrence,
+            // including null/BODY destinations. A detached row may still
+            // need the options reconciliation that owns its removal.
+            if ((event.target instanceof Node && event.target.isConnected) || (next instanceof Node && next !== document.body)) menuOwnedFocus.current = false
+          } : undefined}
+          onPointerDownCapture={referenceFace ? event => {
+            // Tapping a disabled row must not drop focus onto the document.
+            if (!(event.target instanceof Element) || !event.target.closest('[role="option"]:disabled')) return
+            event.preventDefault()
+            const current = menuRef.current?.querySelector<HTMLElement>('[role="option"].is-active:not(:disabled)')
+            ;(current ?? menuRef.current)?.focus({ preventScroll: true })
+          } : undefined}
           aria-label={effectiveAriaLabel}
-          aria-labelledby={ariaLabelledBy}
+          aria-labelledby={accessibleLabelledBy}
           popover={useTopLayer ? 'manual' : undefined}
-          className={`ds-dropdown-menu material-surface is-align-${align}${openAbove ? ' is-open-above' : ''}${useTopLayer ? ' is-top-layer' : ''}`}
+          className={`ds-dropdown-menu material-surface${referenceFace ? ' ds-reference-select-menu' : ''} is-align-${align}${openAbove ? ' is-open-above' : ''}${useTopLayer ? ' is-top-layer' : ''}`}
           style={useTopLayer ? floatingStyle : undefined}
           data-material-surface="menu"
         >
-          {options.map((opt, idx) => {
+          {reference?.menuDecoration && <span aria-hidden="true" className="ds-reference-select-decoration">{reference.menuDecoration}</span>}
+          {(() => {
+            const rows = options.map((opt, idx) => {
             const isSelected = opt.value === value
             const isActive = idx === activeIndex
             return (
@@ -275,15 +395,34 @@ export function DropdownSelect({
                 aria-selected={isSelected}
                 aria-disabled={opt.disabled || undefined}
                 disabled={opt.disabled}
+                tabIndex={referenceFace ? -1 : undefined}
+                onMouseDown={referenceFace ? event => event.preventDefault() : undefined}
                 className={`ds-dropdown-option${isSelected ? ' is-selected' : ''}${isActive ? ' is-active' : ''}`}
-                onMouseEnter={() => { if (!opt.disabled) setActiveIndex(idx) }}
+                onPointerMove={referenceFace && touchOpened ? event => {
+                  if (opt.disabled || event.buttons !== 0 || fromTouch(event.nativeEvent) || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return
+                  focusRows.current = false
+                  setTouchOpened(false)
+                  setActiveIndex(idx)
+                } : undefined}
+                onMouseEnter={event => {
+                  if (opt.disabled) return
+                  if (referenceFace && touchOpened) {
+                    if (typeof PointerEvent !== 'undefined' || fromTouch(event.nativeEvent) ||
+                        typeof matchMedia !== 'function' || !matchMedia('(hover: hover)').matches) return
+                    setTouchOpened(false)
+                  }
+                  focusRows.current = false
+                  setActiveIndex(idx)
+                }}
                 onClick={() => commitIndex(idx)}
               >
                 <span className="ds-dropdown-option-label">{opt.label}</span>
-                {isSelected && <Icon name="check" size={14} className="ds-dropdown-check" aria-hidden="true" />}
+                {isSelected && (!reference || reference.showSelectionIndicator) && <Icon name="check" size={14} className="ds-dropdown-check" aria-hidden="true" />}
               </button>
             )
-          })}
+            })
+            return referenceFace ? <div className="ds-reference-select-scroll" role="presentation">{rows}</div> : rows
+          })()}
         </div>
       )}
     </div>

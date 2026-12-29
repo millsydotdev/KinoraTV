@@ -1,0 +1,20 @@
+.kp-dialog-opener.ds-btn > .ds-btn-label,
+.kp-dialog-opener.ds-btn .kp-scene-button-face-layout > .ds-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+}
+.kp-dialog-opener.ds-btn .kp-dialog-opener-mark {
+  display: inline-flex;
+  flex: none;
+  inline-size: 1.2em;
+  block-size: 1.2em;
+}
+.kp-dialog-opener-mark > svg {
+  width: 100%;
+  height: 100%;
+}
+.kp-dialog-opener.kp-scene-button.ds-btn-large {
+  font-size: calc(15px * var(--type-scale-body, 1));
+  min-block-size: max(48px, calc(1.5em + 16px));
+}

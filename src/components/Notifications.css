@@ -639,14 +639,16 @@
 .ds-toast-stack .ds-toast > .ds-toast-content {
   overflow-wrap: anywhere;
 }
+/* Keep the ordinary non-optical fallback at its original stock metrics. */
 .ds-toast-stack .ds-toast .ds-toast-title {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 650;
+  font-size: calc(14px * var(--type-scale-body, 1));
+  line-height: calc(20 / 14 * var(--type-line-body, 1.45) / 1.45);
+  font-weight: calc(var(--type-weight-body, 450) + 200);
 }
 .ds-toast-stack .ds-toast .ds-toast-msg {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: calc(13px * var(--type-scale-body, 1));
+  line-height: calc(20 / 13 * var(--type-line-body, 1.45) / 1.45);
+  font-weight: calc(var(--type-weight-body, 450) - 50);
   color: var(--text-secondary);
 }
 .ds-toast-stack .ds-toast > .kinora-notice-icon {
@@ -756,5 +758,119 @@
     grid-row: 2;
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Layout belongs to the requested quiet information role. Waiting for
+   readback here resizes the same element the renderer just measured. */
+@media (min-width: 361px) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(> .kp-material-face[data-quiet-notice]) {
+    padding:12px 12px 12px 16px;
+    border-radius:calc(var(--geometry-radius-floating,16px) + 6px);
+  }
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(> .kp-material-face[data-quiet-notice]) .ds-toast-content {
+    gap:2px;
+    padding-block:2px;
+  }
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(> .kp-material-face[data-quiet-notice]) > .ds-toast-action-btn {
+    min-inline-size:60.5px;
+    padding-inline:14px;
+  }
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+    > .kp-material-face[data-quiet-notice] > .kp-scene-face > canvas[data-optical-ready]
+  ) {
+    box-shadow:0 10px 30px rgb(0 0 0 / .1), inset 0 1px 0 var(--specular-top, rgb(255 255 255 / .06)) !important;
+  }
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+    > .kp-material-face[data-quiet-notice] > .kp-scene-face > canvas[data-optical-ready]
+  ) .ds-toast-msg {
+    color:var(--text-primary,#fff);
+    opacity:.7;
+  }
+  :root[data-theme='dark'] .ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+    > .kp-material-face[data-quiet-notice] > .kp-scene-face > canvas[data-optical-ready]
+  ) > .ds-toast-action-btn::before { box-shadow:none; }
+  :root[data-theme='dark'] .ds-toast-stack :is(.ds-toast-info,.toast:where(.kinora-notice-info)).kinora-glass-notice:has(
+    > .kp-material-face[data-quiet-notice] > .kp-scene-face > canvas[data-optical-ready]
+  ) > .ds-toast-close-btn svg {
+    box-sizing:content-box;
+    width:10px;
+    height:10px;
+    stroke-width:2.75;
+    padding:5px;
+    background:var(--surface-card, #262626);
+    border:1px solid color-mix(in srgb, var(--text-primary, #fff) 20%, transparent);
+    border-radius:50%;
+    box-shadow:0 2px 6px color-mix(in srgb, var(--shadow-tint, #000) 46%, transparent);
+  }
+}
+
+/* Keep the quiet Toast's reference rhythm while honoring Appearance type
+   scale and weight tokens in optical, fallback, and custom-material states. */
+.ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+  > .kp-material-face[data-quiet-notice]
+) :is(.ds-toast-title, .ds-toast-msg) {
+  font-size: calc(14px * var(--type-scale-body, 1));
+  line-height: calc(1.375 * var(--type-line-body, 1.45) / 1.45);
+}
+.ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+  > .kp-material-face[data-quiet-notice]
+) .ds-toast-title {
+  font-weight: calc(var(--type-weight-body, 450) + 150);
+}
+.ds-toast-stack .ds-toast-info.kinora-glass-notice:has(
+  > .kp-material-face[data-quiet-notice]
+) .ds-toast-msg {
+  font-weight: calc(var(--type-weight-body, 450) - 50);
+}
+
+/* The dismiss action stays a native 44px control even when the scene is
+   retired. The quiet, single-toast corner presentation lives with its face. */
+.ds-toast-stack .toast.kinora-notice-info > button.ds-toast-close-btn {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  color: var(--text-secondary, ButtonText);
+  border-radius: var(--r-full, 999px);
+  background: transparent;
+}
+.ds-toast-stack .toast.kinora-notice-info > button.ds-toast-close-btn:hover {
+  color: var(--text-primary, ButtonText);
+}
+.ds-toast-stack .toast.kinora-notice-info:has(> .ds-toast-close-btn) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.ds-toast-stack .toast.kinora-notice-info:has(> .ds-toast-close-btn) > .kinora-notice-message {
+  flex: 1 1 8em;
+}
+.ds-toast-stack .toast.kinora-notice-info:has(> .ds-toast-close-btn) > button:where(:not(.ds-toast-close-btn)) {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  max-inline-size: 50%;
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (max-width: 360px) {
+  /* Put Undo and Dismiss together below the label, allowing for a leading
+     status icon when reduced transparency or a fallback shows one. */
+  .ds-toast-stack .toast.kinora-notice-info:has(> .ds-toast-close-btn) > .kinora-notice-message {
+    flex-basis: calc(100% - 32px);
+  }
+}
+
+/* The quiet face suppresses the leading status icon before optical paint.
+   Let the message use the normal scalable basis in that same mode. Native
+   action widths and gaps participate in wrapping, even at enlarged type. */
+@media (max-width: 360px) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  .ds-toast-stack .toast.kinora-notice-info:has(> .ds-toast-close-btn):has(
+    > .kp-material-face[data-quiet-notice]
+  ) > .kinora-notice-message {
+    flex-basis: 8em;
   }
 }

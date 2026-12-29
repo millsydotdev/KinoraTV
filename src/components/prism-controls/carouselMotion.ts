@@ -47,3 +47,44 @@ export function carouselWheelStep(previous: CarouselWheelState, dx: number, dy: 
   const delta = distance > 0 ? 1 : -1
   return { state: { distance, lastAt: now, consumed: true }, horizontal: true, delta: direction === 'rtl' ? (delta === 1 ? -1 : 1) : delta }
 }
+
+export type DragPoint = { at: number; x: number }
+
+/** Estimate release speed from recent events only. A stationary hold must
+ * dissipate the energy from the earlier part of a long drag. */
+export function carouselReleaseSpeed(samples: readonly DragPoint[], now: number) {
+  const last = samples.at(-1)
+  if (!last || now < last.at || now - last.at > 40) return 0
+  // Estimate the tangent at release. Project displacement onto a
+  // time basis, then account for curvature when there is enough data.
+  let count = 0, t2 = 0, t3 = 0, t4 = 0, xt = 0, xt2 = 0
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const sample = samples[i]!
+    const t = sample.at - last.at
+    if (t < -70) break
+    if (!(t < 0) || !Number.isFinite(sample.x)) continue
+    const x = sample.x - last.x
+    count++
+    t2 += t*t
+    t3 += t*t*t
+    t4 += t*t*t*t
+    xt += x*t
+    xt2 += x*t*t
+  }
+  if (!t2) return 0
+  const independent = t4 - t3*t3/t2
+  const curvature = count >= 3 && independent > t4*1e-6 ? (xt2 - xt*t3/t2)/independent : 0
+  const velocity = (xt - curvature*t3)/t2
+  return Number.isFinite(velocity) ? Math.max(-8, Math.min(8, velocity)) : 0
+}
+
+/** The three mounted faces can hand off to either immediate neighbour.
+ * A reversing flick before crossing the next centre returns to the origin. */
+export function carouselDestination(offset: number, speed: number, pitch: number, direction: CarouselDirection) {
+  if (!(pitch > 0) || ![offset,speed,pitch].every(Number.isFinite)) return 0
+  const axis = direction === 'ltr' ? -1 : 1
+  const moving = Math.abs(speed) >= .5
+  if (moving && offset * speed < 0) return 0
+  if (!moving && Math.abs(offset) <= pitch / 2) return 0
+  return axis * Math.sign(moving ? speed : offset)
+}

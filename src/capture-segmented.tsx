@@ -78,6 +78,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
           {Array.from({ length: selected === 'list' ? 4 : selected === 'grid' ? 6 : 2 }, (_, i) => <span key={i} />)}
         </div> : <div className="segment-measure">
           <p className="segment-value">{({ day: '8.4', week: '52.1', month: '214', year: '2480' } as Record<string, string>)[selected]} <span>km</span></p>
+          {variant === 'basic' && <p className="segment-caption" aria-live="polite">{caption}</p>}
         </div>}
         <form onSubmit={event => {
           event.preventDefault()
@@ -94,7 +95,6 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
             </label>)}
           </fieldset>
         </form>
-        {variant === 'basic' && <p className="segment-caption" aria-live="polite">{caption}</p>}
       </section>}
       <output className="visually-hidden" aria-live="polite">{submitted && `Form submitted: ${submitted}`}</output>
     </section>
@@ -107,7 +107,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       .segment-demo{position:relative;width:100%;height:100%}
       .segment-content{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center}
       .segment-measure{position:absolute;top:80px;left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap}
-      .segment-value{margin:0;color:currentColor;font-size:60px;line-height:1;letter-spacing:-.025em;font-weight:600;font-variant-numeric:tabular-nums}
+      .segment-value{margin:0;color:currentColor;font-size:60px;line-height:1.2;letter-spacing:-.025em;font-weight:600;font-variant-numeric:tabular-nums}
       .segment-value span{margin-left:6px;color:#a1a1aa;font-size:24px;line-height:1;font-weight:500;letter-spacing:0}
       .segment-preview{position:absolute;top:70px;width:288px;height:120px;display:grid;align-content:start;gap:8px}
       .segment-preview span{height:24px;border-radius:8px;background:rgb(0 0 0 / 10%)}
@@ -127,7 +127,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       html[data-segment-theme=dark] .segment-lens{background:rgb(0 0 0 / 34%)}
       .segment-icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
       .segment-option input{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0}
-      .segment-caption{position:absolute;top:266px;margin:0;color:#a1a1aa;font-size:14px;line-height:20px}
+      .segment-caption{margin:8px 0 0;color:#a1a1aa;font-size:14px;line-height:20px}
       .segment-stage--icons .segment-radio-group{top:222px}
       .segment-vertical-form{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:32px}
       .segment-radio-group--vertical{position:relative;inset:auto;left:auto;top:auto;transform:none;display:flex;flex-direction:column;align-items:stretch;gap:4px;border-radius:24px}

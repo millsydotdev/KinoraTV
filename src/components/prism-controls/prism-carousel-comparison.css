@@ -12,7 +12,7 @@
   inline-size: min(100%, 36rem);
   min-block-size: 28rem;
   margin-inline: auto;
-  padding: 1rem;
+  padding: 1rem 0;
   overflow: hidden;
   color: var(--text-primary);
   background-color: var(--surface-1);
@@ -21,18 +21,14 @@
     linear-gradient(to bottom, color-mix(in srgb, var(--text-primary) 10%, transparent) 1px, transparent 1px);
   background-size: 40px 40px;
 }
-.kp-carousel-current { position: relative; inline-size: 100%; min-inline-size: 0; overflow: hidden; overflow:clip; touch-action: pan-y; display:flex; justify-content:center; }
+.kp-carousel-current { position: relative; inline-size: 100%; min-inline-size: 0; overflow: hidden; overflow:clip; touch-action: pan-y; user-select:none; display:flex; justify-content:center; }
 .kp-carousel-bend-plane { position: absolute; z-index: 2; display: block; pointer-events: none; max-inline-size: none; }
 .kp-carousel-bend-plane:not([data-glass-ready]) { visibility:hidden; }
 .kp-carousel-bend-plane[hidden] { display: none; }
-.kp-carousel-track { display: flex; align-items: center; justify-content: center; gap: clamp(.5rem, 2cqw, 1rem); inline-size: max-content; flex:none; transform: translateX(var(--kp-carousel-drag-offset, 0px)); transform-style: preserve-3d; }
+.kp-carousel-track { display: flex; align-items: center; justify-content: center; gap: calc(1rem + min(3.6cqw,15.4px)); inline-size: max-content; flex:none; transform: translateX(var(--kp-carousel-drag-offset, 0px)); transform-style: preserve-3d; }
 .kp-carousel-active-slide { display: grid; flex: none; gap: .75rem; min-inline-size: 0; inline-size: min(72cqw, 308px); }
-.kp-carousel-side { flex: none; inline-size: min(24cqw, 132px); aspect-ratio: 1; padding:0; border:0; border-radius:var(--geometry-radius-artwork, 20px); background:transparent; cursor:pointer; opacity: .48; transform-style: preserve-3d; }
+.kp-carousel-side { flex: none; inline-size: min(64.8cqw, 277.2px); position:relative;transform:translateY(-21.67px); aspect-ratio: 1; padding:0; border:0; border-radius:var(--geometry-radius-artwork, 20px); background:transparent; cursor:pointer; opacity: .5; transform-style: preserve-3d; }
 .kp-carousel-side .kp-carousel-art { inline-size: 100%; }
-.kp-carousel-side-before { transform: perspective(700px) rotateY(24deg) scale(.82); transform-origin: right center; }
-.kp-carousel-side-after { transform: perspective(700px) rotateY(-24deg) scale(.82); transform-origin: left center; }
-.kp-carousel-reference-stage[data-carousel-direction='rtl'] .kp-carousel-side-before { transform: perspective(700px) rotateY(-24deg) scale(.82); transform-origin: left center; }
-.kp-carousel-reference-stage[data-carousel-direction='rtl'] .kp-carousel-side-after { transform: perspective(700px) rotateY(24deg) scale(.82); transform-origin: right center; }
 .kp-carousel-art {
   position: relative;
   aspect-ratio: 1;
@@ -43,8 +39,8 @@
 .kp-carousel-table { position: absolute; inset-inline: 0; inset-block-end: 0; block-size: 30%; background: var(--kp-fruit-table); }
 .kp-carousel-plate { position: absolute; inset-inline-start: 14%; inset-block-end: 19%; inline-size: 72%; block-size: 10%; border-radius: 50%; background: var(--kp-fruit-plate); }
 .kp-carousel-slice { position: absolute; inset-inline-start: 11%; inset-block-end: 24%; inline-size: 78%; aspect-ratio: 2 / 1; }
-.kp-carousel-rind, .kp-carousel-pith, .kp-carousel-inner-pith, .kp-carousel-flesh { position: absolute; inset-block-start: 0; border-radius: 0 0 50% 50%; }
-.kp-carousel-rind { inset-inline: 0; inset-block-end: 6%; background: #1F6B3F; }
+.kp-carousel-rind, .kp-carousel-pith, .kp-carousel-inner-pith, .kp-carousel-flesh { position: absolute; inset-block-start: 0; border-radius: 0 0 50% 50% / 0 0 100% 100%; }
+.kp-carousel-rind { inset-inline: 0; inset-block-end: 0; background: #1F6B3F; }
 .kp-carousel-pith { inset-inline: 3%; inset-block-end: 6%; background: #7DB85A; }
 .kp-carousel-inner-pith { inset-inline: 5.5%; inset-block-end: 11%; background: #F7F3E3; }
 .kp-carousel-flesh { inset-inline: 8%; inset-block-end: 16%; background: #E0383E; }
@@ -54,9 +50,16 @@
 .kp-carousel-copy span { overflow: hidden; color: var(--text-secondary); font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .kp-carousel-controls { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; max-inline-size: 100%; }
 .kp-carousel-control-material { position: relative; isolation: isolate; z-index: 1; box-sizing: border-box; max-inline-size: 100%; padding: .2rem .35rem; border: 1px solid var(--line-strong); border-radius: 999px; background: color-mix(in srgb, var(--surface-elevated) 90%, transparent); box-shadow: 0 8px 20px color-mix(in srgb, var(--text-primary) 12%, transparent); }
-.kp-carousel-control-material > canvas { z-index: 0; }
-.kp-carousel-control-material .kp-carousel-controls { position: relative; z-index: 1; }
-.kp-carousel-control-material[data-glass-host][data-glass-ready] { background: transparent !important; background-image: none !important; border-color: transparent !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.kp-carousel-control-material > .kp-scene-face { position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; }
+.kp-carousel-control-material > .kp-scene-face > .kp-scene-optical-canvas { z-index: 0; }
+.kp-carousel-control-material > :is(.kp-carousel-controls,.kp-carousel-rotation-toggle,.kp-carousel-tabs) { position: relative; z-index: 1; }
+.kp-carousel-control-material:has(> .kp-scene-face > .kp-scene-optical-canvas[data-optical-ready]) { background: transparent !important; background-image: none !important; border-color: transparent !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.kp-carousel-compact-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; max-inline-size:100%; }
+.kp-carousel-compact-play { box-sizing:border-box; inline-size:48px; block-size:48px; padding:0; border:0; border-radius:999px; }
+.kp-carousel-compact-play > .kp-carousel-rotation-toggle { flex:none; inline-size:48px; block-size:48px; padding:0; border:0; background:transparent; }
+.kp-carousel-compact-pagination { box-sizing:border-box; min-inline-size:0; max-inline-size:100%; padding:0 2px; border-radius:999px; }
+.kp-carousel-compact-pagination > .kp-carousel-tabs { min-inline-size:0; max-inline-size:100%; flex-wrap:wrap; }
+.kp-carousel-compact-pagination > .kp-carousel-tabs [role=tab] { padding:0; }
 .kp-carousel-control-actions { display: flex; align-items: center; justify-content: center; gap: .25rem; }
 .kp-carousel-arrow, .kp-carousel-tabs [role='tab'] { box-sizing: border-box; flex: none; display: grid; place-items: center; min-inline-size: 44px; min-block-size: 44px; border: 1px solid transparent; border-radius: 999px; color: var(--text-primary); background: transparent; }
 .kp-carousel-rotation-toggle { box-sizing: border-box; display: grid; place-items: center; min-inline-size: 44px; min-block-size: 44px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--text-primary); background: var(--surface-1); }
@@ -68,10 +71,10 @@
 .kp-carousel-rotation-toggle:hover:not(:disabled) { background: var(--surface-selected); }
 .kp-carousel-arrow:focus-visible, .kp-carousel-rotation-toggle:focus-visible, .kp-carousel-tabs [role='tab']:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .kp-carousel-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0; max-inline-size: 100%; }
-.kp-carousel-tabs [role='tab']::before { content: ''; inline-size: 7px; block-size: 7px; border-radius: 999px; background: var(--line-strong); }
-.kp-carousel-tabs [role='tab'][aria-selected='true']::before { inline-size: 20px; background: var(--role-navigation-selection); }
+.kp-carousel-tabs [role='tab']::before { content: ''; inline-size: 8px; block-size: 8px; border-radius: 999px; background: var(--line-strong); }
+.kp-carousel-tabs [role='tab'][aria-selected='true']::before { inline-size: 24px; background: var(--role-carousel-indicator,var(--text-primary)); }
 .kp-carousel-state { min-block-size: 1.2em; margin: 0; color: var(--text-secondary); font-size: .75rem; }
-@media (max-width: 480px) { .kp-carousel-reference-stage { min-block-size: 25rem; padding: .75rem; } .kp-carousel-controls { gap: 0; } }
+@media (max-width: 480px) { .kp-carousel-reference-stage { min-block-size: 25rem; padding: .75rem 0; } .kp-carousel-controls { gap: 0; } }
 @supports not (transform-style: preserve-3d) { .kp-carousel-side { transform:none; } }
 @media (prefers-reduced-motion: reduce) { .kp-carousel-arrow, .kp-carousel-rotation-toggle, .kp-carousel-tabs [role='tab'] { scroll-behavior: auto; transition: none; animation: none; } }
 @media (forced-colors: active) {
@@ -81,3 +84,107 @@
   .kp-carousel-tabs [role='tab']::before { forced-color-adjust:none; background:ButtonText; }
   .kp-carousel-tabs [role='tab'][aria-selected='true']::before { background: Highlight; }
 }
+
+/* The control samples the very same registered grid canvas on the stage.
+   It must have a real layout box and cover the ray margin at the bottom. */
+.kp-carousel-reference-stage { isolation:isolate; }
+.kp-carousel-background {
+  position:absolute; inset:0 0 -64px; inline-size:100%; block-size:calc(100% + 64px);
+  max-inline-size:none; max-block-size:none; z-index:-1; pointer-events:none;
+}
+.kp-carousel-reference-stage[data-external-scene] { background:transparent; }
+.kp-carousel-reference-stage[data-compact] {
+  gap:16px; padding:24px 0; min-block-size:0;
+}
+.kp-carousel-reference-stage[data-compact] .kp-carousel-controls {
+  flex-direction:row; flex-wrap:wrap; justify-content:center; gap:8px;
+}
+.kp-carousel-reference-stage[data-compact] .kp-carousel-art {
+  border-radius:var(--role-carousel-art-radius,20px);
+}
+.kp-carousel-reference-stage[data-compact] .kp-carousel-copy { gap:1px; }
+.kp-carousel-reference-stage[data-compact] .kp-carousel-copy strong { font-weight:500; }
+.kp-carousel-reference-stage[data-compact] .kp-carousel-state {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+.kp-carousel-reference-stage[data-compact] .kp-carousel-tabs [role=tab][aria-selected=true]::before {
+  background:var(--role-carousel-indicator,var(--text-primary));
+}
+/* Desktop uses the narrow slot pitch with a full-height interactive row.
+   Reserve an additional 16px for the selected marker. */
+@media (hover:hover) and (pointer:fine) and (min-width:640px) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none) {
+  :root:not([data-mode='tv'],[data-transparency='reduced'],[data-motion='reduce']) .kp-carousel-compact-pagination {
+    padding-inline:12px;min-block-size:48px;display:grid;align-items:center;
+  }
+  :root:not([data-mode='tv'],[data-transparency='reduced'],[data-motion='reduce']) .kp-carousel-compact-pagination > .kp-carousel-tabs [role=tab] {
+    inline-size:24px;min-inline-size:24px;min-block-size:44px;
+  }
+  :root:not([data-mode='tv'],[data-transparency='reduced'],[data-motion='reduce']) .kp-carousel-compact-pagination > .kp-carousel-tabs [role=tab][aria-selected=true] {
+    inline-size:40px;
+  }
+}
+@media (forced-colors: active) {
+  .kp-carousel-reference-stage[data-compact] .kp-carousel-tabs [role=tab][aria-selected=true]::before {background:Highlight;}
+  .kp-carousel-background {visibility:hidden;}
+}
+
+/* The neighbour aperture is 90% of the active artwork. Return the
+   missing half-width to the gap, keeping centre pitch at art + 1rem. */
+.kp-carousel-reference-stage .kp-carousel-side .kp-carousel-copy {
+  position:absolute;inset-inline-start:0;top:calc(100% + 10.8px);text-align:start;
+  transform:scale(.9);transform-origin:top left;pointer-events:none;
+}
+.kp-carousel-reference-stage[data-carousel-direction='rtl'] .kp-carousel-side .kp-carousel-copy {transform-origin:top right}
+.kp-carousel-reference-stage .kp-carousel-side:focus-visible {opacity:1}
+.kp-carousel-compact-controls .kp-carousel-tabs [role=tab]::before {
+  inline-size:8px;block-size:8px;background:color-mix(in srgb,currentColor 38%,transparent);
+}
+.kp-carousel-compact-controls .kp-carousel-tabs [role=tab][aria-selected=true]::before {inline-size:24px;}
+.kp-carousel-compact-play[data-disc-light] > .kp-carousel-rotation-toggle {
+  color:var(--role-carousel-play-ink,var(--text-primary));
+}
+.kp-rotation-symbol { display:inline-flex; pointer-events:none; }
+@keyframes kp-rotation-arrival {
+  0% { opacity:0; transform:translateY(4px); filter:blur(3px); }
+  100% { opacity:1; transform:none; filter:none; }
+}
+/* The lens owns its exposure. Keep the native glyph independent. */
+.kp-carousel-compact-play:has(canvas[data-optical-ready]) > .kp-carousel-rotation-toggle:hover {background:transparent}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root:not([data-mode='tv'],[data-motion='reduce'],[data-transparency='reduced']) .kp-carousel-compact-play[data-disc-light] {
+    --kp-disc-growth:1;
+  }
+  @media (hover:hover) and (pointer:fine) {
+    :root:not([data-mode='tv'],[data-motion='reduce'],[data-transparency='reduced']) .kp-carousel-compact-play[data-disc-light]:has(> button:enabled:hover) {
+      --kp-disc-growth:1.04;
+    }
+  }
+  :root:not([data-mode='tv'],[data-motion='reduce'],[data-transparency='reduced']) .kp-carousel-compact-play[data-disc-light]:has(> button:enabled:active) {
+    --kp-disc-growth:1.08;
+  }
+  :root:not([data-mode='tv'],[data-motion='reduce'],[data-transparency='reduced']) .kp-carousel-compact-play[data-disc-light] > button:enabled {
+    transform:scale(var(--kp-disc-growth,1));
+    transition:transform 175ms cubic-bezier(.22,.8,.26,1);
+  }
+  .kp-carousel-compact-play[data-disc-light] > .kp-scene-face {overflow:visible}
+  :root:not([data-mode='tv'],[data-motion='reduce'],[data-transparency='reduced']) .kp-carousel-compact-play[data-disc-light]:has(canvas[data-optical-ready]) > button:enabled .kp-rotation-symbol {
+    /* Keep the native-size outline in one composited layer throughout
+       magnification. Never remount the interactive button on a swap. */
+    transform:translateZ(0);
+    &[data-swapped][data-arriving] { animation:kp-rotation-arrival 380ms cubic-bezier(.2,.8,.2,1); }
+  }
+  .kp-carousel-compact-pagination .kp-carousel-tabs[data-playing] [role=tab][aria-selected=true] {
+    position:relative;
+  }
+  .kp-carousel-compact-pagination .kp-carousel-tabs[data-playing] [role=tab][aria-selected=true]::before {opacity:.38}
+  .kp-carousel-compact-pagination .kp-carousel-progress {
+    position:absolute;width:24px;height:8px;overflow:hidden;border-radius:999px;pointer-events:none;
+  }
+  .kp-carousel-progress::before {
+    content:'';display:block;width:100%;height:100%;background:var(--role-carousel-indicator,var(--text-primary));
+    transform-origin:left;animation:kp-carousel-time 3s linear both;
+  }
+  [data-carousel-direction='rtl'] .kp-carousel-progress::before {transform-origin:right}
+  .kp-carousel-tabs[data-paused] .kp-carousel-progress::before {animation-play-state:paused}
+}
+@keyframes kp-carousel-time {from { transform:scaleX(0) } to { transform:scaleX(1) }}

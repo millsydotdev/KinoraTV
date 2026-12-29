@@ -1,6 +1,223 @@
-.kp-dropdown-actions { display:inline-flex; max-inline-size:100%; }
-.kp-dropdown-action-panel { box-sizing:border-box; inline-size:min(18rem,calc(100vw - 16px)); min-inline-size:0; max-block-size:calc(100dvh - 16px); overflow:auto; scrollbar-gutter:stable; }
-.kp-dropdown-action-panel .ds-context-item { min-block-size:44px; }
-.kp-dropdown-action-panel .ds-context-label { min-inline-size:0; overflow-wrap:anywhere; }
-.kp-dropdown-action-panel .ds-context-item:focus-visible { background:var(--role-menu-selection); outline-color:var(--focus); }
-@media (forced-colors:active){ .kp-dropdown-action-panel .ds-context-item:focus-visible {background:Highlight;color:HighlightText;outline-color:Highlight;} }
+/* Scoped action-menu material, independent of other Prism buttons and menus. */
+.kp-dropdown-actions {
+  display:inline-flex;
+  position:relative;
+  max-inline-size:100%;
+}
+.kp-dropdown-trigger {
+  --kp-dropdown-trigger-fill:color-mix(in srgb, var(--surface-popover,var(--surface-2,var(--surface))) 72%, var(--text-primary, var(--text)) 28%);
+  position:relative;
+  isolation:isolate;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 1 auto;
+  box-sizing:border-box;
+  min-inline-size:44px;
+  max-inline-size:100%;
+  min-block-size:40px;
+  padding:0 21px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  color:var(--text-primary,var(--text));
+  font-family:var(--font,system-ui,sans-serif);
+  font-size:.875rem;
+  line-height:calc(1.25rem * var(--type-line-body,1.45) / 1.45);
+  font-weight:calc(var(--type-weight-body,450) + 150);
+  cursor:pointer;
+}
+.kp-dropdown-trigger-label {
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  z-index:1;
+  min-inline-size:0;
+  overflow-wrap:anywhere;
+}
+.kp-dropdown-trigger-label svg {inline-size:16px;block-size:16px;flex:none}
+.kp-dropdown-trigger:focus-visible {outline:2px solid var(--focus-color,var(--focus));outline-offset:2px}
+.kp-dropdown-trigger:disabled {cursor:not-allowed;opacity:.4}
+.kp-dropdown-optical-face {
+  position:absolute;
+  display:block;
+  pointer-events:none;
+  z-index:0;
+  overflow:visible;
+  border-radius:inherit;
+}
+.kp-dropdown-optical-trigger {
+  inset-inline:0;
+  inset-block-start:50%;
+  block-size:40px;
+  transform:translateY(-50%);
+  background:var(--kp-dropdown-trigger-fill);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text-primary,var(--text)) 17%,transparent),
+    inset 0 1px 2px color-mix(in srgb,var(--text-primary,var(--text)) 15%,transparent),
+    0 2px 5px rgb(0 0 0 / .14);
+}
+.kp-dropdown-optical-trigger:has([data-optical-ready]) {background:transparent}
+.kp-dropdown-trigger:hover:not(:disabled) .kp-dropdown-optical-trigger {
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text-primary,var(--text)) 23%,transparent),
+    inset 0 1px 2px color-mix(in srgb,var(--text-primary,var(--text)) 18%,transparent),
+    0 2px 5px rgb(0 0 0 / .16);
+}
+.kp-dropdown-actions[data-dropdown-morph-hidden="true"] .kp-dropdown-trigger {
+  /* Actual native button remains the anchor/focus owner; only its duplicate
+     visual is suppressed for an intentional over-control morph. */
+  opacity:0;
+  pointer-events:none;
+}
+:root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {
+  --kp-dropdown-panel-fill:color-mix(in srgb,var(--surface-popover,var(--surface-2,var(--surface))) 90%,var(--text-primary,var(--text)) 10%);
+  box-sizing:border-box;
+  inline-size:min(11rem,calc(100vw - 16px));
+  min-inline-size:0;
+  max-inline-size:calc(100vw - 16px);
+  max-block-size:calc(100dvh - 16px);
+  padding:6px;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:auto;
+  border:0;
+  border-radius:calc(var(--geometry-radius-floating,16px) * 1.5);
+  isolation:isolate;
+  background:var(--kp-dropdown-panel-fill);
+  color:var(--text-primary,var(--text));
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  box-shadow:inset 0 0 0 .75px color-mix(in srgb,var(--text-primary,var(--text)) 16%,transparent),
+    inset 0 1px 2px color-mix(in srgb,var(--text-primary,var(--text)) 13%,transparent),
+    0 8px 20px rgb(0 0 0 / .22),0 2px 5px rgb(0 0 0 / .13);
+  font-family:var(--font,system-ui,sans-serif);
+  font-size:.9375rem;
+  line-height:calc(1.25rem * var(--type-line-body,1.45) / 1.45);
+  font-weight:calc(var(--type-weight-body,450) + 50);
+  animation:none;
+}
+:root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"][data-dropdown-positioned] {
+  left:var(--kp-dropdown-x)!important;
+  top:var(--kp-dropdown-y)!important;
+  max-height:var(--kp-dropdown-max-height,calc(100dvh - 16px))!important;
+}
+:root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"]:has(.kp-dropdown-optical-panel [data-optical-ready]) {
+  background:transparent;
+}
+.kp-dropdown-optical-panel {inset:0;border-radius:inherit}
+:root .kp-dropdown-action-panel .ds-context-list {position:relative;z-index:1;gap:0}
+:root .kp-dropdown-action-panel .ds-context-item {
+  position:relative;
+  isolation:isolate;
+  box-sizing:border-box;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-block-size:40px;
+  padding:8px 14px;
+  inline-size:100%;
+  border:0;
+  border-radius:calc(var(--geometry-radius-control,8px) * 2);
+  background:transparent;
+  color:inherit;
+  font-size:.9375rem;
+  line-height:calc(1.25rem * var(--type-line-body,1.45) / 1.45);
+  font-weight:calc(var(--type-weight-body,450) + 50);
+  text-align:start;
+}
+:root .kp-dropdown-action-panel .ds-context-item::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:calc(var(--geometry-radius-control,8px) * 2);
+  pointer-events:none;
+  z-index:-1;
+}
+:root .kp-dropdown-action-panel .ds-context-item:hover:not(:disabled),
+:root .kp-dropdown-action-panel .ds-context-item:focus-visible {background:transparent}
+:root .kp-dropdown-action-panel .ds-context-item:hover:not(:disabled)::before,
+:root .kp-dropdown-action-panel .ds-context-item:focus-visible::before {
+  background:color-mix(in srgb,var(--role-menu-selection,var(--surface-3)) 65%,transparent);
+}
+:root .kp-dropdown-action-panel .ds-context-item:focus-visible {
+  outline:2px solid var(--focus-color,var(--focus));
+  outline-offset:-2px;
+}
+:root .kp-dropdown-action-panel .ds-context-item.is-destructive {color:var(--bad,var(--state-error))}
+:root .kp-dropdown-action-panel .ds-context-item.is-destructive:hover:not(:disabled)::before {background:var(--bad-bg)}
+:root .kp-dropdown-action-panel .ds-context-item:disabled {opacity:.4;cursor:not-allowed}
+.kp-dropdown-action-panel .ds-context-label {min-inline-size:0;overflow-wrap:anywhere}
+.kp-dropdown-action-panel .ds-context-icon {inline-size:16px;block-size:16px;color:inherit;stroke-width:2}
+.kp-dropdown-action-panel .ds-context-shortcut {margin-inline-start:0;white-space:nowrap}
+.kp-dropdown-action-panel .ds-context-sep {height:1px;margin:4px 14px;background:color-mix(in srgb,var(--text-primary,var(--text)) 15%,transparent)}
+/* Rows retain the exact 40px painted reference face while touch/TV target
+   space is increased separately, with no overlapping action targets. */
+@media (pointer:coarse),(hover:none),(max-width:639px) {
+  .kp-dropdown-trigger {min-block-size:44px}
+  :root .kp-dropdown-action-panel .ds-context-item {min-block-size:44px}
+  :root .kp-dropdown-action-panel .ds-context-item::before {inset-block:2px}
+}
+:root[data-mode="tv"] .kp-dropdown-trigger {min-block-size:44px}
+:root[data-mode="tv"] .kp-dropdown-action-panel .ds-context-item {min-block-size:44px}
+:root[data-mode="tv"] .kp-dropdown-action-panel .ds-context-item::before {inset-block:2px}
+/* Only the real role-aware renderer can expose an optical layer. System
+   accessibility overrides retire it immediately, independent of JS. */
+@media (forced-colors:active),(prefers-contrast:more),(prefers-reduced-transparency:reduce),(prefers-reduced-motion:reduce) {
+  .kp-dropdown-optical-canvas {visibility:hidden!important}
+  .kp-dropdown-optical-trigger {background:var(--kp-dropdown-trigger-fill)!important}
+  :root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {background:var(--kp-dropdown-panel-fill)!important}
+}
+@media (forced-colors:active) {
+  .kp-dropdown-optical-trigger {background:ButtonFace!important;box-shadow:none;border:1px solid ButtonText}
+  .kp-dropdown-trigger {color:ButtonText}
+  .kp-dropdown-trigger:focus-visible {outline-color:Highlight}
+  :root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {background:Canvas!important;color:CanvasText;box-shadow:none;outline:1px solid ButtonText}
+  :root .kp-dropdown-action-panel .ds-context-item:focus-visible {outline-color:Highlight;color:HighlightText}
+  :root .kp-dropdown-action-panel .ds-context-item:focus-visible::before {background:Highlight}
+}
+
+/* Initial native list/face reveal only; it does not move the measured anchor
+   or substitute an animated screenshot. Full optical motion remains a visual gate. */
+@media (prefers-reduced-motion:no-preference) {
+  :root:is([data-motion="full"],[data-motion="refined"],[data-motion="minimal"]) .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {
+    animation:kp-dropdown-reveal 180ms ease-out;
+  }
+}
+@keyframes kp-dropdown-reveal {from{opacity:.68}to{opacity:1}}
+
+:root:where(:not([data-material-style="optical"][data-material-capability="backdrop"][data-material-accessibility-fallback="inactive"][data-transparency="full"][data-mode="desktop"])) .kp-dropdown-optical-canvas,
+:root:where([data-motion="reduce"]) .kp-dropdown-optical-canvas {visibility:hidden!important}
+:root:where(:not([data-material-style="optical"][data-material-capability="backdrop"][data-material-accessibility-fallback="inactive"][data-transparency="full"][data-mode="desktop"])) .kp-dropdown-optical-trigger,
+:root:where([data-motion="reduce"]) .kp-dropdown-optical-trigger {background:var(--kp-dropdown-trigger-fill)!important}
+:root:where(:not([data-material-style="optical"][data-material-capability="backdrop"][data-material-accessibility-fallback="inactive"][data-transparency="full"][data-mode="desktop"])) .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"],
+:root:where([data-motion="reduce"]) .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {background:var(--kp-dropdown-panel-fill)!important}
+:root[data-material-accessibility-fallback="active"] .kp-dropdown-action-panel {animation:none!important}
+@media (forced-colors:active),(prefers-contrast:more),(prefers-reduced-transparency:reduce),(prefers-reduced-motion:reduce) {
+  .kp-dropdown-action-panel {animation:none!important}
+}
+@media (forced-colors:active) {
+  :root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"] {background:Canvas!important}
+  :root .kp-dropdown-optical-trigger {background:ButtonFace!important}
+}
+
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root .ds-context-menu.kp-dropdown-action-panel[data-material-surface="menu"]:has(.kp-dropdown-optical-panel[data-stock-smoke] canvas[data-optical-ready]) {
+    box-shadow:0 8px 20px rgb(0 0 0 / .22),0 2px 5px rgb(0 0 0 / .13);
+  }
+  .kp-dropdown-action-panel:has(.kp-dropdown-optical-panel[data-stock-smoke] canvas[data-optical-ready]) {color:#fff}
+  .kp-dropdown-action-panel:has(.kp-dropdown-optical-panel[data-stock-smoke] canvas[data-optical-ready]) .ds-context-item.is-destructive {color:oklch(0.704 0.191 22.216)}
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  .kp-dropdown-action-panel:has(.kp-dropdown-optical-panel[data-stock-smoke] canvas[data-optical-ready]) .ds-context-icon {
+    stroke-width:1.45;
+  }
+  /* Reorient the licensed pencil inside its viewBox. Its layout box and
+     the native menu row remain aligned with every other 16px glyph. */
+  .kp-dropdown-action-panel:has(.kp-dropdown-optical-panel[data-stock-smoke]) .tabler-icon-pencil > path {
+    transform-box:view-box;
+    transform-origin:center;
+    transform:scale(.93) rotate(135deg);
+  }
+}

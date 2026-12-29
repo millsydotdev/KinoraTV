@@ -1,0 +1,102 @@
+/* Explicit reference finish only. The native input and associated label
+   retain their original ownership and ≥44px hit target. */
+.kp-reference-checkbox {--kp-ref-box:22px;--kp-ref-radius:30%;--kp-ref-check-well:var(--surface-input)}
+.kp-reference-checkbox[data-reference-size="small"] {--kp-ref-box:18px}
+.kp-reference-checkbox[data-reference-size="large"] {--kp-ref-box:28px}
+.kp-reference-checkbox[data-reference-shape="circle"] {--kp-ref-radius:50%}
+.kp-reference-checkbox[data-reference-study="true"] {
+  font-family:Geist,ui-sans-serif,system-ui,sans-serif;
+  --kp-ref-check-well:rgba(0,0,0,.055);--kp-ref-check-label:#171717;--kp-ref-check-desc:#737373;
+}
+:root:not([data-theme='light']) .kp-reference-checkbox[data-reference-study="true"] {
+  --kp-ref-check-well:rgba(255,255,255,.06);--kp-ref-check-label:#fff;--kp-ref-check-desc:#737373;
+}
+.kp-reference-checkbox[data-reference-pigment="blue"] {--role-primary-action:#3291ff;--role-primary-action-ink:#fff}
+.kp-reference-checkbox[data-reference-pigment="green"] {--role-primary-action:#34c759;--role-primary-action-ink:#fff}
+.kp-reference-checkbox[data-reference-pigment="orange"] {--role-primary-action:#ff9500;--role-primary-action-ink:#fff}
+.kp-reference-checkbox[data-reference-pigment="pink"] {--role-primary-action:#ff2d55;--role-primary-action-ink:#fff}
+.kp-reference-checkbox .ds-checkbox-label {
+  min-block-size:44px;min-inline-size:44px;align-items:center;gap:12px;
+  padding-inline:8px;padding-block:6px;box-sizing:border-box;max-inline-size:100%;
+}
+.kp-reference-checkbox .ds-checkbox-label:has(.ds-checkbox-desc) {align-items:flex-start}
+.kp-reference-checkbox .ds-checkbox-content {gap:0;min-inline-size:0;min-block-size:var(--kp-ref-box);justify-content:center}
+.kp-reference-checkbox .ds-checkbox-title {font-family:inherit;font-size:calc(13px * var(--type-scale-body,1));font-weight:calc(var(--type-weight-body,450) + 50);line-height:calc(20px * var(--type-scale-body,1));color:var(--kp-ref-check-label,var(--text-primary))}
+.kp-reference-checkbox .ds-checkbox-desc {font-family:inherit;font-size:calc(12px * var(--type-scale-supporting,1));line-height:calc(16px * var(--type-scale-supporting,1));color:var(--kp-ref-check-desc,var(--text-secondary))}
+.kp-reference-checkbox .ds-checkbox-box {
+  inline-size:var(--kp-ref-box);block-size:var(--kp-ref-box);border-radius:var(--kp-ref-radius);
+  position:relative;isolation:isolate;overflow:visible;flex:none;box-sizing:border-box;pointer-events:none;scale:1;
+}
+.kp-reference-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate) {
+  background:var(--kp-ref-check-well);border:1px solid var(--text-secondary);
+  box-shadow:inset 0 1px 2px color-mix(in srgb,var(--text-primary) 10%,transparent);
+}
+.kp-reference-checkbox .ds-checkbox-box.is-checked,.kp-reference-checkbox .ds-checkbox-box.is-indeterminate {
+  background:var(--role-primary-action);color:var(--role-primary-action-ink);border:1px solid var(--role-primary-action);
+}
+/* The native glyph remains the accessible fallback until an actual current
+   local raster has a verified mark under the sampled cap. */
+.kp-reference-checkbox .kp-checkbox-native-mark {position:absolute;inset:0;z-index:2;display:grid;place-items:center;pointer-events:none}
+.kp-reference-checkbox .kp-reference-check-glyph {width:100%;height:100%;color:inherit;overflow:visible}
+.kp-reference-checkbox .kp-reference-check-glyph path {stroke-dasharray:1;stroke-dashoffset:0}
+/* The ordinary native fallback has an anisotropic held-face scale. It must
+   not multiply this independent reference cap's uniform 1.18 press lens. */
+:root:not([data-motion='reduce']) .kp-checkbox.kp-reference-checkbox [data-kp-press-source] .ds-checkbox-box:not([data-glass-ready]) {
+  scale:1;transition:background-color .15s ease,border-color .15s ease;
+}
+@keyframes kp-ref-check-draw {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.kp-reference-checkbox .ds-checkbox-dash {width:55%;height:12%;border-radius:999px;background:currentColor}
+.kp-reference-checkbox .kp-reference-checkbox-cap {
+  position:absolute;z-index:1;top:50%;left:50%;
+  inline-size:var(--kp-ref-checkbox-cap);block-size:var(--kp-ref-checkbox-plane-height);
+  transform:translate(-50%,-34.6153846%);pointer-events:none;box-sizing:border-box;
+}
+.kp-reference-checkbox .ds-checkbox-box.is-checked .kp-reference-checkbox-cap {
+  /* Resolve the inked face in layout coordinates. A fractional transform
+     resamples the already antialiased check a second time. */
+  left:calc(50% - var(--kp-ref-checkbox-cap) / 2);
+  top:calc(50% - var(--kp-ref-box) / 2 + var(--kp-ref-checkbox-plane-top));
+  transform:none;
+}
+.kp-reference-checkbox .kp-reference-checkbox-canvas {
+  position:absolute;inset:0;width:100%;height:100%;pointer-events:none;visibility:hidden;
+}
+.kp-reference-checkbox .kp-reference-checkbox-canvas[data-reference-cap-painted] {visibility:visible}
+.kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready] {
+  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+}
+.kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready] > .kp-checkbox-native-mark {visibility:hidden}
+.kp-reference-checkbox .ds-checkbox-input:focus-visible + .ds-checkbox-box {
+  outline:2px solid var(--focus-color,var(--focus));outline-offset:2px;
+}
+.kp-reference-checkbox.is-disabled {opacity:1}
+.kp-reference-checkbox.is-disabled .ds-checkbox-box {opacity:.4}
+.kp-reference-checkbox .ds-checkbox-label[data-disabled] {cursor:not-allowed}
+:root[data-motion='reduce'] .kp-reference-checkbox .kp-reference-check-glyph path {animation:none!important}
+:root[data-motion='reduce'] .kp-reference-checkbox .kp-reference-checkbox-cap {transition:none!important}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active),(hover:none) and (resolution > 2dppx),(pointer:coarse) and (resolution > 2dppx) {
+  .kp-reference-checkbox .kp-reference-check-glyph path {animation:none!important}
+  .kp-reference-checkbox .kp-reference-checkbox-cap,.kp-reference-checkbox .kp-reference-checkbox-canvas {transition:none!important;visibility:hidden!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready] > .kp-checkbox-native-mark {visibility:visible}
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready].is-checked,
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready].is-indeterminate {background:var(--role-primary-action)!important;border-color:var(--role-primary-action)!important}
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready]:not(.is-checked):not(.is-indeterminate) {background:var(--kp-ref-check-well)!important;border-color:var(--text-secondary)!important}
+}
+:root:is(:not([data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']),:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-checkbox .kp-reference-checkbox-cap,
+:root:is(:not([data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']),:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-checkbox .kp-reference-checkbox-canvas {
+  visibility:hidden!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+/* A withdrawn root policy cannot leave the native mark hidden even before
+   the current optical lease observer removes its paint marker. */
+:root:is(:not([data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']),:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready] > .kp-checkbox-native-mark {visibility:visible}
+:root:is(:not([data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']),:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready]:is(.is-checked,.is-indeterminate) {background:var(--role-primary-action)!important;border-color:var(--role-primary-action)!important}
+:root:is(:not([data-mode='desktop'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']),:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready]:not(.is-checked):not(.is-indeterminate) {background:var(--kp-ref-check-well)!important;border-color:var(--text-secondary)!important}
+@media (forced-colors:active),(prefers-contrast:more) {
+  .kp-reference-checkbox .kp-reference-checkbox-cap,.kp-reference-checkbox .kp-reference-checkbox-canvas {visibility:hidden!important}
+  .kp-reference-checkbox .ds-checkbox-box:not(.is-checked):not(.is-indeterminate) {background:Canvas;border-color:ButtonText;box-shadow:none}
+  .kp-reference-checkbox .ds-checkbox-title,.kp-reference-checkbox .ds-checkbox-desc {color:CanvasText}
+  .kp-reference-checkbox .ds-checkbox-box.is-checked,.kp-reference-checkbox .ds-checkbox-box.is-indeterminate,
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready]:is(.is-checked,.is-indeterminate) {background:Highlight!important;color:HighlightText;border-color:Highlight!important}
+  .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready]:not(.is-checked):not(.is-indeterminate) {background:Canvas!important;border-color:ButtonText!important}
+  .kp-reference-checkbox .ds-checkbox-input:focus-visible + .ds-checkbox-box {outline-color:Highlight}
+}

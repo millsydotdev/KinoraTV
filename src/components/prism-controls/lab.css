@@ -618,6 +618,34 @@
   border-radius: var(--geometry-radius-card, 1rem);
 }
 [data-sample="action-button"] > h2 { margin: 0 0 .25rem; }
+[data-sample="action-button"][data-comparison-only="true"] {
+  display: flex;
+  min-block-size: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.kp-action-comparison-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: .75rem;
+  line-height: 1rem;
+  text-align: center;
+}
+.kp-action-comparison-reset {
+  min-block-size: 1.5rem;
+  padding: .125rem .25rem;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  line-height: 1.25rem;
+}
+[data-comparison-only="true"] .kp-action-glyph > svg.tabler-icon-arrow-left:first-child { transform: scaleX(-1); }
 [data-sample="action-button"] .kp-button-group > button {
   max-inline-size: 100%;
   block-size: auto;

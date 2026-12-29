@@ -87,3 +87,45 @@
   .kp-setting-switch-button:disabled .kp-setting-switch-thumb { background:GrayText !important; }
   .kp-setting-switch-button:focus-visible .kp-setting-switch-track { outline:2px solid Highlight; }
 }
+
+/* Explicit reference fixture only: actual Switch face and label treatment,
+   not a global Appearance override or a smaller semantic hit target.
+   The 44px native button and label hit regions remain intact. */
+@media (forced-colors: none) {
+  [data-card-parity-benchmark] .kp-setting-switch {
+    --switch-track-off: #34353b;
+    --focus-width: 2px;
+    --focus-offset: 2px;
+    --focus-color: var(--role-primary-action);
+  }
+  :root[data-theme='light'] [data-card-parity-benchmark] .kp-setting-switch {
+    --switch-track-off: #c6c5c9;
+  }
+  [data-card-parity-benchmark] .kp-setting-switch-label {
+    gap: 0;
+    line-height: 1.5;
+  }
+  [data-card-parity-benchmark] .kp-setting-switch-label > span:first-child {
+    font-size: 13px;
+    font-weight: 500;
+    color: #fff;
+  }
+  :root[data-theme='light'] [data-card-parity-benchmark] .kp-setting-switch-label > span:first-child {
+    color: #171717;
+  }
+  [data-card-parity-benchmark] .kp-setting-switch-label > span + span {
+    font-size: 12px;
+    font-weight: 400;
+    color: #737373;
+  }
+  [data-card-parity-benchmark] .kp-setting-switch-thumb,
+  [data-card-parity-benchmark] .kp-setting-switch-button[aria-checked='true'] .kp-setting-switch-thumb,
+  [data-card-parity-benchmark] .kp-setting-switch-button:disabled .kp-setting-switch-thumb {
+    background: #fff;
+    border: 1px solid rgb(0 0 0 / .10);
+    box-shadow: none;
+  }
+  [data-card-parity-benchmark] .kp-setting-switch-button:disabled {
+    opacity: .4;
+  }
+}

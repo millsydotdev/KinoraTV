@@ -71,17 +71,19 @@
   background-image: linear-gradient(163deg, var(--cool-highlight) 0%, transparent 54%);
   box-shadow: inset 0 1px 0 var(--cool-highlight), 0 2px 5px rgb(0 0 0 / .12);
 }
-/* A lit top edge, tinted body and darker lower bevel read separately over an image or surface. */
-:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']) :is(.kp-button.ds-btn-accent, .kp-switch) {
-  background-color: color-mix(in srgb, var(--surface-elevated) 74%, transparent);
-  background-image:
-    radial-gradient(ellipse at 38% 0%, color-mix(in srgb, var(--text-primary) 15%, transparent), transparent 64%),
-    linear-gradient(167deg, color-mix(in srgb, var(--role-primary-action) 16%, transparent), transparent 58%);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 30%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 38%, transparent), 0 5px 15px rgb(0 0 0 / .34);
-}
-:root:not([data-material-tier='lightweight']):not([data-material-tier='solid']):not([data-transparency='reduced']) :is(.kp-button.ds-btn-accent,.kp-switch):enabled:active {
-  box-shadow: inset 0 2px 4px rgb(0 0 0 / .45), inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 32%, transparent);
+/* Accent bevels are active only when the full optical material is actually available. */
+@media (forced-colors: none) {
+  :root[data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-material-accessibility-fallback='inactive'][data-transparency='full'][data-prism-content-tier='full'] :is(.kp-button.ds-btn-accent, .kp-switch) {
+    background-color: color-mix(in srgb, var(--surface-elevated) 74%, transparent);
+    background-image:
+      radial-gradient(ellipse at 38% 0%, color-mix(in srgb, var(--text-primary) 15%, transparent), transparent 64%),
+      linear-gradient(167deg, color-mix(in srgb, var(--role-primary-action) 16%, transparent), transparent 58%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 30%, transparent),
+      inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 38%, transparent), 0 5px 15px rgb(0 0 0 / .34);
+  }
+  :root[data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-material-accessibility-fallback='inactive'][data-transparency='full'][data-prism-content-tier='full'] :is(.kp-button.ds-btn-accent,.kp-switch):enabled:active {
+    box-shadow: inset 0 2px 4px rgb(0 0 0 / .45), inset 0 -1px 0 color-mix(in srgb, var(--role-primary-action) 32%, transparent);
+  }
 }
 @media (hover: hover) {
   .kp-control:enabled:hover { border-color: var(--border-accent); }
@@ -183,6 +185,16 @@ main[data-slider-evidence='true'] .kp-slider { inline-size: min(24rem, 100%); }
   border-color: color-mix(in srgb, var(--line-strong) 66%, var(--surface-card));
   background-color: var(--surface-card);
 }
+/* Full-glass card edges follow the user's material-edge token. Solid,
+   lightweight, reduced-transparency and forced-color surfaces keep their
+   existing neutral/system border. This changes color only, not geometry. */
+@media (forced-colors: none) {
+  :root[data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-material-accessibility-fallback='inactive'][data-transparency='full'][data-prism-content-tier='full'] .kp-card.ds-card {
+    border-color: color-mix(in srgb, var(--edge-highlight, color-mix(in srgb, var(--line-strong) 66%, var(--surface-card))) 36%, color-mix(in srgb, var(--line-strong) 66%, var(--surface-card)));
+    box-shadow: inset 0 0 22px color-mix(in srgb, var(--edge-highlight, transparent) 12%, transparent),
+      inset 0 1px 0 color-mix(in srgb, var(--edge-highlight, transparent) 30%, transparent);
+  }
+}
 .kp-select .ds-select {
   font-family: var(--font, system-ui, sans-serif);
   background: transparent;
@@ -199,6 +211,7 @@ main[data-slider-evidence='true'] .kp-slider { inline-size: min(24rem, 100%); }
 .kp-select .ds-field-label { color: var(--text-primary); }
 /* The wrapped Input keeps one crisp focus edge instead of stacking the base
    accent border with a second translucent shadow ring. Geometry stays fixed. */
+.kp-input .ds-input { min-block-size: 44px; }
 .kp-input .ds-input-container:focus-within {
   border-color: var(--focus-color, var(--focus, var(--accent)));
   box-shadow: none;
@@ -409,3 +422,235 @@ main[data-slider-evidence='true'] .kp-slider { inline-size: min(24rem, 100%); }
 
 .kp-action:is([data-action-state='success'],[data-action-state='error']) > [role=status] { color:var(--text-primary); }
 @media (forced-colors:active) { .kp-action .kp-action-button { border-color:transparent!important; } .kp-action > [role=status] { color:CanvasText; } }
+
+/* First-party opt-in scene hosts only. The actual face and native target
+   have separate geometry; content and focus remain native. */
+.kp-scene-host { position: relative; isolation: isolate; box-shadow: none !important; }
+.kp-scene-host > .kp-scene-face,
+.kp-scene-button-face-layout > .kp-scene-face {
+  position: absolute; inset: 0; z-index: 0;
+  border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--kp-scene-exterior-shadow);
+}
+.kp-scene-face > .kp-scene-optical-canvas { z-index: 0; }
+.kp-scene-host > :not(.kp-scene-face),
+.kp-scene-button-face-layout > :not(.kp-scene-face) { position: relative; z-index: 1; }
+.kp-scene-button.ds-btn {
+  --kp-scene-paint-height: 40px;
+  --kp-scene-pad: 20px;
+  --kp-scene-exterior-shadow: 0 7px 2.2px rgb(0 0 0 / .012);
+  font-weight: 600; line-height: calc(var(--type-line-body, 1.45) + .05); border-radius: 999px;
+  border-width: 0; padding-inline: 0;
+  background: transparent !important;
+}
+.kp-scene-button.ds-btn-small { --kp-scene-paint-height: 32px; --kp-scene-pad: 16px; block-size: 32px; min-block-size: 32px; gap: 6px; font-size: 13px; }
+.kp-scene-button.ds-btn-medium { block-size: 40px; min-block-size: 40px; gap: 8px; font-size: 14px; }
+.kp-scene-button.ds-btn-large { --kp-scene-paint-height: 48px; --kp-scene-pad: 24px; block-size: 48px; min-block-size: 48px; min-inline-size: 0; gap: 8px; font-size: 15px; }
+.kp-scene-button.ds-btn:active:not(:disabled) { transform: none; }
+.kp-scene-button.ds-btn { transition-property: color; }
+/* Keep the press plane and hit target stationary. Only the foreground
+   label follows the admitted optical surface's change in size. */
+@media (forced-colors:none) and (prefers-reduced-motion:no-preference) {
+  .kp-scene-button.ds-btn-secondary:enabled > .kp-scene-button-face-layout:has(
+    > .kp-scene-face[data-neutral-optics='neutral-button-dark'] > canvas[data-optical-ready]) > .ds-btn-label {
+    transition:scale .42s cubic-bezier(.2,.8,.25,1);
+  }
+  .kp-scene-button.ds-btn-secondary:enabled:active > .kp-scene-button-face-layout:has(
+    > .kp-scene-face[data-neutral-optics='neutral-button-dark'] > canvas[data-optical-ready]) > .ds-btn-label {
+    scale:1.1;transition-duration:.24s;
+  }
+  .kp-scene-button.ds-btn-secondary:enabled:active:focus-visible:has(
+    .kp-scene-face[data-neutral-optics='neutral-button-dark'] > canvas[data-optical-ready]) {
+    outline-offset:4px;
+  }
+}
+.kp-scene-button-face-layout {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  box-sizing: border-box; min-inline-size: 0; inline-size: max-content;
+  /* The reference's transparent 1px border contributes to intrinsic width;
+     retain its geometry without narrowing the registered optical face. */
+  block-size: var(--kp-scene-paint-height); padding-inline: calc(var(--kp-scene-pad) + 1px);
+  gap: inherit; border-radius: inherit; pointer-events: none;
+}
+.kp-scene-button.ds-btn.is-icon-only { inline-size: var(--kp-scene-paint-height); }
+.kp-scene-button.ds-btn.is-icon-only > .kp-scene-button-face-layout {
+  inline-size: var(--kp-scene-paint-height); padding-inline: 0;
+}
+.kp-scene-button.ds-btn-secondary .kp-scene-face {
+  background: var(--glass-interactive, var(--surface-2));
+  box-shadow: inset 0 0 0 1px var(--glass-edge,var(--line)), var(--kp-scene-exterior-shadow);
+}
+.kp-scene-button.ds-btn-secondary:enabled:hover .kp-scene-face { background: var(--surface-3); }
+.kp-scene-button.ds-btn-accent .kp-scene-face { background: var(--role-primary-action); }
+.kp-scene-card.ds-card {
+  /* Measured reference contact: one shaded side pixel, shallow horizontal
+     specular extension, retaining the original exterior soft elevation. */
+  --kp-scene-exterior-shadow:
+    -1px 0 0 color-mix(in srgb,var(--shadow-tint,#000) 45%,transparent),
+    1px 0 0 color-mix(in srgb,var(--shadow-tint,#000) 45%,transparent),
+    0 -1px 0 color-mix(in srgb,var(--text-primary) 4%,transparent),
+    0 1px 0 color-mix(in srgb,var(--text-primary) 4%,transparent),
+    0 8px 12px rgb(0 0 0 / .06);
+  border-radius: 28px; border-width: 0; padding: 24px;
+  overflow: visible;
+}
+.kp-scene-card.ds-card > .ds-card-body {
+  /* PrismCard owns a body wrapper; make caller-supplied flex content fill the
+     same visible card box as its equivalent direct GlassCard children. */
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+}
+.kp-scene-card.ds-card > :is(.ds-card-header,.ds-card-body,.ds-card-footer) { overflow: hidden; min-inline-size: 0; }
+.kp-scene-card.ds-card > .ds-card-body { overflow: visible; }
+.kp-scene-card.ds-card-pad-none { padding: 0; }
+.kp-scene-card.ds-card-pad-small { padding: 10px; }
+.kp-scene-card.ds-card-pad-medium { padding: 16px; }
+.kp-scene-card.ds-card-pad-large { padding: 24px; }
+.kp-scene-card.ds-card-pad-none > .ds-card-header,
+.kp-scene-card.ds-card-pad-none:not(:has(> .ds-card-header)) > .ds-card-body {
+  border-start-start-radius: inherit; border-start-end-radius: inherit;
+}
+.kp-scene-card.ds-card-pad-none > .ds-card-footer,
+.kp-scene-card.ds-card-pad-none:not(:has(> .ds-card-footer)) > .ds-card-body {
+  border-end-start-radius: inherit; border-end-end-radius: inherit;
+}
+/* Genuine draw receipt only: remove competing fallback face paint and inset
+   highlights. Keep physical exterior elevation before and after readiness. */
+@media (forced-colors: none) {
+  :root[data-material-accessibility-fallback='inactive'][data-transparency='full']
+  .kp-scene-card:has(> .kp-scene-face > .kp-scene-optical-canvas[data-optical-ready]) {
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  :root[data-material-accessibility-fallback='inactive'][data-transparency='full']
+  .kp-scene-host .kp-scene-face:has(> .kp-scene-optical-canvas[data-optical-ready]) {
+    background: transparent !important;
+    box-shadow: var(--kp-scene-exterior-shadow) !important;
+  }
+}
+/* Native coarse hit area grows both axes; the content-owning inner face
+   keeps its intrinsic width and 32/40/48-pixel material height. */
+@media (pointer: coarse), (hover: none) {
+  .kp-scene-button.ds-btn { min-block-size: 44px; min-inline-size: 44px; }
+  .kp-scene-button.ds-btn:focus-visible { outline: none; }
+  .kp-scene-button.ds-btn:focus-visible .kp-scene-face {
+    outline: var(--focus-width,2px) solid var(--focus-color,var(--focus)); outline-offset: var(--focus-offset,2px);
+  }
+}
+:root[data-material-accessibility-fallback='active'] .kp-scene-host .kp-scene-face { box-shadow: none !important; }
+@media (forced-colors: active) {
+  .kp-scene-host .kp-scene-face { box-shadow: none !important; }
+  .kp-scene-button.ds-btn, .kp-scene-card.ds-card { border-width: 1px; }
+  .kp-scene-button.ds-btn .kp-scene-face { background: ButtonFace; }
+}
+
+/* The gap between the resting label and arrow is a window onto the stage.
+   Give each part its own clipping contour, keeping one native hit target. */
+.kp-action[data-rest-optics] :is(.kp-action-face,.kp-action-glyph) {
+  position: relative; isolation: isolate;
+}
+.kp-action[data-rest-optics] .kp-scene-face {
+  position: absolute; inset: -1px; pointer-events: none; border-radius: inherit; z-index: -1;
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  .kp-action[data-rest-optics] :is(.kp-action-face,.kp-action-glyph):has(> .kp-scene-face > canvas[data-optical-ready]) {
+    box-shadow: none !important; background-image: none !important; border-color: transparent !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  }
+}
+.kp-action[data-rest-optics] .kp-action-face {
+  padding-inline:20px;
+  font-weight:calc(var(--type-weight-heading,650) - 50);
+}
+.kp-action[data-rest-optics] > [role=status]:empty { position:absolute; min-block-size:0; }
+
+/* The two painted caps expand on their own bounded rasters. Never move
+   the observed planes or their native pointer target during a press. */
+:root .kp-action[data-rest-optics] .kp-action-button.ds-btn:is(:hover,:active,:focus-visible):has(canvas[data-optical-ready]) {
+  transform:none !important;
+}
+
+/* The explicit tinted action has a continuous optical owner. No material
+   is removed from either native fallback until presentation succeeds. */
+.kp-action[data-rest-optics] .kp-action-joined {
+  position:relative;
+  isolation:isolate;
+  overflow:visible;
+}
+.kp-action[data-rest-optics] .kp-action-joined > .kp-scene-face {
+  inset:0;
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root .kp-action[data-rest-optics] .kp-action-joined:has(> .kp-scene-face > canvas[data-optical-ready])
+    :is(.kp-action-face,.kp-action-glyph) {
+    background:transparent !important;
+    box-shadow:none !important;
+    border-color:transparent !important;
+    backdrop-filter:none !important;
+    -webkit-backdrop-filter:none !important;
+  }
+}
+
+.kp-action[data-rest-optics] .kp-action-joined.ds-btn {
+  line-height:1.5;
+  font-weight:var(--type-weight-semibold,600);
+}
+.kp-action[data-rest-optics] .kp-action-joined .kp-action-face {
+  padding-inline:23px 17px;
+  font-weight:inherit;
+}
+.kp-action[data-rest-optics] .kp-action-joined:dir(rtl) .kp-action-face {padding-inline:17px 23px}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion='reduce']) .kp-action-joined:enabled:has(canvas[data-optical-ready]) > .ds-btn-label > span > :is(span,svg) {
+    transition:transform 150ms cubic-bezier(.18,.68,.28,1);
+  }
+  :root:not([data-motion='reduce']) .kp-action-joined:enabled:has(canvas[data-optical-ready]):hover > .ds-btn-label > span > :is(span,svg) {
+    transform:translateX(1px) scale(1.04);
+  }
+  :root:not([data-motion='reduce']) .kp-action-joined:enabled:has(canvas[data-optical-ready]):active > .ds-btn-label > span > :is(span,svg) {
+    transform:translateY(1px) scale(1.05);
+  }
+  :root:not([data-motion='reduce']) .kp-action-joined:enabled:has(canvas[data-optical-ready]):active > .ds-btn-label > span > .kp-action-forward {
+    transform:translateX(4px) scale(1.08);
+  }
+}
+
+/* An async response can contract inside a stationary, focusable target.
+   The hidden text reserves the original footprint, never another action. */
+.kp-action .kp-action-joined[data-action-feedback] > .ds-btn-label {
+  grid-template-columns:minmax(0,1fr);
+  place-items:center;
+  transition:none;
+}
+.kp-action-reserve,.kp-action-response { grid-area:1/1; box-sizing:border-box; min-inline-size:0; max-inline-size:100%; }
+.kp-action-reserve { visibility:hidden; padding-inline:51px; overflow-wrap:anywhere; }
+.kp-action-response { display:flex; align-items:stretch; inline-size:max-content; }
+.kp-action[data-rest-optics] .kp-action-joined .kp-action-response .kp-action-face { padding-inline:21px 2px; min-inline-size:0; }
+.kp-action .kp-action-response .kp-action-glyph { inline-size:42px; padding-inline:2px 9px; }
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root .kp-action .kp-action-joined[data-action-feedback]:has(canvas[data-optical-ready]) :is(.kp-action-glyph,.kp-action-face) {
+    color:var(--role-primary-action-ink);
+    background-color:transparent!important;
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion='reduce']) .kp-action-joined:has(canvas[data-optical-ready]) .kp-action-response .kp-action-face > span {
+    animation:kp-action-enter 250ms cubic-bezier(.2,.8,.2,1) both;
+  }
+  :root:not([data-motion='reduce']) [data-action-feedback='success'] .kp-action-glyph svg path {
+    stroke-dasharray:34; animation:kp-action-mark 540ms ease-out both;
+  }
+}
+@keyframes kp-action-enter { from {opacity:0; transform:translateY(.25em); filter:blur(3px)} }
+@keyframes kp-action-mark { from {stroke-dashoffset:34} }
+
+.kp-action-response .kp-action-glyph svg { stroke-width:2.08; }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion='reduce']) .kp-action-progress { transform-origin:center; animation:kp-action-spin .8s linear infinite; }
+}

@@ -1,0 +1,17 @@
+@font-face {
+  font-family:PopoverParityGeist;
+  src:url('/parity-fonts/geist-latin-variable.woff2') format('woff2');
+  font-style:normal; font-weight:100 900; font-display:swap;
+}
+[data-popover-parity-study] {
+  --font:PopoverParityGeist,Arial,sans-serif;
+  --font-heading:var(--font); --font-body:var(--font);
+  --focus-color:var(--accent); --focus-width:2px; --focus-offset:2px;
+  position:relative; isolation:isolate; inline-size:100%; min-block-size:100vh;
+  font-family:var(--font); font-size:16px; color:var(--text-primary);
+  background:#25282e;
+}
+[data-popover-parity-study][data-parity-theme=light] { background:#e7e9ed; }
+.kp-popover-parity-backdrop { position:absolute; inset:0; inline-size:100%; block-size:100%; display:block; pointer-events:none; z-index:0; }
+.kp-popover-parity-anchor { position:relative; display:grid; place-items:center; block-size:340px; z-index:1; }
+[data-popover-parity-study] .kp-popover-panel, [data-popover-parity-study] .kp-popover-panel button { font-family:var(--font); }

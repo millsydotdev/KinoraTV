@@ -90,3 +90,86 @@ test('real promise action blocks duplicates, reflects rejection and retry, keeps
     await act(async()=>stale());expect(button.textContent).toBe('Request');expect(document.activeElement).toBe(button)
   }finally{act(()=>root.unmount());host.remove()}
 })
+
+test('the two resting optical faces share a single native action and retire on pending', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const run = vi.fn()
+  const scene = {source:document.createElement('canvas'),signal:new AbortController().signal,
+    bounds:{left:0,top:0,width:320,height:120},revision:1,isCurrent:()=>true}
+  const show = (state: 'ready'|'pending') => act(() => root.render(
+    <PrismActionButton restingOptics={{scene}} state={state} message="" onAction={run}>Deploy</PrismActionButton>))
+  try {
+    show('ready')
+    expect(host.querySelectorAll('button')).toHaveLength(1)
+    const button = host.querySelector('button')!
+    for (const part of ['face','glyph']) {
+      expect(button.querySelector('.kp-action-'+part+' > .kp-scene-face')?.getAttribute('aria-hidden')).toBe('true')
+    }
+    button.click()
+    show('pending')
+    expect(host.querySelector('button')).toBe(button)
+    expect(button.querySelector('.kp-scene-face')).toBeNull()
+    button.click()
+    expect(run).toHaveBeenCalledTimes(1)
+  } finally { act(()=>root.unmount()); host.remove() }
+})
+
+test('tinted action owns a single connected decoration and releases it when disabled or busy',()=>{
+  const host=document.createElement('div')
+  document.body.append(host)
+  const root=createRoot(host)
+  const scene={source:document.createElement('canvas'),signal:new AbortController().signal,
+    bounds:{left:0,top:0,width:320,height:120},revision:1,isCurrent:()=>true}
+  const draw=(pending=false,disabled=false)=>act(()=>root.render(
+    <PrismActionButton restingOptics={{scene,material:'hybrid',edgeFamily:'button',profile:'action-tint-dark',tint:[10,108,255]}}
+      disabled={disabled} state={pending?'pending':'ready'} message="" onAction={()=>{}}>Send</PrismActionButton>))
+  try{
+    draw()
+    const trigger=host.querySelector('button')!
+    expect(trigger.querySelectorAll('.kp-scene-face')).toHaveLength(1)
+    expect(trigger.querySelector(':scope > .kp-scene-face')?.getAttribute('aria-hidden')).toBe('true')
+    draw(false,true)
+    expect(trigger.querySelector('.kp-scene-face')).toBeNull()
+    draw(true)
+    expect(host.querySelector('button')).toBe(trigger)
+    expect(trigger.querySelector('.kp-scene-face')).toBeNull()
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('opted-in feedback keeps a single optical owner and forwards only the first action',async()=>{
+  const host=document.createElement('div')
+  document.body.append(host)
+  const root=createRoot(host)
+  const scene={source:document.createElement('canvas'),signal:new AbortController().signal,
+    bounds:{left:0,top:0,width:320,height:120},revision:1,isCurrent:()=>true}
+  let finish!:()=>void
+  const run=vi.fn(()=>new Promise<void>(ok=>{finish=ok}))
+  const show=(resetKey:number)=>act(()=>root.render(
+    <PrismAsyncActionButton resetKey={resetKey} feedbackOptics restingOptics={{scene,material:'hybrid',edgeFamily:'button',profile:'action-tint-dark',tint:[10,108,255]}}
+      pendingMessage="Sending" successMessage="Delivered" errorMessage="Failed" pendingLabel="Sending" successLabel="Delivered"
+      onAction={run}>Send message</PrismAsyncActionButton>))
+  try{
+    show(1)
+    const owner=host.querySelector('button')!
+    const plane=owner.querySelector('.kp-scene-face')
+    expect(plane).not.toBeNull()
+    owner.focus()
+    await act(async()=>{owner.click();owner.click()})
+    expect(owner.dataset.actionFeedback).toBe('pending')
+    expect(owner.querySelector('.kp-scene-face')).toBe(plane)
+    expect(owner.querySelector('.kp-action-reserve')?.getAttribute('aria-hidden')).toBe('true')
+    expect(owner.getAttribute('aria-busy')).toBe('true')
+    await act(async()=>{finish()})
+    expect(owner.dataset.actionFeedback).toBe('success')
+    expect(host.querySelector('[role=status]')?.textContent).toBe('Delivered')
+    expect(owner.querySelector('.kp-scene-face')).toBe(plane)
+    expect(document.activeElement).toBe(owner)
+    act(()=>owner.click())
+    expect(run).toHaveBeenCalledTimes(1)
+    show(2)
+    expect(owner.dataset.actionFeedback).toBeUndefined()
+    expect(owner.getAttribute('aria-disabled')).toBeNull()
+  }finally{act(()=>root.unmount());host.remove()}
+})

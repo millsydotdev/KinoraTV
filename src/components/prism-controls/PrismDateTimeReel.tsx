@@ -1,5 +1,5 @@
-import {useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties} from 'react'
-import {rubberBand, stepSpring, type Spring} from '../../vendor/liquid-glass-source/engine'
+import {useLayoutEffect, useId, useRef, useState, type CSSProperties} from 'react'
+import {softMotionBoundary, stepNativeSpring, type NativeSpring} from './prismNativeMotion'
 import './PrismDateTimeReel.css'
 
 /** Gregorian local civil time. Never convert to an instant or infer a time zone. */
@@ -11,6 +11,10 @@ type Props = {
   label: string
   disabled?: boolean
   name?: string
+  /** Explicit identity for a reusable picker editing successive records. */
+  occurrence?: string|number
+  /** Embedded required-value picker with form chrome supplied by its host. */
+  variant?: 'field'|'inline'
   minuteStep?: 1|5|10|15|30
   min?: string
   max?: string
@@ -39,16 +43,20 @@ export function parseDateTimeValue(s:string){
 }
 const fallbackFields:Record<Part,string>={year:'Year',month:'Month',day:'Day',hour:'Hour',minute:'Minute',dayPeriod:'AM or PM'}
 type ColumnProps={
-  part:Part, label:string, low:number, high:number, step:number, current:number,
+  lease:string, record:string, part:Part, label:string, low:number, high:number, step:number, current:number,
   show:(n:number)=>string, select:(n:number)=>void, disabled:boolean, rtl:boolean
 }
-function Column({part,label,low,high,step,current,show,select,disabled,rtl}:ColumnProps){
+function Column({record,lease,part,label,low,high,step,current,show,select,disabled,rtl}:ColumnProps){
   const node=useRef<HTMLDivElement>(null)
   const indexOf=(n:number)=>Math.max(0,Math.min((high-low)/step,Math.round((n-low)/step)))
   const cyclic=part!=='year'&&part!=='dayPeriod'
   const count=(high-low)/step+1
-  const position=useRef<Spring>({x:0,v:0})
-  const previous=useRef({current,low,high,step})
+  const position=useRef<NativeSpring>({x:0,v:0})
+  const previous=useRef({current,low,high,step,lease})
+  const generation=useRef(0)
+  const committed=useRef(select)
+  const landing=useRef<number | null>(null)
+  useLayoutEffect(()=>{committed.current=select})
   const [renderPosition,setRenderPosition]=useState(0)
   const motionFrame=useRef(0)
   const drag=useRef<{id:number,y:number,lastY:number,lastAt:number,velocity:number}|undefined>(undefined)
@@ -59,10 +67,29 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
     const index=cyclic?((at%count)+count)%count:Math.max(0,Math.min(count-1,at))
     return low+index*step
   }
-  const adjacent=(i:number)=>{
-    if(part!=='year'&&part!=='dayPeriod')return true
-    const target=indexOf(current)+i
-    return target>=0&&target<count
+  function release(el:HTMLElement|null){
+    const active=drag.current
+    drag.current=undefined
+    if(!el)return
+    delete el.dataset.dragging
+    if(active&&el.hasPointerCapture(active.id))el.releasePointerCapture(active.id)
+  }
+  function retire(el:HTMLElement|null,paint=true){
+    generation.current++
+    cancelAnimationFrame(motionFrame.current)
+    motionFrame.current=0
+    position.current={x:0,v:0}
+    release(el)
+    if(paint)setRenderPosition(0)
+  }
+  function settle(offset:number){
+    const target=move(Math.round(offset))
+    retire(node.current)
+    if(target===current)return
+    // Recenter even when a controlled parent rejects the requested value.
+    landing.current=target
+    committed.current(target)
+    queueMicrotask(()=>{landing.current=null})
   }
   const valueAt=(index:number)=>{
     const next=cyclic?((index%count)+count)%count:Math.max(0,Math.min(count-1,index))
@@ -70,7 +97,13 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
   }
   useLayoutEffect(()=>{
     const old=previous.current
-    previous.current={current,low,high,step}
+    previous.current={current,low,high,step,lease}
+    setRenderPosition(0)
+    if(old.lease!==lease){
+      typed.current.digits=''
+      wheelState.current.sum=0
+    }
+    if(disabled||old.lease!==lease||current===landing.current)return
     if(old.current===current&&old.low===low&&old.high===high&&old.step===step)return
     let delta=indexOf(current)-indexOf(old.current)
     if(cyclic&&old.low===low&&old.high===high&&old.step===step){
@@ -79,30 +112,38 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
     }
     // The displayed offset is relative to the newly controlled value. Start at
     // the old wheel position, then use the reference spring to settle at zero.
-    position.current={x:position.current.x-delta,v:0}
+    const id=generation.current
+    position.current={x:-delta,v:0}
+    setRenderPosition(-delta)
     const target=0
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
       document.documentElement.dataset.motion==='reduce'
     if(reduced){position.current={x:target,v:0};setRenderPosition(target);return}
     let last=performance.now()
     const tick=(now:number)=>{
+      if(generation.current!==id)return
       const dt=Math.min(.05,Math.max(.001,(now-last)/1000));last=now
-      if(!stepSpring(position.current,target,REEL_SPRING,dt)){
+      if(!stepNativeSpring(position.current,target,REEL_SPRING,dt)){
         setRenderPosition(position.current.x);return
       }
       setRenderPosition(position.current.x)
       motionFrame.current=requestAnimationFrame(tick)
     }
     motionFrame.current=requestAnimationFrame(tick)
-    return ()=>cancelAnimationFrame(motionFrame.current)
-  },[current,low,high,step,cyclic,count])
-  useEffect(()=>{
+  },[current,low,high,step,cyclic,count,lease,record,disabled])
+  // A glide may exist even if no controlled-value spring ever started.
+  useLayoutEffect(()=>{
+    const el=node.current
+    return ()=>retire(el,false)
+  },[lease,record])
+  useLayoutEffect(()=>{
     const el=node.current
     if(!el||disabled)return
     const w=wheelState.current
     function wheel(e:WheelEvent){
       if(e.ctrlKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
       e.preventDefault()
+      retire(el)
       if(e.timeStamp-w.last>350||Math.sign(w.sum)!==Math.sign(e.deltaY))w.sum=0
       w.last=e.timeStamp
       w.sum+=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?132:1)
@@ -115,10 +156,11 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
   return <div ref={node} role="spinbutton" className="kr-column" data-field={part}
     tabIndex={disabled?-1:0} aria-disabled={disabled} aria-label={label}
     aria-valuenow={current} aria-valuemin={low} aria-valuemax={high} aria-valuetext={show(current)}
-    onBlur={()=>{typed.current.digits=''}}
+    onBlur={()=>{typed.current.digits='';retire(node.current)}}
     onKeyDown={e=>{
       if(disabled||e.altKey||e.ctrlKey||e.metaKey)return
       const key=e.key
+      if(drag.current||motionFrame.current)retire(node.current)
       if(key==='ArrowRight'||key==='ArrowLeft'){
         const all=Array.from(e.currentTarget.closest('.kr-wheels')!.querySelectorAll<HTMLElement>('[role=spinbutton]'))
         e.preventDefault()
@@ -126,15 +168,11 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
         return
       }
       if(key==='Escape'){
-        const active=drag.current
-        drag.current=undefined
-        delete e.currentTarget.dataset.dragging
-        position.current={x:0,v:0};setRenderPosition(0)
-        if(active&&e.currentTarget.hasPointerCapture(active.id))e.currentTarget.releasePointerCapture(active.id)
         typed.current.digits=''
         return
       }
       if(key==='ArrowUp'||key==='ArrowDown'){e.preventDefault();select(move(key==='ArrowUp'?1:-1))}
+      else if(key==='PageUp'||key==='PageDown'){e.preventDefault();select(move((key==='PageUp'?1:-1)*(part==='year'?5:3)))}
       else if(key==='Home'||key==='End'){e.preventDefault();select(key==='Home'?low:high)}
       else if(part==='dayPeriod'&&/^[ap]$/i.test(key)){e.preventDefault();select(key.toLowerCase()==='a'?0:1)}
       else if(/^\d$/.test(key)&&part!=='dayPeriod'){
@@ -152,9 +190,11 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
     }}
     onPointerDown={e=>{
       if(disabled){e.preventDefault();return}
-      if(!e.isPrimary||e.button!==0)return
-      cancelAnimationFrame(motionFrame.current)
+      if(!e.isPrimary||e.button!==0||drag.current)return
+      retire(e.currentTarget)
+      const id=generation.current
       e.currentTarget.focus({preventScroll:true})
+      if(generation.current!==id||!e.currentTarget.isConnected)return
       e.currentTarget.setPointerCapture(e.pointerId)
       e.currentTarget.dataset.dragging='true'
       drag.current={id:e.pointerId,y:e.clientY,lastY:e.clientY,lastAt:e.timeStamp,velocity:0}
@@ -163,51 +203,47 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
       if(drag.current?.id!==e.pointerId||disabled)return
       const active=drag.current
       const raw=(active.y-e.clientY)/REEL_ROW
-      const limit=part==='year'||part==='dayPeriod'?REEL_STRETCH:Infinity
-      const next=Number.isFinite(limit)?rubberBand(raw,limit,.5):raw
       const now=e.timeStamp
       if(now>active.lastAt){active.velocity=(active.lastY-e.clientY)/((now-active.lastAt)||1);active.lastAt=now;active.lastY=e.clientY}
-      const candidate=indexOf(current)+next
-      position.current.x=cyclic?next:candidate<0?rubberBand(candidate,REEL_STRETCH):candidate>count-1?count-1+rubberBand(candidate-(count-1),REEL_STRETCH):candidate-indexOf(current)
+      const candidate=indexOf(current)+raw
+      position.current.x=cyclic?raw:candidate<0?softMotionBoundary(candidate,REEL_STRETCH)-indexOf(current):candidate>count-1?count-1+softMotionBoundary(candidate-(count-1),REEL_STRETCH)-indexOf(current):raw
       setRenderPosition(position.current.x)
     }}
-    onPointerCancel={e=>{drag.current=undefined;delete e.currentTarget.dataset.dragging;position.current={x:0,v:0};setRenderPosition(0)}}
-    onLostPointerCapture={e=>{if(drag.current){drag.current=undefined;delete e.currentTarget.dataset.dragging;position.current={x:0,v:0};setRenderPosition(0)}}}
+    onPointerCancel={e=>{if(drag.current?.id===e.pointerId)retire(e.currentTarget)}}
+    onLostPointerCapture={e=>{if(drag.current?.id===e.pointerId)retire(e.currentTarget)}}
     onPointerUp={e=>{
       const start=drag.current
       if(disabled||!start||start.id!==e.pointerId)return
-      drag.current=undefined
-      delete e.currentTarget.dataset.dragging
-      e.currentTarget.style.removeProperty('--travel')
+      const id=generation.current
+      release(e.currentTarget)
+      if(id!==generation.current)return
       const distance=start.y-e.clientY
-      const pitch=e.currentTarget.querySelector('[data-step="0"]')?.getBoundingClientRect().height
-      if(!(pitch&&pitch>0))return
       const tapped=Math.abs(distance)<=6
-      const delta=tapped?Math.round((e.clientY-e.currentTarget.getBoundingClientRect().top-e.currentTarget.clientHeight/2)/pitch):position.current.x
+      const rect=e.currentTarget.getBoundingClientRect()
+      const fraction=(e.clientY-rect.top-rect.height/2)/(REEL_RADIUS*REEL_SOURCE_ROW)
+      if(tapped&&(!rect.height||Math.abs(fraction)>1)){retire(e.currentTarget);return}
+      const delta=tapped?Math.asin(fraction)/REEL_ANGLE:distance/REEL_ROW
       const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion==='reduce'
-      const velocity=start.velocity*1000/REEL_ROW
+      const velocity=e.timeStamp-start.lastAt>100?0:start.velocity*1000/REEL_ROW
       if(!tapped&&!reduced&&Math.abs(velocity)>.28){
         let last=performance.now();let elapsed=0
         const origin=position.current.x
         const glide=(now:number)=>{
+          if(id!==generation.current||!node.current?.isConnected)return
           const dt=Math.min(.05,Math.max(.001,(now-last)/1000));last=now;elapsed+=dt
           const travel=velocity*(1-Math.exp(-REEL_FRICTION*elapsed))/REEL_FRICTION
           const raw=origin+travel
           const absolute=indexOf(current)+raw
-          const display=cyclic?raw:absolute<0?rubberBand(absolute,REEL_STRETCH,.5)-indexOf(current):absolute>count-1?count-1+rubberBand(absolute-(count-1),REEL_STRETCH,.5)-indexOf(current):raw
+          const display=cyclic?raw:absolute<0?softMotionBoundary(absolute,REEL_STRETCH,.5)-indexOf(current):absolute>count-1?count-1+softMotionBoundary(absolute-(count-1),REEL_STRETCH,.5)-indexOf(current):raw
           position.current.x=display;setRenderPosition(display)
           if(elapsed<1.2&&Math.abs(velocity*Math.exp(-REEL_FRICTION*elapsed))>.06){motionFrame.current=requestAnimationFrame(glide);return}
-          const landed=Math.round(display)
-          const bounded=cyclic?landed:Math.max(-indexOf(current),Math.min(count-1-indexOf(current),landed))
-          if(bounded){select(move(bounded));return}
-          position.current={x:0,v:0};setRenderPosition(0)
+          settle(display)
         }
         motionFrame.current=requestAnimationFrame(glide)
-      } else if(delta&&(cyclic||adjacent(delta)))select(move(delta))
-      else {position.current={x:0,v:0};setRenderPosition(0)}
+      } else settle(delta)
     }}>
     {Array.from({length:REEL_SIDE*2+1},(_,slot)=>slot-REEL_SIDE).map(i=>{
-      const theta=(i-renderPosition)*REEL_ANGLE
+      const theta=(i-(renderPosition-Math.round(renderPosition)))*REEL_ANGLE
       const cosine=Math.cos(theta)
       const radius=REEL_RADIUS*REEL_SOURCE_ROW
       const perspective=REEL_DEPTH*radius
@@ -227,7 +263,7 @@ function Column({part,label,low,high,step,current,show,select,disabled,rtl}:Colu
     })}
   </div>
 }
-export function DateTimeReel({value,onChange,initial,locale,label,disabled=false,name,minuteStep=1,min='1900-01-01T00:00',max='2100-12-31T23:59'}:Props){
+export function DateTimeReel({variant='field',occurrence,value,onChange,initial,locale,label,disabled=false,name,minuteStep=1,min='1900-01-01T00:00',max='2100-12-31T23:59'}:Props){
   const [boundaryMessage,setBoundaryMessage]=useState('')
   const id=useId()
   const de=locale.toLowerCase().startsWith('de')
@@ -288,11 +324,12 @@ export function DateTimeReel({value,onChange,initial,locale,label,disabled=false
       if(part==='dayPeriod')return formatter.formatToParts(new Date(Date.UTC(year,month-1,day,n*12))).find(p=>p.type==='dayPeriod')!.value
       return new Intl.NumberFormat(locale,{minimumIntegerDigits:part==='minute'||part==='hour'&&!twelve?2:1,useGrouping:false}).format(n)
     }
-    return <Column key={part} {...{part,low,high,step,current,disabled,show,rtl}} label={labels[part]} select={n=>change(part,n)}/>
+    const lease=JSON.stringify([occurrence,name,locale,variant,min,max,minuteStep,disabled])
+    return <Column key={part} record={currentValue} lease={lease} {...{part,low,high,step,current,disabled,show,rtl}} label={labels[part]} select={n=>change(part,n)}/>
   }
   const date=order.filter(k=>['year','month','day'].includes(k))
   const time=order.filter(k=>!date.includes(k))
-  return <section ref={root} className="kr-reel" role="group" aria-labelledby={id} lang={locale} dir={rtl?'rtl':'ltr'} data-disabled={disabled}>
+  return <section ref={root} className="kr-reel" data-variant={variant} role="group" aria-labelledby={id} lang={locale} dir={rtl?'rtl':'ltr'} data-disabled={disabled}>
     <div className="kr-head"><strong id={id}>{label}</strong></div>
     <input type="hidden" name={name} value={value??''} disabled={disabled}/>
     {value?<div className="kr-wheels">
@@ -302,8 +339,8 @@ export function DateTimeReel({value,onChange,initial,locale,label,disabled=false
         {de?'Datum wählen':'Select date'} · {formatter.format(wall)}
       </button>}
     <p className="kr-boundary" role="status">{boundaryMessage}</p>
-    <div className="kr-foot"><output>{value?formatter.format(wall):de?'Keine Auswahl':'No date selected'}</output>
+    {variant!=='inline'&&<div className="kr-foot"><output>{value?formatter.format(wall):de?'Keine Auswahl':'No date selected'}</output>
       <button type="button" disabled={disabled||!value} onClick={()=>{if(value)onChange(null)}}>{de?'Löschen':'Clear'}</button>
-    </div>
+    </div>}
   </section>
 }

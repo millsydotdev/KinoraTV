@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { test,expect,vi } from 'vitest'
-import { PrismAnchoredMenu,resolveAnchoredMenuBackdrop,anchoredMenuBackdropContains,advanceAnchoredMenuTravel } from './PrismAnchoredMenu'
+import { PrismAnchoredMenu,resolveAnchoredMenuBackdrop,anchoredMenuBackdropContains,advanceAnchoredMenuTravel,placeReferenceAnchoredMenu,resolveAnchoredSubmenu } from './PrismAnchoredMenu'
 import { stepSpring } from '../vendor/liquid-glass-slider/physics'
 import { backdropNodeAncestry,backdropNodeWasRemoved,resolveGlassBackdrop } from '../../vendor/liquid-glass-source/backdrop-owner'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -123,4 +123,36 @@ test('analytic travel consumes real slow-frame elapsed and does not backdate a r
   expect(clock.time).toBe(8300)
   expect(advanceAnchoredMenuTravel(state,clock,initial,12000)).toBe(false)
   expect(state.width).toEqual({x:initial.width,v:0})
+})
+
+test('reference start anchor and eight-pixel gap are exact and collision safe without changing flat DropdownActions',()=>{
+  const viewport={left:0,top:0,width:390,height:844}
+  const anchor={left:110,top:150,width:117,height:48}
+  expect(placeReferenceAnchoredMenu(anchor,176,172,'ltr',viewport)).toEqual({x:110,y:206})
+  expect(placeReferenceAnchoredMenu(anchor,176,172,'rtl',viewport)).toEqual({x:51,y:206})
+  // Center is opt-in; default LTR/RTL start anchors remain byte-for-byte stable.
+  expect(placeReferenceAnchoredMenu(anchor,176,172,'ltr',viewport,'center')).toEqual({x:80.5,y:206})
+  expect(placeReferenceAnchoredMenu(anchor,176,172,'rtl',viewport,'center')).toEqual({x:80.5,y:206})
+  expect(placeReferenceAnchoredMenu({...anchor,left:350,top:730},176,172,'ltr',viewport)).toEqual({x:206,y:550})
+  expect(placeReferenceAnchoredMenu({...anchor,width:0},176,172,'ltr',viewport)).toBeNull()
+})
+
+test('submenu material scope requires the unique exact native root and child, not a generic sibling',()=>{
+  const portal=document.createElement('div'),panel=document.createElement('div'),child=document.createElement('div'),decor=document.createElement('span')
+  panel.className='ds-context-menu kp-anchored-menu-panel';panel.setAttribute('role','menu')
+  const button=document.createElement('button');button.setAttribute('role','menuitem');button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','true')
+  const label=document.createElement('span');label.className='ds-context-label';label.textContent='More options';button.append(label);panel.append(button)
+  child.className='ds-context-menu ds-context-submenu';child.setAttribute('role','menu');child.setAttribute('data-material-surface','submenu');child.setAttribute('aria-label','More options submenu')
+  portal.append(panel,decor,child);document.body.append(portal)
+  try{
+    expect(resolveAnchoredSubmenu(panel)).toBe(child)
+    const competing=panel.cloneNode(true);portal.append(competing)
+    expect(resolveAnchoredSubmenu(panel)).toBeNull()
+    portal.removeChild(competing)
+    const duplicate=child.cloneNode(true);portal.append(duplicate)
+    expect(resolveAnchoredSubmenu(panel)).toBeNull()
+    portal.removeChild(duplicate)
+    button.disabled=true
+    expect(resolveAnchoredSubmenu(panel)).toBeNull()
+  }finally{portal.remove()}
 })

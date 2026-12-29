@@ -49,3 +49,13 @@ describe('carousel horizontal trackpad burst', () => {
     expect(carouselWheelStep(initial, -3, 0, 1, 0, 300, 'ltr').delta).toBe(-1)
   })
 })
+
+import { carouselReleaseSpeed } from './carouselMotion'
+
+it('estimates current speed independently of a decelerating finger’s earlier momentum',()=>{
+  const curve=[-60,-40,-20,0].map(t=>({at:200+t,x:400+.025*t*t+.1*t}))
+  expect(carouselReleaseSpeed(curve,200)).toBeCloseTo(.1,6)
+  expect(carouselReleaseSpeed(curve,241)).toBe(0)
+  expect(carouselReleaseSpeed([{at:0,x:0},{at:10,x:-35}],10)).toBe(-3.5)
+  expect(carouselReleaseSpeed([{at:0,x:0},{at:1,x:35}],1)).toBe(8)
+})

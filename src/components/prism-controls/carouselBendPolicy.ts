@@ -1,6 +1,6 @@
 export type CarouselBendChange = 'content' | 'layout' | 'appearance' | 'pointer' | 'spring'
 
-/** Content/layout/theme changes stale the DOM atlas; pointer and spring frames only move the map. */
+/** Content/layout/theme changes stale the owned face rasters; pointer and spring frames only move the map. */
 export function carouselBendNeedsSnapshot(change: CarouselBendChange): boolean {
   return change === 'content' || change === 'layout' || change === 'appearance'
 }
@@ -12,7 +12,7 @@ export function carouselBendMayDraw(change: CarouselBendChange, reducedMotion: b
 
 /** Limit a single Lab edge backing buffer to a bounded real readback.
  * CSS dimensions are fractional; the returned integer dimensions are the
- * exact backing pixel extents supplied separately to the shader. */
+ * exact backing pixel extents supplied separately to the projection. */
 export function carouselBendBacking(cssWidth: number, cssHeight: number, ratio: number): {width:number;height:number} | null {
   if (![cssWidth,cssHeight,ratio].every(Number.isFinite) || cssWidth <= 0 || cssHeight <= 0 || ratio <= 0 || ratio > 2) return null
   const width = Math.max(2, Math.ceil(cssWidth * ratio)), height = Math.max(2, Math.ceil(cssHeight * ratio))

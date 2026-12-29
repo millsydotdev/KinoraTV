@@ -1,0 +1,84 @@
+/* Stock segmented surface: the visual pill is compact, while native buttons
+   retain a separate 44px minimum interaction height. Appearance owns pigments. */
+.kp-tabs.kp-stock-tabs {
+  --kp-segment-height: 32px;
+  --kp-segment-inset: 14px;
+  --kp-segment-font: 13px;
+  --kp-segment-margin: -6px;
+  --kp-segment-track: var(--segmented-track-surface, color-mix(in srgb, var(--setting-switch-track-off, var(--surface-2)) 73%, transparent));
+  --kp-segment-lens: var(--segmented-lens-surface, color-mix(in srgb, var(--surface-1) 87%, var(--text-primary) 13%));
+  --kp-segment-edge: var(--segmented-edge, var(--text-primary));
+}
+/* The dark Spatial Glass selection is an inset well, independently of the
+   outer track rim. Keep this role scoped to the reference Appearance. */
+:root[data-prism-appearance-choice='spatial-glass']:is([data-theme='dark'],[data-theme='dim'],[data-theme='slate']) .kp-tabs.kp-stock-tabs {
+  --kp-segment-track: var(--segmented-track-surface,var(--surface-2));
+  --kp-segment-lens: var(--segmented-lens-surface,color-mix(in srgb,var(--surface-2) 66%,var(--shadow-tint,#000) 34%));
+}
+.kp-tabs.kp-stock-tabs[data-segment-size="sm"] {--kp-segment-height:28px;--kp-segment-inset:12px;--kp-segment-font:12px;--kp-segment-margin:-8px}
+.kp-tabs.kp-stock-tabs[data-segment-size="lg"] {--kp-segment-height:40px;--kp-segment-inset:16px;--kp-segment-font:14px;--kp-segment-margin:-2px}
+.kp-tabs.kp-stock-tabs[data-orientation] .kp-stock-segments {
+  display:inline-flex; gap:4px; padding:4px; border:0; border-radius:999px;
+  inline-size:fit-content; max-inline-size:100%; box-sizing:border-box;
+  position:relative; isolation:isolate; overflow:visible;
+  background:var(--kp-segment-track);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--kp-segment-edge) 18%,transparent);
+}
+.kp-tabs.kp-stock-tabs[data-orientation="horizontal"] .kp-stock-segments {
+  flex-wrap:wrap; row-gap:16px; touch-action:pan-y;
+}
+.kp-tabs.kp-stock-tabs[data-orientation="vertical"] .kp-stock-segments {flex-direction:column; border-radius:20px}
+.kp-tabs.kp-stock-tabs .kp-stock-segments > button.kp-stock-tab {
+  display:grid; place-items:center; min-block-size:44px; block-size:44px; min-inline-size:44px;
+  max-inline-size:100%; padding:0; border:0; border-radius:999px; background:transparent;
+  font:inherit; color:var(--text-primary); flex:none; position:relative; z-index:2;
+  box-shadow:none; box-sizing:border-box; white-space:nowrap;
+}
+.kp-tabs.kp-stock-tabs[data-orientation="horizontal"] .kp-stock-segments > button.kp-stock-tab {margin-block:var(--kp-segment-margin)}
+.kp-tabs.kp-stock-tabs .kp-stock-tab .kp-segment-visible {
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  box-sizing:border-box;block-size:var(--kp-segment-height);min-inline-size:44px;max-inline-size:100%;
+  padding-inline:var(--kp-segment-inset);border-radius:999px;
+  font-size:var(--kp-segment-font);font-weight:600;line-height:1.2;
+  color:inherit;
+}
+.kp-tabs.kp-stock-tabs .kp-segment-visible > span:last-child {overflow:hidden;text-overflow:ellipsis}
+.kp-tabs.kp-stock-tabs .kp-segment-icon {display:grid;place-items:center;flex:none}
+.kp-tabs.kp-stock-tabs .kp-stock-tab[aria-selected="true"] .kp-segment-visible {background:var(--kp-segment-lens)}
+.kp-tabs.kp-stock-tabs .kp-stock-tab:enabled:active .kp-segment-visible {background:var(--surface-elevated)}
+.kp-tabs.kp-stock-tabs .kp-stock-tab:disabled {opacity:.64;cursor:not-allowed}
+.kp-tabs.kp-stock-tabs .kp-stock-tab:focus-visible {outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:var(--focus-offset,2px)}
+.kp-tabs.kp-stock-tabs .kp-segment-outer-canvas,.kp-tabs.kp-stock-tabs .kp-segment-lens-canvas {
+  position:absolute;inset:0;inline-size:100%;block-size:100%;pointer-events:none;z-index:0;
+}
+.kp-tabs.kp-stock-tabs .kp-segment-lens-canvas {z-index:1;opacity:0}
+@media (forced-colors:none) and (prefers-contrast:no-preference) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (hover:hover) and (pointer:fine) {
+  :root[data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-tabs.kp-stock-tabs .kp-segment-lens-canvas[data-segment-presented] {opacity:1}
+  :root[data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-tabs.kp-stock-tabs .kp-stock-segments[data-kp-segments-ready] {background:transparent;box-shadow:none}
+  :root[data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-tabs.kp-stock-tabs .kp-stock-segments[data-kp-segments-ready] .kp-stock-tab[aria-selected="true"] .kp-segment-visible {background:transparent}
+}
+:root:not([data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']) .kp-tabs.kp-stock-tabs .kp-segment-outer-canvas,
+:root:not([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-tabs.kp-stock-tabs .kp-segment-outer-canvas {display:none!important}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(hover:none),(pointer:coarse) {
+  .kp-tabs.kp-stock-tabs .kp-segment-outer-canvas,.kp-tabs.kp-stock-tabs .kp-segment-lens-canvas {display:none!important}
+}
+@media (max-width:359px) {
+  .kp-tabs.kp-stock-tabs[data-segment-size="md"] {--kp-segment-height:28px;--kp-segment-inset:12px;--kp-segment-font:12px;--kp-segment-margin:-8px}
+}
+@media (forced-colors:active) {
+  .kp-tabs.kp-stock-tabs[data-orientation] .kp-stock-segments {background:Canvas;box-shadow:0 0 0 1px CanvasText}
+  .kp-tabs.kp-stock-tabs .kp-segment-outer-canvas,.kp-tabs.kp-stock-tabs .kp-segment-lens-canvas {display:none}
+  .kp-tabs.kp-stock-tabs .kp-stock-tab[aria-selected="true"] .kp-segment-visible,
+  .kp-tabs.kp-stock-tabs .kp-stock-segments[data-kp-segments-ready] .kp-stock-tab[aria-selected="true"] .kp-segment-visible {background:Highlight;color:HighlightText}
+  .kp-tabs.kp-stock-tabs .kp-stock-tab:focus-visible {outline-color:Highlight}
+}
+
+/* Put the ring on the painted pill while retaining its native 44px target. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  .kp-tabs.kp-stock-tabs .kp-stock-segments[data-kp-segments-ready] button.kp-stock-tab:focus-visible:has(.kp-segment-visible) {
+    outline:none;
+  }
+  .kp-tabs.kp-stock-tabs .kp-stock-segments[data-kp-segments-ready] button.kp-stock-tab:focus-visible .kp-segment-visible {
+    outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:0;
+  }
+}

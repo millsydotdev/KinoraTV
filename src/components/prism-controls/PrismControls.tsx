@@ -4,16 +4,37 @@ import { Badge, type BadgeProps } from '../design-system/Badge'
 import { Card, type CardProps } from '../design-system/Card'
 import { Input, type InputProps } from '../design-system/Input'
 import { Icon } from '../Icon'
+import { PrismSceneDecoration, type PrismSceneOptions } from './PrismSceneDecoration'
 import './prism-controls.css'
 
-export const PrismButton = forwardRef<HTMLButtonElement, ButtonProps>(function PrismButton({ className = '', ...props }, ref) {
-  return <Button {...props} ref={ref} className={`kp-control kp-button ${className}`} />
+type OpticalButtonProps = ButtonProps & { optical?: PrismSceneOptions }
+const opticalButtonGeometry = { small: { radius: 16, icon: 14 }, medium: { radius: 20, icon: 16 }, large: { radius: 24, icon: 18 } } as const
+
+/** A caller may explicitly register its own actual background. Other callers
+ * continue to use their native Appearance material, without sampling the DOM. */
+export const PrismButton = forwardRef<HTMLButtonElement, OpticalButtonProps>(function PrismButton(
+  { className = '', optical, decoration, size = 'medium', variant = 'secondary', iconSize, style, ...props }, ref,
+) {
+  const geometry = opticalButtonGeometry[size]
+  const useScene = !!optical && (variant === 'secondary' || variant === 'accent') && !decoration
+  return <Button {...props} size={size} variant={variant} ref={ref}
+    iconSize={iconSize ?? (useScene ? geometry.icon : 18)}
+    decorationLayout={useScene}
+    style={useScene && optical && optical.radius !== undefined ? { ...style, borderRadius: optical.radius } : style}
+    decoration={useScene && optical ? <PrismSceneDecoration options={optical} defaultRadius={geometry.radius} defaultMaterial="hybrid" family="button" /> : decoration}
+    className={`kp-control kp-button ${useScene ? 'kp-scene-host kp-scene-button' : ''} ${className}`} />
 })
 export function PrismBadge({ className = '', ...props }: BadgeProps) {
   return <Badge {...props} className={`kp-badge ${className}`} />
 }
-export const PrismCard = forwardRef<HTMLDivElement, CardProps>(function PrismCard({ className = '', ...props }, ref) {
-  return <Card {...props} ref={ref} className={`kp-card ${className}`} />
+export const PrismCard = forwardRef<HTMLDivElement, CardProps & { optical?: PrismSceneOptions }>(function PrismCard(
+  { className = '', optical, decoration, variant = 'default', style, ...props }, ref,
+) {
+  const useScene = !!optical && (variant === 'default' || variant === 'surface') && !decoration && !props.onClick
+  return <Card {...props} variant={variant} ref={ref}
+    style={useScene && optical && optical.radius !== undefined ? { ...style, borderRadius: optical.radius } : style}
+    decoration={useScene && optical ? <PrismSceneDecoration options={optical} defaultRadius={28} defaultMaterial="frosted" family="card" /> : decoration}
+    className={`kp-card ${useScene ? 'kp-scene-host kp-scene-card' : ''} ${className}`} />
 })
 export const PrismInput = forwardRef<HTMLInputElement, InputProps>(function PrismInput({ className = '', ...props }, ref) {
   return <Input {...props} ref={ref} className={`kp-control kp-input ${className}`} />
@@ -135,6 +156,10 @@ export function PrismButtonGroup({ className = '', ...props }: HTMLAttributes<HT
 
 export type PrismActionState = 'ready' | 'pending' | 'success' | 'error'
 interface PrismActionButtonProps extends Omit<ButtonProps, 'loading' | 'success' | 'onClick' | 'onKeyDown' | 'type' | 'aria-disabled' | 'aria-busy'> {
+  /** Optional owned scene for the two independent resting capsules. */
+  restingOptics?: PrismSceneOptions
+  /** Keep one registered tinted surface as a plain text action resolves. */
+  feedbackOptics?: boolean
   state: PrismActionState
   message: string
   onAction: () => void
@@ -145,21 +170,51 @@ interface PrismActionButtonProps extends Omit<ButtonProps, 'loading' | 'success'
   completed?: boolean
 }
 export const PrismActionButton = forwardRef<HTMLButtonElement, PrismActionButtonProps>(function PrismActionButton(
-  { state, message, onAction, disabled, children, pendingLabel, successLabel, errorLabel,
-    completed=false, icon='right', iconRight, iconSize=18, className='', variant='primary', ...props }, ref,
+  { state, message, onAction, disabled, children, restingOptics, pendingLabel, successLabel, errorLabel,
+    completed=false, feedbackOptics=false, icon='right', iconRight, iconSize=18, className='', variant='primary', ...props }, ref,
 ) {
   const pending = state === 'pending'
+  const tinted = restingOptics?.profile === 'action-tint-dark' &&
+    !!restingOptics.tint && restingOptics.edgeFamily === 'button' && restingOptics.light !== 'light' &&
+    (restingOptics.material ?? 'hybrid') === 'hybrid'
+  const feedback = feedbackOptics && tinted && typeof children === 'string' && !iconRight &&
+    (pending || state === 'success')
+  const painted = (feedback || (state === 'ready' && !completed)) && !disabled && !props.decoration && restingOptics?.scene
+  const layer = painted && restingOptics
+    ? <PrismSceneDecoration options={restingOptics} family="button" defaultMaterial="hybrid" defaultRadius={24} />
+    : null
+  const combined = !!layer && tinted
+  const merged = combined && feedback
   const blocked = pending || completed || disabled
   const label=state==='pending'?pendingLabel??children:state==='success'?successLabel??children:state==='error'?errorLabel??children:children
   return (
-    <div className="kp-action" data-action-state={state}>
-      <PrismButton {...props} variant={variant} className={`kp-action-button ${className}`} type="button" ref={ref} disabled={disabled}
+    <div className="kp-action" data-action-state={state} data-rest-optics={layer ? "requested" : undefined}>
+      <PrismButton {...props} variant={variant} className={`kp-action-button ${combined?'kp-action-joined ':''}${className}`}
+        data-action-feedback={merged ? state : undefined}
+        decoration={combined ? layer : props.decoration} type="button" ref={ref} disabled={disabled}
         aria-disabled={blocked || undefined} aria-busy={pending || undefined}
         onClick={() => { if (!blocked) onAction() }}>
-        <span className="kp-action-face"><span>{label}</span>{iconRight&&<Icon name={iconRight} size={iconSize}/>}</span>
-        <span className="kp-action-glyph" aria-hidden="true">
-          {pending?<span className="kp-action-spinner"/>:<Icon name={state==='success'?'check':state==='error'?'rotateCw':icon} size={iconSize}/>}
+        {merged ? <>
+          <span className="kp-action-reserve" aria-hidden="true">{children}</span>
+          <span className="kp-action-response">
+            <span className="kp-action-face"><span key={state}>{label}</span></span>
+            <span className="kp-action-glyph" aria-hidden="true">
+              <svg width={iconSize} height={iconSize} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {pending ? <circle className="kp-action-progress" cx="10" cy="10" r="7.5" pathLength="100" strokeDasharray="80 20"/>
+                  : <path d="M3.6 10.3 8.8 15.5 16.6 4.6"/>}
+              </svg>
+            </span>
+          </span>
+        </> : <>
+        <span className="kp-action-face">{!combined&&layer}<span>{label}</span>{iconRight&&<Icon name={iconRight} size={iconSize}/>}</span>
+        <span className="kp-action-glyph" aria-hidden="true">{!combined&&layer}
+          {pending?<span className="kp-action-spinner"/>:combined && icon==='forwardArrow'
+            ? <svg className="kp-action-forward" aria-hidden="true" width={iconSize} height={iconSize} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2.9 9H14M8.7 3.6 14.1 9l-5.4 5.4"/>
+              </svg>
+            : <Icon name={state==='success'?'check':state==='error'?'rotateCw':icon} size={iconSize}/>}
         </span>
+        </>}
       </PrismButton>
       <span role="status" aria-atomic="true">{message}</span>
     </div>

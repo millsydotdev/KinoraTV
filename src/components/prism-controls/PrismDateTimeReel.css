@@ -97,8 +97,10 @@
 /* Lab-only DateTimeReel desktop grouping trial; no field values or handlers. */
 @media (min-width: 641px) {
   .kr-reel {
-    width: fit-content;
-    max-width: min(30rem, calc(100vw - 32px));
+    /* Inline-size containment makes fit-content ignore both column groups.
+       Reserve the six real touch slots plus the existing padding/border. */
+    width: calc(max(276px, 17.5em) + 2 * clamp(4px,1.25vw,16px) + 2px);
+    max-width: 100%;
   }
 
   .kr-wheels {
@@ -133,3 +135,34 @@
 }
 
 .kr-boundary { min-block-size: 1.25em; color: var(--warn); margin: 0; font-size: .875em; overflow-wrap: anywhere; }
+
+/* A single embedded drum. Its visual selection is smaller than each field's hit area. */
+.kr-reel[data-variant=inline] {
+  width:min(100%,max(276px,15.34em));
+  padding:0;margin:0;border:0;box-shadow:none;background:transparent;
+  font-size:calc(18px * var(--type-scale-body,1));font-weight:400;
+  overflow-x:auto;border-radius:0;
+}
+.kr-reel[data-variant=inline] .kr-head,
+.kr-reel[data-variant=inline] .kr-boundary:empty {
+  position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);
+}
+.kr-reel[data-variant=inline] .kr-wheels {flex-wrap:nowrap;min-width:max-content;justify-content:center}
+.kr-reel[data-variant=inline] .kr-track {flex:0 0 auto;min-inline-size:0}
+.kr-reel[data-variant=inline] .kr-track::before {display:none}
+.kr-reel[data-variant=inline] .kr-wheels::before {
+  display:block;top:calc(50% - 18px);height:36px;border:none;
+  background:color-mix(in srgb,var(--text-primary) 10%,transparent);
+}
+.kr-reel[data-variant=inline] .kr-column {flex:0 0 max(44px,2.44em);height:242px}
+.kr-reel[data-variant=inline] .kr-column[data-field=month] {flex-basis:max(48px,2.66em)}
+.kr-reel[data-variant=inline] .kr-column[data-field=year] {flex-basis:max(52px,2.88em)}
+.kr-reel[data-variant=inline] .kr-column [data-step] {font-size:inherit;color:inherit}
+.kr-reel[data-variant=inline] .kr-column [data-step="0"] {font-weight:500}
+@media (forced-colors:active) {
+ .kr-reel[data-variant=inline] .kr-wheels::before {border:1px solid ButtonText;background:Canvas}
+ .kr-reel[data-variant=inline] .kr-column [data-step]:not([data-step="0"]) {color:GrayText}
+}
+@media (forced-colors:none){
+ .kr-reel[data-variant=inline] .kr-column:not([aria-disabled=true]) [data-step]:not([data-step="0"]) {color:var(--text-secondary)}
+}

@@ -101,3 +101,137 @@ test('matches native compact step base when min is not on zero minute',()=>{
     expect(change).toHaveBeenCalledExactlyOnceWith('2026-12-25T09:25')
   }finally{act(()=>root.unmount());host.remove()}
 })
+
+function wheelFixture(){
+ const host=document.body.appendChild(document.createElement('div'))
+ const root=createRoot(host),changed=vi.fn(),capture=new Set<number>()
+ const render=(value:string,extra:Partial<Parameters<typeof DateTimeReel>[0]>={})=>act(()=>root.render(<DateTimeReel initial="2026-12-10T09:05" label="Choose" locale="en-US" value={value} onChange={changed} {...extra}/>))
+ render('2026-12-10T09:05')
+ const surface=exactEnglishField(host,'minute')
+ surface.setPointerCapture=id=>{capture.add(id)}
+ surface.releasePointerCapture=id=>{capture.delete(id)}
+ surface.hasPointerCapture=id=>capture.has(id)
+ const slot=surface.querySelector<HTMLElement>('[data-step="0"]')!
+ slot.getBoundingClientRect=()=>new DOMRect(0,88,44,44)
+ const send=(name:string,y:number,id=7,at=10)=>{
+   const e=new PointerEvent(name,{pointerId:id,isPrimary:true,clientY:y,bubbles:true,button:0})
+   Object.defineProperty(e,'timeStamp',{value:at})
+   act(()=>{surface.dispatchEvent(e)})
+ }
+ let mounted=true
+ const unmount=()=>{if(mounted)act(()=>root.unmount());mounted=false;host.remove()}
+ return {surface,slot,send,capture,changed,render,unmount}
+}
+for(const [reason,value,extra] of [
+ ['controlled time','2026-12-10T09:30',{}],
+ ['same minute different date','2026-12-11T09:05',{}],
+ ['changed bounds','2026-12-10T09:05',{min:'2026-12-10T09:01'}],
+ ['changed step','2026-12-10T09:05',{minuteStep:5}],
+ ['disabled','2026-12-10T09:05',{disabled:true}],
+] as const)test('retires captured minute on '+reason,({onTestFinished})=>{
+ const {render,send,capture,changed,unmount}=wheelFixture();onTestFinished(unmount)
+ send('pointerdown',110);send('pointermove',66)
+ expect(capture.has(7)).toBe(true)
+ render(value,extra);send('pointerup',66)
+ expect(changed).not.toHaveBeenCalled()
+ expect(capture.size).toBe(0)
+})
+test('controlled no-op centers and rounds fractional drags',({onTestFinished})=>{
+ const {slot,send,changed,unmount}=wheelFixture();onTestFinished(unmount)
+ send('pointerdown',110);send('pointermove',61);send('pointerup',61)
+ expect(changed).toHaveBeenCalledWith('2026-12-10T09:06')
+ expect(slot.textContent).toBe('05')
+})
+test('accepted long drag shows nearest row exactly once',({onTestFinished})=>{
+ const {render,slot,send,changed,unmount}=wheelFixture();onTestFinished(unmount)
+ send('pointerdown',110);send('pointermove',-198)
+ expect(slot.textContent).toBe('12')
+ expect(slot.style.getPropertyValue('--wheel-y')).toBe('0.00px')
+ send('pointerup',-198)
+ expect(changed).toHaveBeenCalledWith('2026-12-10T09:12')
+ render('2026-12-10T09:12')
+ expect(slot.textContent).toBe('12')
+})
+test('cancel is pointer specific and blur releases capture',({onTestFinished})=>{
+ const {surface,send,capture,changed,unmount}=wheelFixture();onTestFinished(unmount)
+ send('pointerdown',110);send('pointermove',66);send('pointercancel',66,2)
+ expect(surface.dataset.dragging).toBe('true')
+ act(()=>surface.blur())
+ expect(capture.size).toBe(0)
+ send('pointerup',66);expect(changed).not.toHaveBeenCalled()
+})
+for(const mode of ['unmount','replace','escape'] as const)test('withdraws queued glide on '+mode+' even if callback arrives late',({onTestFinished})=>{
+ const {unmount,render,surface,send,changed}=wheelFixture();onTestFinished(()=>{unmount();vi.restoreAllMocks()})
+ const pending:FrameRequestCallback[]=[]
+ vi.spyOn(globalThis,'requestAnimationFrame').mockImplementation(fn=>pending.push(fn))
+ const cancel=vi.spyOn(globalThis,'cancelAnimationFrame')
+ send('pointerdown',110);send('pointermove',66,7,100);send('pointerup',66)
+ expect(pending.length).toBe(1)
+ if(mode==='unmount')unmount()
+ else if(mode==='replace')render('2026-12-11T09:05')
+ else act(()=>{surface.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})
+ act(()=>{for(let i=0;i<60&&pending.length;i++)pending.shift()!(performance.now()+i*50)})
+ expect(changed).not.toHaveBeenCalled()
+ expect(cancel).toHaveBeenCalledWith(1)
+})
+test('wheel and keyboard replace an active pointer without late commit',({onTestFinished})=>{
+ const {surface,send,changed,unmount}=wheelFixture();onTestFinished(unmount)
+ for(const e of [new WheelEvent('wheel',{deltaY:60,cancelable:true}),new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true})]){
+   send('pointerdown',110);send('pointermove',22)
+   act(()=>{surface.dispatchEvent(e)});send('pointerup',22)
+ }
+ expect(changed.mock.calls).toEqual([['2026-12-10T09:06'],['2026-12-10T09:06']])
+})
+test('a replacement record with identical fields cannot inherit a drag',({onTestFinished})=>{
+ const {render,send,capture,changed,unmount,surface}=wheelFixture();onTestFinished(unmount)
+ const record='2026-12-10T09:05'
+ render(record,{occurrence:'A',variant:'inline'})
+ expect(surface.closest('[role=group]')?.querySelector('.kr-foot')).toBeNull()
+ send('pointerdown',110);send('pointermove',66)
+ render(record,{occurrence:'B',variant:'inline'})
+ send('pointerup',66)
+ expect(changed).not.toHaveBeenCalled()
+ expect(capture.size).toBe(0)
+})
+test('blocked drag reports the boundary and returns to the current minute',({onTestFinished})=>{
+ const {render,send,changed,unmount,surface,slot}=wheelFixture();onTestFinished(unmount)
+ const value='2026-12-10T09:05'
+ render(value,{max:value})
+ send('pointerdown',110);send('pointermove',66);send('pointerup',66)
+ expect(surface.closest('[role=group]')?.querySelector('[role=status]')?.textContent).toContain('Outside')
+ expect(slot.textContent).toBe('05')
+ expect(changed).not.toHaveBeenCalled()
+})
+
+for(const [reason,options] of [
+ ['locale',{locale:'de-DE'}],
+ ['maximum',{max:'2026-12-10T09:15'}],
+ ['field name',{name:'alternate-record'}],
+] as const)test('reused wheel releases its existing pointer on '+reason,({onTestFinished})=>{
+ const {render,send,changed,unmount,capture}=wheelFixture()
+ onTestFinished(unmount)
+ send('pointerdown',110);send('pointermove',66)
+ expect(capture.has(7)).toBe(true)
+ render('2026-12-10T09:05',options)
+ expect(capture.size).toBe(0)
+ send('pointerup',66)
+ expect(changed).not.toHaveBeenCalled()
+})
+for(const accepted of [true,false])test('glide lands once and centers after parent '+(accepted?'accepts':'ignores'),({onTestFinished})=>{
+ const {render,send,changed,unmount,slot,surface}=wheelFixture()
+ onTestFinished(()=>{unmount();vi.restoreAllMocks()})
+ const pending:FrameRequestCallback[]=[]
+ let serial=0
+ vi.spyOn(globalThis,'requestAnimationFrame').mockImplementation(fn=>{pending.push(fn);return ++serial})
+ send('pointerdown',110,7,10);send('pointermove',66,7,343);send('pointerup',66,7,344)
+ expect(pending).toHaveLength(1)
+ expect(changed).not.toHaveBeenCalled()
+ const start=performance.now()
+ act(()=>{for(let i=1;i<60&&pending.length;i++)pending.shift()!(start+50*i)})
+ expect(changed).toHaveBeenCalledExactlyOnceWith('2026-12-10T09:07')
+ if(accepted)render('2026-12-10T09:07')
+ expect(pending).toHaveLength(0)
+ expect(slot.textContent).toBe(accepted?'07':'05')
+ expect(slot.style.getPropertyValue('--wheel-y')).toBe('0.00px')
+ expect(surface.getAttribute('aria-valuenow')).toBe(accepted?'7':'5')
+})

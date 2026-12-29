@@ -1,0 +1,11 @@
+/* Only the two painted faces are replaced. Buttons, hit bounds, focus and
+   accessible names remain native. */
+@media (forced-colors:none) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) {
+  .kp-carousel-current[data-bent-neighbors]:not([data-bent-side]) .kp-carousel-side .kp-carousel-art,
+  .kp-carousel-current[data-bent-neighbors][data-bent-side="before"] .kp-carousel-side-before .kp-carousel-art,
+  .kp-carousel-current[data-bent-neighbors][data-bent-side="after"] .kp-carousel-side-after .kp-carousel-art { opacity:0; }
+}
+@media (forced-colors:active),(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce) {
+  .kp-carousel-current[data-bent-neighbors] .kp-carousel-side .kp-carousel-art { opacity:1; }
+  .kp-carousel-current .kp-carousel-bend-plane {display:none}
+}

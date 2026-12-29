@@ -210,6 +210,42 @@ describe('unified toast and notification provider', () => {
     expect(actionRuns).toBe(1)
   })
 
+  it('keeps native Undo and dismiss ownership with custom Appearance type tokens', async () => {
+    let undoRuns = 0
+    const rootStyle = document.documentElement.style
+    const previousScale = rootStyle.getPropertyValue('--type-scale-body')
+    const previousWeight = rootStyle.getPropertyValue('--type-weight-body')
+    function QuietToastHarness() {
+      const notifications = useNotifications()
+      return <button id="custom-quiet-toast" onClick={() => notifications.push('Event created', 'Friday, June 12 at 10:00', {
+        level: 'info', inAppOnly: true, duration: 6000,
+        action: { label: 'Undo', run: () => { undoRuns += 1 } },
+      })}>Notify</button>
+    }
+    try {
+      rootStyle.setProperty('--type-scale-body', '1.25')
+      rootStyle.setProperty('--type-weight-body', '500')
+      await act(async () => root.render(<NotificationProvider><QuietToastHarness /></NotificationProvider>))
+      const trigger = host.querySelector<HTMLButtonElement>('#custom-quiet-toast')!
+      await act(async () => trigger.click())
+      const first = host.querySelector<HTMLElement>('.ds-toast')!
+      expect(first.querySelector<HTMLButtonElement>('.ds-toast-close-btn')?.getAttribute('aria-label')).toBe('Dismiss toast')
+      await act(async () => first.querySelector<HTMLButtonElement>('.ds-toast-action-btn')!.click())
+      expect(undoRuns).toBe(1)
+      expect(host.querySelector('.ds-toast')).toBeNull()
+
+      await act(async () => trigger.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-toast-close-btn')!.click())
+      expect(undoRuns).toBe(1)
+      expect(host.querySelector('.ds-toast')).toBeNull()
+    } finally {
+      if (previousScale) rootStyle.setProperty('--type-scale-body', previousScale)
+      else rootStyle.removeProperty('--type-scale-body')
+      if (previousWeight) rootStyle.setProperty('--type-weight-body', previousWeight)
+      else rootStyle.removeProperty('--type-weight-body')
+    }
+  })
+
   it('runs an action once and removes it from persisted notification history', async () => {
     await renderProviders()
     await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())
@@ -427,5 +463,58 @@ describe('unified toast and notification provider', () => {
     expect(lane.isConnected).toBe(false)
     await act(async () => vi.advanceTimersByTime(10000))
     expect(lane.textContent).toBe('')
+  })
+})
+
+describe('legacy informational action dismissal', () => {
+  function LegacyHarness() {
+    const toast = useToast()
+    return <>
+      <button id="info-action" onClick={() => toast('Event created', {
+        level: 'info', duration: 1000, action: {label:'Undo',run:()=>{actionRuns += 1}},
+      })}>Notify</button>
+      <button id="info-passive" onClick={() => toast('Syncing', {level:'info',duration:4000})}>Status</button>
+    </>
+  }
+
+  async function mountLegacy() {
+    await act(async () => root.render(<NotificationProvider><ToastProvider><LegacyHarness /></ToastProvider></NotificationProvider>))
+    const trigger = host.querySelector<HTMLButtonElement>('#info-action')!
+    await act(async () => { trigger.focus(); trigger.click() })
+    return trigger
+  }
+
+  it('dismisses without consuming Undo, pauses the timer while focused and restores keyboard focus', async () => {
+    const trigger = await mountLegacy()
+    const notice = host.querySelector<HTMLElement>('.toast')!
+    const close = notice.querySelector<HTMLButtonElement>('button[aria-label="Dismiss toast"]')!
+    expect(close.type).toBe('button')
+    expect(close.hasAttribute('data-glass-skip')).toBe(true)
+    expect(notice.querySelector('[data-glass-pick]')).toBeNull()
+    expect(notice.querySelector('button')?.textContent).toBe('Undo')
+    await act(async () => close.focus())
+    await act(async () => { vi.advanceTimersByTime(1500) })
+    expect(close.isConnected).toBe(true)
+    await act(async () => close.click())
+    expect(actionRuns).toBe(0)
+    expect(notice.isConnected).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+    await act(async () => trigger.click())
+    const undo = host.querySelector<HTMLButtonElement>('.toast button:not(.ds-toast-close-btn)')!
+    await act(async () => { undo.click(); undo.click() })
+    expect(actionRuns).toBe(1)
+    expect(host.querySelector('.toast')).toBeNull()
+  })
+
+  it('keeps passive notices button-free and does not dismiss a different occurrence', async () => {
+    await mountLegacy()
+    await act(async () => host.querySelector<HTMLButtonElement>('#info-passive')!.click())
+    const passive = host.querySelectorAll<HTMLElement>('.toast')[1]!
+    expect(passive.textContent).toContain('Syncing')
+    expect(passive.querySelector('button')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('.toast .ds-toast-close-btn')!.click())
+    expect(passive.isConnected).toBe(true)
+    expect(host.querySelectorAll('.toast')).toHaveLength(1)
+    expect(actionRuns).toBe(0)
   })
 })

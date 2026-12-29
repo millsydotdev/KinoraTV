@@ -60,3 +60,131 @@
 @media (prefers-reduced-motion: reduce) { .kp-popover-panel[data-state], .kp-popover-content { animation: none !important; transition: none !important; } }
 :root[data-motion=reduce] .kp-popover-panel[data-state], :root[data-motion=reduce] .kp-popover-content { animation: none !important; transition: none !important; }
 @media (forced-colors: active) { .kp-popover-panel, .kp-popover-close { border: 1px solid ButtonText; box-shadow: none !important; } .kp-popover-close:focus-visible, .kp-popover-panel:focus-visible { outline-color: Highlight; } }
+
+/* Explicit compact comparison only; ordinary Popover layout and focus
+   ownership above stay intact. The panel is a real native top-layer owner. */
+.kp-popover-anchor[data-popover-comparison=compact] .kp-popover-trigger.ds-btn {
+  min-block-size:48px; block-size:48px; padding-inline:21px; gap:8px;
+  border-radius:999px; font-size:15px; font-weight:500;
+  border-width:0; position:relative; isolation:isolate;
+}
+.kp-popover-anchor[data-popover-comparison=compact] .kp-popover-trigger > .kp-popover-trigger-optical-face { z-index:0; }
+.kp-popover-anchor[data-popover-comparison=compact] .kp-popover-trigger > :not(.kp-popover-trigger-optical-face) { position:relative; z-index:1; }
+@media (forced-colors:none) {
+  :root[data-material-accessibility-fallback=inactive][data-transparency=full]
+  .kp-popover-anchor[data-popover-comparison=compact] .kp-popover-trigger:has(> .kp-popover-trigger-optical-face[data-optical-ready]) {
+    background:transparent !important; border-color:transparent !important;
+    box-shadow:0 7px 2.2px rgb(0 0 0 / .012) !important;
+    backdrop-filter:none !important; -webkit-backdrop-filter:none !important;
+    transition-property:color;
+  }
+}
+.kp-popover-anchor[data-popover-comparison=compact] .kp-popover-trigger[data-trigger-suppressed=true] {
+  opacity:0; pointer-events:none;
+}
+.kp-popover-panel[data-popover-comparison=compact] {
+  inline-size:min(288px,calc(100vw - 24px)); border-radius:26px;
+  border-width:0; overflow:visible; isolation:isolate;
+  /* Independent exterior elevation. The canvas renders the face only. */
+  --kp-popover-exterior:0 min(22px,var(--kp-popover-shadow-offset-limit,22px))
+    min(55px,var(--kp-popover-shadow-blur-limit,55px)) rgb(0 0 0 / .34);
+}
+.kp-popover-panel[data-popover-comparison=compact] > .kp-popover-optical-face { z-index:0; }
+.kp-popover-panel[data-popover-comparison=compact] > .kp-popover-content {
+  position:relative; z-index:1; display:flex; flex-direction:column;
+  gap:12px; padding:16px; max-block-size:var(--kp-popover-content-limit,calc(100vh - 24px));
+  box-sizing:border-box; overflow:auto; border-radius:inherit;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-content > header { align-items:center; gap:4px; }
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-content > header > h2 {
+  margin:0; padding-inline:4px; font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.025em;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-content > p {
+  margin-block-start:-8px; padding-inline:4px; font-size:14px; line-height:22.75px;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-actions {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:stretch; gap:6px; margin:0;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn {
+  position:relative; isolation:isolate; display:flex; inline-size:100%; min-inline-size:100%;
+  block-size:auto; min-block-size:40px; padding-block:10px; padding-inline:20px; gap:8px;
+  border:0; border-radius:999px; justify-content:flex-start; text-align:start;
+  font-size:14px; line-height:20px; font-weight:600; white-space:normal; overflow-wrap:anywhere;
+  background:transparent; box-shadow:none;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn::before {
+  content:""; position:absolute; inset-inline:0; inset-block:50% auto; translate:0 -50%;
+  block-size:40px; z-index:-1; border-radius:inherit;
+  background:color-mix(in srgb,var(--text-primary) 10%,transparent);
+  pointer-events:none;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn-primary {
+  color:var(--surface-1);
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn-primary::before { background:var(--text-primary); }
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn:enabled:is(:hover,:active) {
+  background:transparent; box-shadow:none; transform:none;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn-secondary:enabled:is(:hover,:focus-visible,:active) {
+  background:transparent;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn-secondary:enabled:is(:hover,:active)::before {
+  background:color-mix(in srgb,var(--text-primary) 15%,transparent);
+}
+@media (pointer:coarse),(hover:none) {
+  .kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn { min-block-size:44px; min-inline-size:44px; }
+}
+/* Only real canvas readiness retires the resolver's ordinary fallback. */
+@media (forced-colors:none) {
+  :root[data-material-accessibility-fallback=inactive][data-transparency=full]
+  .kp-popover-panel[data-popover-comparison=compact]:has(> .kp-popover-optical-face[data-optical-ready]) {
+    background:transparent !important; border-color:transparent !important;
+    box-shadow:var(--kp-popover-exterior) !important;
+    backdrop-filter:none !important; -webkit-backdrop-filter:none !important;
+    transition:none;
+  }
+}
+.kp-popover-panel[data-popover-comparison=compact][data-state=open][data-positioned=true] {
+  /* Release the composited opening transform after settlement. Retaining it
+     rounds the observer origin while the native top layer stays fractional. */
+  animation:kp-popover-reference-unfold var(--motion-panel,260ms) var(--motion-ease-emphasized,cubic-bezier(.16,1,.3,1)) backwards;
+}
+.kp-popover-panel[data-popover-comparison=compact][data-state=open][data-positioned=true] > .kp-popover-content {
+  animation:kp-popover-reference-content var(--motion-panel,260ms) ease both;
+}
+.kp-popover-panel[data-popover-comparison=compact][data-state=closing] {
+  animation:kp-popover-reference-fold var(--motion-fast,140ms) var(--motion-ease-standard,ease) both;
+}
+@keyframes kp-popover-reference-unfold {
+  from { opacity:.7; transform:scale(var(--kp-popover-start-scale-x,1),var(--kp-popover-start-scale-y,1)); border-radius:999px; }
+  to { opacity:1; transform:scale(1); border-radius:26px; }
+}
+@keyframes kp-popover-reference-content {
+  0%,25% { opacity:0; }
+  100% { opacity:1; }
+}
+@keyframes kp-popover-reference-fold {
+  from { opacity:1; transform:scale(1); border-radius:26px; }
+  to { opacity:0; transform:scale(var(--kp-popover-start-scale-x,1),var(--kp-popover-start-scale-y,1)); border-radius:999px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .kp-popover-panel[data-popover-comparison=compact], .kp-popover-panel[data-popover-comparison=compact] > .kp-popover-content {
+    animation:none !important; transition:none !important;
+  }
+}
+:root[data-motion=reduce] .kp-popover-panel[data-popover-comparison=compact],
+:root[data-motion=reduce] .kp-popover-panel[data-popover-comparison=compact] > .kp-popover-content {
+  animation:none !important; transition:none !important;
+}
+@media (forced-colors:active) {
+  .kp-popover-panel[data-popover-comparison=compact] { border:1px solid ButtonText; }
+  .kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn {
+    color:ButtonText; background:ButtonFace; border:1px solid ButtonText;
+  }
+  .kp-popover-panel[data-popover-comparison=compact] .kp-popover-action.ds-btn::before { content:none; }
+}
+
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-glyph {
+  display:grid; place-items:center; flex:0 0 16px; pointer-events:none; line-height:0;
+}
+.kp-popover-panel[data-popover-comparison=compact] .kp-popover-glyph > svg { width:16px; height:16px; }

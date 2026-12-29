@@ -1,257 +1,334 @@
-// A deliberately small adaptation of the pinned Liquid Glass Carousel bend renderer.
-// Upstream: bilalgursen/liquid-glass, commit 38ed8b9b2792e80cc6878230f395318a9c1d4d61.
-// MIT attribution and license are retained in vendor/liquid-glass-source/LICENSE.upstream.
-// This Lab adapter uses the upstream two-edge-canvas and atlas/shader approach, but captures
-// only the three authored artwork faces and keeps Kinora's native DOM controls as the fallback.
+import {presentLocalOpticalFrame} from './localOpticalFramebuffer'
+import {carouselBendBacking, carouselBendHasInk, type CarouselBendChange} from './carouselBendPolicy'
 
-import { drawDom } from '../../vendor/liquid-glass-source/dom-snapshot'
-import { carouselBendMayDraw, carouselBendNeedsSnapshot, carouselBendBacking, carouselBendHasInk, type CarouselBendChange } from './carouselBendPolicy'
+type Frame = {
+  viewport: HTMLElement
+  faces: () => HTMLElement[]
+  canvases: readonly [HTMLCanvasElement, HTMLCanvasElement]
+  reducedMotion: () => boolean
+  /** The caller paints only its own artwork. No document, image URL or cross-origin capture. */
+  paintArt?: (ctx: CanvasRenderingContext2D, face: HTMLElement) => boolean
+}
 
-const VERTEX = `#version 300 es
-in vec2 p;
-void main(){gl_Position=vec4(p,0.,1.);}`
+type Sheet = { face: HTMLElement; source: ImageData; width: number; height: number; ratio: number }
 
-// The edge map follows the pinned upstream exponential push/swell law. Kinora keeps the same
-// sampling shape and uses its authored art atlas; no upstream artwork or fonts are included.
-const FRAGMENT = `#version 300 es
-precision highp float;
-uniform vec2 uWindow,uAtlas,uCell,uBackingSize,uEdgeSize;
-uniform float uDepth,uPush,uReach,uSwell,uSwellReach,uBow,uSplit,uOriginX,uOriginY,uCols;
-uniform vec4 uBox[3];
-uniform vec3 uOpacity;
-uniform sampler2D uPictures;
-out vec4 o;
-float fall(float d,float l){float e=exp(-uDepth/l);return max(0.,(exp(-d/l)-e)/(1.-e));}
-vec4 sampleSlide(vec2 s,vec2 gx,vec2 gy){
-  for(int i=0;i<3;i++){
-    vec4 b=uBox[i]; vec2 l=(s-b.xy)/b.zw;
-    if(abs(l.x)<1.&&abs(l.y)<1.){
-      vec2 cell=vec2(mod(float(i),uCols),floor(float(i)/uCols))*(uCell+vec2(16.))+vec2(8.);
-      vec2 k=uCell/(2.*b.zw)/uAtlas;
-      return textureGrad(uPictures,(cell+(l*.5+.5)*uCell)/uAtlas,gx*k,gy*k)*uOpacity[i];
+// This first-party bounded polynomial is fitted to Kinora's paired neighbor
+// crops. The file retains the MIT attribution for the earlier adaptation; this
+// replacement is not represented as a clean-room implementation.
+// See bilalgursen/liquid-glass GlassCarousel at
+// 38ed8b9b2792e80cc6878230f395318a9c1d4d61 (MIT notice retained in
+// src/vendor/liquid-glass-source/LICENSE.upstream).
+function edgeWeight(distance: number, depth: number) {
+  if (distance < 0 || depth <= 0 || distance >= depth) return 0
+  const t = Math.max(0, Math.min(1, 1 - distance / depth))
+  return t * t * t + .72 * t * t * (1 - t) * (1 - t)
+}
+
+// Sample toward the centre of the viewport through the curved ends of the
+// lens. Geometry is bounded by the space beside the active card. The slope
+// remains positive, including at the outermost column.
+export function projectColumn(x: number, viewportWidth: number, cardWidth: number) {
+  const room = Math.max(0, (viewportWidth - cardWidth) / 2)
+  if (room < 1 || cardWidth <= 0 || viewportWidth <= 0) return { sample: x, scale: 1 }
+  // Keep the lens inside the available neighbor width. This local profile is
+  // strongest at the viewport edge and eases to zero before the central card.
+  const depth = Math.max(0, Math.round(Math.min(room, cardWidth * .26)))
+  const reach = depth * .32
+  // Keep the direct per-column raster map strictly ordered at the edge.
+  const push = reach * .94
+  const swell = .095
+  const swellReach = depth * .47
+  if (!depth) return { sample:x, scale:1 }
+  // A quadratic footprint keeps near-edge derivatives ordered for
+  // fractional CSS widths. Taper both rays to zero before the gap.
+  const projected = (distance:number) => Math.max(0, 1-distance/(depth*.84)) ** 2
+  const left = projected(x)
+  const right = projected(viewportWidth - x)
+  const middle = viewportWidth / 2
+  const yn = Math.max(-1, Math.min(1, (x - middle) / (middle * 1.3)))
+  const horizontal = push * (1 + .31 * (1 - yn * yn)) * (left - right)
+  const vertical = 1 + swell * (edgeWeight(x, swellReach) + edgeWeight(viewportWidth - x, swellReach))
+  return { sample: x + horizontal, scale: vertical }
+}
+
+function hasInk(ctx: CanvasRenderingContext2D) {
+  const {width, height} = ctx.canvas
+  if (ctx.isContextLost?.()) return false
+  const image = ctx.getImageData(0, 0, width, height)
+  return carouselBendHasInk(new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength),width,height)
+}
+
+/** The source art has an opaque face on these interior scanlines. Requiring
+ * each destination column there rejects empty or truncated backing writes. */
+export function carouselBendHasCoverage(bytes: Uint8Array, width: number, height: number, center = (height-1)/2, extent = height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 4 || bytes.length !== width * height * 4) return false
+  // Measure through the artwork, not the full plane. The expanded
+  // layout centres 114px previews inside a 353px tall viewport.
+  if (!Number.isFinite(center) || !Number.isFinite(extent) || extent < 4) return false
+  for (const fraction of [-.25, 0, .25]) {
+    const y = Math.round(center + (extent-1) * fraction)
+    if (y < 0 || y >= height) return false
+    for (let x = 0; x < width; x++) if (bytes[(y * width + x) * 4 + 3] === 0) return false
+  }
+  return true
+}
+
+export function carouselBendIsClear(bytes: Uint8Array, width: number, height: number) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || bytes.length !== width * height * 4) return false
+  for (const value of bytes) if (value !== 0) return false
+  return true
+}
+
+/** Two bounded planes replace the side artwork as an atomic pair.
+ * Native side buttons, focus rings and the central slide stay in the DOM. */
+/** Return a displacement between this ray and the edge of the artwork
+ * facing it. Near a sliver the projected ray can cross the item's boundary
+ * before the ordinary viewport taper takes effect. Ease that excess into
+ * the remaining support, symmetrically and without a flat repeated texel. */
+export function supportedDisplacement(inward:number,room:number,extent:number) {
+  const offset=Math.abs(inward)*Math.min(1,room/Math.max(1,extent*.24))
+
+  if (offset <= room*.5) return Math.sign(inward)*offset
+  return Math.sign(inward)*room*(1-.25*room/offset)
+}
+
+// A fully exited neighbour contributes nothing. Distinguish that
+// case from an invalid or partially visible box, which must still pass
+// the complete framebuffer contract before its native art disappears.
+export function classifyCarouselFace(box: DOMRect, view: DOMRect) {
+  if (![box.left,box.right,box.top,box.bottom,view.left,view.right,view.top,view.bottom].every(Number.isFinite) ||
+      !(box.width>0 && box.height>0 && view.width>0 && view.height>0) ||
+      box.bottom<=view.top || box.top>=view.bottom) return 'invalid'
+  if (box.right<=view.left || box.left>=view.right) return 'outside'
+  return 'intersecting'
+}
+
+export function createCarouselBend(frame: Frame) {
+  const {viewport,canvases,paintArt} = frame
+  let dead=false, ticket=0, sequence=0, pending=0
+  let cache: Sheet[]=[]
+  const unavailable=new Set<EventTarget>()
+  const withdraw=()=>{
+    delete viewport.dataset.bentNeighbors
+    delete viewport.dataset.bentSide
+    for (const plane of canvases) {
+      delete plane.dataset.glassReady
+      plane.hidden=true
     }
   }
-  return vec4(0.);
-}
-void main(){
-  vec2 at=vec2(uOriginX+gl_FragCoord.x*uEdgeSize.x/uBackingSize.x,uOriginY+(uBackingSize.y-gl_FragCoord.y)*uEdgeSize.y/uBackingSize.y);
-  float left=at.x,right=uWindow.x-at.x,mid=uWindow.y*.5;
-  float yn=clamp((at.y-mid)/(mid*1.3),-1.,1.);
-  float push=uPush*(1.+uBow*(1.-yn*yn))*(fall(left,uReach)-fall(right,uReach));
-  float swell=1.+uSwell*(fall(left,uSwellReach)+fall(right,uSwellReach));
-  vec2 s=vec2(at.x+push,mid+(at.y-mid)/swell);
-  vec2 gx=dFdx(s),gy=dFdy(s); vec4 c=sampleSlide(s,gx,gy);
-  if(uSplit>0.){
-    vec2 far=vec2(push*uSplit,0.); vec4 r=sampleSlide(s+far,gx,gy),b=sampleSlide(s-far,gx,gy);
-    if(c.a>0.)c=vec4(r.a>0.?r.r/r.a*c.a:c.r,c.g,b.a>0.?b.b/b.a*c.a:c.b,c.a);
+  const valid=()=>!dead && !unavailable.size && viewport.isConnected &&
+    document.visibilityState!=='hidden' && !frame.reducedMotion() &&
+    canvases.every(c=>c.parentElement===viewport)
+  function art(face: HTMLElement, box: DOMRect, ratio: number): Sheet|null {
+    const {width,height}=box
+    const existing=cache.find(x=>x.face===face&&x.width===width&&x.height===height&&x.ratio===ratio)
+    if(existing)return existing
+    const size=carouselBendBacking(width,height,ratio)
+    if(!size||!paintArt)return null
+    const source=document.createElement('canvas')
+    source.width=size.width; source.height=size.height
+    const ctx=source.getContext('2d',{willReadFrequently:true})
+    if(!ctx)return null
+    ctx.scale(size.width/width,size.height/height)
+    if(!paintArt(ctx,face)||!hasInk(ctx))return null
+    const image=ctx.getImageData(0,0,size.width,size.height)
+    if(!carouselBendHasCoverage(new Uint8Array(image.data.buffer),size.width,size.height))return null
+    return {face,source:image,width,height,ratio}
   }
-  o=c;
-}`
-
-type Side = { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext; program: WebGLProgram; buffer: WebGLBuffer; texture: WebGLTexture; version: number }
-type BendFrame = { viewport: HTMLElement; faces: () => HTMLElement[]; canvases: readonly [HTMLCanvasElement, HTMLCanvasElement]; reducedMotion: () => boolean }
-
-function shader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
-  const value = gl.createShader(type)
-  if (!value) return null
-  gl.shaderSource(value, source)
-  gl.compileShader(value)
-  if (!gl.getShaderParameter(value, gl.COMPILE_STATUS)) { gl.deleteShader(value); return null }
-  return value
-}
-
-function makeSide(canvas: HTMLCanvasElement): Side | null {
-  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false })
-  if (!gl) return null
-  const vs = shader(gl, gl.VERTEX_SHADER, VERTEX), fs = shader(gl, gl.FRAGMENT_SHADER, FRAGMENT)
-  if (!vs || !fs) { if (vs) gl.deleteShader(vs); if (fs) gl.deleteShader(fs); return null }
-  const program = gl.createProgram()
-  if (!program) { gl.deleteShader(vs); gl.deleteShader(fs); return null }
-  gl.attachShader(program, vs); gl.attachShader(program, fs); gl.bindAttribLocation(program, 0, 'p'); gl.linkProgram(program)
-  gl.deleteShader(vs); gl.deleteShader(fs)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); return null }
-  const buffer = gl.createBuffer(), texture = gl.createTexture()
-  if (!buffer || !texture) { if (buffer) gl.deleteBuffer(buffer); if (texture) gl.deleteTexture(texture); gl.deleteProgram(program); return null }
-  gl.useProgram(program); gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-  gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-  return { canvas, gl, program, buffer, texture, version: -1 }
-}
-
-/** Two WebGL2 edge planes. Snapshots are taken only after content/layout invalidation; motion redraws
- * the existing atlas. If WebGL2 or a frame is unavailable, the native carousel remains visible. */
-export function createCarouselBend(frame: BendFrame) {
-  const readySides: Side[] = []
-  let dead = false, stale = true, scheduled = 0, version = 0
-  let atlas: { sheet: HTMLCanvasElement; cellWidth: number; cellHeight: number; ratio: number } | null = null
-  const fallback = () => { for (const canvas of frame.canvases) { delete canvas.dataset.glassReady; canvas.hidden = true } }
-  const disposeSide = (side: Side) => {
-    try { side.gl.deleteProgram(side.program); side.gl.deleteBuffer(side.buffer); side.gl.deleteTexture(side.texture) }
-    catch { /* A lost WebGL context already retired these resources. */ }
-  }
-  const disposeSides = () => readySides.forEach(disposeSide)
-  fallback()
-  try {
-    for (const canvas of frame.canvases) {
-      const side = makeSide(canvas)
-      if (!side) throw new Error('Carousel edge context unavailable')
-      readySides.push(side)
-    }
-  } catch {
-    disposeSides()
-    return { invalidate: () => {}, draw: () => {}, remove: () => {} }
-  }
-  const retake = (change: CarouselBendChange = 'content') => {
-    if (dead) return
-    if (carouselBendNeedsSnapshot(change)) { stale = true; fallback() }
-    request(change)
-  }
-  const capture = (faces: HTMLElement[], ratio: number) => {
-    if (faces.length !== 3) return false
-    const boxes = faces.map(face => face.getBoundingClientRect())
-    const w = Math.ceil(Math.max(...boxes.map(box => box.width)) * ratio), h = Math.ceil(Math.max(...boxes.map(box => box.height)) * ratio)
-    if (!(w > 0 && h > 0) || (w + 16) * 3 > 4096 || h + 16 > 4096) return false
-    const sheet = atlas?.sheet ?? document.createElement('canvas')
-    sheet.width = (w + 16) * 3; sheet.height = h + 16
-    const ctx = sheet.getContext('2d')
-    if (!ctx) return false
-    faces.forEach((face, index) => {
-      const box = face.getBoundingClientRect(), x = index * (w + 16) + 8, y = 8
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(x - 8, 0, w + 16, h + 16)
-      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip()
-      const scaleX = (w / ratio) / Math.max(1, box.width), scaleY = (h / ratio) / Math.max(1, box.height)
-      ctx.setTransform(ratio * scaleX, 0, 0, ratio * scaleY, x, y)
-      drawDom(ctx, face, { origin: box, onStale: retake, cacheKey: `${document.documentElement.className}:${document.documentElement.dataset.theme ?? ''}` })
-      ctx.restore()
-    })
-    atlas = { sheet, cellWidth: w, cellHeight: h, ratio }; version++; stale = false
-    return true
-  }
-  const paintCurrent = () => {
-    if (dead || !frame.viewport.isConnected || document.visibilityState === 'hidden' || frame.reducedMotion()) { fallback(); return }
-    const faces = frame.faces(), box = frame.viewport.getBoundingClientRect()
-    if (faces.length !== 3 || box.width < 80 || box.height < 80) { fallback(); return }
-    const ratio = Math.min(2, window.devicePixelRatio || 1)
-    if ((stale || atlas?.ratio !== ratio) && !capture(faces, ratio)) { fallback(); return }
-    const artRects = faces.map(face => face.getBoundingClientRect())
-    const active = artRects[1]!
-    const room = Math.max(0, Math.min(active.left - box.left, box.right - active.right))
-    const edge = Math.min(room, Math.max(8, Math.min(box.width * .2, active.width * .4)))
-    if (edge < 8 || !atlas) { fallback(); return }
-    const currentAtlas = atlas
-    // Keep both planes invisible until the exact laid-out CSS boxes and
-    // current backing rasters have been qualified together.
-    for (const canvas of frame.canvases) delete canvas.dataset.glassReady
-    const full = Math.max(1, 2 * 3.15 * active.width)
-    const glass = Math.min(full, Math.max(0, (box.width - active.width) / 2))
-    const depth = Math.max(1, glass * .6), by = depth / full
-    const push = 2 * active.width * by, reach = Math.max(1, 2 * active.width * by), swell = .095, swellReach = active.width * .89 * by
-    const safeBoxes = artRects.map((rect) => ({ x: rect.left - box.left, y: rect.top - box.top, w: Math.max(1, rect.width), h: Math.max(1, rect.height) }))
-    for (let i = 0; i < 2; i++) {
-      const side = readySides[i]!, canvas = frame.canvases[i]!, gl = side.gl
-      if (gl.isContextLost()) { fallback(); return }
-      const intendedOriginX = i === 0 ? 0 : box.width - edge
-      canvas.style.left = `${intendedOriginX}px`; canvas.style.top = '0px'; canvas.style.width = `${edge}px`; canvas.style.height = `${box.height}px`
-      canvas.hidden = false
-      // Visibility stays hidden without the current-ready marker. Measure
-      // the actual layout instead of assuming fractional declarations won.
-      const actual = canvas.getBoundingClientRect()
-      const originX = actual.left - box.left, originY = actual.top - box.top
-      if (getComputedStyle(canvas).visibility !== 'hidden' || Math.abs(originX - intendedOriginX) > .5 || Math.abs(originY) > .5 ||
-          Math.abs(actual.width - edge) > .5 || Math.abs(actual.height - box.height) > .5) { fallback(); return }
-      const backing = carouselBendBacking(actual.width, actual.height, ratio)
-      if (!backing) { fallback(); return }
-      const { width, height } = backing
-      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; side.version = -1 }
-      if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height) { fallback(); return }
-      gl.viewport(0, 0, width, height); gl.useProgram(side.program); gl.bindBuffer(gl.ARRAY_BUFFER, side.buffer)
-      gl.bindTexture(gl.TEXTURE_2D, side.texture)
-      if (side.version !== version) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, currentAtlas.sheet)
-        gl.generateMipmap(gl.TEXTURE_2D)
-        side.version = version
+  function drawSide(plane:HTMLCanvasElement, sheet:Sheet, box:DOMRect, view:DOMRect){
+    const {source,ratio}=sheet
+    const start=Math.max(0,box.left-view.left)
+    const end=Math.min(view.width,box.right-view.left)
+    const extent=end-start
+    if(extent<1)return false
+    const size=carouselBendBacking(extent,view.height,ratio)
+    if(!size)return false
+    const alpha=Number(getComputedStyle(sheet.face.parentElement!).opacity)
+    if(!(alpha>0&&alpha<=1))return false
+    plane.style.left=start+'px';plane.style.top='0px'
+    plane.style.width=extent+'px';plane.style.height=view.height+'px'
+    if(plane.width!==size.width)plane.width=size.width
+    if(plane.height!==size.height)plane.height=size.height
+    const ctx=plane.getContext('2d',{willReadFrequently:true})
+    if(!ctx||ctx.isContextLost?.())return false
+    ctx.resetTransform()
+    ctx.clearRect(0,0,size.width,size.height)
+    // A stale prior plane must be fully retired before any replacement pixels
+    // can be admitted. A partial clear leaves the native DOM face visible.
+    const cleared=ctx.getImageData(0,0,size.width,size.height)
+    if(!carouselBendIsClear(new Uint8Array(cleared.data.buffer,cleared.data.byteOffset,cleared.data.byteLength),size.width,size.height))return false
+    // Compute the intended frame from immutable source pixels before touching
+    // the display. A sparse draw or a neighbouring frame must not qualify.
+    const intended=ctx.createImageData(size.width,size.height)
+    const sxScale=source.width/box.width
+    const syScale=size.height/view.height
+    const center=(box.top-view.top+box.height/2)*syScale
+    const raw=source.data, output=intended.data
+    for(let x=0;x<size.width;x++){
+      const screenX=start+(x+.5)*extent/size.width
+      const ray=projectColumn(screenX,view.width,box.width/.9)
+      // Pin the edge of the visible face so rays never sample the gap
+      // separating this neighbour from the centre card.
+      const inward=ray.sample-screenX
+      const room=inward>0 ? end-screenX : screenX-start
+      const shift=supportedDisplacement(inward,room,extent)
+      const column=(screenX+shift+view.left-box.left)*sxScale-.5
+      if(column< -1||column>source.width)return false
+      const spread=shift*sxScale*1.255
+      const h=box.height*syScale*ray.scale
+      const yScale=source.height/h
+      for(let y=Math.max(0,Math.floor(center-h/2));y<Math.min(size.height,center+h/2);y++){
+        const sy=Math.min(source.height-1,Math.max(0,(y+.5-center)*yScale+source.height/2-.5))
+        const row=Math.floor(sy),fy=sy-row
+        const nextRow=Math.min(row+1,source.height-1)
+        const dest=(y*size.width+x)*4
+        // Use the green ray to own coverage, keeping dispersion within
+        // the silhouette rather than leaking outside the rounded corners.
+        for(let ch=3;ch>=0;ch--){
+          const split=column+(ch===3?0:(1-ch)*spread)
+          const pos=Math.max(0,Math.min(source.width-1,split<0||split>source.width-1?column:split))
+          const col=Math.floor(pos),fx=pos-col
+          const a=(row*source.width+col)*4+ch,b=(nextRow*source.width+col)*4+ch
+          const step=col===source.width-1?0:4
+          const value=(1-fy)*((1-fx)*raw[a]!+fx*raw[a+step]!)+fy*((1-fx)*raw[b]!+fx*raw[b+step]!)
+          output[dest+ch]=value*(ch===3?alpha:1)
+          if(ch===3&&!output[dest+3])break
+        }
       }
-      const uniform = (name: string) => {
-        const location = gl.getUniformLocation(side.program, name)
-        if (location === null) throw new Error('Carousel edge uniform unavailable')
-        return location
+    }
+    if(!carouselBendHasCoverage(new Uint8Array(output.buffer),size.width,size.height,center,box.height*syScale))return false
+    const cy=Math.floor(center),cx=Math.floor(size.width/2)
+    if(!presentLocalOpticalFrame(ctx,intended,cy*size.width*4,cx,cy,1_048_576))return false
+    // Give a withdrawn plane its layout box while it is still visibility:hidden.
+    // Only the atomic visible-plane commit below publishes its readiness.
+    plane.hidden=false
+    const current=plane.getBoundingClientRect(), now=viewport.getBoundingClientRect(), faceNow=sheet.face.getBoundingClientRect()
+    const near=(a:number,b:number)=>Math.abs(a-b)<=.5
+    if(!sheet.face.isConnected||!viewport.contains(sheet.face)||
+       !near(current.left,now.left+start)||!near(current.top,now.top)||!near(current.width,extent)||!near(current.height,view.height)||
+       !near(faceNow.left,box.left)||!near(faceNow.top,box.top)||!near(faceNow.width,box.width)||!near(faceNow.height,box.height)||
+       !near(now.left,view.left)||!near(now.top,view.top)||!near(now.width,view.width)||!near(now.height,view.height))return false
+    return !ctx.isContextLost?.()
+  }
+  function publish(owner:number) {
+    if(owner!==ticket||dead)return
+    pending=0
+    try{
+      if(!valid())return withdraw()
+      const faces=frame.faces(),view=viewport.getBoundingClientRect()
+      if(faces.length!==3||view.width<80||view.height<80||!faces.every(f=>viewport.contains(f)))return withdraw()
+      const ratio=Math.min(window.devicePixelRatio||1,2)
+      const sides=[faces[0]!,faces[2]!]
+      const pair:Sheet[]=[]
+      const painted = new Set<HTMLCanvasElement>()
+      const boxes = sides.map(face=>face.getBoundingClientRect())
+      for(const [index,face] of sides.entries()){
+        const box=boxes[index]!
+        const exposure=classifyCarouselFace(box,view)
+        const plane=canvases[index]!
+        if(exposure==='invalid')return withdraw()
+        if(exposure==='outside'){
+          delete plane.dataset.glassReady
+          plane.hidden=true
+          continue
+        }
+        const sheet=art(face,box,ratio)
+        if(!sheet||!drawSide(plane,sheet,box,view))return withdraw()
+        painted.add(plane)
+        pair.push(sheet)
       }
-      gl.uniform2f(uniform('uWindow'), box.width, box.height); gl.uniform2f(uniform('uAtlas'), currentAtlas.sheet.width, currentAtlas.sheet.height)
-      gl.uniform2f(uniform('uCell'), currentAtlas.cellWidth, currentAtlas.cellHeight)
-      gl.uniform2f(uniform('uBackingSize'), width, height); gl.uniform2f(uniform('uEdgeSize'), actual.width, actual.height)
-      gl.uniform1f(uniform('uOriginX'), originX); gl.uniform1f(uniform('uOriginY'), originY)
-      gl.uniform1f(uniform('uDepth'), depth); gl.uniform1f(uniform('uPush'), push); gl.uniform1f(uniform('uReach'), reach)
-      gl.uniform1f(uniform('uSwell'), swell); gl.uniform1f(uniform('uSwellReach'), swellReach); gl.uniform1f(uniform('uBow'), .31); gl.uniform1f(uniform('uSplit'), 1.255)
-      const packed = safeBoxes.flatMap(r => [r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2])
-      gl.uniform4fv(uniform('uBox[0]'), new Float32Array(packed)); gl.uniform1f(uniform('uCols'), 3)
-      gl.uniform3fv(uniform('uOpacity'), new Float32Array([.48, 1, .48]))
-      gl.uniform1i(uniform('uPictures'), 0)
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-      // A successful call is not a visible optical frame. Read the bounded
-      // actual backing canvas; transparent, failed or partial pairs stay native.
-      const pixels = new Uint8Array(width * height * 4)
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
-      if (gl.getError() !== gl.NO_ERROR || !carouselBendHasInk(pixels, width, height)) { fallback(); return }
+      if(!valid()||owner!==ticket||!faces.every(f=>viewport.contains(f)))return withdraw()
+      // A second paint (or a synchronous owner change during readback)
+      // cannot leave the previously checked neighbour at a stale position.
+      const currentFaces=frame.faces(), currentView=viewport.getBoundingClientRect()
+      const sameBox=(a:DOMRect,b:DOMRect)=>a.left===b.left && a.top===b.top && a.right===b.right && a.bottom===b.bottom
+      if(!valid()||owner!==ticket||!painted.size || !sameBox(view,currentView) || currentFaces.length!==faces.length ||
+        faces.some((f,i)=>f!==currentFaces[i]) || sides.some((face,i)=>!sameBox(boxes[i]!,face.getBoundingClientRect())))return withdraw()
+      cache=pair
+      const revision=String(++sequence)
+      for(const plane of painted){
+        plane.hidden=false
+        plane.dataset.glassReady=revision
+      }
+      if([...painted].some(plane=>{
+        const css=getComputedStyle(plane)
+        const actual=plane.getBoundingClientRect()
+        return css.display==='none'||css.visibility!=='visible'||Number(css.opacity)<=0||
+          Math.abs(actual.left-view.left-parseFloat(plane.style.left))>.5||
+          Math.abs(actual.top-view.top)>.5||Math.abs(actual.height-view.height)>.5||
+          Math.abs(actual.width-parseFloat(plane.style.width))>.5
+      }))return withdraw()
+      if(painted.size===2)delete viewport.dataset.bentSide
+      else viewport.dataset.bentSide=painted.has(canvases[0])?'before':'after'
+      viewport.dataset.bentNeighbors=revision
+    }catch{cache=[];withdraw()}
+  }
+  function cancel(){
+    ticket++
+    if(pending)cancelAnimationFrame(pending)
+    pending=0
+    withdraw()
+  }
+  function schedule(){
+    if(dead||pending)return
+    const owner=++ticket
+    pending=requestAnimationFrame(()=>publish(owner))
+  }
+  function invalidate(){
+    if(dead)return
+    cache=[]
+    cancel()
+    schedule()
+  }
+  function draw(change:CarouselBendChange='pointer'){
+    if(change!=='pointer'&&change!=='spring')return invalidate()
+    if(dead)return
+    try{
+      if(!valid())return cancel()
+      if(change==='spring'){
+        if(pending)cancelAnimationFrame(pending)
+        publish(++ticket)
+      }else schedule()
+    }catch{cancel()}
+  }
+  const lost=(e:Event)=>{
+    if(e.currentTarget)unavailable.add(e.currentTarget)
+    cache=[]
+    cancel()
+  }
+  const restored=(e:Event)=>{
+    if(e.currentTarget)unavailable.delete(e.currentTarget)
+    invalidate()
+  }
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(invalidate):null
+  const theme=typeof MutationObserver==='function'?new MutationObserver(invalidate):null
+  const attributes=['class','style','dir','hidden','data-theme','data-prism-appearance-choice','data-material-tier',
+    'data-material-style','data-material-accessibility-fallback','data-transparency','data-motion','data-mode','data-geometry-preset']
+  for(let parent:HTMLElement|null=viewport;parent;parent=parent.parentElement){
+    theme?.observe(parent,{attributes:true,attributeFilter:attributes})
+  }
+  for(const face of frame.faces()){
+    resize?.observe(face)
+    theme?.observe(face,{subtree:true,childList:true,attributes:true,attributeFilter:attributes})
+  }
+  resize?.observe(viewport)
+  window.addEventListener('resize',invalidate)
+  document.addEventListener('visibilitychange',invalidate)
+  for(const plane of canvases){
+    plane.addEventListener('contextlost',lost)
+    plane.addEventListener('contextrestored',restored)
+  }
+  invalidate()
+  return {invalidate,draw,remove(){
+    dead=true
+    cancel()
+    cache=[]
+    resize?.disconnect();theme?.disconnect()
+    window.removeEventListener('resize',invalidate)
+    document.removeEventListener('visibilitychange',invalidate)
+    for(const plane of canvases){
+      plane.removeEventListener('contextlost',lost)
+      plane.removeEventListener('contextrestored',restored)
     }
-    // Only publish a complete current pair; neither side can claim an
-    // individually successful frame while the other side failed.
-    for (const canvas of frame.canvases) {
-      canvas.dataset.glassReady = String(version)
-      canvas.hidden = false
-    }
-    if (frame.canvases.some(canvas => getComputedStyle(canvas).visibility !== 'visible')) fallback()
-  }
-  const paint = () => {
-    scheduled = 0
-    try { paintCurrent() } catch { fallback(); stale = true }
-  }
-  function request(change: CarouselBendChange = 'content') {
-    if (dead) return
-    try {
-      if (!carouselBendMayDraw(change, frame.reducedMotion()) || frame.reducedMotion() || document.visibilityState === 'hidden') { fallback(); return }
-      if (!scheduled) scheduled = requestAnimationFrame(paint)
-    } catch { fallback() }
-  }
-  const restorers = frame.canvases.map((canvas, index) => {
-    const lost = (event: Event) => { event.preventDefault(); fallback() }
-    const restored = () => {
-      fallback()
-      try {
-        const rebuilt = makeSide(canvas)
-        if (!rebuilt) return
-        // The old handles belong to the lost context; deleting them against
-        // the newly restored context could itself invalidate the new frame.
-        readySides[index] = rebuilt
-        retake()
-      } catch { fallback() }
-    }
-    canvas.hidden = true
-    canvas.addEventListener('webglcontextlost', lost)
-    canvas.addEventListener('webglcontextrestored', restored)
-    return () => { canvas.removeEventListener('webglcontextlost', lost); canvas.removeEventListener('webglcontextrestored', restored) }
-  })
-  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => retake('layout'))
-  resize?.observe(frame.viewport); for (const face of frame.faces()) resize?.observe(face)
-  const resizeFallback = () => retake('layout')
-  window.addEventListener('resize', resizeFallback, { passive: true })
-  const visibility = () => { if (document.visibilityState === 'visible') retake(); else fallback() }
-  document.addEventListener('visibilitychange', visibility)
-  // Actual Appearance publication can change the same mounted face without
-  // selecting a new slide or resizing. Retire old atlas pixels immediately;
-  // observe only appearance owners, not our per-frame track translation.
-  const appearance = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => retake('appearance'))
-  const appearanceAttributes = { attributes: true, attributeFilter: ['style', 'class', 'dir', 'data-theme', 'data-geometry-preset', 'data-material-tier', 'data-material-style', 'data-transparency', 'data-motion', 'data-prism-appearance-choice'] }
-  for (let owner: HTMLElement | null = frame.viewport; owner; owner = owner.parentElement) appearance?.observe(owner, appearanceAttributes)
-  for (const face of frame.faces()) appearance?.observe(face, appearanceAttributes)
-  retake()
-  return {
-    invalidate: () => retake('content'),
-    draw: (change: CarouselBendChange = 'pointer') => request(change),
-    remove() { dead = true; if (scheduled) cancelAnimationFrame(scheduled); resize?.disconnect(); appearance?.disconnect(); window.removeEventListener('resize', resizeFallback); document.removeEventListener('visibilitychange', visibility); restorers.forEach(remove => remove()); fallback(); disposeSides() },
-  }
+  }}
 }

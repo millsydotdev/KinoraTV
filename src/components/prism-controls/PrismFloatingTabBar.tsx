@@ -1,27 +1,19 @@
-import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useId, useMemo, useRef, useEffect, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { getTopOverlay } from '../../lib/overlayFocus'
 import { focusAndReveal } from '../../lib/remoteNav'
 import type { InputAction, InputSourceKind } from '../../lib/inputManager'
-import { useOpticalLayerSettings } from '../OpticalSearchLayer'
-import '../../vendor/liquid-glass/glass-layer.css'
-import {
-  GlassTabBar,
-  GlassTabBarPanel,
-  type GlassTabBarItem,
-  type GlassTabBarProps,
-} from '../../vendor/liquid-glass-source/glass-tab-bar'
+import { PrismOpticalSurface, type PrismOpticalScene } from './PrismOpticalSurface'
+import { usePrismSceneRole } from './PrismSceneDecoration'
 import './PrismFloatingTabBar.css'
+import './PrismFloatingTabBar.first-party.css'
 
-/**
- * Kinora's floating navigation/tabs surface, adapted from the geometry and motion
- * template in bilalgursen/liquid-glass `glass-tab-bar.tsx` (MIT, pinned 38ed8b9b).
- * Keep the upstream LICENSE in `vendor/liquid-glass-source`. The shared optical layer
- * is enabled only when Kinora's effective `content` role admits it; otherwise the
- * exact same tab semantics use the CSS pill fallback.
- */
-export type PrismFloatingTabBarItem<T extends string> = GlassTabBarItem<T>
-
-export { GlassTabBarPanel as PrismFloatingTabBarPanel }
+export type PrismFloatingTabBarItem<T extends string> = {
+  value: T
+  label: string
+  /** Drawn at 28 px, whatever its own size. */
+  icon: ReactNode
+  disabled?: boolean
+}
 
 export interface PrismFloatingTabBarProps<T extends string> {
   items: readonly PrismFloatingTabBarItem<T>[]
@@ -31,6 +23,32 @@ export interface PrismFloatingTabBarProps<T extends string> {
   children?: ReactNode
   className?: string
   style?: CSSProperties
+  /** Explicit, leased stage pixels for the first-party outer glass. Missing or ineligible scenes keep the CSS bar. */
+  scene?: PrismOpticalScene | null
+  /** Explicit stock, dark appearance from the scene owner. Omit for adaptive roles. */
+  opticalProfile?: 'neutral-tabs-dark'
+}
+
+export interface PrismFloatingTabBarPanelProps extends HTMLAttributes<HTMLDivElement> {
+  value: string
+  /** Keep inactive panel contents mounted. Defaults to true. */
+  keepMounted?: boolean
+}
+
+type TabBarContextValue = { prefix: string; values: readonly string[]; selected: string }
+const TabBarContext = createContext<TabBarContextValue | null>(null)
+const tabId = (prefix: string, index: number) => `${prefix}-tab-${index}`
+const panelId = (prefix: string, index: number) => `${prefix}-panel-${index}`
+
+/** A labelled panel paired with a tab in the nearest PrismFloatingTabBar. */
+export function PrismFloatingTabBarPanel({ value, keepMounted = true, children, id, ...props }: PrismFloatingTabBarPanelProps) {
+  const context = useContext(TabBarContext)
+  const index = context?.values.indexOf(value) ?? -1
+  const active = context ? context.selected === value : true
+  if (!keepMounted && !active) return null
+  return <div {...props} id={id ?? (context && index >= 0 ? panelId(context.prefix, index) : undefined)}
+    role="tabpanel" aria-labelledby={context && index >= 0 ? tabId(context.prefix, index) : undefined}
+    hidden={context ? !active : undefined}>{children}</div>
 }
 
 export function PrismFloatingTabBar<T extends string>({
@@ -41,21 +59,34 @@ export function PrismFloatingTabBar<T extends string>({
   children,
   className = '',
   style,
+  scene = null, opticalProfile,
 }: PrismFloatingTabBarProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null)
-  const glass = useOpticalLayerSettings('content')
+  const prefix = `kp-tabbar-${useId().replace(/:/g, '')}`
+  const sceneRole = usePrismSceneRole('content', !!scene)
+  // Optical paint is admitted only while both the caller's exact scene lease
+  // and the current Appearance role lease remain live. AbortSignal.any retires
+  // the renderer synchronously; the composed predicate also rejects stale
+  // same-turn policy/scene ABA before a frame can be published.
+  const admittedScene = useMemo(() => {
+    if (!scene || !sceneRole || typeof AbortSignal.any !== 'function') return null
+    const signal = AbortSignal.any([scene.signal, sceneRole.signal])
+    return {
+      ...scene,
+      signal,
+      isCurrent: () => !signal.aborted && sceneRole.isCurrent() && scene.isCurrent(),
+    }
+  }, [scene, sceneRole])
 
-  // The upstream SDK's roving collection can include disabled tabs. Own only
-  // navigation within this exact bar; its native click/Enter/Space and linked
-  // panel semantics remain upstream, as does the optical motion.
+  // Own only navigation within this exact native tablist. The browser still owns
+  // click, Enter, Space, focus, disabled state, and the single native tab stop.
   const navigationTarget = useCallback((key: 'left' | 'right' | 'first' | 'last') => {
     const root = rootRef.current
     const focused = document.activeElement
-    if (!root || !(focused instanceof HTMLButtonElement) || focused.getAttribute('role') !== 'tab'
-        || focused.closest('.kp-floating-tabbar-frame') !== root) return null
-    const list = focused.closest<HTMLElement>('[role="tablist"][data-glass-host]')
-    if (!list || list.closest('.kp-floating-tabbar-frame') !== root
-        || !list.closest('.kp-floating-tabbar') || focused.closest('[inert], [hidden], [aria-hidden="true"]')) return null
+    if (!root || !(focused instanceof HTMLButtonElement) || focused.getAttribute('role') !== 'tab' ||
+        focused.closest('.kp-floating-tabbar-frame') !== root) return null
+    const list = focused.closest<HTMLElement>('[role="tablist"].kp-floating-tabbar-list')
+    if (!list || list.closest('.kp-floating-tabbar-frame') !== root || focused.closest('[inert], [hidden], [aria-hidden="true"]')) return null
     const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
       .filter(tab => tab.closest('[role="tablist"]') === list)
     if (tabs.length !== items.length) return null
@@ -77,7 +108,7 @@ export function PrismFloatingTabBar<T extends string>({
   const activateNavigation = useCallback((target: NonNullable<ReturnType<typeof navigationTarget>>, source: InputSourceKind) => {
     if (document.activeElement !== target.tab) focusAndReveal(target.tab, true, source)
     if (target.item.value !== value) onValueChange(target.item.value)
-  }, [onValueChange, value])
+  }, [onValueChange, value, navigationTarget])
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
@@ -87,8 +118,6 @@ export function PrismFloatingTabBar<T extends string>({
     if (!key) return
     const target = navigationTarget(key)
     if (!target) return
-    // Stop the SDK's own list handler for these four commands only, including
-    // non-cancelable programmatic events; leave native presses and Tab alone.
     event.preventDefault()
     event.stopPropagation()
     activateNavigation(target, 'keyboard')
@@ -112,26 +141,35 @@ export function PrismFloatingTabBar<T extends string>({
 
   const preferredWidth = Math.max(0, items.length * 86 + 16)
   const barStyle: CSSProperties = { ...style, width: `min(100%, ${preferredWidth}px)` }
-  const barProps: Pick<GlassTabBarProps<T>, 'surface' | 'tint' | 'blur'> = {
-    surface: glass ? 'liquid' : 'frosted',
-    tint: glass?.tint,
-    blur: glass?.blur,
-  }
+  const selectedIndex = items.findIndex(item => item.value === value && !item.disabled)
+  const firstEnabled = items.findIndex(item => !item.disabled)
+  const selectedOffset = selectedIndex <= 0 ? '4px' : `calc(4px + ${Array.from({ length: selectedIndex }, () => 'var(--kp-tabbar-column)').join(' + ')})`
+  const rootValues = items.map(item => item.value)
+  const context: TabBarContextValue = { prefix, values: rootValues, selected: value }
 
   return (
     <div ref={rootRef} onKeyDownCapture={onKeyDownCapture} className={`kp-floating-tabbar-frame ${className}`.trim()}>
-      <GlassTabBar
-        items={items}
-        value={value}
-        onValueChange={onValueChange}
-        aria-label={label}
-        className="kp-floating-tabbar"
-        style={barStyle}
-        opticalEnabled={Boolean(glass)}
-        {...barProps}
-      >
-        {children}
-      </GlassTabBar>
+      <div className="kp-floating-tabbar" style={barStyle}>
+        <TabBarContext.Provider value={context}>
+          {children}
+          <div role="tablist" aria-label={label} aria-orientation="horizontal" className="kp-floating-tabbar-list"
+            style={{ ['--kp-tabbar-count' as string]: Math.max(1, items.length) }}>
+            {admittedScene && sceneRole && <PrismOpticalSurface className="kp-floating-tabbar-optical" scene={admittedScene}
+              radius={31} material="frosted" edgeFamily="tabs" profile={opticalProfile} strength={sceneRole.opacity} frost={sceneRole.blur} />}
+            <span aria-hidden="true" data-glass-highlight="" hidden={selectedIndex < 0}
+              style={{ insetInlineStart: selectedOffset, ['--tab-bar-pill' as string]: `calc(var(--kp-tabbar-column) + 8px)` }} />
+            {items.map((item, index) => {
+              const selected = item.value === value
+              return <button key={item.value} type="button" role="tab" id={tabId(prefix, index)}
+                aria-selected={selected} aria-controls={panelId(prefix, index)} disabled={item.disabled}
+                tabIndex={selected && !item.disabled ? 0 : selectedIndex < 0 && index === firstEnabled ? 0 : -1}
+                onClick={() => { if (!item.disabled && item.value !== value) onValueChange(item.value) }}>
+                <span aria-hidden="true">{item.icon}</span><span>{item.label}</span>
+              </button>
+            })}
+          </div>
+        </TabBarContext.Provider>
+      </div>
     </div>
   )
 }

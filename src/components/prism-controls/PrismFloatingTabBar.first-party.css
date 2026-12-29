@@ -1,0 +1,67 @@
+/* The scene canvas is optional and appears only after the explicit first-party
+   scene lease and effective Appearance role have both been admitted. */
+/* Resolve the bar's percentage against the available parent width, even
+   when this frame is a flex item with a min-content tab strip. */
+.kp-floating-tabbar-frame { inline-size: 100%; min-inline-size: 0; }
+.kp-floating-tabbar-list > .kp-floating-tabbar-optical { z-index: 0; }
+.kp-floating-tabbar-list:has(> .kp-floating-tabbar-optical[data-optical-ready]) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.kp-floating-tabbar-list > [data-glass-highlight] { z-index: 1; }
+.kp-floating-tabbar-list > [role="tab"] { z-index: 2; }
+.kp-floating-tabbar-panel[hidden] { display: none !important; }
+/* A joined frosted track with a quiet contact edge. The registered optical
+   scene replaces this face only after its first frame is actually presented. */
+@media (forced-colors: none) {
+  .kp-floating-tabbar .kp-floating-tabbar-list {
+    background: color-mix(in srgb, var(--surface-elevated, #202329) 76%, transparent);
+    border: 0;
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #fff 15%, transparent),
+      inset 0 -1px 0 color-mix(in srgb, #fff 5%, transparent),
+      0 4px 14px rgb(var(--scrim, 0 0 0) / .12);
+    -webkit-backdrop-filter: blur(12px) saturate(1.16);
+    backdrop-filter: blur(12px) saturate(1.16);
+  }
+  .kp-floating-tabbar-list > [data-glass-highlight] {
+    border-color: color-mix(in srgb, var(--line-strong, #fff) 35%, transparent);
+    background: color-mix(in srgb, var(--surface-selected, #000) 34%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 4%, transparent),
+      inset 0 -1px 2px rgb(0 0 0 / .12);
+    transition: inset-inline-start 240ms cubic-bezier(.2,.75,.2,1),
+      width 240ms cubic-bezier(.2,.75,.2,1), background-color 140ms ease;
+  }
+  .kp-floating-tabbar-list [role="tab"][aria-selected="true"] {
+    color: var(--nav-icon-active, var(--accent, var(--nav-selected-ink, currentColor)));
+    transition: color 140ms ease, filter 120ms ease;
+  }
+  .kp-floating-tabbar-list [role="tab"]:active { filter: brightness(1.14); }
+  .kp-floating-tabbar-list:has([role="tab"]:active) { filter: brightness(1.025); transition: filter 120ms ease; }
+  :root[data-theme="dark"] .kp-floating-tabbar-list > [data-glass-highlight] {
+    background: color-mix(in srgb, var(--surface-selected, #17181c) 58%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .035), inset 0 -1px 2px rgb(0 0 0 / .2);
+  }
+  .kp-floating-tabbar-list:has(> .kp-floating-tabbar-optical[data-optical-ready]) {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .kp-floating-tabbar-list:has(> .kp-floating-tabbar-optical[data-optical-ready]) {
+    background: Canvas !important;
+    box-shadow: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kp-floating-tabbar-list > [data-glass-highlight],
+  .kp-floating-tabbar-list [role="tab"][aria-selected="true"],
+  .kp-floating-tabbar-list [role="tab"] { transition: none !important; }
+  .kp-floating-tabbar-list [role="tab"]:active,
+  .kp-floating-tabbar-list:has([role="tab"]:active) { filter: none; }
+}
+:root[data-motion="reduce"] .kp-floating-tabbar-list > [data-glass-highlight],
+:root[data-motion="reduce"] .kp-floating-tabbar-list [role="tab"] { transition: none !important; }

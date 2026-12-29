@@ -1,0 +1,7 @@
+/* Measured neutral stock Card exterior only; never override the honest
+   native/custom fallback or another family's face. Shadow pigment inherits
+   Appearance. Its stock .65 alpha multiplied by .123 yields .08 casts. */
+.kp-scene-card > .kp-scene-face[data-neutral-optics="neutral-card-dark"]:has(> .kp-scene-optical-canvas[data-optical-ready]) {
+  --kp-scene-exterior-shadow:0 16.5px 36px color-mix(in srgb,var(--shadow-tint) 12.3%,transparent),
+    0 26.4px 55.9px color-mix(in srgb,var(--shadow-tint) 12.3%,transparent);
+}

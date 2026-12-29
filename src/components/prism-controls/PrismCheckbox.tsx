@@ -3,6 +3,7 @@ import type { CheckboxProps } from '../design-system/Checkbox'
 import { Icon } from '../Icon'
 import { useOpticalLayerSettings } from '../OpticalSearchLayer'
 import { OpticalCheckboxCap } from './OpticalCheckboxCap'
+import { ReferenceCheckboxCap, type ReferenceCheckboxAppearance } from './ReferenceCheckboxCap'
 import './PrismCheckbox.css'
 
 export interface PrismCheckboxProps extends CheckboxProps {
@@ -10,13 +11,15 @@ export interface PrismCheckboxProps extends CheckboxProps {
   optical?:boolean
   /** Isolated reference comparison, never a product appearance preset. */
   comparisonStudy?:boolean
+  /** Isolated first-party reference presentation; does not change native ownership. */
+  referenceAppearance?:ReferenceCheckboxAppearance
 }
 
 /** One native form control and label. The optional cap is purely visual; the
  * input remains the source of truth for keyboard, forms and accessibility. */
 export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(function PrismCheckbox({
   label,description,error,checked,defaultChecked=false,indeterminate=false,disabled=false,readOnly=false,
-  optical=false,comparisonStudy=false,id:externalId,className='',onChange,onClick,onKeyDown,onKeyUp,onBlur,...rest
+  optical=false,comparisonStudy=false,referenceAppearance,id:externalId,className='',onChange,onClick,onKeyDown,onKeyUp,onBlur,...rest
 },ref){
   const generated=useId(),id=externalId??'kp-chk-'+generated
   const native=useRef<HTMLInputElement|null>(null)
@@ -54,7 +57,7 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
   useEffect(()=>()=>{pointerOwner.current?.controller.abort();pointerOwner.current=null},[])
   const active=checked??uncontrolled
   const glass=useOpticalLayerSettings('content')
-  const enabled=optical&&glass!==null&&!disabled&&!readOnly
+  const enabled=optical&&!referenceAppearance&&glass!==null&&!disabled&&!readOnly
   useLayoutEffect(()=>{if(native.current)native.current.indeterminate=indeterminate},[indeterminate,active])
   useEffect(()=>{
     const input=native.current,form=input?.form
@@ -72,7 +75,9 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
     event.currentTarget.indeterminate=indeterminate
     onChange?.(event)
   }
-  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined} data-kp-optical={optical?"true":undefined} data-checkbox-comparison={comparisonStudy?"true":undefined}>
+  return <div className={`ds-checkbox-wrapper kp-checkbox ${disabled?'is-disabled':''} ${error?'has-error':''} ${className}`} aria-disabled={disabled||undefined} data-kp-optical={optical?"true":undefined} data-checkbox-comparison={comparisonStudy?"true":undefined}
+    data-reference-size={referenceAppearance?.size} data-reference-shape={referenceAppearance?.shape}
+    data-reference-study={referenceAppearance?.study||undefined} data-reference-pigment={referenceAppearance?.pigment}>
     <label className="ds-checkbox-label" data-glass-host={enabled?'':undefined}
       data-disabled={disabled||readOnly?'':undefined}
       data-kp-press-source={pointerHeld?'pointer':keyboardHeld?'keyboard':undefined}
@@ -92,10 +97,18 @@ export const PrismCheckbox=forwardRef<HTMLInputElement,PrismCheckboxProps>(funct
           onBlur={event=>{setKeyboardHeld(false);onBlur?.(event)}}/>
         <span className={`ds-checkbox-box ${active?'is-checked':''} ${indeterminate?'is-indeterminate':''}`} aria-hidden="true">
           <span className="kp-checkbox-native-mark">
-            {active&&!indeterminate&&<Icon name="check" size={optical?18:20} stroke={3.2} className="ds-checkbox-icon"/>}
+            {active&&!indeterminate&&(referenceAppearance
+              ? <svg className="kp-reference-check-glyph" viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path pathLength="1" d="M23 51 L42 70 L79 30" /></svg>
+              : <Icon name="check" size={optical?18:20} stroke={3.2} className="ds-checkbox-icon"/>)}
             {indeterminate&&<span className="ds-checkbox-dash"/>}
           </span>
           {enabled&&glass&&<OpticalCheckboxCap checked={active} mixed={indeterminate} held={held} tint={glass.tint} blur={glass.blur} comparisonStudy={comparisonStudy}/>}
+          {/* The optical cap follows contact. A key press keeps the native
+              focus indicator clear and still activates the real checkbox. */}
+          {/* The reference cap is a passive paint layer, independent of whether
+              this native control may be activated. Keep it eligible for the
+              visible disabled/read-only face; only live input state can hold it. */}
+          {referenceAppearance&&<ReferenceCheckboxCap appearance={referenceAppearance} held={pointerHeld&&!disabled&&!readOnly} checked={active} mixed={indeterminate}/>}
         </span>
       </span>
       {(label||description)&&<span className="ds-checkbox-content">

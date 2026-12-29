@@ -1,19 +1,129 @@
-.kp-menu-travel.material-surface {
-  position:fixed; z-index:calc(var(--z-toast,260) - 1); visibility:hidden;
-  pointer-events:none; box-sizing:border-box; inline-size:0; block-size:0;
-  /* Nothing from this decorative proxy should be visible before actual optical frame. */
-  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+/* The nested anchored Menu only. Shared flat DropdownActions and arbitrary
+   context menus keep their own geometry/material/focus rules. */
+.kp-anchored-menu-trigger {
+  position:relative; display:inline-flex; align-items:center; justify-content:center;
+  flex:none; gap:8px; box-sizing:border-box; block-size:48px; min-block-size:48px;
+  min-inline-size:48px; padding-inline:21px; border:0; border-radius:999px;
+  font-family:var(--font,system-ui,sans-serif); font-size:15px; font-weight:500; line-height:20px;
+  white-space:nowrap; color:var(--text-primary,var(--text));
+  background:color-mix(in srgb,var(--surface-popover,var(--surface-2)) 86%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 12%,transparent),0 4px 12px rgb(0 0 0 / .13);
+  cursor:pointer; user-select:none;
+}
+.kp-anchored-menu-trigger .kp-menu-trigger-label,.kp-anchored-menu-trigger .kp-menu-trigger-glyph {position:relative;z-index:1;}
+.kp-anchored-menu-trigger .kp-menu-trigger-glyph {display:none;align-items:center;flex:none;}
+.kp-anchored-menu-trigger[data-menu-trigger-icon] .kp-menu-trigger-glyph,
+.kp-lab-menu-backdrop > .kp-anchored-menu-trigger .kp-menu-trigger-glyph {display:inline-flex;}
+.kp-anchored-menu-trigger[data-menu-trigger-icon-only] {inline-size:48px;min-inline-size:48px;padding:0;gap:0;}
+.kp-anchored-menu-trigger[data-menu-trigger-icon-only] .kp-menu-trigger-label {display:none;}
+.kp-anchored-menu-trigger:focus-visible {outline:2px solid var(--focus-color,var(--focus));outline-offset:2px;}
+.kp-anchored-menu-trigger:disabled {opacity:.4;cursor:not-allowed;}
+.kp-anchored-menu-trigger[data-kp-menu-trigger-covered] {background:transparent;box-shadow:0 4px 12px rgb(0 0 0 / .13);}
+/* The trigger's visual glass travels away. Its native button, measured
+   anchor, aria-controls and restoration target remain the same element.
+   Keyboard focus always has a visible target, even during retirement. */
+.kp-anchored-menu-trigger[data-kp-menu-morph]:is([aria-expanded='true'],[data-kp-menu-travelling]):not(:focus-visible) {
+  opacity:0;pointer-events:none;
+}
+
+.ds-context-menu.kp-anchored-menu-panel,
+.ds-context-menu[data-kp-anchored-submenu] {
+  box-sizing:border-box; width:max-content; inline-size:max-content;
+  min-width:min(176px,calc(100vw - 16px)); min-inline-size:min(176px,calc(100vw - 16px));
+  max-width:min(292px,calc(100vw - 16px)); max-inline-size:min(292px,calc(100vw - 16px)); padding:6px;
+  border-radius:24px; border:0; --material-border-width:0px; border-color:transparent!important;
+  scrollbar-gutter:auto; overflow-y:auto; overflow-x:hidden;
+  color:var(--text-primary,var(--text));font-family:var(--font,system-ui,sans-serif);
+  /* Honest solid, neutral fallback. No inherited accent/red hover tint
+     or hard material border on the actual menu surface. */
+  background-color:var(--surface-popover,var(--surface-2))!important;
+  background-image:linear-gradient(180deg,color-mix(in srgb,var(--text-primary,var(--text)) 12%,transparent),transparent 78%)!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  box-shadow:0 14px 32px rgb(0 0 0 / .26),inset 0 1px 0 color-mix(in srgb,currentColor 13%,transparent),inset 0 -1px 0 color-mix(in srgb,currentColor 7%,transparent)!important;
 }
-.kp-menu-travel:not([data-glass-ready]) canvas {visibility:hidden;}
-.kp-anchored-menu-panel[data-kp-menu-optical-covered]{
-  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+.ds-context-menu.kp-anchored-menu-panel[data-kp-menu-optical-authority]:not([data-kp-menu-optical-covered]),
+.ds-context-menu[data-kp-anchored-submenu][data-kp-menu-optical-authority]:not([data-kp-menu-optical-covered]) {
+  /* Explicit full effective role only. CSS blur is the truthful fallback,
+     not the first-party optical frame. */
+  background-color:color-mix(in srgb,var(--surface-popover,var(--surface-2)) 86%,transparent)!important;
+  backdrop-filter:var(--material-filter-effective,none)!important;
+  -webkit-backdrop-filter:var(--material-filter-effective,none)!important;
+}
+.ds-context-menu.kp-anchored-menu-panel[data-kp-menu-optical-covered],
+.ds-context-menu[data-kp-anchored-submenu][data-kp-menu-optical-covered] {
+  background-color:transparent!important;background-image:none!important;border-color:transparent!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  box-shadow:0 14px 32px rgb(0 0 0 / .26)!important;
 }
-.kp-anchored-menu-panel .ds-context-item{min-block-size:44px;font-size:var(--font-size-sm,14px);}
-.kp-anchored-menu-panel .ds-context-item:focus-visible{background:var(--role-menu-selection);outline-color:var(--focus);}
-.kp-anchored-menu-panel .ds-context-item .ds-context-label{min-inline-size:0;overflow-wrap:anywhere;}
-@media (forced-colors:active),(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce){
-  .kp-menu-travel{display:none!important;}
-  .kp-anchored-menu-panel[data-kp-menu-optical-covered]{background:var(--surface-popover)!important;border-color:var(--line-strong)!important;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-list {gap:0;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item {
+  box-sizing:border-box; min-block-size:40px; min-height:40px; padding:0 14px;gap:10px;
+  border:0;border-radius:16px; background:transparent;
+  color:inherit; font-family:inherit;font-size:15px;font-weight:500;line-height:20px;
+  text-align:start; white-space:normal;
 }
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item:hover:not(:disabled),
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item.is-submenu-open {
+  background:color-mix(in srgb,currentColor 10%,transparent);border-color:transparent;
+}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item:focus-visible {
+  background:color-mix(in srgb,currentColor 10%,transparent);
+  outline:2px solid var(--focus-color,var(--focus));outline-offset:-2px;
+}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item.is-destructive {color:var(--bad);}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item:disabled {opacity:.4;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-label {min-inline-size:0;overflow-wrap:anywhere;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-icon {inline-size:16px;block-size:16px;color:inherit;flex:none;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-chevron {inline-size:16px;block-size:16px;flex:none;color:inherit;stroke-width:2;opacity:.5;margin-inline-start:auto;margin-inline-end:0;}
+:dir(rtl) :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-chevron {transform:scaleX(-1);}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-shortcut {line-height:20px;font-size:13px;font-weight:400;font-family:inherit;letter-spacing:.025em;color:inherit;opacity:.5;margin-inline-start:auto;padding-inline-start:24px;}
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-sep {margin:4px 14px;background:color-mix(in srgb,currentColor 15%,transparent);}
+@media (hover:none) and (pointer:coarse) {
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item {min-block-size:44px;min-height:44px;}
+}
+
+.kp-menu-travel {
+  position:fixed;z-index:calc(var(--z-toast,260) - 1);visibility:hidden;pointer-events:none;
+  box-sizing:border-box;inline-size:0;block-size:0;overflow:visible;
+  background:transparent;
+}
+.kp-menu-sub-travel {z-index:var(--z-toast,260);}
+.kp-menu-travel[data-kp-menu-moving='true'] {
+  /* A restrained native-color travel envelope while actual moving canvas
+     frames are not yet qualified. Not a fabricated optical-ready surface. */
+  background:color-mix(in srgb,var(--surface-popover,var(--surface-2)) 90%,transparent);
+  box-shadow:0 10px 24px rgb(0 0 0 / .2),inset 0 1px 0 color-mix(in srgb,var(--text-primary,var(--text)) 11%,transparent);
+}
+@media (prefers-reduced-motion:reduce) {
+  .kp-menu-travel {display:none!important;}
+  .kp-anchored-menu-trigger[data-kp-menu-morph] {opacity:1!important;pointer-events:auto!important;}
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) {animation:none!important;transition:none!important;}
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item {transition:none;}
+}
+@media (forced-colors:active),(prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+  .kp-menu-travel {display:none!important;}
+  .kp-anchored-menu-trigger[data-kp-menu-morph] {opacity:1!important;pointer-events:auto!important;}
+  .ds-context-menu.kp-anchored-menu-panel,.ds-context-menu[data-kp-anchored-submenu] {
+    background:var(--surface-popover,var(--surface-2))!important;
+    box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+  .kp-anchored-menu-trigger {background:var(--surface-popover,var(--surface-2));box-shadow:none;}
+}
+:root[data-transparency='reduced'] :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]),
+:root[data-material-accessibility-fallback='active'] :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) {
+  background:var(--surface-popover,var(--surface-2))!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+@media (forced-colors:active) {
+  .ds-context-menu.kp-anchored-menu-panel,.ds-context-menu[data-kp-anchored-submenu],.kp-anchored-menu-trigger {
+    background:Canvas!important;color:CanvasText!important;outline:1px solid CanvasText;
+  }
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item {color:CanvasText;}
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item:disabled {color:GrayText;opacity:1;}
+  :is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-item:focus-visible {
+    background:Highlight;color:HighlightText;outline:2px solid HighlightText;
+  }
+}
+/* Balance the licensed glyph set at the 16px menu size. */
+:is(.kp-anchored-menu-panel,[data-kp-anchored-submenu]) .ds-context-icon {stroke-width:1.55}
+.ds-context-menu.kp-anchored-menu-stock .ds-context-item {color:#fff}
+.ds-context-menu.kp-anchored-menu-stock .ds-context-item.is-destructive {color:oklch(0.704 0.191 22.216)}

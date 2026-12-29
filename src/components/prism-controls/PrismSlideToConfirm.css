@@ -32,6 +32,18 @@
  box-shadow:var(--elevation-1);font:inherit;
  transform:none;scale:none;transition:none;
 }
+.kitTrack .kitHandle.kp-scene-host {
+  background:var(--raised);box-shadow:var(--elevation-1)!important;
+}
+.kitTrack .kitHandle.kp-scene-host > .kp-scene-face {
+  background:var(--raised);border-radius:inherit;
+}
+.kitTrack .kitHandle.kp-scene-host:has(> .kp-scene-face > canvas[data-optical-ready]) {
+  border-color:transparent;background:transparent;box-shadow:none!important;
+}
+.kitTrack .kitHandle.kp-scene-host:has(> .kp-scene-face > canvas[data-optical-ready]) > .kp-scene-face {
+  background:transparent;
+}
 .kitTrack .kitHandle svg {pointer-events:none}
 .kitTrack .kitHandle:focus-visible {
  outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:var(--focus-offset,2px);box-shadow:none;
@@ -52,3 +64,81 @@
 .kitTrack:dir(rtl) { --slide-sweep-direction: to left; }
 .kitStudy { background:var(--surface-card); color:var(--text-primary); }
 .kitTrack:dir(rtl) .kitHandle:not([data-armed='true']) svg { transform:scaleX(-1); }
+
+/* The compact registered slide places short instructions in the free
+   lane. Reveal the filled travel behind the thumb, never above its ink. */
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  .kitTrack[data-inline-confirm] {
+    --slide-fill-extension:2px;
+    --slide-label-ink:var(--text-secondary);
+    display:grid;
+    grid-template-rows:minmax(48px,auto);
+    min-inline-size:0;
+    isolation:isolate;
+    margin-block:0;
+    background:color-mix(in srgb,var(--text-primary) 10%,transparent);
+    border-radius:24px;
+  }
+  .kitTrack[data-inline-confirm]::before {
+    grid-area:1/1;
+    margin:4px;
+    border:0;
+    background:linear-gradient(to right,var(--progress-fill) 0,var(--progress-fill) max(0px,calc(var(--sweep) - 14px)),color-mix(in srgb,var(--progress-fill) 76%,transparent) calc(var(--sweep) + 2px),transparent calc(var(--sweep) + 18px));
+    /* The translucent lens must sit over the live fill instead of leaving a
+       hard, unfilled notch at its leading edge. */
+    clip-path:inset(0 max(0px,calc(100% - var(--sweep) - 16px - var(--slide-fill-extension))) 0 0 round 20px);
+  }
+  .kitTrack[data-inline-confirm]:not([data-progress])::before {
+    background:transparent;
+  }
+  .kitTrack[data-inline-confirm]:dir(rtl)::before {
+    background:linear-gradient(to left,var(--progress-fill) 0,var(--progress-fill) max(0px,calc(var(--sweep) - 14px)),color-mix(in srgb,var(--progress-fill) 76%,transparent) calc(var(--sweep) + 2px),transparent calc(var(--sweep) + 18px));
+    clip-path:inset(0 0 0 max(0px,calc(100% - var(--sweep) - 16px - var(--slide-fill-extension))) round 20px);
+  }
+  .kitTrack[data-inline-confirm] > span {
+    grid-area:1/1;
+    margin-inline-start:48px;
+    font:500 calc(14px * var(--type-scale-body,1))/1.5 var(--font);
+    color:var(--slide-label-ink,var(--text-secondary));
+    overflow-wrap:anywhere;
+    z-index:1;
+  }
+  .kitTrack[data-inline-confirm] .kitHandle { z-index:2; bottom:calc(50% - 22px); }
+  .kitTrack[data-inline-confirm] .kitHandle svg { width:20px; height:20px; }
+}
+
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+ .kitTrack[data-inline-confirm][data-progress] .kitHandle > .kp-scene-face { inset:-1px; }
+ .kitTrack[data-inline-confirm][data-outcome] {background:transparent}
+ .kitTrack[data-inline-confirm][data-outcome] > span {
+   text-align:end; margin-inline:0 60px; color:var(--text-primary);
+ }
+ .kitTrack[data-inline-confirm][data-outcome]::before {
+   justify-self:end; inline-size:48px; clip-path:none; background:var(--progress-fill);
+ }
+ .kitTrack[data-inline-confirm][data-outcome="success"]::before {inline-size:40px}
+ .kitTrack[data-inline-confirm][data-outcome="pending"] .kp-action-spinner {
+   inline-size:16px; block-size:16px;
+ }
+ .kitTrack[data-inline-confirm][data-outcome="pending"] .kitHandle:has(canvas[data-optical-ready]) .kp-action-spinner {
+   color:rgb(38 38 38);
+ }
+ .kitTrack[data-inline-confirm][data-outcome] .kitHandle > .kp-scene-face { inset:1px; }
+ .kitTrack[data-inline-confirm]:not([data-progress]) .kitHandle > .kp-scene-face {inset:0}
+ .kitTrack[data-inline-confirm][data-stock-thumb]:not([data-outcome]):has(canvas[data-optical-ready]) {
+   --slide-label-ink:color-mix(in srgb,var(--text-primary) 35%,transparent);
+ }
+ .kitTrack[data-inline-confirm][data-outcome] .kitHandle {cursor:default}
+ .kitTrack[data-inline-confirm] .kitHandle svg {width:20px;height:20px}
+}
+
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) and (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion="reduce"]) .kitTrack[data-inline-confirm][data-outcome="pending"]::before {
+    animation:kp-retract-track .45s cubic-bezier(.18,.8,.2,1) both;
+  }
+  :root:not([data-motion="reduce"]) .kitTrack[data-inline-confirm][data-outcome] > span {
+    animation:kp-reveal-status .28s ease-out both;
+  }
+}
+@keyframes kp-retract-track { from {inline-size:calc(100% - 8px)} }
+@keyframes kp-reveal-status { from {opacity:0; transform:translateY(.2em)} }

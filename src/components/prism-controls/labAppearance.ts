@@ -76,9 +76,9 @@ export function labMaterialForChoice(chosen:AppearanceLookSettings,choice:string
   return {...chosen.material,values:{...chosen.material.values,tier},surfaces}
 }
 
-export function resolveLabAppearance(root: HTMLElement, choice: string, tier: MaterialTier, reduceTransparency: boolean, custom:LabCustomAppearance = labCustomDefaults,contentOpticalStudy=false) {
+export function resolveLabAppearance(root: HTMLElement, choice: string, tier: MaterialTier, reduceTransparency: boolean, custom:LabCustomAppearance = labCustomDefaults,contentOpticalStudy=false, benchmarkAccent?: string) {
   const chosen = labAppearanceChoices.find(value => value.id === choice)?.settings ?? fallback
-  const setting=choice==='custom-roles'?{...chosen,accent:'custom' as const,customAccent:custom.accent,appearance:{...chosen.appearance,roleOverrides:custom.roleOverrides}}:chosen
+  const setting=benchmarkAccent?{...chosen,accent:'custom' as const,customAccent:benchmarkAccent,appearance:{...chosen.appearance,roleOverrides:{...chosen.appearance.roleOverrides,primaryActions:1,focus:1}}}:choice==='custom-roles'?{...chosen,accent:'custom' as const,customAccent:custom.accent,appearance:{...chosen.appearance,roleOverrides:custom.roleOverrides}}:chosen
   const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
   applyThemeTokensToElement(root, setting.theme, setting.accent, setting.customAccent, setting.appearance, setting.themeMode, dark ? 'dark' : 'light')
   const environment = readMaterialEnvironment(reduceTransparency)
@@ -101,6 +101,12 @@ export function resolveLabAppearance(root: HTMLElement, choice: string, tier: Ma
   root.dataset.geometryPreset = geometry.config.preset
   root.dataset.typographyDensity = text.config.density
   for (const tokens of [material.tokens, geometry.tokens, text.tokens, motion.tokens]) {
-    for (const [key, value] of Object.entries(tokens)) root.style.setProperty(key, value)
+    for (const [key, value] of Object.entries(tokens)) {
+      // Do not republish the whole material map on an accent-only change.
+      // Re-read the inline declaration so external changes still get repaired.
+      if (root.style.getPropertyValue(key) !== value || root.style.getPropertyPriority(key)) {
+        root.style.setProperty(key, value)
+      }
+    }
   }
 }

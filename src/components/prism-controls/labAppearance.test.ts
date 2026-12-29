@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest'
-import { LAB_DEFAULT_APPEARANCE,labAppearanceChoices, labCustomDefaults, labMaterialForChoice, type LabCustomAppearance } from './labAppearance'
+import { expect, it, vi } from 'vitest'
+import { LAB_DEFAULT_APPEARANCE,labAppearanceChoices, labCustomDefaults, labMaterialForChoice, resolveLabAppearance, type LabCustomAppearance } from './labAppearance'
 import { defaultMaterialEnvironment, resolveMaterial } from '../../lib/material'
 
 it('defaults to Spatial Glass rather than the optional amber Dim Graphite role',()=>{
@@ -50,4 +50,36 @@ it('Lab-only content optical study respects actual Light and Spatial choices, Cl
     expect(material(true,'solid').tokens['--material-content-filter-effective']).toBe('none')
     expect(material(true,'full',true).tokens['--material-content-filter-effective']).toBe('none')
   }
+})
+
+it('uses the explicit matched accent through the real resolver without changing the normal palette',()=>{
+  const element=document.createElement('div')
+  for(const color of ['#3291ff','#34c759','#ff9500','#ff2d55']) {
+    resolveLabAppearance(element,'dim-charcoal','full',false,labCustomDefaults,true,color)
+    expect(element.style.getPropertyValue('--accent').trim().toLowerCase()).toBe(color)
+    expect(element.style.getPropertyValue('--role-primary-action').trim().toLowerCase()).toBe(color)
+  }
+  resolveLabAppearance(element,'dim-charcoal','full',false,labCustomDefaults,true)
+  expect(element.style.getPropertyValue('--accent').trim().toLowerCase()).toBe('#e8a33a')
+})
+
+it('publishes only changed lab materials and repairs stale role values and priorities',()=>{
+  const element=document.createElement('div')
+  const publish=()=>resolveLabAppearance(element,'dim-charcoal','full',false,labCustomDefaults,true,'#3291ff')
+  const key='--material-content-tier-effective'
+  publish()
+  const initial=element.style.getPropertyValue(key)
+  expect(initial).toBe('full')
+  const writes=vi.spyOn(element.style,'setProperty')
+  try{
+    publish()
+    expect(writes.mock.calls.filter(([name])=>name===key)).toHaveLength(0)
+    element.style.setProperty(key,'solid')
+    publish()
+    expect(element.style.getPropertyValue(key)).toBe(initial)
+    element.style.setProperty(key,initial,'important')
+    publish()
+    expect(element.style.getPropertyPriority(key)).toBe('')
+    expect(element.style.getPropertyValue(key)).toBe(initial)
+  }finally{writes.mockRestore()}
 })

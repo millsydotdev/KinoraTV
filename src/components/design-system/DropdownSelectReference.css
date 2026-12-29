@@ -1,0 +1,122 @@
+/* Isolated reference face; native combobox/listbox ownership remains DropdownSelect. */
+.ds-dropdown.ds-reference-select {
+  display: inline-flex; flex-direction: column; align-items: stretch;
+  gap: 8px; width: 256px; max-width: 100%; min-width: 0;
+}
+.ds-reference-select-label {
+  color: var(--role-select-ink, var(--text, #171717)); font-size: calc(14px * var(--type-scale-body, 1)); line-height: max(20px, calc(14px * var(--type-scale-body, 1) * var(--type-line-body, 1.45) / 1.45)); font-weight: calc(var(--type-weight-body, 450) + 50);
+}
+.ds-reference-select > .ds-dropdown-trigger {
+  box-sizing: border-box; position: relative; isolation: isolate;
+  height: auto; min-height: max(48px, calc(15px * var(--type-scale-body, 1) * var(--type-line-body, 1.45) + 16px)); min-width: 0; width: 100%;
+  /* Reserve the 1px optical lip inside the 256px box on both sides. */
+  padding: 0; padding-inline: 21px 17px; gap: 12px; border-radius: 999px;
+  background: var(--surface-2, #eee); background-image: none; color: var(--role-select-ink, var(--text, #171717));
+  border: 0; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .10);
+  font-size: calc(15px * var(--type-scale-body, 1)); font-weight: calc(var(--type-weight-body, 450) + 50); line-height: var(--role-select-line-height, var(--type-line-body, 1.5));
+}
+:root[data-theme="dark"] .ds-reference-select > .ds-dropdown-trigger {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .15);
+}
+.ds-reference-select > .ds-dropdown-trigger:hover:not(:disabled) {
+  background: var(--surface-3, #dedede); border: 0;
+}
+.ds-reference-select > .ds-dropdown-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring-color, Highlight); outline-offset: 2px;
+}
+.ds-reference-select > .ds-dropdown-trigger:disabled { cursor: not-allowed; opacity: .4; }
+.ds-reference-select .ds-dropdown-value,
+.ds-reference-select .ds-dropdown-caret { z-index: 1; position: relative; }
+.ds-reference-select .ds-dropdown-caret { opacity: .6; color: currentColor; transform: none; }
+.ds-reference-select.is-open .ds-dropdown-caret { transform: none; }
+.ds-dropdown-menu.ds-reference-select-menu {
+  box-sizing: border-box; isolation: isolate; display: flex; flex-direction: column;
+  top: calc(100% + 12px); width: 100%; min-width: 0; max-width: 100%;
+  max-height: 300px; padding: 6px; border: 0; border-radius: calc(var(--geometry-radius-floating, 16px) * 1.5); overflow: hidden;
+  background: var(--surface-popover, var(--surface-2, #eee)); background-image: none;
+  color: var(--role-select-ink, var(--text, #171717)); backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: 0 10px 30px rgb(0 0 0 / .2), inset 0 0 0 1px rgb(0 0 0 / .08);
+}
+:root[data-theme="dark"] .ds-dropdown-menu.ds-reference-select-menu {
+  box-shadow: 0 10px 30px rgb(0 0 0 / .32), inset 0 0 0 1px rgb(255 255 255 / .12);
+}
+.ds-reference-select-menu.is-open-above { top: auto; bottom: calc(100% + 12px); }
+.ds-reference-select-menu.is-top-layer { inset: auto; margin: 0; max-width: none; }
+.ds-reference-select-scroll {
+  position: relative; z-index: 1; border-radius: calc(var(--geometry-radius-floating, 16px) * 1.125); min-height: 0; max-height: 288px; overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ds-reference-select-menu .ds-dropdown-option {
+  box-sizing: border-box; flex: none; min-height: max(40px, calc(15px * var(--type-scale-body, 1) * var(--type-line-body, 1.45) + 12px)); height: auto; width: 100%;
+  border: 0; border-radius: calc(var(--geometry-radius-control, 8px) * 2); /* Compensate for half a pixel of native button baseline rounding.
+     The top-layer box remains on the physical pixel grid. */
+  padding: 0 14px 1px; gap: 12px;
+  color: inherit; background: transparent; font-size: calc(15px * var(--type-scale-body, 1)); font-weight: calc(var(--type-weight-body, 450) + 50); line-height: var(--role-select-line-height, var(--type-line-body, 1.5));
+  box-shadow: none; outline-offset: -2px; transition-duration: var(--motion-fast, 140ms);
+}
+.ds-reference-select-menu .ds-dropdown-option.is-selected { font-weight: calc(var(--type-weight-body, 450) + 150); }
+.ds-reference-select-menu .ds-dropdown-option:hover:not(:disabled),
+.ds-reference-select-menu .ds-dropdown-option.is-active:not(:disabled) {
+  color: inherit; background: color-mix(in srgb, currentColor 8%, transparent); border: 0;
+}
+:root[data-theme="dark"] .ds-reference-select-menu .ds-dropdown-option:hover:not(:disabled),
+:root[data-theme="dark"] .ds-reference-select-menu .ds-dropdown-option.is-active:not(:disabled) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+/* A touch-open list keeps its active descendant for navigation. A
+   synthetic mouseenter or sticky :hover must not paint a phantom row. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :root .ds-reference-select-menu[data-touch-open] .ds-dropdown-option:is(.is-active,:hover):not(:disabled):not(:focus-visible) {
+    background: transparent;
+  }
+}
+.ds-reference-select-menu .ds-dropdown-option:disabled { opacity: .4; cursor: not-allowed; }
+.ds-reference-select-menu .ds-dropdown-check { width: 16px; height: 16px; color: currentColor; }
+.ds-reference-select-decoration {
+  display: block; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
+}
+/* Full menu fallback remains a real backdrop filter; no Full claim without effective policy. */
+:root[data-mode="desktop"][data-material-style="optical"][data-material-capability="backdrop"][data-material-accessibility-fallback="inactive"][data-transparency="full"][data-motion]:not([data-motion="reduce"]) .ds-reference-select-menu {
+  background: color-mix(in srgb, var(--surface-popover, #eee) calc(var(--material-menu-opacity-effective, 1) * 100%), transparent);
+  backdrop-filter: var(--material-menu-filter-effective, none);
+  -webkit-backdrop-filter: var(--material-menu-filter-effective, none);
+}
+@media (pointer: coarse), (any-pointer: coarse) {
+  /* Nonoverlapping touch rows really own 44 px, rather than overlapping hit slop. */
+  .ds-reference-select-menu .ds-dropdown-option { min-height: max(44px, calc(15px * var(--type-scale-body, 1) * var(--type-line-body, 1.45) + 12px)); }
+}
+:root[data-motion="reduce"] .ds-reference-select > .ds-dropdown-trigger,
+:root[data-motion="reduce"] .ds-reference-select .ds-dropdown-caret,
+:root[data-motion="reduce"] .ds-reference-select-menu .ds-dropdown-option { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ds-reference-select > .ds-dropdown-trigger, .ds-reference-select .ds-dropdown-caret,
+  .ds-reference-select-menu .ds-dropdown-option { transition: none; }
+}
+@media (forced-colors: active), (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .ds-reference-select-decoration { display: none; }
+  .ds-reference-select-menu { background: var(--surface-popover, Canvas) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}
+@media (forced-colors: active) {
+  .ds-reference-select > .ds-dropdown-trigger, .ds-reference-select-menu { color: CanvasText; background: Canvas !important; border: 1px solid CanvasText; }
+  .ds-reference-select-menu .ds-dropdown-option.is-active:not(:disabled) { background: Highlight; color: HighlightText; }
+}
+
+/* One rim per admitted face. Restore the CSS substrate on paint loss. */
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (prefers-reduced-motion: no-preference) {
+  :root[data-theme="dark"] .ds-reference-select-menu:has([data-stock-smoke] canvas[data-optical-ready]) {
+    background: transparent !important;
+    box-shadow: 0 8px 24px rgb(0 0 0 / .16);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  /* The filled active row is the stock menu's focus cue. Avoid adding the
+     browser's blue button outline to that same row; fallback and forced-color
+     faces keep their native visible focus treatment. */
+  :root[data-theme="dark"] .ds-reference-select-menu:has([data-stock-smoke] canvas[data-optical-ready]) .ds-dropdown-option.is-active:focus-visible {
+    outline: none;
+  }
+  :root[data-theme="dark"] .ds-reference-select > .ds-dropdown-trigger:has([data-stock-smoke] canvas[data-optical-ready]) {
+    background: transparent;
+    box-shadow: none;
+  }
+}

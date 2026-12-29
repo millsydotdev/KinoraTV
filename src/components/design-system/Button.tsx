@@ -16,6 +16,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children?: ReactNode
   /** Optional, non-interactive optical decoration; must not own activation. */
   decoration?: ReactNode
+  /** Opt-in real face layout; native button remains the sole target. */
+  decorationLayout?: boolean
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -31,6 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     className = '',
     children,
     decoration,
+    decorationLayout = false,
     ...rest
   },
   ref,
@@ -47,16 +50,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     .filter(Boolean)
     .join(' ')
 
-  return (
-    <button
-      ref={ref}
-      type="button"
-      className={classes}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
-      {...rest}
-    >
-      {decoration}
+  const contents = <>
       {loading ? (
         <span className="ds-btn-spinner" aria-hidden="true" />
       ) : success ? (
@@ -66,6 +60,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       )}
       {children && <span className="ds-btn-label">{children}</span>}
       {!loading && !success && iconRight && <Icon name={iconRight} size={iconSize} />}
+  </>
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={classes}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...rest}
+    >
+      {decorationLayout ? <span className="kp-scene-button-face-layout">{decoration}{contents}</span> : <>{decoration}{contents}</>}
     </button>
   )
 })

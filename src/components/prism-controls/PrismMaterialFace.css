@@ -1,0 +1,93 @@
+/* Only a validated local frame can displace the existing CSS substrate. */
+.kp-material-face, .kp-material-face > .kp-scene-face {
+  position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+}
+.kp-material-face { z-index:-1; }
+:is(.kp-grouped-dock-body,.kinora-glass-notice):has(> .kp-material-face) {
+  isolation:isolate; position:relative;
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  :root:not([data-material-accessibility-fallback="active"]) :is(.kp-layered-search-shell,.kp-grouped-dock-body,.kinora-glass-notice):has(> .kp-material-face > .kp-scene-face > canvas[data-optical-ready]) {
+    background:transparent!important; border-color:transparent!important;
+    backdrop-filter:none!important; -webkit-backdrop-filter:none!important;
+  }
+}
+
+/* A quiet informational notice has no redundant lead icon. Keep the full
+   close target inline on touch, in a stack and in high contrast mode. */
+.ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) > .kinora-notice-icon {display:none}
+.ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) .ds-toast-title {font-weight:600}
+.ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) .ds-toast-msg {font-size:.875rem}
+@media (hover:hover) and (pointer:fine) and (min-width:440px) and (forced-colors:none) {
+  .ds-toast-stack .ds-toast-info:only-child:has(> .kp-material-face[data-quiet-notice]) {
+    overflow:visible;
+    padding-inline:17px 13px;
+  }
+  .ds-toast-stack :is(.ds-toast-info,.toast:where(.kinora-notice-info)):only-child:has(> .kp-material-face[data-quiet-notice]) > button.ds-toast-close-btn {
+    position:absolute;inset-block-start:-17px;inset-inline-start:-17px;
+    display:grid;place-items:center;
+    opacity:0;pointer-events:none;
+  }
+  .ds-toast-stack :is(.ds-toast-info,.toast:where(.kinora-notice-info)):only-child:has(> .kp-material-face[data-quiet-notice]):is(:hover,:focus-within) > button.ds-toast-close-btn {
+    opacity:1;pointer-events:auto;
+  }
+  .ds-toast-stack :is(.ds-toast-info,.toast:where(.kinora-notice-info)):only-child:has(> .kp-material-face[data-quiet-notice]) > .ds-toast-close-btn svg {
+    background:var(--surface-card);border:1px solid var(--line-strong);border-radius:50%;
+    box-sizing:content-box;padding:4px;
+  }
+  .ds-toast-stack .ds-toast-info:only-child:has(> .kp-material-face[data-quiet-notice] canvas[data-optical-ready]) > .ds-toast-close-btn svg {
+    background:color-mix(in srgb, var(--surface-card, Canvas) 84%, var(--text-primary, CanvasText));
+    box-shadow:0 2px 5px color-mix(in srgb, var(--shadow-tint, black) 22%,transparent);
+  }
+  /* The clear corner of a legacy toast has no leading icon. Keep the
+     enlarged target on the outside of the 17px message inset. The visible
+     disc stays aligned to the inside end of the target in either direction. */
+  .ds-toast-stack .toast.kinora-notice-info:only-child:has(> .kp-material-face[data-quiet-notice]) > button.ds-toast-close-btn {
+    inset-inline-start:calc(16px - 44px);
+    justify-content:end;
+    border-radius:var(--r-s,6px);
+  }
+  @media (any-pointer:coarse) {
+    .ds-toast-stack .toast.kinora-notice-info:only-child:has(> .kp-material-face[data-quiet-notice]) > button.ds-toast-close-btn {
+      position:static; justify-content:center; opacity:1; pointer-events:auto;
+    }
+  }
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+ .ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice] canvas[data-optical-ready]) {
+   box-shadow:0 5px 18px color-mix(in srgb,var(--shadow-tint) 34%,transparent);
+
+ }
+ .ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) .ds-toast-content {gap:1px; padding-block-end:1px}
+ .ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]):not(:has(.ds-toast-msg)) {min-block-size:58px}
+ .ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) > button.ds-toast-action-btn::before {
+   background:color-mix(in srgb,var(--text-primary) 10%,transparent);
+   box-shadow:0 1px 2px color-mix(in srgb,var(--shadow-tint) 25%,transparent);
+ }
+ .ds-toast-stack .ds-toast-info:has(> .kp-material-face[data-quiet-notice]) > button.ds-toast-action-btn:hover::before {
+   background:color-mix(in srgb,var(--text-primary) 16%,transparent);
+ }
+}
+/* Title-only notices use the same quiet information role. The native
+   action remains at least 44px tall, including the space around its ink. */
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  .ds-toast-stack .toast.kinora-notice-info:has(> .kp-material-face[data-quiet-notice]) {
+    box-sizing:border-box; min-block-size:58px; padding:6px 13px 6px 17px;
+    border-radius:calc(var(--geometry-radius-floating,16px) + 4px);
+    color:var(--text-primary); font-size:.875rem; font-weight:600;
+  }
+  .ds-toast-stack .toast.kinora-notice-info:has(> .kp-material-face[data-quiet-notice]) .kinora-notice-icon {display:none}
+  .ds-toast-stack .toast.kinora-notice-info:has(> .kp-material-face[data-quiet-notice]) > button:not(.ds-toast-close-btn) {
+    margin-inline-start:auto; min-block-size:44px; min-inline-size:60px; max-inline-size:50%;
+    position:relative; isolation:isolate; background:transparent; color:inherit;
+    text-decoration:none; line-height:20px; font-size:.8125rem;
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  .ds-toast-stack .toast.kinora-notice-info:has(> .kp-material-face[data-quiet-notice]) > button:not(.ds-toast-close-btn)::before {
+    content:''; position:absolute; z-index:-1; inset:6px 0; border-radius:var(--r-full,999px);
+    background:color-mix(in srgb,currentColor 10%,transparent);pointer-events:none;
+  }
+  .ds-toast-stack .toast.kinora-notice-info:has(> .kp-material-face[data-quiet-notice]) > button:not(.ds-toast-close-btn):hover::before {
+    background:color-mix(in srgb,currentColor 16%,transparent);
+  }
+}

@@ -9,6 +9,8 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   padding?: CardPadding
   header?: ReactNode
   footer?: ReactNode
+  /** Non-interactive surface decoration; content and native activation remain separate. */
+  decoration?: ReactNode
   children: ReactNode
 }
 
@@ -18,6 +20,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
     padding = 'medium',
     header,
     footer,
+    decoration,
     children,
     className = '',
     onClick,
@@ -47,6 +50,7 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(function Card(
       data-material-surface="content"
       {...rest}
     >
+      {decoration}
       {header && <div className="ds-card-header">{header}</div>}
       <div className="ds-card-body">{children}</div>
       {footer && <div className="ds-card-footer">{footer}</div>}

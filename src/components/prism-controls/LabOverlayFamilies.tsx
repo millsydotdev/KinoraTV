@@ -9,6 +9,8 @@ import { PrismAnchoredMenu } from './PrismAnchoredMenu'
 import { Modal } from '../design-system/Modal'
 import { CommandPalette } from '../design-system/CommandPalette'
 import { PrismButton, PrismButtonGroup, PrismCard, PrismInput } from './PrismControls'
+import { PrismMaterialFace } from './PrismMaterialFace'
+import type { PrismSceneOptions } from './PrismSceneDecoration'
 import './labOverlayFamilies.css'
 
 function DropdownStudy(){
@@ -88,10 +90,10 @@ const authoredSearchLayers:PrismSearchLayer[]=[
   })},
   {id:'actions',label:'Actions',icon:'settings',items:[{id:'sources',label:'Manage sources',keywords:['library']},{id:'preferences',label:'Playback preferences'}]},
 ]
-function LayeredSearchStudy(){
+function LayeredSearchStudy({optical}:{optical?:PrismSceneOptions}){
   const [picked,setPicked]=useState('No result selected')
   return <PrismCard data-sample="search"><h2>Layered media search</h2><p>Authored local catalogue demonstration, including an independently resolving layer.</p>
-    <PrismLayeredSearch label="Layered media search" placeholder="Find a film, series or action" layers={authoredSearchLayers} onAction={(item,layer)=>setPicked(layer.label+': '+item.label)}/>
+    <PrismLayeredSearch optical={optical} label="Layered media search" placeholder="Find a film, series or action" layers={authoredSearchLayers} onAction={(item,layer)=>setPicked(layer.label+': '+item.label)}/>
     <output aria-label="Selected layered search result">{picked}</output>
   </PrismCard>
 }
@@ -101,15 +103,15 @@ function ToastStudy(){
   const [saved,setSaved]=useState(false)
   return <PrismCard data-sample="toast"><h2>Toast notifications</h2>
     <PrismButtonGroup aria-label="Toast actions">
-      <PrismButton onClick={()=>{setSaved(true);push('Event created','Friday, June 12 at 10:00',{level:'info',inAppOnly:true,action:{label:'Undo',run:()=>setSaved(false)}})}}>Notify event</PrismButton>
+      <PrismButton onClick={()=>{setSaved(true);push('Event created','Friday, June 12 at 10:00',{level:'info',inAppOnly:true,duration:5000,action:{label:'Undo',run:()=>setSaved(false)}})}}>Notify event</PrismButton>
       <PrismButton onClick={()=>push('Connection lost','Local sample source is unavailable',{level:'error',inAppOnly:true})}>Notify critical</PrismButton>
     </PrismButtonGroup><output aria-label="Sample event state">{saved?'Event created':'Event not saved'}</output>
   </PrismCard>
 }
 
-export function LabOverlayFamilies(){
+export function LabOverlayFamilies({optical}:{optical?:PrismSceneOptions}={}){
   return <section aria-label="Overlay component families">
-    <DropdownStudy/><DropdownActionsStudy/><MenuStudy/><DialogStudy/><LayeredSearchStudy/><SearchStudy/>
-    <NotificationProvider><ToastStudy/></NotificationProvider>
+    <DropdownStudy/><DropdownActionsStudy/><MenuStudy/><DialogStudy/><LayeredSearchStudy optical={optical}/><SearchStudy/>
+    <NotificationProvider toastDecoration={<PrismMaterialFace optical={optical} surface="notification"/>}><ToastStudy/></NotificationProvider>
   </section>
 }

@@ -1,0 +1,117 @@
+/* Isolated reference QA specimen only. Actual painted source is the
+   visible scene canvas; CSS shapes are the honest non-canvas fallback. */
+.ref-flow-study { display: grid; gap: 16px; min-inline-size: 0; inline-size: 100%; }
+.ref-flow-stage {
+  position: relative;
+  isolation: isolate;
+  min-inline-size: 0;
+  inline-size: 100%;
+  overflow: visible;
+  box-sizing: border-box;
+  color: #f5f5f5;
+  background: var(--ref-flow-background);
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: 16px;
+}
+.ref-flow-stage[data-reference-flow-theme='light'] { color: #171717; }
+.ref-flow-stage[data-reference-scene-grid] {
+  background-image: linear-gradient(to right,var(--ref-flow-grid) 1px,transparent 1px),
+    linear-gradient(to bottom,var(--ref-flow-grid) 1px,transparent 1px);
+  background-size: 36px 36px;
+  background-position: center top;
+}
+.ref-flow-scene {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  object-fit: fill;
+  pointer-events: none;
+  visibility: hidden;
+}
+.ref-flow-stage[data-reference-scene-ready] .ref-flow-scene { visibility: visible; }
+.ref-flow-content {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 340px;
+  padding: 32px 24px 40px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.ref-flow-stage[data-reference-family='new'] .ref-flow-content { padding: 0; block-size: 340px; }
+.ref-flow-stage[data-reference-family='dock'] .ref-flow-content { padding-inline: 12px 48px; }
+.ref-flow-position, .ref-flow-new-parent { position: relative; }
+.ref-flow-new-parent { display: inline-flex; align-items: center; justify-content: center; }
+.ref-flow-stage [data-ref-flow-paint] {
+  background: var(--ref-flow-fill);
+  border-radius: var(--ref-flow-radius);
+  box-shadow: inset 0 0 0 1px var(--ref-flow-stroke);
+}
+.ref-flow-stage[data-reference-scene-ready] [data-ref-flow-paint] {
+  background: transparent;
+  box-shadow: none;
+}
+.ref-flow-stage .kp-flow-badge {
+  font-family: var(--font, system-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 12px;
+  letter-spacing: -.01em;
+}
+.ref-flow-stage[data-reference-flow-theme='light'] .kp-flow-badge[data-tone='neutral'] { --kp-flow-paint: #171717; --kp-flow-ink: #fff; }
+.ref-flow-stage[data-reference-flow-theme='dark'] .kp-flow-badge[data-tone='neutral'] { --kp-flow-paint: #fff; --kp-flow-ink: #171717; }
+.ref-flow-stage .ref-flow-corner { position: absolute; top: -10px; right: -10px; }
+.ref-flow-card { box-sizing: border-box; inline-size: min(100%, 320px); padding: 24px; }
+.ref-flow-month { margin: 0; font-family: var(--font-brand,var(--font,system-ui,sans-serif)); font-size: 24px; line-height: 32px; font-weight: 400; }
+.ref-flow-card-copy { margin: 8px 0 0; font-size: 14px; line-height: 1.625; color: #a3a3a3; }
+.ref-flow-stage[data-reference-flow-theme='light'] .ref-flow-card-copy { color: #525252; }
+.ref-flow-tiles { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 40px; }
+.ref-flow-tile-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 14px; font-weight: 500; }
+.ref-flow-tile { inline-size: 112px; block-size: 112px; flex: none; }
+.ref-flow-stage .ref-flow-tile-corner { position: absolute; top: -8px; right: -12px; }
+.ref-flow-palette { inline-size: min(100%,448px); display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.ref-flow-palette-cell { min-inline-size: 0; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 28px 16px; }
+.ref-flow-palette-cell code { max-inline-size:100%; font-size:12px; color:#a3a3a3; overflow-wrap:anywhere; text-align:center; }
+.ref-flow-stage[data-reference-flow-theme='light'] .ref-flow-palette-cell code { color:#525252; }
+.ref-flow-product { inline-size: min(100%,320px); }
+.ref-flow-record-cover { aspect-ratio: 4/3; display: grid; place-items: center; }
+.ref-flow-record,.ref-flow-record-inner,.ref-flow-record-core { display:grid;place-items:center; }
+.ref-flow-record { inline-size: 160px; block-size: 160px; }
+.ref-flow-record-inner { inline-size: 56px; block-size: 56px; }
+.ref-flow-record-core { inline-size: 8px; block-size: 8px; }
+.ref-flow-product-meta { display:flex; justify-content:space-between; align-items:baseline; gap:16px; padding-inline:4px; margin-block-start:16px; font-size:17px; font-weight:600; letter-spacing:-.025em; }
+.ref-flow-product-meta > span + span { font-size:15px; font-variant-numeric:tabular-nums; color:inherit; }
+.ref-flow-product-meta s { color:#a3a3a3; margin-inline-end:3px; font-weight:400; }
+.ref-flow-dock { display:flex; gap:6px; padding:8px; }
+.ref-flow-dock-button { display:flex; align-items:center; justify-content:center; inline-size:56px; block-size:56px; padding:0; border:0; cursor:pointer; color:inherit; }
+.ref-flow-dock-button > span { display:flex; align-items:center; justify-content:center; }
+.ref-flow-dock-button:focus-visible { outline:2px solid #3291ff; outline-offset:2px; }
+.ref-flow-stage .ref-flow-dock-badge { position:absolute; top:-12px; left:32px; }
+.ref-flow-plans { inline-size:min(100%,448px); display:flex; flex-direction:column; gap:8px; list-style:none; margin:0; padding:0; }
+.ref-flow-plan { display:flex; align-items:center; gap:16px; padding:16px 20px; min-inline-size:0; }
+.ref-flow-plan-copy { flex:1; min-inline-size:0; }
+.ref-flow-plan-heading { display:flex; align-items:center; flex-wrap:wrap; gap:10px; font-size:17px; font-weight:600; letter-spacing:-.025em; }
+.ref-flow-plan-copy p { margin:2px 0 0; font-size:14px; line-height:20px; color:#a3a3a3; }
+.ref-flow-stage[data-reference-flow-theme='light'] .ref-flow-plan-copy p { color:#737373; }
+.ref-flow-plan-price { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.025em; }
+.ref-flow-band-cover { inline-size:min(100%,384px); padding:144px 28px 28px; color:#fff; box-sizing:border-box; }
+.ref-flow-bands { position:absolute; inset:0; z-index:-1; display:flex; overflow:hidden; border-radius:32px; }
+.ref-flow-bands > span { flex:1; }
+.ref-flow-band-cover { isolation:isolate; }
+.ref-flow-band-title { margin:0; font-size:24px; line-height:32px; font-weight:600; letter-spacing:-.025em; }
+.ref-flow-band-copy { margin:4px 0 0; font-size:15px; color:#ffffffcc; }
+.ref-flow-stage .ref-flow-band-badge { position:absolute; top:20px; left:20px; }
+@media (forced-colors: active) {
+  .ref-flow-stage { background:Canvas; background-image:none; color:CanvasText; }
+  .ref-flow-scene { visibility:hidden !important; }
+  .ref-flow-stage [data-ref-flow-paint] { background:Canvas !important; box-shadow:none !important; }
+  .ref-flow-stage .ref-flow-card-copy,.ref-flow-stage .ref-flow-plan-copy p,.ref-flow-stage .ref-flow-palette-cell code,.ref-flow-stage .ref-flow-band-copy,.ref-flow-stage .ref-flow-band-title { color:CanvasText; }
+}

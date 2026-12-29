@@ -1,0 +1,36 @@
+/* Exact reference hero geometry is a local study, not an app theme. The
+   actual PrismButton consumer renders its native 48px face and optional
+   caller-owned first-party scene. No synthetic renderer receipt. */
+[data-sample="input-native-form"] {container-type:inline-size}
+[data-sample="input-native-form"] .kp-reference-email-form {
+  position:relative;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+  max-inline-size:448px;margin-inline:auto;align-items:start;
+  --kp-reference-hero-blue:#007aff;
+  --role-primary-action:var(--kp-reference-hero-blue);--role-primary-action-ink:#fff;
+}
+:root:not([data-theme='light']) [data-sample="input-native-form"] .kp-reference-email-form {--kp-reference-hero-blue:#0a84ff}
+/* The scene extends 32px around every face; the real visible opaque grid
+   canvas owns those exact pixels. The source itself is not masked/clipped. */
+[data-sample="input-native-form"] .kp-reference-input-stage {
+  position:relative;isolation:isolate;padding:32px;min-inline-size:0;
+}
+[data-sample="input-native-form"] .kp-reference-input-grid {
+  position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;
+  border:0;padding:0;display:block;visibility:hidden;pointer-events:none;z-index:-1;
+}
+[data-sample="input-native-form"] .kp-reference-input-stage > [data-sample="input-native-clear"] {position:relative}
+@media (max-width:639px) {
+  [data-sample="input-native-form"] .kp-reference-input-stage {padding:16px}
+}
+[data-sample="input-native-form"] .kp-reference-email-form .kp-reference-input-shell {inline-size:100%}
+[data-sample="input-native-form"] .kp-reference-email-form .ds-field-label {
+  position:static;line-height:calc(20px * var(--type-scale-body,1));
+  margin:0;padding-inline:16px;font-size:calc(14px * var(--type-scale-body,1));font-weight:calc(var(--type-weight-body,450) + 50);
+}
+[data-sample="input-native-form"] .kp-reference-email-form > .kp-reference-hero-action {justify-self:center;align-self:start;white-space:nowrap}
+[data-sample="input-native-form"] .kp-reference-email-form > output {grid-column:1/-1}
+@container (min-width:512px) {
+  .kp-lab[data-study="input"] [data-sample="input-native-form"] .kp-reference-email-form,
+  [data-sample="input-native-form"] .kp-reference-email-form {grid-template-columns:minmax(0,1fr) auto}
+  [data-sample="input-native-form"] .kp-reference-email-form > .kp-reference-hero-action {margin-block-start:calc(20px * var(--type-scale-body,1) + 2px)}
+}

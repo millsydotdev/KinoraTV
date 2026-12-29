@@ -1,0 +1,68 @@
+/* The face sits outside <details> because closed details hides every child
+   except summary. It follows the shell as the native tile opens and closes. */
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--kp-disclosure-optical-radius, 18px);
+  --kp-scene-exterior-shadow: 0 1px 2px rgb(0 0 0 / .05);
+}
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell > .kp-scene-face {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--kp-scene-exterior-shadow);
+}
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell > .kp-scene-face > .kp-scene-optical-canvas {
+  z-index: 0;
+}
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell > details.kp-disclosure-optical {
+  position: relative;
+  z-index: 1;
+  border-radius: inherit;
+  background: var(--surface-card);
+}
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell:has(> .kp-scene-face > .kp-scene-optical-canvas[data-optical-ready]) > details.kp-disclosure-optical {
+  background: transparent;
+  border-color: transparent;
+}
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell > details.kp-disclosure-optical > summary,
+.kp-accordion[data-optical] > .kp-disclosure-optical-shell > details.kp-disclosure-optical[open] > summary {
+  background: transparent;
+  border-radius: inherit;
+}
+
+/* The free ends take the requested radius. Closed neighbours share one
+   seam. A native open exposes the two adjacent contours. */
+.kp-accordion[data-tiles] { gap:0; }
+.kp-accordion[data-tiles] .kp-disclosure-optical-shell[data-seam="both"] { border-radius:0; }
+.kp-accordion[data-tiles] .kp-disclosure-optical-shell[data-seam="top"] {
+  border-top-left-radius:0; border-top-right-radius:0;
+}
+.kp-accordion[data-tiles] .kp-disclosure-optical-shell[data-seam="bottom"] {
+  border-bottom-left-radius:0; border-bottom-right-radius:0;
+}
+.kp-accordion[data-tiles] .kp-disclosure-optical-shell:is([data-seam="both"],[data-seam="top"]) { margin-block-start:-1px; }
+.kp-accordion[data-tiles] .kp-disclosure-optical-shell:has(details[open]) { margin-block:10px; }
+.kp-accordion[data-tiles] .kp-disclosure-optical > summary {
+  padding:10px 24px;
+  font-size:calc(1rem * var(--type-scale-body,1));
+  font-weight:calc(var(--type-weight-heading,650) - 50);
+  line-height:1.5;
+  min-block-size:44px;
+}
+.kp-accordion[data-tiles] .kp-disclosure-optical > summary svg { opacity:.6; }
+.kp-accordion[data-tiles] .kp-disclosure-content {
+  padding:0 24px 10px;
+  font-size:calc(1rem * var(--type-scale-body,1));
+  color:var(--text-secondary);
+  line-height:1.625;
+}
+/* The transparent half of the antialiased edge falls outside the canvas.
+   Carry its soft contact around the corners without stacking two inset rims. */
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  .kp-accordion[data-tiles] > .kp-disclosure-optical-shell:has(canvas[data-optical-ready]) {
+    --kp-scene-exterior-shadow:0 0 1px .35px color-mix(in srgb,currentColor 25%,transparent);
+  }
+}

@@ -1,0 +1,202 @@
+/* Native Input owns all behavior; separately measured paint planes never
+   intercept text, labels, password buttons or the native Clear target. */
+.kp-reference-input-shell {
+  position:relative;isolation:isolate;min-inline-size:0;inline-size:min(100%,18rem);
+  --kp-ref-input-surface:var(--surface-input,var(--surface-2));
+  --kp-ref-input-pigment:var(--kp-ref-input-surface);
+  --kp-ref-input-ink:var(--text-primary,var(--text));
+  --kp-ref-input-edge:var(--line-strong,var(--line));
+  --kp-ref-input-focus:var(--focus-color,var(--focus));
+  --kp-ref-input-actual-font:calc(var(--kp-ref-input-font) * var(--type-scale-body,1));
+  --kp-ref-input-line:calc(var(--type-line-body,1.45) + .05);
+  --kp-ref-input-painted-face:max(var(--kp-ref-input-face),calc(var(--kp-ref-input-actual-font) * var(--kp-ref-input-line) + 8px));
+  font-family:var(--font,system-ui,sans-serif);
+}
+.kp-reference-input-shell[data-reference-study="true"] {font-family:Geist,ui-sans-serif,system-ui,sans-serif}
+/* Calibrated neutral pigment only in the explicit stock parity specimen.
+   Product and custom Looks continue to inherit the actual input role. */
+:root:where([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell[data-reference-stock-role="true"] {--kp-ref-input-pigment:#343941;--kp-ref-input-ink:var(--role-input-glass-ink,#fff)}
+.kp-reference-input-shell .kp-reference-input {position:relative;z-index:1;width:100%;min-inline-size:0;gap:2px}
+.kp-reference-input-shell .ds-field-label {
+  font-family:inherit;font-size:calc(16px * var(--type-scale-body,1));line-height:calc(21px * var(--type-scale-body,1));font-weight:calc(var(--type-weight-body,450) - 50);color:var(--kp-ref-input-ink);padding-inline:0;
+}
+.kp-reference-input-shell .ds-input-container {
+  position:relative;box-sizing:border-box;min-inline-size:0;min-block-size:max(44px,var(--kp-ref-input-painted-face));
+  border:0;border-radius:999px;box-shadow:inset 0 0 0 1px var(--kp-ref-input-edge);background:var(--kp-ref-input-pigment);
+  gap:8px;padding-inline:calc(var(--kp-ref-input-pad) + 1px);align-items:center;
+}
+.kp-reference-input-shell[data-reference-geometry-ready="true"] .ds-input-container {
+  background:transparent;box-shadow:none;
+}
+.kp-reference-input-shell .kp-reference-input-plane {
+  position:absolute;box-sizing:border-box;pointer-events:none;z-index:0;border-radius:999px;
+  background:var(--kp-ref-input-pigment);isolation:isolate;
+  box-shadow:inset 0 0 0 1px var(--kp-ref-input-edge);
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+:root:where([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane {
+  box-shadow:0 0 0 .65px rgb(0 0 0 / .13),0 1.8px 4.2px rgb(0 0 0 / .10);
+}
+/* After paint the lens owns contact. Keep the extra keyline for fallback. */
+:root[data-mode='desktop'][data-material-tier='full'][data-transparency='full'] .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane:has(.kp-reference-input-canvas[data-optical-ready]) {
+  box-shadow:0 2px 3px rgb(0 0 0 / .035);
+}
+/* Independent interface lighting is separate from transmission. The
+   measured directional specular runs along the right curved shoulder,
+   a weaker left and bottom rim; no blue outline or top gray halo. */
+:root:where([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane::after {
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;
+  box-shadow:inset -2px 0 1px color-mix(in srgb,var(--kp-ref-input-ink) 39%,transparent),
+    inset 1.6px 0 1px color-mix(in srgb,var(--kp-ref-input-ink) 17%,transparent),
+    inset 0 -1.8px 1px color-mix(in srgb,var(--kp-ref-input-ink) 11%,transparent),
+    inset 0 1px .7px color-mix(in srgb,var(--kp-ref-input-ink) 3%,transparent);
+}
+.kp-reference-input-shell .kp-reference-input-canvas {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+/* Only a current visible frame in the effective Full desktop role may
+   retire native face fill. An immediate CSS policy withdrawal wins before
+   the renderer processes its lease/media observer. */
+@media (prefers-reduced-motion:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none) {
+  :root[data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-reference-input-shell[data-reference-stock-role='true'][data-reference-optical='eligible'] .kp-reference-input-plane:has(> .kp-reference-input-canvas[data-optical-ready]) {background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+  /* The ready renderer owns the bevel. Retain the native fallback on retirement. */
+  :root[data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal']) .kp-reference-input-shell[data-reference-stock-role='true'][data-reference-optical='eligible'] .kp-reference-input-plane:has(> .kp-reference-input-canvas[data-optical-ready])::after {content:none}
+}
+@media (prefers-reduced-transparency:reduce),(prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active),(hover:none) and (resolution > 2dppx),(pointer:coarse) and (resolution > 2dppx) {
+  .kp-reference-input-shell .kp-reference-input-plane:has(> .kp-reference-input-canvas[data-optical-ready]) {background:var(--kp-ref-input-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .kp-reference-input-shell .kp-reference-input-canvas {display:none!important}
+}
+@media (forced-colors:active),(prefers-contrast:more) {
+  .kp-reference-input-shell .kp-reference-input-plane:has(> .kp-reference-input-canvas[data-optical-ready]) {background:Canvas!important}
+}
+:root:not([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']) .kp-reference-input-shell .kp-reference-input-canvas,
+:root:not(:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell .kp-reference-input-canvas {display:none!important}
+.kp-reference-input-shell .kp-reference-input-plane[hidden]{display:none}
+.kp-reference-input-shell[data-reference-motion="enabled"] [data-reference-face="body"] {
+  transition:left 300ms cubic-bezier(.2,.8,.2,1),width 300ms cubic-bezier(.2,.8,.2,1);
+}
+:root:where([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell[data-reference-stock-role='true'][data-reference-backdrop="enabled"] .kp-reference-input-plane {
+  background:color-mix(in srgb,var(--kp-ref-input-pigment) 74%,transparent);
+  backdrop-filter:var(--kp-ref-fallback-filter);-webkit-backdrop-filter:var(--kp-ref-fallback-filter);
+}
+.kp-reference-input-shell .ds-input-container:focus-within {outline:2px solid var(--kp-ref-input-focus);outline-offset:1px}
+.kp-reference-input-shell[data-reference-geometry-ready="true"] .ds-input-container:focus-within {outline:none}
+.kp-reference-input-shell:has(.ds-input-container:focus-within) [data-reference-face="body"] {outline:2px solid var(--kp-ref-input-focus);outline-offset:1px}
+.kp-reference-input-shell[data-reference-drop-ready="true"]:has(button.ds-input-clear-target:focus-visible) [data-reference-face="body"] {outline:none}
+.kp-reference-input-shell[data-reference-drop-ready="true"]:has(button.ds-input-clear-target:focus-visible) [data-reference-face="drop"] {outline:2px solid var(--kp-ref-input-focus);outline-offset:2px}
+.kp-reference-input-shell:has(.has-error>.ds-input-container:not(:focus-within)) [data-reference-face="body"] {
+  outline:1px solid var(--state-error);
+}
+.kp-reference-input-shell .ds-input-container .ds-input {
+  font-family:inherit;font-size:var(--kp-ref-input-actual-font);font-weight:calc(var(--type-weight-body,450) + 50);line-height:var(--kp-ref-input-line);
+  color:var(--kp-ref-input-ink);box-sizing:border-box;min-block-size:max(44px,calc(var(--kp-ref-input-face) - 2px));
+  block-size:max(44px,calc(var(--kp-ref-input-painted-face) - 2px),calc(var(--kp-ref-input-actual-font) * var(--kp-ref-input-line) + 8px));padding:0;min-inline-size:0;
+}
+/* Only the visible, measured shell owns focus in the optical study.
+   Leave the native focus ring intact when that plane is absent. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  .kp-reference-input-shell[data-reference-geometry-ready="true"]:has([data-reference-face="body"]:not([hidden])) .ds-input:focus-visible { outline:none }
+}
+.kp-reference-input-shell .ds-input::placeholder {font-weight:400;color:color-mix(in srgb,var(--kp-ref-input-ink) 50%,transparent);opacity:1}
+.kp-reference-input-shell .ds-input-adornment,.kp-reference-input-shell .ds-input-icon {
+  color:var(--kp-ref-input-ink);opacity:.60;white-space:nowrap;margin:0;padding:0;
+  font-family:inherit;font-size:var(--kp-ref-input-actual-font);flex:none;
+}
+/* An inline SVG inherits the text baseline and its descender space. Center
+   a single glyph on the input axis without changing mixed text adornments. */
+.kp-reference-input-shell .ds-input-adornment > svg:only-child { display:block; }
+.kp-reference-input-shell .ds-input-adornment svg,.kp-reference-input-shell svg.ds-input-icon {inline-size:var(--kp-ref-input-icon);block-size:var(--kp-ref-input-icon)}
+.kp-reference-input-shell span.ds-input-clear-target {display:none}
+.kp-reference-input-shell .ds-input-container:has(button.ds-input-clear-target:last-child) {padding-inline-end:0}
+.kp-reference-input-shell button.ds-input-clear-target {
+  position:relative;display:grid;place-items:center;
+  min-inline-size:max(44px,var(--kp-ref-input-painted-face));inline-size:max(44px,var(--kp-ref-input-painted-face));
+  block-size:max(44px,var(--kp-ref-input-painted-face));flex:0 0 max(44px,var(--kp-ref-input-painted-face));
+  margin:0;padding:0;border:0;border-radius:999px;background:none;color:var(--kp-ref-input-ink);
+}
+.kp-reference-input-shell button.ds-input-clear-target svg {
+  position:absolute;inset-inline-end:calc((var(--kp-ref-input-painted-face) - var(--kp-ref-input-icon)) / 2);
+  inline-size:var(--kp-ref-input-icon);block-size:var(--kp-ref-input-icon);stroke-width:2.25;opacity:.7;
+}
+.kp-reference-input-shell[data-reference-motion="enabled"] button.ds-input-clear-target svg {
+  animation:kp-reference-input-cross 300ms 150ms cubic-bezier(.2,.8,.2,1) both;
+}
+.kp-reference-input-shell button.ds-input-clear-target:focus-visible {outline:2px solid var(--kp-ref-input-focus);outline-offset:-3px}
+/* Suppress a native focus ring only while the measured, real Clear drop owns
+   a visible replacement. Invalid/missing geometry keeps native focus. */
+.kp-reference-input-shell[data-reference-drop-ready="true"] button.ds-input-clear-target:focus-visible {outline:none}
+@keyframes kp-reference-input-cross {from{opacity:0;transform:scale(.4);filter:blur(6px)}to{opacity:.7;transform:scale(1);filter:blur(0px)}}
+.kp-reference-input-shell .ds-field-error {
+  align-self:start;max-inline-size:100%;box-sizing:border-box;overflow-wrap:anywhere;
+  border-radius:999px;padding:6px 14px;color:var(--state-error);
+  font-family:inherit;font-size:calc(14px * var(--type-scale-supporting,1));line-height:calc(20px * var(--type-scale-supporting,1));font-weight:calc(var(--type-weight-body,450) - 50);letter-spacing:.02em;
+  background:color-mix(in srgb,var(--state-error) 12%,transparent);
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+:root:where([data-theme='slate'][data-prism-appearance-choice='spatial-glass'][data-mode='desktop'][data-material-tier='full'][data-material-style='optical'][data-material-capability='backdrop'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-prism-content-tier='full']:is([data-motion='full'],[data-motion='refined'],[data-motion='minimal'])) .kp-reference-input-shell[data-reference-stock-role='true'][data-reference-backdrop="enabled"] .ds-field-error {backdrop-filter:var(--kp-ref-fallback-filter);-webkit-backdrop-filter:var(--kp-ref-fallback-filter)}
+.kp-reference-input-shell .ds-field-helper {font-size:calc(12px * var(--type-scale-supporting,1));line-height:calc(16px * var(--type-scale-supporting,1))}
+@media (max-width:639px) {.kp-reference-input-shell {--kp-ref-input-actual-font:max(16px,calc(var(--kp-ref-input-font) * var(--type-scale-body,1)))}}
+/* CSS immediately retires sampling and transitions even before the observer
+   commits the new policy; WAAPI is independently cancelled by the owner. */
+:root:is([data-prism-content-tier='solid'],[data-prism-content-tier='lightweight'],[data-material-tier='solid'],[data-material-capability='unsupported'],[data-material-capability='solid'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'],[data-motion='reduce']) .kp-reference-input-shell .kp-reference-input-plane,
+:root:is([data-prism-content-tier='solid'],[data-prism-content-tier='lightweight'],[data-material-tier='solid'],[data-material-capability='unsupported'],[data-material-capability='solid'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'],[data-motion='reduce']) .kp-reference-input-shell .ds-field-error {
+  background:var(--kp-ref-input-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+:root[data-motion='reduce'] .kp-reference-input-shell .kp-reference-input-plane,
+:root[data-motion='reduce'] .kp-reference-input-shell button.ds-input-clear-target svg {animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .kp-reference-input-shell .kp-reference-input-plane,.kp-reference-input-shell .ds-field-error {
+    background:var(--kp-ref-input-surface)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  }
+  .kp-reference-input-shell .kp-reference-input-plane,.kp-reference-input-shell button.ds-input-clear-target svg {
+    animation:none!important;transition:none!important;
+  }
+  .kp-reference-input-shell[data-reference-stock-role='true'] .kp-reference-input-plane {box-shadow:inset 0 0 0 1px var(--kp-ref-input-edge)!important}
+}
+@media (forced-colors:active),(prefers-contrast:more) {
+  .kp-reference-input-shell .kp-reference-input-plane {background:Canvas!important;box-shadow:none!important;border:1px solid ButtonText}
+  .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane::after {display:none}
+  .kp-reference-input-shell .kp-reference-input-canvas {display:none!important}
+  .kp-reference-input-shell .kp-reference-input-plane {outline-color:Highlight}
+  .kp-reference-input-shell .ds-field-error {background:Canvas;color:CanvasText}
+}
+
+:root:is([data-prism-content-tier='solid'],[data-prism-content-tier='lightweight'],[data-material-tier='solid'],[data-material-capability='unsupported'],[data-material-capability='solid'],[data-transparency='reduced'],[data-material-accessibility-fallback='active'],[data-motion='reduce']) .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane::after {display:none}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce) {
+  .kp-reference-input-shell .kp-reference-input-canvas {display:none!important}
+  .kp-reference-input-shell[data-reference-stock-role="true"] .kp-reference-input-plane::after {display:none}
+}
+
+/* Use the capsule edge itself for focus only while the full face is
+   registered. A fallback input keeps the ordinary external indicator. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  .kp-reference-input-shell[data-reference-stock-role="true"]:has(.ds-input:focus-visible)
+  [data-reference-face="body"]:has(> canvas[data-optical-ready]) {
+    outline-offset:-2px;
+  }
+}
+
+/* Keep the focus indicator and its perceptual lightness, without tinting
+   the glass rim. Only an admitted stock body may opt in. A custom focus
+   alias, the Clear target and the ordinary fallback keep their own ink. */
+@supports (outline-color: oklch(from currentColor l 0 h)) {
+  @media (forced-colors:none) and (prefers-contrast:no-preference) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) {
+    .kp-reference-input-shell[data-reference-neutral-focus="true"]:has(.ds-input:focus-visible)
+    [data-reference-face="body"]:has(> .kp-reference-input-canvas[data-optical-ready]) {
+      outline-color:oklch(from var(--kp-ref-input-focus) l 0 h);
+    }
+  }
+}
+
+/* A disabled field is one composited object. The native wrapper dims
+   its content by default, but its optical plane is a sibling. Dim them
+   together, leaving independent labels, errors and helper text alone. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  .kp-reference-input-shell[data-reference-stock-role='true']:has(.ds-input:disabled):not(:has(.ds-field-message,.ds-field-label)) {
+    opacity:var(--role-input-disabled-opacity,.4);
+  }
+  .kp-reference-input-shell[data-reference-stock-role='true']:has(.ds-input:disabled):not(:has(.ds-field-message,.ds-field-label)) > .ds-field-wrapper.is-disabled {
+    opacity:1;
+  }
+  .kp-reference-input-shell[data-reference-stock-role='true']:has(.ds-input:disabled):has(.ds-field-message,.ds-field-label) > .kp-reference-input-plane {
+    opacity:var(--role-input-disabled-opacity,.4);
+  }
+}
