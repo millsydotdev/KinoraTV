@@ -2403,6 +2403,42 @@ function useStoreValue(
           playlistAuthority.current !== owner.playlists || !canPublishProfileRestore()) return false
       return admittedPlaylistChannel === channel && live.index.get(channel.id) === channel
     }
+    // Opt-in native smoke receipt. Keep it boolean-only: never expose source
+    // URLs, channel labels, profile identifiers, tokens or catalogue content.
+    const diagnoseStreamRetention = (channel: Channel) => {
+      const live = tuningOwner.current
+      const generationCurrent = currentGeneration()
+      const ownerPresent = !!owner
+      const capturedOwnerCurrent = !!owner && live === owner
+      const channelIndexCurrent = !!owner && owner.index === channelIndex
+      const playlistSnapshotCurrent = !!owner && owner.playlists === playlists
+      const profileSnapshotCurrent = !!owner && owner.profile === renderedWriteOwner
+      const playlistAuthorityCurrent = !!owner && playlistAuthority.current === owner.playlists
+      const profileWriteAllowed = canPublishProfileRestore()
+      const targetMatchesChannel = 'id' in target && target.id === channel.id && target.sourceId === channel.sourceId
+      const resolvedChannelMatches = resolve() === channel
+      const admittedPlaylistOccurrenceMatches = admittedPlaylistChannel === channel
+      const liveIndexOccurrenceMatches = !!live && live.index.get(channel.id) === channel
+      const canRetainExactPlaylistOccurrence = ownerPresent && !!live && pairingRevision === null &&
+        targetMatchesChannel && !!channel.sourceId && profileSnapshotCurrent && owner.playlists === live.playlists &&
+        playlistAuthorityCurrent && profileWriteAllowed && admittedPlaylistOccurrenceMatches && liveIndexOccurrenceMatches
+      return {
+        generationCurrent,
+        ownerPresent,
+        capturedOwnerCurrent,
+        channelIndexCurrent,
+        playlistSnapshotCurrent,
+        profileSnapshotCurrent,
+        playlistAuthorityCurrent,
+        profileWriteAllowed,
+        targetMatchesChannel,
+        resolvedChannelMatches,
+        admittedPlaylistOccurrenceMatches,
+        liveIndexOccurrenceMatches,
+        pairingRevisionAbsent: pairingRevision === null,
+        retained: generationCurrent && (resolvedChannelMatches || canRetainExactPlaylistOccurrence),
+      }
+    }
     // Sequential cold restore publishes other portals while an already admitted
     // Stalker stream opens. Keep only the very same source row and channel.
     const retainsStalker = (channel: Channel, sourceId: string, publication: number) => {
@@ -2414,7 +2450,7 @@ function useStoreValue(
       return source?.label === 'Stalker Portal' && source.stalkerPublication === publication &&
         playlistAuthority.current.find(row => row.id === sourceId) === source
     }
-    return Object.assign(resolve, { owner, retainsStream, retainsStalker })
+    return Object.assign(resolve, { owner, retainsStream, retainsStalker, diagnoseStreamRetention })
   }, [channelIndex, playlists, renderedWriteOwner, canPublishProfileRestore, pairingRevision, clientSync.channels,
     clientSync.serverUrl, clientSync.authToken, clientSync.tlsFingerprint])
   const findChannel = useCallback((id: string): Channel | undefined => channelIndex.get(id), [channelIndex])

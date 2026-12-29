@@ -176,3 +176,25 @@ it('does not expire the restored status while its actual scroll entry or dismiss
     else Reflect.deleteProperty(window, 'visualViewport')
   }
 })
+
+it('moves keyboard focus to main when the Skip link is activated', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const previousHash = window.location.hash
+  try {
+    await act(async () => root.render(<Fixture player={false} />))
+    const link = host.querySelector<HTMLAnchorElement>('.skip-link')!
+    const main = host.querySelector<HTMLElement>('#main')!
+    await act(async () => {
+      link.focus()
+      link.click()
+    })
+    expect(window.location.hash).toBe('#main')
+    expect(document.activeElement).toBe(main)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    window.history.replaceState(null, '', previousHash || '/')
+  }
+})

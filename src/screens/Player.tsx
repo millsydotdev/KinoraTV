@@ -1290,6 +1290,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         subtitle: channelItem ? (programme?.title ?? undefined) : ('series' in item && item.series ? ('title' in item.series ? item.series.title : item.series.name) : undefined),
         channel: channelItem ?? undefined,
         sourceAdmission: channelOwner && channelItem ? () => channelOwner.retainsStream(channelItem) : undefined,
+        sourceAdmissionDiagnostics: channelOwner && channelItem ? () => channelOwner.diagnoseStreamRetention(channelItem) : undefined,
         sourceOwner: channelOwner?.owner ?? null,
         isLive: channelItem !== null,
         duration: metadataDurationSec,

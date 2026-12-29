@@ -176,6 +176,8 @@ describe('VoiceSearchButton component', () => {
     expect(onNextEpisode).not.toHaveBeenCalled()
     const review=host.querySelector('[aria-label="Review voice command"]')!
     expect(review.textContent).toContain('next episode')
+    expect(host.querySelector('.voice-btn-wrap > [role="status"][aria-live="polite"]')?.textContent).toContain('Proposed action: Playback: next episode')
+    expect(host.querySelector('.voice-search-btn')?.getAttribute('aria-controls')).toBe('voice-command-review')
     const run=[...review.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Run voice command')!
     expect(run).toBeTruthy()
     await act(async()=>run.click())

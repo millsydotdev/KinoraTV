@@ -8,6 +8,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { guideProofExpression, readFixtureStart } from './guide-profile-proof.mjs'
 import { readCaptionRaster } from './caption-raster.mjs'
+import { serialize091PreWakeReceipt } from './diagnostic-receipts.mjs'
 import { nativeControlActionableSource } from './control-readiness.mjs'
 import { initialPlaybackProbeScript, volumePlanScript, volumePointerReadyScript, volumeFocusedScript, volumeReceiptScript } from './initial-playback-trace.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
@@ -905,6 +906,10 @@ try {
 
   if (phase === 'sleep-night-091') {
     assert.equal(kind,'dev')
+    await js(`window.__091AdmissionRetirements=[];
+      window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__={onLiveAdmissionRetired(receipt){
+        if(window.__091AdmissionRetirements.length<8)window.__091AdmissionRetirements.push(receipt)
+      }};return true`)
     const formatUrl=S1+'/formats.m3u'
     assert.match(await addUrl(formatUrl,'091 Formats')??'',/Playlist read: 7 channels/)
     assert.ok(await until(`location.pathname==='/sources'`,15000),'Formats preview never received durable Add Source acknowledgement')
@@ -1024,21 +1029,30 @@ try {
     await capture('091-native-night-off.png')
     const recoverNightOwner091=async()=>{
       const recovery=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),stage=document.querySelector('[data-testid="player-recovery-stage"]');
-        return {active:!!p?.classList.contains('is-recovering')&&!!stage,route:location.pathname,phase:stage?.getAttribute('data-recovery-phase')??null,
-          text:stage?.textContent?.trim()??null,source:v?.currentSrc??null,ready:v?.readyState??null,paused:v?.paused??null,time:v?.currentTime??null}`)
+        return {active:!!p?.classList.contains('is-recovering')&&!!stage,routeMatches:location.pathname===${JSON.stringify(formatPath)},
+          phase:stage?.getAttribute('data-recovery-phase')??null,hasVideo:!!v,ready:v?.readyState??null,paused:v?.paused??null,time:v?.currentTime??null}`)
       if(!recovery.active)return false
       const currentFormatOwner=await readFormatOwner()
       const before=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),stage=document.querySelector('[data-testid="player-recovery-stage"]');
-        const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,source:e.src,sameNightVideo:e.video===window.__091NightVideo,
+        const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,hasSource:!!e.src,
+          sameNightVideo:e.video===window.__091NightVideo,sameNightSource:e.src===window.__091NightSource,
           time:e.time,ready:e.ready,network:e.network,paused:e.paused,seeking:e.seeking,width:e.width,height:e.height,error:e.error,at:e.at}));
-        return {route:location.pathname,playerClasses:p?.className??null,samePlayer:p===window.__091NightPlayer,sameVideo:v===window.__091NightVideo,
-          sameSource:v?.currentSrc===window.__091NightSource,video:v?{source:v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,
-            time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,phase:stage?.getAttribute('data-recovery-phase')??null,
-          recoveryText:stage?.textContent?.trim()??null,fallbackNotice:document.querySelector('.player-fallback-banner')?.textContent?.trim()??null,
-          active:document.activeElement instanceof Element?{tag:document.activeElement.tagName,label:document.activeElement.getAttribute('aria-label')}:null,
-          retry:document.querySelector('[data-testid="recovery-retry-btn"]')?.textContent?.trim()??null,liveStatus:document.querySelector('.player-live-badge')?.textContent?.trim()??null,
+        const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({routeMatches:location.pathname===${JSON.stringify(formatPath)},route:location.pathname,playerClasses:p?.className??null,samePlayer:p===window.__091NightPlayer,sameVideo:v===window.__091NightVideo,
+          sameNightSource:v?.currentSrc===window.__091NightSource,video:v?{hasSource:!!v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,
+            time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,recoveryPhase:stage?.getAttribute('data-recovery-phase')??null,
+          recoveryStagePresent:!!stage,fallbackNoticePresent:!!document.querySelector('.player-fallback-banner'),
+          recoveryText:stage?.textContent??null,fallbackNoticeText:document.querySelector('.player-fallback-banner')?.textContent??null,
+          liveStatusText:document.querySelector('.player-live-badge')?.textContent??null,
+          active:document.activeElement instanceof Element?{tag:document.activeElement.tagName,hasId:Boolean(document.activeElement.id),
+            label:document.activeElement.getAttribute('aria-label'),text:document.activeElement.textContent,
+            focusable:document.activeElement.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+            inPlayer:Boolean(p?.contains(document.activeElement))}:null,
+          retryText:document.querySelector('[data-testid="recovery-retry-btn"]')?.textContent??null,
+          retryButtonPresent:!!document.querySelector('[data-testid="recovery-retry-btn"]'),
+          retryButtonEnabled:!!document.querySelector('[data-testid="recovery-retry-btn"]')&&!document.querySelector('[data-testid="recovery-retry-btn"]').disabled,
+          liveStatusPresent:!!document.querySelector('.player-live-badge'),
           events,mediaEventMark:window.__091MediaEvents?.length??0}`)
-      note('091 exact admitted owner entered actual recovery',JSON.stringify({expectedFormatOwner:formatOwner,currentFormatOwner,recovery,before}))
+      note('091 exact admitted owner entered actual recovery',JSON.stringify({savedOwnerUnchanged:JSON.stringify(currentFormatOwner)===JSON.stringify(formatOwner),recovery,before}))
       assert.deepEqual(currentFormatOwner,formatOwner,'Persisted Format Live source/channel identity changed before supported recovery')
       await clickStableNative('[data-testid="recovery-channels-btn"]','091-recovery-choose-channel',{route:formatPath})
       assert.ok(await until(`location.pathname===${JSON.stringify(formatPath)}&&!!document.querySelector('[data-testid="bh-level-browse"]')`,10000),
@@ -1108,21 +1122,25 @@ try {
     // no-op. Observe real movement on the admitted shell before clicking.
     const reveal091=async(label='programme-hud')=>{
       await js('delete window.__091WakePre;return true')
-      const hiddenBefore091=await until(`(()=>{const ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');if(!p||!v||!v.currentSrc||!b||p.classList.contains('is-recovering'))return null;const cs=getComputedStyle(b);if(!p.classList.contains('controls-hidden')||!(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01))return null;window.__091WakePre={p,v,src:v.currentSrc};return {samePlayer:true,sameVideo:true,source:v.currentSrc,hiddenClass:true,opacity:cs.opacity,visibility:cs.visibility,pointerEvents:cs.pointerEvents}})()`,10000)
+      const hiddenBefore091=await until(`(()=>{const ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');if(!p||!v||!v.currentSrc||!b||p.classList.contains('is-recovering'))return null;const cs=getComputedStyle(b);if(!p.classList.contains('controls-hidden')||!(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01))return null;window.__091WakePre={p,v,src:v.currentSrc};const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({samePlayer:true,sameVideo:true,source:v.currentSrc,hiddenClass:true,opacity:cs.opacity,visibility:cs.visibility,pointerEvents:cs.pointerEvents})})()`,10000)
       if(!hiddenBefore091){
         const currentFormatOwner=await readFormatOwner()
-        const visibility=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),b=p?.querySelector('.player-bottom'),s=b?getComputedStyle(b):null;
-          const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,source:e.src,sameNightVideo:e.video===window.__091NightVideo,
-            time:e.time,ready:e.ready,network:e.network,paused:e.paused,seeking:e.seeking,width:e.width,height:e.height,error:e.error,at:e.at}));return {path:location.pathname,playerCount:document.querySelectorAll('.player').length,videoCount:document.querySelectorAll('video.player-video').length,
+        const visibility=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),b=p?.querySelector('.player-bottom'),s=b?getComputedStyle(b):null,
+          stage=document.querySelector('[data-testid="player-recovery-stage"]'),retry=document.querySelector('[data-testid="recovery-retry-btn"]'),live=document.querySelector('.player-live-badge'),active=document.activeElement;
+          const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,hasSource:!!e.src,sameNightVideo:e.video===window.__091NightVideo,sameNightSource:e.src===window.__091NightSource,
+            time:e.time,ready:e.ready,network:e.network,paused:e.paused,seeking:e.seeking,width:e.width,height:e.height,error:e.error,at:e.at}));const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({route:location.pathname,playerCount:document.querySelectorAll('.player').length,videoCount:document.querySelectorAll('video.player-video').length,
           sameNightPlayer:p===window.__091NightPlayer,sameNightVideo:v===window.__091NightVideo,sameNightSource:v?.currentSrc===window.__091NightSource,
-          expectedSource:window.__091NightSource??null,hasSource:!!v?.currentSrc,video:v?{source:v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,
+          hasSource:!!v?.currentSrc,video:v?{hasSource:!!v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,
           playerClasses:p?.className??null,controlsHidden:p?.classList.contains('controls-hidden')??null,
-          bottom:s?{display:s.display,visibility:s.visibility,opacity:s.opacity,pointerEvents:s.pointerEvents}:null,recoveryPhase:document.querySelector('[data-testid="player-recovery-stage"]')?.getAttribute('data-recovery-phase')??null,
-          recoveryText:document.querySelector('[data-testid="player-recovery-stage"]')?.textContent?.trim()??null,fallbackNotice:document.querySelector('.player-fallback-banner')?.textContent?.trim()??null,
-          liveStatus:document.querySelector('.player-live-badge')?.textContent?.trim()??null,retry:document.querySelector('[data-testid="recovery-retry-btn"]')?.textContent?.trim()??null,
-          active:document.activeElement instanceof Element?{tag:document.activeElement.tagName,label:document.activeElement.getAttribute('aria-label'),text:document.activeElement.textContent?.trim().slice(0,120)}:null,
-          drawerCount:document.querySelectorAll('.player-drawer').length,menuCount:document.querySelectorAll('.menu-pop').length,preOwnerPresent:!!window.__091WakePre,events}`)
-        note('091 actual HUD pre-wake visibility state',JSON.stringify({expectedFormatOwner:formatOwner,currentFormatOwner,visibility}))
+          bottom:s?{display:s.display,visibility:s.visibility,opacity:s.opacity,pointerEvents:s.pointerEvents}:null,recoveryPhase:stage?.getAttribute('data-recovery-phase')??null,
+          recoveryStagePresent:!!stage,fallbackNoticePresent:!!document.querySelector('.player-fallback-banner'),liveStatusPresent:!!live,
+          recoveryText:stage?.textContent??null,fallbackNoticeText:document.querySelector('.player-fallback-banner')?.textContent??null,liveStatusText:live?.textContent??null,retryText:retry?.textContent??null,
+          retryButtonPresent:!!retry,retryButtonEnabled:!!retry&&!retry.disabled,
+          admissionRetirements:window.__091AdmissionRetirements??[],
+          active:active instanceof Element?{tag:active.tagName,hasId:Boolean(active.id),label:active.getAttribute('aria-label'),text:active.textContent,focusable:active.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+            inPlayer:Boolean(p?.contains(active)),isBody:active===document.body,isDocumentElement:active===document.documentElement}:null,
+          routeMatches:location.pathname===${JSON.stringify(formatPath)},drawerCount:document.querySelectorAll('.player-drawer').length,menuCount:document.querySelectorAll('.menu-pop').length,preOwnerPresent:!!window.__091WakePre,events})`)
+        note('091 actual HUD pre-wake visibility state',JSON.stringify({savedOwnerUnchanged:JSON.stringify(currentFormatOwner)===JSON.stringify(formatOwner),visibility}))
       }
       assert.ok(hiddenBefore091,'The exact current player HUD must be visually hidden before a trusted wake gesture: '+JSON.stringify(hiddenBefore091??await js(`const p=document.querySelector('.player'),b=p?.querySelector('.player-bottom'),s=b?getComputedStyle(b):null;return {classes:p?.className??null,display:s?.display??null,visibility:s?.visibility??null,opacity:s?.opacity??null,drawerCount:document.querySelectorAll('.player-drawer').length,menuCount:document.querySelectorAll('.menu-pop').length}`)))
       // PersistentPlayerDock is a sibling of the route shell, not its child.

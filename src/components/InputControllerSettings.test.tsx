@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InputControllerSettings } from './InputControllerSettings'
 import {
   loadInputConfig,
@@ -66,6 +66,50 @@ describe('InputControllerSettings component', () => {
     expect(list).not.toBeNull()
     expect(list?.textContent).toContain('Sony DualShock 4 Wireless Controller')
     expect(list?.textContent).toContain('PlayStation Controller (PS4 / PS5)')
+  })
+
+  it('reports a throwing gamepad scan without retaining stale success or claiming no controllers', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    const getGamepads = vi.fn()
+      .mockReturnValueOnce([{ connected: true }])
+      .mockImplementationOnce(() => { throw new DOMException('synthetic blocked scan', 'SecurityError') })
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getGamepads })
+    try {
+      act(() => root!.render(<InputControllerSettings />))
+      const scan = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Scan for Controllers'))!
+      const status = document.querySelector<HTMLElement>('[data-testid="input-status-msg"]')!
+      expect(status.textContent).toBe('')
+
+      act(() => scan.click())
+      expect(status.textContent).toContain('Detected 1 connected controller.')
+
+      act(() => scan.click())
+      expect(getGamepads).toHaveBeenCalledTimes(2)
+      expect(status.getAttribute('role')).toBe('status')
+      expect(status.getAttribute('aria-live')).toBe('polite')
+      expect(status.textContent).toContain('Controller detection could not be checked.')
+      expect(status.textContent).toContain('Keyboard controls and the live input tester remain available.')
+      expect(status.textContent).not.toContain('Detected')
+      expect(status.textContent).not.toContain('No controllers found')
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'getGamepads', descriptor)
+      else Reflect.deleteProperty(navigator, 'getGamepads')
+    }
+  })
+
+  it('keeps the unsupported API outcome distinct from a failed controller scan', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: undefined })
+    try {
+      act(() => root!.render(<InputControllerSettings />))
+      const scan = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Scan for Controllers'))!
+      const status = document.querySelector<HTMLElement>('[data-testid="input-status-msg"]')!
+      act(() => scan.click())
+      expect(status.textContent).toBe('Gamepad API is not available in this environment.')
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'getGamepads', descriptor)
+      else Reflect.deleteProperty(navigator, 'getGamepads')
+    }
   })
 
   it('updates live input tester when any remote or controller event is reported', () => {

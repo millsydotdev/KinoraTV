@@ -1023,6 +1023,7 @@ export function LiveTV() {
         sourceAdmission: owned.state === 'ready' && owned.publication !== undefined
           ? () => resolve.retainsStalker(c, chosen.sourceId, owned.publication!)
           : () => resolve.retainsStream(c),
+        sourceAdmissionDiagnostics: () => resolve.diagnoseStreamRetention(c),
         sourceOwner: resolve.owner,
         isLive: true,
         sourceId: owned.state === 'ready' ? chosen.sourceId : c.sourceId ?? undefined,

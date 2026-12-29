@@ -113,16 +113,20 @@ export function InputControllerSettings() {
   }
 
   const handleScanControllers = () => {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      setStatusMessage('Gamepad API is not available in this environment.')
-      return
-    }
-    const raw = navigator.getGamepads() || []
-    const found = Array.from(raw).filter((g): g is Gamepad => Boolean(g && g.connected))
-    if (found.length === 0) {
-      setStatusMessage('No controllers found yet. Wake your Xbox, PlayStation, or USB/Bluetooth gamepad by pressing any button.')
-    } else {
-      setStatusMessage(`Detected ${found.length} connected ${found.length === 1 ? 'controller' : 'controllers'}.`)
+    try {
+      if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+        setStatusMessage('Gamepad API is not available in this environment.')
+        return
+      }
+      const raw = navigator.getGamepads()
+      const found = Array.from(raw).filter((g): g is Gamepad => Boolean(g && g.connected))
+      if (found.length === 0) {
+        setStatusMessage('No controllers found yet. Wake your Xbox, PlayStation, or USB/Bluetooth gamepad by pressing any button.')
+      } else {
+        setStatusMessage(`Detected ${found.length} connected ${found.length === 1 ? 'controller' : 'controllers'}.`)
+      }
+    } catch {
+      setStatusMessage('Controller detection could not be checked. Keyboard controls and the live input tester remain available.')
     }
   }
 
@@ -320,11 +324,9 @@ export function InputControllerSettings() {
               <Icon name="refresh" size={14} />
               Scan for Controllers
             </button>
-            {statusMessage && (
-              <span className="faint" role="status" aria-live="polite" data-testid="input-status-msg">
-                {statusMessage}
-              </span>
-            )}
+            <span className="faint" role="status" aria-live="polite" data-testid="input-status-msg">
+              {statusMessage}
+            </span>
           </div>
         </div>
       </div>

@@ -84,6 +84,7 @@ describe('Universal PlaybackContext', () => {
       root.unmount()
     })
     host.remove()
+    delete window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__
     vi.restoreAllMocks()
   })
 
@@ -524,6 +525,100 @@ describe('Universal PlaybackContext', () => {
     },
   )
 
+  it('keeps an admitted live decoder through Night Mode audio preference changes', async () => {
+    const channel: Channel = {
+      id: 'fixture~night', sourceId: 'fixture', number: 1, name: 'Night Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'N', tone: 'neutral' }, streamUrl: 'https://fixture.invalid/live.m3u8',
+      hd: false, tvgId: 'fixture.live',
+    }
+    const source: PlaylistSource = {
+      id: 'fixture', name: 'Fixture', origin: 'file', url: null, label: 'Fixture',
+      addedAt: 1, status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1,
+      channels: [channel], entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+    }
+    let store!: ReturnType<typeof useStore>
+    function StoreProbe() { store = useStore(); return null }
+    const opened = { session: 99, format: 'direct' as const, url: 'http://kstream.localhost/night-live.mp4' }
+    const open = vi.spyOn(native, 'openStream').mockResolvedValue(opened)
+    const close = vi.spyOn(native, 'closeStream').mockResolvedValue()
+    const receipts: unknown[] = []
+    window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__ = { onLiveAdmissionRetired: receipt => receipts.push(receipt) }
+    await act(async () => root.render(<StoreProvider initialPlaylists={[source]}><PlaybackProvider><StoreProbe /><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    const resolve = store.captureChannelTune({ id: channel.id, sourceId: channel.sourceId })
+    expect(resolve()).toBe(channel)
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:' + channel.id, streamUrl: channel.streamUrl!, title: channel.name,
+      isLive: true, channel, sourceId: channel.sourceId!, sourceOwner: resolve.owner,
+      sourceAdmission: () => resolve() === channel && resolve.retainsStream(channel),
+    }))
+    expect(currentContext?.activeStream?.sourceAdmission?.()).toBe(true)
+    const video = currentContext!.videoRef.current!
+    const pause = vi.spyOn(video, 'pause')
+    const originalStream = currentContext!.activeStream
+    const originalCatalogue = store.channels
+    await act(async () => currentContext?.setAudioEnhancerSettings({ dialogueBoost: false, nightMode: true, volumeBoost: 1, audioDelayMs: 0, autoLoudness: false, eqPreset: 'flat', eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }))
+    expect(currentContext?.activeStream).toBe(originalStream)
+    expect(currentContext?.activeStream?.sourceAdmission?.()).toBe(true)
+    await act(async () => currentContext?.setAudioEnhancerSettings({ dialogueBoost: false, nightMode: false, volumeBoost: 1, audioDelayMs: 0, autoLoudness: false, eqPreset: 'flat', eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }))
+    expect(store.channels).toBe(originalCatalogue)
+    expect(currentContext?.activeStream).toBe(originalStream)
+    expect(currentContext?.activeStream?.sourceAdmission?.()).toBe(true)
+    expect(currentContext?.videoRef.current).toBe(video)
+    expect(video.getAttribute('src')).toBe(opened.url)
+    expect(receipts).toHaveLength(0)
+    expect(pause).not.toHaveBeenCalled()
+    expect(open).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('reports the exact stale channel owner while preserving source-removal retirement', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(false)
+    const channel: Channel = {
+      id: 'fixture~retired', sourceId: 'fixture', number: 1, name: 'Retired Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'R', tone: 'neutral' }, streamUrl: 'https://fixture.invalid/retired.m3u8',
+      hd: false, tvgId: 'fixture.retired',
+    }
+    const source: PlaylistSource = {
+      id: 'fixture', name: 'Fixture', origin: 'file', url: null, label: 'Fixture',
+      addedAt: 1, status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1,
+      channels: [channel], entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+    }
+    let store!: ReturnType<typeof useStore>
+    function StoreProbe() { store = useStore(); return null }
+    const receipts: unknown[] = []
+    window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__ = { onLiveAdmissionRetired: receipt => {
+      receipts.push(receipt)
+      throw new Error('Test-only observer must not alter playback')
+    } }
+    vi.spyOn(native, 'openStream').mockResolvedValue({ url: 'http://kstream.localhost/retired.mp4', session: 1, format: 'direct' })
+    try {
+      await act(async () => root.render(<StoreProvider initialPlaylists={[source]}><PlaybackProvider><StoreProbe /><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+      const resolve = store.captureChannelTune({ id: channel.id, sourceId: channel.sourceId })
+      await act(async () => currentContext?.playStream({
+        ref: 'channel:' + channel.id, streamUrl: channel.streamUrl!, title: channel.name,
+        isLive: true, channel, sourceId: channel.sourceId!, sourceOwner: resolve.owner,
+        sourceAdmission: () => resolve() === channel && resolve.retainsStream(channel),
+        sourceAdmissionDiagnostics: () => resolve.diagnoseStreamRetention(channel),
+      }))
+      expect(currentContext?.activeStream?.sourceAdmission?.()).toBe(true)
+      expect(receipts).toHaveLength(0)
+      await act(async () => { expect(await store.removePlaylist(source.id)).toBe('session') })
+      expect(currentContext?.activeStream).toBeNull()
+      expect(receipts).toHaveLength(1)
+      expect(receipts[0]).toMatchObject({
+        event: 'live-admission-retired',
+        nightMode: false,
+        admission: { failedAt: 'source-admission-rejected', sourceAdmissionResult: false },
+        sourceOwner: { generationCurrent: true, ownerPresent: true, capturedOwnerCurrent: false,
+          retained: false, resolvedChannelMatches: false },
+      })
+    } finally {
+      delete window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__
+    }
+  })
+
   it.each([false, true])('retires active playback on session-only source removal, preserving replacement=%s', async replacement => {
     vi.mocked(native.inNativeShell).mockReturnValue(false)
     const channel: Channel = {
@@ -545,9 +640,11 @@ describe('Universal PlaybackContext', () => {
     }))
     await act(async () => root.render(<StoreProvider initialPlaylists={[source]}><PlaybackProvider><StoreProbe/><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
     const resolve = store.captureChannelTune({ id: channel.id, sourceId: channel.sourceId })
+    const diagnose = vi.fn(() => resolve.diagnoseStreamRetention(channel))
     await act(async () => currentContext?.playStream({
       ref: 'channel:fixture', streamUrl: channel.streamUrl!, title: 'Fixture', isLive: true,
       channel, sourceOwner: resolve.owner, sourceAdmission: () => resolve() === channel,
+      sourceAdmissionDiagnostics: diagnose,
     }))
     expect(currentContext?.activeStream?.ref).toBe('channel:fixture')
     await act(async () => {
@@ -555,6 +652,7 @@ describe('Universal PlaybackContext', () => {
       if (replacement) currentContext?.playStream({ ref: 'channel:replacement', streamUrl: 'https://example.invalid/two.mp4', title: 'Replacement', isLive: true })
     })
     expect(currentContext?.activeStream?.ref ?? null).toBe(replacement ? 'channel:replacement' : null)
+    expect(diagnose).not.toHaveBeenCalled()
   })
 
 

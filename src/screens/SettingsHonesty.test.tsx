@@ -2057,7 +2057,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.activeElement).toBe(input)
     expect(input.getAttribute('aria-expanded')).toBe('true')
     const listbox=scope.querySelector('[role="listbox"]')!
-    expect(input.getAttribute('aria-controls')).toBe(listbox.id)
+    const popup=scope.querySelector<HTMLElement>('.settings-search-results')!
+    expect(popup.contains(listbox)).toBe(true)
+    expect(input.getAttribute('aria-controls')).toBe(popup.id)
     expect([...listbox.querySelectorAll('.settings-search-result')].map(result=>result.getAttribute('aria-label'))).toEqual(['Parental Lock PIN'])
     await fixture.run(async()=>input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})))
     await fixture.settle()
@@ -2106,10 +2108,13 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       await fixture.run(async()=>input!.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})))
     }
     const ownResults=()=>{
+      const popup=scope.querySelector<HTMLElement>('.settings-search-results')
       const listbox=scope.querySelector('[role="listbox"]')
       expect(input!.getAttribute('aria-expanded')).toBe('true')
+      expect(popup).not.toBeNull()
       expect(listbox).not.toBeNull()
-      expect(input!.getAttribute('aria-controls')).toBe(listbox!.id)
+      expect(popup!.contains(listbox)).toBe(true)
+      expect(input!.getAttribute('aria-controls')).toBe(popup!.id)
       return [...listbox!.querySelectorAll<HTMLButtonElement>('.settings-search-result')]
     }
     const protectedKeys=['kinora.profiles.v1','kinora.active_profile.v1','kinora.prefs.v2','kinora.parental_pin.v1','kinora.parental_pin_secure.v1']
@@ -2173,9 +2178,16 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await query('')
     expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
     await query('no such control')
-    expect(scope.querySelector('.settings-search-results [role="status"]')?.textContent).toBe('No matching settings.')
+    const noResultsPopup = scope.querySelector<HTMLElement>('.settings-search-results')
+    const noResultsStatus = scope.querySelector<HTMLElement>('.settings-search-results [role="status"]')
+    expect(noResultsStatus?.textContent).toBe('No matching settings.')
+    expect(input!.getAttribute('aria-expanded')).toBe('true')
+    expect(noResultsPopup?.contains(noResultsStatus)).toBe(true)
+    expect(input!.getAttribute('aria-controls')).toBe(noResultsPopup?.id)
     await press('Escape')
     expect(input?.value).toBe('')
+    expect(input!.getAttribute('aria-expanded')).toBe('false')
+    expect(input!.getAttribute('aria-controls')).toBeNull()
     expect(fixture.host.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/profiles?highlight=set-add-household-profile')
 
     const settingCases: ReadonlyArray<readonly [string, string, string, string]> = [

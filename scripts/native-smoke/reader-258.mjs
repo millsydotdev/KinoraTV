@@ -9,8 +9,8 @@ import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {deflateSync} from 'node:zlib'
 
-export function computedRoleMatches(expected, actual, elementTag) {
- return actual===expected||(expected==='img'&&actual==='image'&&elementTag==='IMG')
+export function computedRoleMatches(expected, actual, elementTag, explicitRole=null) {
+ return actual===expected||(expected==='img'&&actual==='image'&&(elementTag==='IMG'||(elementTag==='CANVAS'&&explicitRole==='img')))
 }
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -126,8 +126,9 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   assert.equal(await js('return document.querySelectorAll(arguments[0]).length',selector),1)
   const id=await element(selector),actual={selector,role:await wd('GET',S+'/element/'+id+'/computedrole'),label:await wd('GET',S+'/element/'+id+'/computedlabel')}
   const elementTag=await js('return document.querySelector(arguments[0])?.tagName??null',selector)
-  const observed={...actual,elementTag};report.accessibility.push(observed)
-  if(role!==null)assert.ok(computedRoleMatches(role,actual.role,elementTag),'Unexpected native computed role: '+JSON.stringify(observed))
+  const explicitRole=await js('return document.querySelector(arguments[0])?.getAttribute("role")??null',selector)
+  const observed={...actual,elementTag,explicitRole};report.accessibility.push(observed)
+  if(role!==null)assert.ok(computedRoleMatches(role,actual.role,elementTag,explicitRole),'Unexpected native computed role: '+JSON.stringify(observed))
   else assert.ok(typeof actual.role==='string'&&actual.role.length>0,'Native computed role unavailable: '+JSON.stringify(observed))
   if(Array.isArray(label))assert.ok(label.includes(actual.label),'Unexpected native computed label: '+JSON.stringify(actual))
   else assert.equal(actual.label,label)

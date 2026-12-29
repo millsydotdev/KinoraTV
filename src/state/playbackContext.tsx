@@ -135,6 +135,8 @@ export interface ActiveStreamItem {
   subtitle?: string
   channel?: Channel
   sourceAdmission?: () => boolean
+  /** Opt-in, boolean-only receipt for native source-owner diagnosis. */
+  sourceAdmissionDiagnostics?: () => Record<string, boolean>
   sourceOwner?: object | null
   isLive?: boolean
   programmeArt?: string
@@ -148,6 +150,43 @@ export interface ActiveStreamItem {
   httpReferrer?: string
   customHeaders?: Record<string, string>
   edl?: EdlEntry[] | string
+}
+
+type NativeLiveAdmissionReceipt = {
+  event: 'live-admission-retired'
+  wallClockMs: number
+  monotonicMs: number
+  nightMode: boolean
+  admission: Readonly<Record<string, boolean | null | string>>
+  sourceOwner: Readonly<Record<string, boolean>> | null
+  decoder: {
+    connected: boolean
+    readyState: number | null
+    networkState: number | null
+    paused: boolean | null
+    seeking: boolean | null
+    hasCurrentSource: boolean
+    currentTime: number | null
+    width: number | null
+    height: number | null
+    errorCode: number | null
+  }
+}
+
+declare global {
+  interface Window {
+    /** Installed only by native smoke fixtures. The app emits no default logs. */
+    __KINORA_NATIVE_SMOKE_DIAGNOSTICS__?: {
+      onLiveAdmissionRetired?: (receipt: NativeLiveAdmissionReceipt) => void
+    }
+  }
+}
+
+const nativeLiveAdmissionObserver = () => {
+  const observer = typeof window === 'undefined'
+    ? undefined
+    : window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__?.onLiveAdmissionRetired
+  return typeof observer === 'function' ? observer : undefined
 }
 
 export type PlaybackSpeedReceipt = 'applied' | 'unavailable' | 'refused'
@@ -305,7 +344,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   )
   const activeStreamRef = useRef<ActiveStreamItem | null>(null)
   const vodProfileRef = useRef<string | null>(null)
-  type StreamAdmission = PlaybackProgressAdmission & { returnId?: string }
+  type StreamAdmission = PlaybackProgressAdmission & {
+    returnId?: string
+    diagnosticSnapshot: () => Readonly<Record<string, boolean | null | string>>
+  }
   const progressAdmissionRef=useRef<StreamAdmission|null>(null)
   // Only the opaque occurrence travels through browser history. A retired
   // player cannot be restored by an equal channel ID, URL or profile name.
@@ -324,18 +366,46 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const profileEpoch=profileId===null?null:snapshot?.epoch??null
     const returnId = item.isLive && item.channel && item.sourceAdmission
       ? continuedChannel ?? globalThis.crypto?.randomUUID?.() : undefined
-    const admission:StreamAdmission={returnId,streamUrl:item.streamUrl,ref:item.ref,profileId,profileEpoch,isCurrent:()=>{
+    let lastCheck:Readonly<Record<string,boolean|null|string>>={failedAt:'not-checked'}
+    const isCurrent=()=>{
       const stream=activeStreamRef.current
-      if(progressAdmissionRef.current!==admission||!stream||stream.ref!==admission.ref||stream.streamUrl!==admission.streamUrl||
-          Boolean(stream.isLive)!==(profileId===null))return false
-      if (item.sourceAdmission && !item.sourceAdmission()) return false
-      if (item.isLive && !currentStalkerLiveStream(item.streamUrl, currentOwnedStalkerPublication)) return false
-      if(profileId===null)return true
+      const fields:Record<string,boolean|null|string>={
+        progressAdmissionCurrent:progressAdmissionRef.current===admission,
+        streamPresent:!!stream,
+        streamRefMatches:!!stream&&stream.ref===admission.ref,
+        streamUrlMatches:!!stream&&stream.streamUrl===admission.streamUrl,
+        liveKindMatches:!!stream&&Boolean(stream.isLive)===(profileId===null),
+        sourceAdmissionResult:null,
+        stalkerPublicationCurrent:null,
+        profileOwnerCurrent:null,
+        profileEpochCurrent:null,
+      }
+      const fail=(failedAt:string)=>{lastCheck={...fields,failedAt};return false}
+      if(!fields.progressAdmissionCurrent)return fail('progress-admission-identity')
+      if(!stream)return fail('active-stream-missing')
+      if(!fields.streamRefMatches)return fail('stream-ref-changed')
+      if(!fields.streamUrlMatches)return fail('stream-url-changed')
+      if(!fields.liveKindMatches)return fail('stream-kind-changed')
+      if(item.sourceAdmission){
+        fields.sourceAdmissionResult=item.sourceAdmission()
+        if(!fields.sourceAdmissionResult)return fail('source-admission-rejected')
+      }
+      if(item.isLive){
+        fields.stalkerPublicationCurrent=currentStalkerLiveStream(item.streamUrl,currentOwnedStalkerPublication)
+        if(!fields.stalkerPublicationCurrent)return fail('stalker-publication-rejected')
+      }
+      if(profileId===null){lastCheck={...fields,failedAt:'none'};return true}
       const authority=profileAuthorityRef.current
-      if(vodProfileRef.current!==profileId||storeRef.current.activeProfile.id!==profileId||!authority.isProfileOwnershipCurrent())return false
+      fields.profileOwnerCurrent=vodProfileRef.current===profileId&&storeRef.current.activeProfile.id===profileId&&authority.isProfileOwnershipCurrent()
+      if(!fields.profileOwnerCurrent)return fail('profile-owner-changed')
       const now=authority.getProfileOwnershipSnapshot()
-      return now===null?profileId==='default'&&profileEpoch===null:now.profileId===profileId&&now.epoch===profileEpoch
-    }}
+      fields.profileEpochCurrent=now===null?profileId==='default'&&profileEpoch===null:now.profileId===profileId&&now.epoch===profileEpoch
+      if(!fields.profileEpochCurrent)return fail('profile-epoch-changed')
+      lastCheck={...fields,failedAt:'none'}
+      return true
+    }
+    const admission:StreamAdmission={returnId,streamUrl:item.streamUrl,ref:item.ref,profileId,profileEpoch,isCurrent,
+      diagnosticSnapshot:()=>lastCheck}
     return admission
   },[])
 
@@ -734,6 +804,34 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       activeStreamRef.current === activeStream
     if (!activeStream?.isLive || !observedAdmission || !stillOwnsStream() ||
         observedAdmission.isCurrent() || !stillOwnsStream()) return
+    const observeRetirement=nativeLiveAdmissionObserver()
+    if(observeRetirement){
+      const video=videoRef.current
+      let sourceOwner:Readonly<Record<string,boolean>>|null=null
+      try { sourceOwner=activeStream.sourceAdmissionDiagnostics?.()??null } catch {}
+      const receipt:NativeLiveAdmissionReceipt={
+        event:'live-admission-retired',
+        wallClockMs:Date.now(),
+        monotonicMs:typeof performance!=='undefined'?performance.now():0,
+        nightMode:audioEnhancerSettings.nightMode,
+        admission:{...observedAdmission.diagnosticSnapshot(),activeStreamIdentityCurrent:activeStreamRef.current===activeStream,
+          decoderRefPresent:!!video,decoderConnected:!!video?.isConnected},
+        sourceOwner,
+        decoder:{
+          connected:!!video?.isConnected,
+          readyState:video?.readyState??null,
+          networkState:video?.networkState??null,
+          paused:video?.paused??null,
+          seeking:video?.seeking??null,
+          hasCurrentSource:!!video?.currentSrc,
+          currentTime:Number.isFinite(video?.currentTime)?video!.currentTime:null,
+          width:video?.videoWidth??null,
+          height:video?.videoHeight??null,
+          errorCode:video?.error?.code??null,
+        },
+      }
+      try { observeRetirement(receipt) } catch { /* Diagnostics must never alter playback. */ }
+    }
     videoRef.current?.pause()
     // A pause listener may have synchronously admitted a replacement.
     if (!stillOwnsStream()) return

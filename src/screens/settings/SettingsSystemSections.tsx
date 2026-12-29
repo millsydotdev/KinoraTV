@@ -44,10 +44,11 @@ type DesktopAlertPermission = NotificationPermission | 'unsupported'
 
 function readDesktopAlertPermission(): DesktopAlertPermission {
   try {
-    if (typeof window === 'undefined' || typeof window.Notification !== 'function' ||
-        typeof window.Notification.requestPermission !== 'function') return 'unsupported'
+    if (typeof window === 'undefined' || typeof window.Notification !== 'function') return 'unsupported'
     const permission = window.Notification.permission
-    return permission === 'granted' || permission === 'denied' || permission === 'default' ? permission : 'unsupported'
+    if (permission === 'granted' || permission === 'denied') return permission
+    if (permission === 'default' && typeof window.Notification.requestPermission === 'function') return permission
+    return 'unsupported'
   } catch {
     return 'unsupported'
   }

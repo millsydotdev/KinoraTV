@@ -416,14 +416,14 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         aria-label="Find a setting"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={showPopup && matches.length > 0}
-        aria-controls={showPopup && matches.length ? listId : undefined}
+        aria-expanded={showPopup}
+        aria-controls={showPopup ? listId : undefined}
         aria-activedescendant={showPopup && matches[activeIndex] ? `${listId}-${activeIndex}` : undefined}
       />
       {showPopup && (
-        <div ref={scrollRef} className="settings-search-results">
+        <div id={listId} ref={scrollRef} className="settings-search-results">
           {matches.length ? (
-            <div id={listId} role="listbox" aria-label="Matching settings">
+            <div id={`${listId}-listbox`} role="listbox" aria-label="Matching settings">
               {matches.map((match, index) => {
                 const section = sections.find((candidate) => candidate.id === match.section)
                 return (

@@ -205,9 +205,11 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
     if(e.key!=='Escape'||(!review.current&&!consent.current&&!held.current))return
     e.preventDefault();e.stopPropagation();held.current?.cancel();dismissConsent();dismissReview();focusMic()
   }}>
+    <span className="sr-only" role="status" aria-live="polite">{reviewText!==null?`Recognised voice command: ${reviewText}. Proposed action: ${reviewDescription}. Review before running it.`:''}</span>
     <button ref={micButton} type="button" className={`voice-search-btn ${busy?'listening':''}`}
       onClick={toggleListening} aria-label="Search by voice"
       aria-busy={busy} aria-expanded={confirmBrowser||reviewText!==null}
+      aria-controls={reviewText!==null?'voice-command-review':undefined}
       title={mode==='unavailable'?'Voice search unavailable':busy?'Voice input pending. Click to stop.':mode==='offline'?'Search with offline voice':'Search with voice'}>
       <Icon name="mic" size={16}/>
     </button>
@@ -216,7 +218,7 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
       <button type="button" className="btn btn-secondary btn-small" onClick={confirmCapture}>Use browser recognition</button>
       <button type="button" className="btn btn-secondary btn-small" onClick={giveTypedFocus}>Use typed search instead</button>
     </div>}
-    {reviewText!==null&&<div ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Review voice command">
+    {reviewText!==null&&<div id="voice-command-review" ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Review voice command">
       <p>Recognised voice command. Review before running it:</p>
       <div className="voice-transcript">{reviewText}</div>
       <p>{reviewDescription}</p>
