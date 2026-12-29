@@ -338,6 +338,19 @@ try {
               throw Error('No safe non-interactive physical point inside the real drawer')
             return {x,y}
           })
+          await page.evaluate(()=>{
+            window.ownedNotice204Focus=[]
+            const describe=node=>{
+              if(!(node instanceof Element))return null
+              const drawer=document.querySelector('.ds-notif-drawer')
+              const focusable=node.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')
+              return {tag:node.tagName,id:node.id||null,role:node.getAttribute('role'),label:node.getAttribute('aria-label'),
+                tabIndex:node instanceof HTMLElement?node.tabIndex:null,focusable,inDrawer:Boolean(drawer?.contains(node))}
+            }
+            for(const type of ['focusout','focusin'])document.addEventListener(type,event=>{
+              window.ownedNotice204Focus.push({type,target:describe(event.target),related:describe(event.relatedTarget),active:describe(document.activeElement)})
+            },true)
+          })
           await page.evaluate(()=>{window.ownedNotice204.length=0})
           await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:innerPoint.x,y:innerPoint.y,id:2,radiusX:1,radiusY:1}]})
           await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
@@ -359,8 +372,15 @@ try {
           assert.ok([innerDown,innerUp].every(e=>Math.abs(e.x-innerPoint.x)<=1&&Math.abs(e.y-innerPoint.y)<=1),
             'Plain drawer touch down and release match the measured safe interior point')
           assert.equal(await drawer.isVisible(),true,'A plain inside-drawer touch must not dismiss the Notification Center')
+          const focusEvidence=await page.evaluate(()=>{
+            const node=document.activeElement,drawer=document.querySelector('.ds-notif-drawer')
+            const focusable=node instanceof Element&&node.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')
+            return {active:node instanceof Element?{tag:node.tagName,id:node.id||null,role:node.getAttribute('role'),label:node.getAttribute('aria-label'),
+              tabIndex:node instanceof HTMLElement?node.tabIndex:null,focusable,inDrawer:Boolean(drawer?.contains(node))}:null,
+              transitions:window.ownedNotice204Focus??[]}
+          })
+          report.backdrop.innerTap={point:innerPoint,events:innerEvents,focus:focusEvidence,retained:true}
           assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true,'Plain inside touch must keep focus in the modal')
-          report.backdrop.innerTap={point:innerPoint,events:innerEvents,retained:true}
           await checkNotificationAuthority('plain-drawer-touch-retained',true)
           report.backdrop.aba=[]
           // Exact mounted drawer/backdrop remain the real Notification route.
