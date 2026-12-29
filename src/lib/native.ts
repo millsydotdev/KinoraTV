@@ -2900,55 +2900,82 @@ export async function fetchSourceIndex(url: string, operationId?: string): Promi
   }
 }
 
-export async function loadSourceIndexes(): Promise<SavedSourceIndex[] | null> {
-  if (!isTauri()) return null
-  let raw: unknown
+const sourceIndexSaves = serial()
+
+function assertUniqueSourceIndexes(indexes: SavedSourceIndex[]): void {
+  // Remove targets an ID, Refresh matches the exact trimmed source URL.
+  // Neither action may select two sources or redirect to the wrong row.
+  if (new Set(indexes.map(index => index.id)).size !== indexes.length) {
+    throw new IngestError('not-catalogue', 'Saved source indexes contain duplicate IDs. No changes were saved.')
+  }
+  if (new Set(indexes.map(index => index.sourceUrl.trim())).size !== indexes.length) {
+    throw new IngestError('not-catalogue', 'Saved source indexes contain duplicate URLs. No changes were saved.')
+  }
+}
+
+async function saveSourceIndexesNow(indexes: SavedSourceIndex[], isCurrent: () => boolean): Promise<boolean> {
+  if (!isTauri() || !isCurrent()) return false
+  assertUniqueSourceIndexes(indexes)
   try {
-    raw = await invoke('load_source_indexes')
+    await invoke('save_source_indexes', { indexes })
+    return true
   } catch (e) {
     throw toIngestError(e)
   }
-  if (!Array.isArray(raw) || raw.length > 32) {
-    throw new IngestError('not-catalogue', 'Saved source indexes arrived in an unexpected shape.')
-  }
-  let indexes = raw.map(parseSavedSourceIndex)
-
-  const legacyKey = 'kinora.source_indexes.v1'
-  try {
-    const cached = localStorage.getItem(legacyKey)
-    if (cached) {
-      const legacy = JSON.parse(cached) as unknown
-      if (!Array.isArray(legacy)) throw new Error('Invalid saved index cache.')
-      const known = new Set(indexes.map((item) => item.sourceUrl.trim()))
-      const merged = [...indexes]
-      for (const item of legacy) {
-        const index = parseSavedSourceIndex(item)
-        if (!known.has(index.sourceUrl.trim())) {
-          known.add(index.sourceUrl.trim())
-          merged.push(index)
-        }
-      }
-      await saveSourceIndexes(merged)
-      indexes = merged
-      localStorage.removeItem(legacyKey)
-    }
-  } catch (e) {
-    throw e instanceof IngestError ? e : toIngestError(e)
-  }
-  return indexes
 }
 
-const sourceIndexSaves = serial()
-
-export async function saveSourceIndexes(indexes: SavedSourceIndex[]): Promise<void> {
-  if (!isTauri()) return
-  await sourceIndexSaves(async () => {
+export async function loadSourceIndexes(isCurrent: () => boolean = () => true): Promise<SavedSourceIndex[] | null> {
+  if (!isTauri()) return null
+  return sourceIndexSaves(async () => {
+    let raw: unknown
     try {
-      await invoke('save_source_indexes', { indexes })
+      raw = await invoke('load_source_indexes')
     } catch (e) {
       throw toIngestError(e)
     }
+    if (!Array.isArray(raw) || raw.length > 32) {
+      throw new IngestError('not-catalogue', 'Saved source indexes arrived in an unexpected shape.')
+    }
+    let indexes = raw.map(parseSavedSourceIndex)
+    assertUniqueSourceIndexes(indexes)
+
+    const legacyKey = 'kinora.source_indexes.v1'
+    try {
+      const cached = localStorage.getItem(legacyKey)
+      if (cached) {
+        // Reading indexes is allowed in restricted profiles; migrating legacy
+        // bytes is a write and must use the same live owner admission as saves.
+        if (!isCurrent()) return indexes
+        const legacy = JSON.parse(cached) as unknown
+        if (!Array.isArray(legacy)) throw new Error('Invalid saved index cache.')
+        const known = new Set(indexes.map((item) => item.sourceUrl.trim()))
+        const merged = [...indexes]
+        for (const item of legacy) {
+          const index = parseSavedSourceIndex(item)
+          if (!known.has(index.sourceUrl.trim())) {
+            known.add(index.sourceUrl.trim())
+            merged.push(index)
+          }
+        }
+        const saved = await saveSourceIndexesNow(merged, isCurrent)
+        if (!saved || !isCurrent()) return indexes
+        indexes = merged
+        // A second window can replace the cache during the native write.
+        // Retire only the exact bytes this migration observed.
+        if (localStorage.getItem(legacyKey) === cached && isCurrent()) localStorage.removeItem(legacyKey)
+      }
+    } catch (e) {
+      throw e instanceof IngestError ? e : toIngestError(e)
+    }
+    return indexes
   })
+}
+
+export async function saveSourceIndexes(indexes: SavedSourceIndex[], isCurrent: () => boolean = () => true): Promise<boolean> {
+  if (!isTauri()) return false
+  // An owner lease may expire while this write waits behind another global
+  // source-index operation. Recheck at the dispatch boundary, not only in the UI.
+  return sourceIndexSaves(() => saveSourceIndexesNow(indexes, isCurrent))
 }
 
 export type ConnectionResultCategory =

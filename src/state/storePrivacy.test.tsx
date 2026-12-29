@@ -27,6 +27,7 @@ vi.mock('../lib/native', async (importOriginal) => ({
 vi.mock('../lib/clientSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/clientSync')>()),
   clientSyncManager: {
+    getCastPairingRevision: () => 0,
     getState: () => ({ ...sync.liveState, serverUrl: null, authToken: null }),
     subscribe: () => () => {},
     connect: vi.fn(async () => false),

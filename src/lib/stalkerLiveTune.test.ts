@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {assessStalkerLiveTune} from './stalkerLiveTune'
+import {assessStalkerLiveTune,currentStalkerLiveStream} from './stalkerLiveTune'
 import {restoreSource} from '../state/playlists'
 import {ownedStalkerStreamUrl,type SavedSource} from './native'
 import type {StreamVariant} from '../data/types'
@@ -8,6 +8,13 @@ const variant=(source:ReturnType<typeof restoreSource>):StreamVariant=>({id:sour
 const owner='pl-stalker-cold-a'
 const ready=(id:string)=>{const source=restoreSource(base(id));source.status='parsed';source.stalkerPublication=4;source.channels[0]!.streamUrl=ownedStalkerStreamUrl({ownerId:id,role:'live',itemId:'x/y',publication:4});return source}
 describe('exact Stalker live tune admission',()=>{
+  it('retires an opened live address when the native publication is replaced',()=>{
+    const source=ready(owner)
+    const url=source.channels[0]!.streamUrl!
+    expect(currentStalkerLiveStream(url,id=>id===owner?4:null)).toBe(true)
+    expect(currentStalkerLiveStream(url,id=>id===owner?5:null)).toBe(false)
+    expect(currentStalkerLiveStream(url,()=>null)).toBe(false)
+  })
   it('waits for the same cold metadata and publication, then admits exact raw ID once available',()=>{
     const cold=restoreSource(base(owner)); const warm=ready(owner)
     const waiting=assessStalkerLiveTune(cold.channels[0]!,variant(cold),[cold],()=>null)

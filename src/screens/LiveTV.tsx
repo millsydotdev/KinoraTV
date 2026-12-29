@@ -43,6 +43,7 @@ import { guideRetryScopeKey, useGuideRetryScope } from '../state/useGuideRetrySc
 import { useFeatureFlag } from '../lib/featureFlags'
 import { MediaContextMenu } from '../components/MediaContextMenu'
 import { NumericZapHUD } from '../components/NumericZapHUD'
+import { issueChannelTuneRoute, readChannelTuneRoute } from '../lib/channelTuneRoute'
 import { playChannelSwitchSound, playFavoriteSound, primeProgrammeReminderSound } from '../lib/soundEffects'
 import { sortChannels, SORT_MODE_LABELS, type ChannelSortMode } from '../lib/channelSorting'
 import { projectHomeChannelMembership, type ChannelPreferenceProjection } from '../lib/channelPreferenceProjection'
@@ -102,7 +103,7 @@ function useMedia(query: string) {
 export function LiveTV() {
   const now = useNow(15_000)
   const store = useStore()
-  const { activeStream, playbackState, pipMode, playStream, setPipMode, hasTimeshiftWindow, isTimeshiftDelayed } = useUniversalPlayback()
+  const { activeStream, currentChannelReturn, playbackState, pipMode, playStream, setPipMode, hasTimeshiftWindow, isTimeshiftDelayed } = useUniversalPlayback()
   const { isKidsMode, activeProfile, getProfileOwnershipSnapshot } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
   const [bouquetConfig, setBouquetConfig] = useState<BouquetConfig>(() => loadBouquetConfig(profileId))
@@ -264,6 +265,8 @@ export function LiveTV() {
   const candidatePlaying = findChannel(params.get('channel') ?? '')
   const isPlayingBlocked = isKidsMode && candidatePlaying && !isChannelKidSafe(candidatePlaying)
   const playing = isPlayingBlocked ? null : candidatePlaying
+  const returnId = params.get('fromPlayer') === '1' && playing
+    ? currentChannelReturn(channelRef(playing.id), playing) : undefined
 
   const userPreferences = store.userPreferences
   const groupingMode = userPreferences?.preferences.liveTvGroupingMode ?? 'provider'
@@ -487,8 +490,11 @@ export function LiveTV() {
   const prevChannelRef = useRef<Channel | null>(null)
   const handledTuneRouteRef = useRef<string | null>(null)
   const manualTuneTargetRef = useRef<string | null>(null)
-  const pendingOwnedTuneRef = useRef<{ route: string; identity: string; publication?: number } | null>(null)
-  const previousTuneProfileRef = useRef(profileId)
+  const pendingOwnedTuneRef = useRef<{
+    route: string; identity: string; publication?: number
+    manual?: { token: string; actor: typeof store.sourceEditOwner; source: (typeof store.playlists)[number]; outgoing?: URLSearchParams }
+  } | null>(null)
+  const previousTuneProfileRef = useRef(selectionActor)
   const [stalkerPublicationRevision, setStalkerPublicationRevision] = useState(0)
   useEffect(() => {
     const onPublication = () => setStalkerPublicationRevision(value => value + 1)
@@ -971,7 +977,7 @@ export function LiveTV() {
     scrollToTime(programme.start, false)
   }, [channels, dayStart, findChannel, params, rowH, selectionActor, store, visible, projection, notHiddenById])
 
-  const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false, expected?: { identity: string; publication?: number }) => {
+  const startDockedChannel = useCallback((c: Channel, notifyUnavailable = false, expected?: { identity: string; publication?: number }, routeOwner?: () => Channel | undefined) => {
     const options = c.streamOptions?.length
       ? c.streamOptions
       : c.sourceId
@@ -995,17 +1001,29 @@ export function LiveTV() {
       return { state: 'refused' as const }
     }
     if (owned.state === 'waiting') {
+      const source = store.playlists.find(row => row.id === chosen?.sourceId)
+      if (!source) return { state: 'refused' as const }
       if (notifyUnavailable) toast('Waiting for this Stalker source to finish checking its channel list…')
-      return owned
+      return { ...owned, state: 'waiting' as const, source }
     }
 
     if (chosen?.streamUrl) {
+      const resolve = store.captureChannelTune({ id: c.id, sourceId: c.sourceId })
+      if (resolve() !== c || (routeOwner && routeOwner() !== c) ||
+          assessStalkerLiveTune(c, chosen, store.playlists, currentOwnedStalkerPublication).state === 'refused') {
+        if (notifyUnavailable) toast('Channel source changed. Select the channel again.')
+        return { state: 'refused' as const }
+      }
       playStream({
         ref: channelRef(c.id),
         streamUrl: chosen.streamUrl,
         title: c.name,
         subtitle: prog?.title,
         channel: c,
+        sourceAdmission: owned.state === 'ready' && owned.publication !== undefined
+          ? () => resolve.retainsStalker(c, chosen.sourceId, owned.publication!)
+          : () => resolve.retainsStream(c),
+        sourceOwner: resolve.owner,
         isLive: true,
         sourceId: owned.state === 'ready' ? chosen.sourceId : c.sourceId ?? undefined,
         streamOptions: options,
@@ -1029,11 +1047,42 @@ export function LiveTV() {
   // pending, never tune a different variant or restart when the source refreshes.
   useEffect(() => {
     const route = params.get('channel')
-    if (previousTuneProfileRef.current !== profileId) {
-      previousTuneProfileRef.current = profileId
+    const token = params.get('channelTuneToken')
+    if (previousTuneProfileRef.current !== selectionActor) {
+      previousTuneProfileRef.current = selectionActor
       pendingOwnedTuneRef.current = null
       manualTuneTargetRef.current = null
       handledTuneRouteRef.current = route
+      return
+    }
+    const routeOwner = token ? readChannelTuneRoute(token) : undefined
+    const pending = pendingOwnedTuneRef.current
+    // The waiting notice may commit before React Router applies the new URL.
+    if (pending?.manual?.outgoing === params && pending.manual.token !== token && readChannelTuneRoute(pending.manual.token)) return
+    // Full Guide carries the current channel for context and the preview
+    // for focus. Neither is a new tune. An explicit Watch issues its own token.
+    if (!token && params.get('fromPlayer') === '1') {
+      // A later, explicit channel card can target this very same ID.
+      handledTuneRouteRef.current = null
+      pendingOwnedTuneRef.current = null
+      manualTuneTargetRef.current = null
+      return
+    }
+    const manual = pending?.route === route ? pending.manual : undefined
+    // A cold publication replaces the original row. Continue only this mounted
+    // request, its still-current token, and the exact source refresh it observed.
+    // startDockedChannel also checks raw identity, publication and fresh admission.
+    const current = manual && store.playlists.find(row => row.id === manual.source.id)
+    const continuing = manual && current && manual.token === token && routeOwner &&
+      manual.actor === store.sourceEditOwner && current.label === 'Stalker Portal' &&
+      current.addedAt === manual.source.addedAt && (
+        current === manual.source ||
+        (manual.source.status === 'saved' && current.status === 'importing' && current.channels === manual.source.channels) ||
+        (manual.source.status === 'importing' && current.op === manual.source.op && current.status === 'parsed')
+      )
+    if (manual ? !continuing || !playing : token && (!playing || routeOwner?.() !== playing)) {
+      handledTuneRouteRef.current = route
+      pendingOwnedTuneRef.current = null
       return
     }
     if (pendingOwnedTuneRef.current?.route !== route) pendingOwnedTuneRef.current = null
@@ -1060,16 +1109,20 @@ export function LiveTV() {
       handledTuneRouteRef.current = route
       return
     }
-    const result = startDockedChannel(playing, false, pendingOwnedTuneRef.current ?? undefined)
+    const result = startDockedChannel(playing, false, pendingOwnedTuneRef.current ?? undefined,
+      continuing ? undefined : routeOwner)
     if (result.state === 'waiting') {
-      pendingOwnedTuneRef.current = { route, identity: result.identity, publication: result.publication }
+      pendingOwnedTuneRef.current = { route, identity: result.identity, publication: result.publication,
+        manual: manual && { token: manual.token, actor: manual.actor, source: result.source } }
       return
     }
     pendingOwnedTuneRef.current = null
     handledTuneRouteRef.current = route
-  }, [playing, params, profileId, activeStream?.ref, pipMode, startDockedChannel, stalkerPublicationRevision])
+  }, [playing, params, selectionActor, activeStream?.ref, pipMode, startDockedChannel, stalkerPublicationRevision])
 
   const tune = (c: Channel, announce = true) => {
+    const current = store.captureChannelTune({ id: c.id, sourceId: c.sourceId })()
+    if (!current || current !== c) return
     if (store.getStreamFailure(c.id)) {
       store.clearStreamFailure(c.id)
     }
@@ -1080,10 +1133,15 @@ export function LiveTV() {
     // Only the route effect may mark a route as observed.
     const next = new URLSearchParams(params)
     next.set('channel', c.id)
+    const token = issueChannelTuneRoute(store.captureChannelTune({ id: c.id, sourceId: c.sourceId }))
+    next.set('channelTuneToken', token)
     setParams(next, { replace: true })
     setSelection(null)
-    const result = startDockedChannel(c, announce)
-    pendingOwnedTuneRef.current = result.state === 'waiting' ? { route: c.id, identity: result.identity, publication: result.publication } : null
+    const result = startDockedChannel(c, announce, undefined, readChannelTuneRoute(token))
+    pendingOwnedTuneRef.current = result.state === 'waiting' ? {
+      route: c.id, identity: result.identity, publication: result.publication,
+      manual: { token, actor: store.sourceEditOwner, source: result.source, outgoing: params },
+    } : null
     manualTuneTargetRef.current = result.state === 'waiting' || playing?.id === c.id ? null : c.id
     if (result.state === 'waiting' && handledTuneRouteRef.current === c.id) handledTuneRouteRef.current = null
     store.recordView(channelRef(c.id))
@@ -2006,8 +2064,10 @@ export function LiveTV() {
           </div>
 
           <div className="live-utility-right" role="group" aria-label="Find and filter channels">
-            {params.get('fromPlayer') === '1' && playing && (
-              <Link className="btn btn-secondary btn-small" to={`/watch/${encodeURIComponent(channelRef(playing.id))}`}>
+            {returnId && playing && (
+              <Link className="btn btn-secondary btn-small" to={`/watch/${encodeURIComponent(channelRef(playing.id))}`}
+                state={{ returnToActiveChannel: returnId }}
+                onClick={(event) => { if (currentChannelReturn(channelRef(playing.id), playing) !== returnId) event.preventDefault() }}>
                 <Icon name="play" size={14} /> Return to Player
               </Link>
             )}

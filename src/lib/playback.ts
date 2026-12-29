@@ -366,6 +366,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let session: number | null = null
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
+    let pairingCurrent = () => true
+    const releaseRemoteProxy = () => {
+      const key = remoteProxySessionKey
+      remoteProxySessionKey = null
+      // closeServerStream uses the currently paired server. Never send A's key to B.
+      if (key && pairingCurrent()) void clientSyncManager.closeServerStream(key)
+    }
     let activeMsSession: MediaServerPlaybackSession | null = null
     let hls: { destroy: () => void } | null = null
     let dash: import('dashjs').MediaPlayerClass | null = null
@@ -383,8 +390,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let directFetchController: AbortController | null = null
     let hasPlayed = false
     let lastOwnedPosition:number|null=null
-    const admissionCurrent=()=>!progressAdmission||
-      progressAdmission.streamUrl===streamUrl&&progressAdmission.isCurrent()
+    const admissionCurrent=()=>pairingCurrent()&&(!progressAdmission||
+      progressAdmission.streamUrl===streamUrl&&progressAdmission.isCurrent())
     let stalling = false
     let stallAt = 0
     let directObjectUrl: string | null = null
@@ -435,10 +442,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
-      if (remoteProxySessionKey) {
-        void clientSyncManager.closeServerStream(remoteProxySessionKey)
-        remoteProxySessionKey = null
-      }
+      releaseRemoteProxy()
       if (activeMsSession) {
         // stopAttempt is terminal and may run after live=false. Never read
         // the reused element here; only a previously admitted sample belongs.
@@ -447,6 +451,14 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         activeMsSession = null
       }
       session = null
+    }
+    const retiredBeforeAttach = () => {
+      if (!live) return true
+      if (admissionCurrent()) return false
+      set(state('error', 'Channel source changed. Select the channel again.'))
+      live = false
+      stopAttempt()
+      return true
     }
     const arm = (ms: number, message: () => PlaybackState) => {
       disarm()
@@ -660,6 +672,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     const start = async () => {
       let opened
       try {
+        if (!admissionCurrent()) {
+          disarm()
+          set(state('error', 'Channel source changed. Select the channel again.'))
+          live = false
+          stopAttempt()
+          return
+        }
         if (streamUrl.startsWith('kstream://') || streamUrl.startsWith('http://kstream.localhost/')) {
           const isDirect = streamUrl.includes('/stream') || (!streamUrl.endsWith('.m3u8') && !streamUrl.endsWith('.mpd'))
           opened = inNativeShell() ? { url: streamUrl, session: 0, format: isDirect ? ('direct' as const) : ('hls' as const) } : null
@@ -712,9 +731,16 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             ? streamUrl.replace('client-sync-media://', '')
             : streamUrl.replace('client-sync://', '')
           const syncState = clientSyncManager.getState()
-          if (!syncState.serverUrl || !syncState.authToken) {
+          if (syncState.status !== 'connected' || !syncState.serverUrl || !syncState.authToken) {
             disarm()
             return set(state('error', 'Connect to a Kinora Server first to play this item.'))
+          }
+          const revision = clientSyncManager.getCastPairingRevision()
+          pairingCurrent = () => {
+            const current = clientSyncManager.getState()
+            return current.status === 'connected' && revision === clientSyncManager.getCastPairingRevision() &&
+              current.serverUrl === syncState.serverUrl && current.authToken === syncState.authToken &&
+              current.tlsFingerprint === syncState.tlsFingerprint
           }
           if (inNativeShell()) {
             opened = await openClientServerStream(
@@ -729,6 +755,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
               ? await clientSyncManager.openServerMediaStream(targetId)
               : await clientSyncManager.openServerStream(targetId)
             if (!proxied) {
+              if (retiredBeforeAttach()) return
               disarm()
               return set(state('error', 'Unable to open proxied stream on Kinora server.', true))
             }
@@ -745,22 +772,28 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             : await openStream(streamUrl)
         }
       } catch (e) {
-        if (!live) return
+        if (retiredBeforeAttach()) return
         disarm()
         set(fromOpenError(e))
         if (activeMsSession) { live=false;stopAttempt() }
         return
       }
       if (!opened) {
+        if (retiredBeforeAttach()) return
         disarm()
         set(state('unsupported', 'Playback needs the Kinora desktop app.'))
         if (activeMsSession) { live=false;stopAttempt() }
         return
       }
-      if (!live) {
+      if (!live || !admissionCurrent()) {
         if (isClientServerSession && opened.session > 0) void closeClientServerStream(opened.session)
-        else if (remoteProxySessionKey) void clientSyncManager.closeServerStream(remoteProxySessionKey)
+        else if (remoteProxySessionKey) releaseRemoteProxy()
         else if (opened.session > 0) void closeStream(opened.session)
+        if (live) {
+          set(state('error', 'Channel source changed. Select the channel again.'))
+          live = false
+          stopAttempt()
+        }
         return
       }
       if (opened.format === 'hls' || opened.format === 'dash' || opened.format === 'direct') {
@@ -779,7 +812,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           directFetchController = controller
           try {
             const response = await fetch(sourceUrl, { signal: controller.signal })
-            if (!live) return
+            if (retiredBeforeAttach()) return
             if (!response.ok) {
               set(BY_STATUS[response.status] ?? state('error', 'Direct media could not be loaded.', true))
               live = false
@@ -787,12 +820,12 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
               return
             }
             const bytes = await response.blob()
-            if (!live) return
+            if (retiredBeforeAttach()) return
             directObjectUrl = URL.createObjectURL(bytes)
             sourceUrl = directObjectUrl
           } catch {
             // A superseded read must not clean up the current attempt's shared decoder refs.
-            if (!live || controller.signal.aborted) return
+            if (controller.signal.aborted || retiredBeforeAttach()) return
             set(state('error', 'Direct media could not be loaded.', true))
             live = false
             stopAttempt()
@@ -935,7 +968,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           return
         }
         const dashModule = await import('dashjs')
-        if (!live) return
+        if (retiredBeforeAttach()) return
         const dashFactory = dashModule.MediaPlayer ?? (dashModule as unknown as { default?: { MediaPlayer?: typeof dashModule.MediaPlayer } }).default?.MediaPlayer
         if (!dashFactory) {
           disarm()
@@ -1062,7 +1095,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         return
       }
       const { default: Hls } = await import('hls.js')
-      if (!live) return
+      if (retiredBeforeAttach()) return
       if (!Hls.isSupported()) {
         disarm()
         set(state('unsupported', 'This system cannot play HLS: Media Source Extensions are unavailable.'))
@@ -1345,9 +1378,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         if (isClientServerSession) void closeClientServerStream(session)
         else void closeStream(session)
       }
-      if (remoteProxySessionKey) {
-        void clientSyncManager.closeServerStream(remoteProxySessionKey)
-      }
+      releaseRemoteProxy()
     }
   }, [streamUrl, attempt, video, historyObservation, isLive, progressAdmission])
 
