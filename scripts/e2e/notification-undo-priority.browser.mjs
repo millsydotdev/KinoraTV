@@ -135,7 +135,52 @@ try {
       await floatUndo.waitFor({state:'visible'})
       await removeButton.waitFor({state:'hidden'})
       assert.deepEqual((await read(ownerKey)).collections,[{...collection,items:[unavailableRef,a.ref]}])
-      await activate(bell)
+      await bell.waitFor({state:'visible'})
+      const bellCount=await page.locator('button[aria-label^="Notifications and reminders,"]').count()
+      const bellBefore=await bell.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {connected:el.isConnected,disabled:el.disabled,expanded:el.getAttribute('aria-expanded'),label:el.getAttribute('aria-label'),active:document.activeElement===el,
+        rect:{x:r.x,y:r.y,width:r.width,height:r.height},centerHit:{tag:hit?.tagName??null,exact:hit===el,inside:!!hit&&el.contains(hit)}}})
+      assert.ok(bellCount===1&&bellBefore.connected&&!bellBefore.disabled&&bellBefore.rect.width>0&&bellBefore.rect.height>0&&bellBefore.centerHit.inside,
+        'Unique notification bell must be connected, enabled, visible and hit-owned before activation')
+      if(touch){
+        await activate(bell)
+      }else{
+        await bell.focus()
+        const focused=await bell.evaluate(el=>document.activeElement===el)
+        report.bellActivationTrace={before:{count:bellCount,...bellBefore},focused,events:[],after:null,pageErrors:[...errors]}
+        assert.equal(focused,true,'Exact notification bell must hold focus before keyboard activation')
+        await page.evaluate(()=>{
+          const bell=document.querySelector('button[aria-label^="Notifications and reminders,"]')
+          window.ownedNotice204BellEvents=[]
+          window.ownedNotice204BellController?.abort()
+          const controller=new AbortController();window.ownedNotice204BellController=controller
+          const record=event=>{
+            const path=event.composedPath()
+            if(event.type==='click'&&!path.includes(bell))return
+            window.ownedNotice204BellEvents.push({type:event.type,trusted:event.isTrusted,key:event.key??null,detail:event.detail??null,targetExact:event.target===bell,bellInPath:path.includes(bell),
+              targetTag:event.target instanceof Element?event.target.tagName:null,targetLabel:event.target instanceof Element?event.target.getAttribute('aria-label'):null,
+              activeTag:document.activeElement instanceof Element?document.activeElement.tagName:null,
+              activeLabel:document.activeElement instanceof Element?document.activeElement.getAttribute('aria-label'):null})
+          }
+          for(const type of ['keydown','keyup','click'])window.addEventListener(type,record,{capture:true,signal:controller.signal})
+        })
+        await page.keyboard.press('Enter')
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        report.bellActivationTrace={...report.bellActivationTrace,
+          events:await page.evaluate(()=>{const events=window.ownedNotice204BellEvents??[];window.ownedNotice204BellController?.abort();delete window.ownedNotice204BellController;return events}),
+          after:await page.evaluate(()=>({dialogCount:document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]').length,
+            dialogVisible:!![...document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]')].find(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden'),
+            bellExpanded:document.querySelector('button[aria-label^="Notifications and reminders,"]')?.getAttribute('aria-expanded')??null,
+            activeTag:document.activeElement instanceof Element?document.activeElement.tagName:null,
+            activeLabel:document.activeElement instanceof Element?document.activeElement.getAttribute('aria-label'):null,
+            alerts:[...document.querySelectorAll('[role="alert"]')].map(el=>el.textContent?.trim()).filter(Boolean)})),
+          pageErrors:[...errors]}
+        const bellEvents=report.bellActivationTrace.events
+        const trustedKey=(type)=>bellEvents.some(event=>event.type===type&&event.trusted&&event.key==='Enter'&&event.targetExact)
+        const trustedKeyboardClick=bellEvents.some(event=>event.type==='click'&&event.trusted&&event.bellInPath&&event.detail===0)
+        report.bellActivationTrace.keyboardActivation={trustedEnterDown:trustedKey('keydown'),trustedEnterUp:trustedKey('keyup'),trustedClick:trustedKeyboardClick}
+        assert.ok(report.bellActivationTrace.keyboardActivation.trustedEnterDown&&report.bellActivationTrace.keyboardActivation.trustedEnterUp&&trustedKeyboardClick,
+          'Exact bell must receive trusted Enter down/up and its trusted keyboard-generated click: '+JSON.stringify(report.bellActivationTrace))
+      }
       await drawer.waitFor()
       await historyUndo.waitFor()
       assert.equal(await historyUndo.count(),1,'exactly one contextual history Undo for this receipt')

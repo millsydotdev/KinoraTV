@@ -136,11 +136,21 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   {type:'keyDown',value:'\uE008'},{type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},{type:'keyUp',value:'\uE008'}]}]})
  const active=selector=>js('return document.activeElement===document.querySelector(arguments[0])',selector)
  const tabTo=async selector=>{
-  for(let i=0;i<64;i++){
-   if(await active(selector))return
+  const target=await js('const e=document.querySelector(arguments[0]);if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex,disabled:e.matches(":disabled"),display:s.display,visibility:s.visibility,rect:{width:r.width,height:r.height}}',selector)
+  const tabStops=await js(`return [...document.querySelectorAll('*')].filter(e=>e.isConnected&&e.tabIndex>=0&&!e.matches(':disabled')&&!e.closest('[hidden],[inert]')&&getComputedStyle(e).display!=='none'&&getComputedStyle(e).visibility!=='hidden').length`)
+  const limit=Math.max(64,tabStops+1)
+  const initial=await js('const e=document.activeElement;return e instanceof Element?{tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex}:null')
+  const tabOrder=[]
+  if(await active(selector)){report.tabNavigation??=[];report.tabNavigation.push({selector,steps:0,tabStops,initial,target,tabOrder});return}
+  for(let i=0;i<limit;i++){
    await pressKey('\uE004')
+   const focus=await js('const e=document.activeElement,t=document.querySelector(arguments[0]);return {target:e===t,tag:e instanceof Element?e.tagName:null,id:e instanceof Element?(e.id||null):null,label:e instanceof Element?(e.getAttribute("aria-label")??e.textContent?.trim()??""):null,tabIndex:e instanceof HTMLElement?e.tabIndex:null}',selector)
+   tabOrder.push(focus)
+   if(focus.target){report.tabNavigation??=[];report.tabNavigation.push({selector,steps:i+1,tabStops,initial,target,tabOrder});return}
   }
-  assert.ok(await active(selector),'Trusted native Tab could not focus '+selector)
+  const final=await js('const e=document.activeElement;return e instanceof Element?{tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex}:null')
+  report.focusFailures.push({kind:'tab-to-exact-element',selector,attempts:limit,tabStops,initial,target,final,tabOrder})
+  assert.ok(await active(selector),'Trusted native Tab could not focus '+selector+' after '+limit+' attempts across '+tabStops+' visible enabled tab stops; '+JSON.stringify({initial,target,final}))
  }
  const modal=async(label,heading)=>{
   assert.ok(await until('document.querySelector('+Q(dialog)+')?.matches(":modal")&&document.querySelector('+Q(dialog)+')?.getAttribute("aria-label")==='+Q('Reading: '+label)))
