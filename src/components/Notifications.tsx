@@ -509,6 +509,7 @@ function NotificationCenterDrawer({
   const drawerRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
+  const lastDrawerFocus = useRef<HTMLElement | null>(null)
   const setDrawerOpen = useOptionalUIState()?.setDrawerOpen
   // The visible scrim is the physical backdrop, but the actual modal owner
   // is its current drawer child. A higher overlay cannot lend its gesture
@@ -553,9 +554,24 @@ function NotificationCenterDrawer({
   useEffect(() => {
     if (!open) return
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    // Opening history should land on its non-mutating Close control, even when receipts are unread.
-    closeRef.current?.focus({ preventScroll: true })
     const drawer = drawerRef.current
+    const isEligibleFocus = (target: EventTarget | null): target is HTMLElement => {
+      if (!(target instanceof HTMLElement) || !drawer || !drawer.contains(target) || !target.isConnected || target.tabIndex < 0 ||
+          target.matches(':disabled') || target.closest('[hidden], [inert], [aria-hidden="true"]')) return false
+      for (let node: HTMLElement | null = target; node && drawer.contains(node); node = node.parentElement) {
+        const style = window.getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden') return false
+        if (node === drawer) break
+      }
+      return true
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      if (drawer && getTopOverlay() === drawer && isEligibleFocus(event.target)) lastDrawerFocus.current = event.target
+    }
+    document.addEventListener('focusin', onFocusIn, true)
+    // Opening history should land on its non-mutating Close control, even when receipts are unread.
+    if (closeRef.current) lastDrawerFocus.current = closeRef.current
+    closeRef.current?.focus({ preventScroll: true })
     const onFocusOut = (event: FocusEvent) => {
       if (!drawer || !(event.target instanceof Node) || !drawer.contains(event.target)) return
       const next = event.relatedTarget
@@ -567,7 +583,8 @@ function NotificationCenterDrawer({
       queueMicrotask(() => {
         if (!drawer.isConnected || getTopOverlay() !== drawer) return
         if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return
-        closeRef.current?.focus({ preventScroll: true })
+        const target = isEligibleFocus(lastDrawerFocus.current) ? lastDrawerFocus.current : closeRef.current
+        if (isEligibleFocus(target)) target.focus({ preventScroll: true })
       })
     }
     const onKey = (e: KeyboardEvent) => {
@@ -602,6 +619,7 @@ function NotificationCenterDrawer({
     document.addEventListener('focusout', onFocusOut, true)
     window.addEventListener('keydown', onKey, true)
     return () => {
+      document.removeEventListener('focusin', onFocusIn, true)
       document.removeEventListener('focusout', onFocusOut, true)
       window.removeEventListener('keydown', onKey, true)
       const opener = previousFocus.current
@@ -611,6 +629,7 @@ function NotificationCenterDrawer({
       if (opener?.isConnected && !opener.closest('[hidden], [inert], [aria-hidden="true"]') &&
           (!top || top === drawer || top.contains(opener))) opener.focus({ preventScroll: true })
       previousFocus.current = null
+      lastDrawerFocus.current = null
     }
   }, [open, onClose])
 

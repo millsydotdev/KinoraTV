@@ -178,7 +178,7 @@ describe('unified toast and notification provider', () => {
     expect(document.activeElement).toBe(opener)
   })
 
-  it('recovers document-root focus loss from non-interactive drawer content without stealing control focus', async () => {
+  it('recovers document-root focus loss to the last valid drawer control without stealing control focus', async () => {
     await renderProviders()
     const opener = host.querySelector<HTMLButtonElement>('#open-center')!
     await act(async () => { opener.focus(); opener.click() })
@@ -194,11 +194,40 @@ describe('unified toast and notification provider', () => {
       filter.blur()
       await Promise.resolve()
     })
-    expect(document.activeElement).toBe(close)
+    expect(document.activeElement).toBe(filter)
     expect(drawer.contains(document.activeElement)).toBe(true)
 
+    await act(async () => {
+      filter.disabled = true
+      document.body.tabIndex = -1
+      document.body.focus()
+      filter.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }))
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(close)
+
+    filter.disabled = false
+    document.body.removeAttribute('tabindex')
+    close.focus()
+    expect(document.activeElement).toBe(close)
+    await act(async () => {
+      close.blur()
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(close)
+
     filter.focus()
-    expect(document.activeElement).toBe(filter)
+    const filterGroup = filter.parentElement!
+    filterGroup.style.display = 'none'
+    await act(async () => {
+      document.body.tabIndex = -1
+      document.body.focus()
+      filter.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }))
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(close)
+    filterGroup.style.removeProperty('display')
+    document.body.removeAttribute('tabindex')
   })
 
   it('requires an owned trusted backdrop gesture, preserving drawer and unread receipt on synthetic or foreign input', async () => {

@@ -34,6 +34,7 @@ npm run typecheck
 npm run test:perf-budget
 node --test scripts/native-smoke/profile-fixture.test.mjs
 node --test scripts/native-smoke/cli.test.mjs
+node --test scripts/native-smoke/reader-258-role.test.mjs
 echo "PASS: TypeScript static compilation passed with 0 errors."
 
 # Gate 2: Frontend Unit, Component and Integration Suite (Vitest)

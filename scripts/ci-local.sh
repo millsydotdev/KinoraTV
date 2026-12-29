@@ -13,7 +13,7 @@ node --test scripts/pre-push-dev.node-test.mjs
 node scripts/operator-preflight.mjs --all
 npm run typecheck
 npm run test:perf-budget
-node --test scripts/native-smoke/profile-fixture.test.mjs scripts/native-smoke/cli.test.mjs
+node --test scripts/native-smoke/profile-fixture.test.mjs scripts/native-smoke/cli.test.mjs scripts/native-smoke/reader-258-role.test.mjs
 npm test
 for tz in Europe/London Pacific/Auckland America/New_York; do
   TZ=$tz npx vitest run src/screens/GuideFlows.test.tsx src/lib/time.test.ts src/data/days.test.ts --reporter=dot

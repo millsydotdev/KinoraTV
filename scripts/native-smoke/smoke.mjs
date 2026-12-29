@@ -1019,11 +1019,15 @@ try {
     // Reusing a prior center point (or a second WebDriver mouse ID) can be a
     // no-op. Observe real movement on the admitted shell before clicking.
     const reveal091=async(label='programme-hud')=>{
+      await js('delete window.__091WakePre;return true')
+      const hiddenBefore091=await until(`(()=>{const ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');if(!p||!v||!v.currentSrc||!b||p.classList.contains('is-recovering'))return null;const cs=getComputedStyle(b);if(!p.classList.contains('controls-hidden')||!(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01))return null;window.__091WakePre={p,v,src:v.currentSrc};return {samePlayer:true,sameVideo:true,source:v.currentSrc,hiddenClass:true,opacity:cs.opacity,visibility:cs.visibility,pointerEvents:cs.pointerEvents}})()`,5000)
+      assert.ok(hiddenBefore091,'The exact current player HUD must be hidden before a trusted wake gesture')
       // PersistentPlayerDock is a sibling of the route shell, not its child.
       // The exact persistent decoder and the hit-owned canvas have separate DOM owners.
       const target=await js(`const shells=[...document.querySelectorAll('.player')],videos=[...document.querySelectorAll('video.player-video')],p=shells.length===1?shells[0]:null,v=videos.length===1?videos[0]:null;
         const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
         const diag={shellCount:shells.length,videoCount:videos.length,viewport:{width:innerWidth,height:innerHeight},shell:rect(p),video:rect(v),ready:v?.readyState??null,hasSource:!!v?.currentSrc,recovering:!!p?.classList.contains('is-recovering'),candidates:[]};
+        if(window.__091WakePre?.p!==p||window.__091WakePre?.v!==v||window.__091WakePre?.src!==v?.currentSrc)return {points:null,diag};
         if(!p||p.classList.contains('is-recovering')||!v||!v.currentSrc||v.readyState<2||v.videoWidth<=0)return {points:null,diag};
         const r=p.getBoundingClientRect(),vr=v.getBoundingClientRect(),l=Math.max(0,r.left,vr.left),t=Math.max(0,r.top,vr.top),w=Math.min(innerWidth,r.right,vr.right)-l,h=Math.min(innerHeight,r.bottom,vr.bottom)-t;
         if(w<40||h<40)return {points:null,diag};
@@ -1035,23 +1039,24 @@ try {
           diag.candidates.push({x,y,accepted,hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),class:String(hit.className).slice(0,120),testId:hit.getAttribute('data-testid')}:null});
           if(accepted)candidates.push({x,y});
         }
-        let points=null;for(const a of candidates){const b=candidates.find(b=>b.y===a.y&&b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
-        if(!points)for(const a of candidates){const b=candidates.find(b=>b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
-        if(!points)return {points:null,diag};
-        window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,moves:[]};
+        const points=[];for(const candidate of candidates){if(points.every(point=>Math.hypot(point.x-candidate.x,point.y-candidate.y)>=Math.max(12,w*.15)))points.push(candidate);if(points.length===3)break}
+        if(points.length!==3)return {points:null,diag};
+        window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,preOwner:window.__091WakePre,pre:${JSON.stringify(hiddenBefore091)},moves:[]};
         window.__091WakeProbe=probe;p.addEventListener('mousemove',event=>{if(event.isTrusted&&event.buttons===0&&event.composedPath().includes(p)&&canvasHit(event.target)&&probe.moves.length<128)probe.moves.push({x:event.clientX,y:event.clientY})},{capture:true,signal:controller.signal});return {points,diag}`)
       const points=target?.points
-      if(!points)note('091 native player wake target refusal '+label,JSON.stringify(target?.diag??null))
-      assert.ok(points?.length===2&&points[0].x!==points[1].x,'Actual player movement targets must be two distinct hit-owned points')
       try{
-        for(const point of [points[1],points[0],points[1]])await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+        if(!points)note('091 native player wake target refusal '+label,JSON.stringify(target?.diag??null))
+        assert.ok(points?.length===3&&new Set(points.map(point=>point.x+','+point.y)).size===3,'Actual player movement targets must be three distinct hit-owned points')
+        for(const point of points)await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+        const requestedPoints=JSON.stringify(points)
         const woke=await until(`(()=>{const q=window.__091WakeProbe,ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');
-          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||p?.classList.contains('is-recovering')||!b||!q.moves.some((m,i)=>m.x===${points[0].x}&&m.y===${points[0].y}&&q.moves.slice(i+1).some(n=>n.x===${points[1].x}&&n.y===${points[1].y}))||p.classList.contains('controls-hidden'))return null;
+          const requested=${requestedPoints},observedPair=q?.moves?.some((m,i)=>requested.slice(0,-1).some((a,j)=>m.x===a.x&&m.y===a.y&&q.moves.slice(i+1).some(n=>n.x===requested[j+1].x&&n.y===requested[j+1].y)));
+          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||q.preOwner?.p!==p||q.preOwner?.v!==v||q.preOwner?.src!==v.currentSrc||!q.pre?.hiddenClass||p?.classList.contains('is-recovering')||!b||!observedPair||p.classList.contains('controls-hidden'))return null;
           const cs=getComputedStyle(b);if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01||cs.pointerEvents==='none')return null;
-          return {moves:q.moves,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents}})()`,2500)
+          return {moves:q.moves,pre:q.pre,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents,samePlayer:q.p===p,sameVideo:q.v===v,sameSource:q.src===v.currentSrc}})()`,2500)
         note('091 actual trusted HUD wake '+label,JSON.stringify(woke??{targets:target.diag,actual:await js(`const q=window.__091WakeProbe,p=document.querySelector('.player'),v=document.querySelector('video.player-video');return {moves:q?.moves??[],hidden:p?.classList.contains('controls-hidden'),samePlayer:q?.p===p,sameVideo:q?.v===v,sameSource:q?.src===v?.currentSrc}`)}))
         assert.ok(woke,'Actual trusted player movement did not reveal the HUD')
-      }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;return true').catch(()=>{})}
+      }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;delete window.__091WakePre;return true').catch(()=>{})}
     }
     await reveal091('initial-control-hub')
     await clickReady091('[data-testid="player-control-hub-btn"]','control-hub')
