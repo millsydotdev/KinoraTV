@@ -126,11 +126,12 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   assert.equal(await js('return document.querySelectorAll(arguments[0]).length',selector),1)
   const id=await element(selector),actual={selector,role:await wd('GET',S+'/element/'+id+'/computedrole'),label:await wd('GET',S+'/element/'+id+'/computedlabel')}
   const elementTag=await js('return document.querySelector(arguments[0])?.tagName??null',selector)
-  if(role!==null)assert.ok(computedRoleMatches(role,actual.role,elementTag),'Unexpected native computed role: '+JSON.stringify({...actual,elementTag}))
-  else assert.ok(typeof actual.role==='string'&&actual.role.length>0,'Native computed role unavailable')
+  const observed={...actual,elementTag};report.accessibility.push(observed)
+  if(role!==null)assert.ok(computedRoleMatches(role,actual.role,elementTag),'Unexpected native computed role: '+JSON.stringify(observed))
+  else assert.ok(typeof actual.role==='string'&&actual.role.length>0,'Native computed role unavailable: '+JSON.stringify(observed))
   if(Array.isArray(label))assert.ok(label.includes(actual.label),'Unexpected native computed label: '+JSON.stringify(actual))
   else assert.equal(actual.label,label)
-  report.accessibility.push(actual);return actual
+  return actual
  }
  const shiftTab=()=>wd('POST',S+'/actions',{actions:[{type:'key',id:'keyboard',actions:[
   {type:'keyDown',value:'\uE008'},{type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},{type:'keyUp',value:'\uE008'}]}]})
@@ -253,7 +254,7 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   await modal(pdfTitle)
   const pdfPage=async(number,label)=>{
    assert.ok(await until("document.querySelector("+Q(canvas+"[data-rendered=true]")+")?.getAttribute('aria-label')==="+Q('PDF page '+number+' of '+pdfTitle)))
-   await semantics(canvas,null,'PDF page '+number+' of '+pdfTitle)
+  await semantics(canvas,'img','PDF page '+number+' of '+pdfTitle)
    await semantics(textRegion,'region','PDF page text')
    const raster=await jsAsync("const done=arguments[arguments.length-1],c=document.querySelector(arguments[0]),region=document.querySelector(arguments[1]);if(!c||!region||c.dataset.rendered!=='true'||c.getAttribute('aria-details')!==region.id)return done(null);const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let opaqueDark=0,opaqueLight=0;for(let i=0;i<data.length;i+=4){if(data[i+3]!==255)continue;if(Math.max(data[i],data[i+1],data[i+2])<120)opaqueDark++;if(Math.min(data[i],data[i+1],data[i+2])>240)opaqueLight++}const width=c.width,height=c.height;crypto.subtle.digest('SHA-256',data).then(bytes=>done({width,height,opaqueDark,opaqueLight,sha256:[...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')})).catch(()=>done(null))",canvas,textRegion)
    assert.ok(raster&&raster.width>0&&raster.height>0&&raster.opaqueDark>0&&raster.opaqueLight>0,'Current PDF raster must contain opaque authored ink and opaque light background')

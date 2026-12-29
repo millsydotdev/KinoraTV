@@ -669,6 +669,7 @@ export function PdfCanvasViewer({
           ref={canvasRef}
           onKeyDown={handleCanvasKeyDown}
           className="pdf-reader-page-canvas"
+          role="img"
           tabIndex={0}
           aria-label={error && numPages === 0 ? 'PDF page unavailable' : `PDF page ${pageNumber} of ${title}`}
           aria-busy={!rasterCurrent && !error}

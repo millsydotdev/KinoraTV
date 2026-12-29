@@ -135,6 +135,7 @@ describe('PDF viewer keyboard navigation', () => {
     expect(retiredReady).not.toHaveBeenCalled()
     expect(retired.destroy).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 2 of 3')
+    expect(container.querySelector('canvas')?.getAttribute('role')).toBe('img')
     expect(container.querySelector('canvas')?.getAttribute('aria-label')).toBe('PDF page 2 of Current PDF')
     expect(renderFixture.loads[1]!.destroy).not.toHaveBeenCalled()
   })

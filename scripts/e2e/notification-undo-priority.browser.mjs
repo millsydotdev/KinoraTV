@@ -156,8 +156,12 @@ try {
           const record=event=>{
             const path=event.composedPath()
             if(event.type==='click'&&!path.includes(bell))return
+            const dialogs=[...document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]')]
+            const dialog=dialogs.length===1?dialogs[0]:null
+            const dialogClose=dialog?.querySelector('button[aria-label="Close notification center"]')??null
             window.ownedNotice204BellEvents.push({type:event.type,trusted:event.isTrusted,key:event.key??null,detail:event.detail??null,targetExact:event.target===bell,bellInPath:path.includes(bell),
               targetTag:event.target instanceof Element?event.target.tagName:null,targetLabel:event.target instanceof Element?event.target.getAttribute('aria-label'):null,
+              dialogCount:dialogs.length,dialogVisible:!!dialog&&!!dialog.getClientRects().length&&getComputedStyle(dialog).visibility!=='hidden',closeExact:event.target===dialogClose,activeCloseExact:document.activeElement===dialogClose,
               activeTag:document.activeElement instanceof Element?document.activeElement.tagName:null,
               activeLabel:document.activeElement instanceof Element?document.activeElement.getAttribute('aria-label'):null})
           }
@@ -175,11 +179,16 @@ try {
             alerts:[...document.querySelectorAll('[role="alert"]')].map(el=>el.textContent?.trim()).filter(Boolean)})),
           pageErrors:[...errors]}
         const bellEvents=report.bellActivationTrace.events
-        const trustedKey=(type)=>bellEvents.some(event=>event.type===type&&event.trusted&&event.key==='Enter'&&event.targetExact)
-        const trustedKeyboardClick=bellEvents.some(event=>event.type==='click'&&event.trusted&&event.bellInPath&&event.detail===0)
-        report.bellActivationTrace.keyboardActivation={trustedEnterDown:trustedKey('keydown'),trustedEnterUp:trustedKey('keyup'),trustedClick:trustedKeyboardClick}
-        assert.ok(report.bellActivationTrace.keyboardActivation.trustedEnterDown&&report.bellActivationTrace.keyboardActivation.trustedEnterUp&&trustedKeyboardClick,
-          'Exact bell must receive trusted Enter down/up and its trusted keyboard-generated click: '+JSON.stringify(report.bellActivationTrace))
+        const enterDownIndex=bellEvents.findIndex(event=>event.type==='keydown'&&event.trusted&&event.key==='Enter'&&event.targetExact)
+        const trustedKeyboardClickIndex=bellEvents.findIndex(event=>event.type==='click'&&event.trusted&&event.targetExact&&event.bellInPath&&event.detail===0)
+        const enterUpIndex=bellEvents.findIndex((event,index)=>index>trustedKeyboardClickIndex&&event.type==='keyup'&&event.trusted&&event.key==='Enter'&&
+          (event.targetExact||(event.dialogCount===1&&event.dialogVisible&&event.closeExact&&event.activeCloseExact)))
+        const trustedKeyboardClick=trustedKeyboardClickIndex>enterDownIndex
+        const trustedEnterUpAfterOwnedOpen=enterUpIndex>trustedKeyboardClickIndex&&report.bellActivationTrace.after.dialogVisible
+        report.bellActivationTrace.keyboardActivation={trustedEnterDown:enterDownIndex>=0,trustedClick:trustedKeyboardClick,
+          trustedEnterUpAfterOwnedOpen,enterDownIndex,trustedKeyboardClickIndex,enterUpIndex}
+        assert.ok(enterDownIndex>=0&&trustedKeyboardClick&&trustedEnterUpAfterOwnedOpen,
+          'Exact bell must receive trusted Enter down, its trusted keyboard-generated click, then Enter up on the bell or the newly focused Close control: '+JSON.stringify(report.bellActivationTrace))
       }
       await drawer.waitFor()
       await historyUndo.waitFor()
