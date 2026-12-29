@@ -3391,8 +3391,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
 
   it('keeps unedited Refined roles inherited on entering Custom and after remount', async () => {
     const geometry = { version: 1, preset: 'refined', intensity: 75, overrides: { control: 8 } }
-    const key = 'kinora.prefs.v2'
-    localStorage.setItem(key, JSON.stringify({ ...defaultPrefs, geometry }))
+    const storageSlot = 'kinora.prefs.v2'
+    localStorage.setItem(storageSlot, JSON.stringify({ ...defaultPrefs, geometry }))
     await renderAppearanceRoute()
     const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
     const intensity = document.querySelector<HTMLInputElement>('#appearance-geometry-intensity')!
@@ -3404,9 +3404,9 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     })
     const resetNames = () => Array.from(document.querySelectorAll('.appearance-geometry-role button'), button => button.getAttribute('aria-label'))
     expect(resetNames()).toEqual(['Reset Controls corner radius to inherited'])
-    expect(JSON.parse(localStorage.getItem(key)!).geometry).toEqual(geometry)
+    expect(JSON.parse(localStorage.getItem(storageSlot)!).geometry).toEqual(geometry)
     await act(async () => appearanceDraftButton('Apply changes')!.click())
-    expect(JSON.parse(localStorage.getItem(key)!).geometry).toEqual({ ...geometry, preset: 'custom' })
+    expect(JSON.parse(localStorage.getItem(storageSlot)!).geometry).toEqual({ ...geometry, preset: 'custom' })
     await act(async () => root!.render(null))
     await renderAppearanceRoute()
     expect(document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!.value).toBe('custom')

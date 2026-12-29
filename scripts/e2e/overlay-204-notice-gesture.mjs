@@ -24,8 +24,8 @@ export function assertNoticeCapturedBoundary(events,points){
   assert.ok(move>got,'Missing actual captured move into the real drawer')
   const up=find('pointerup',move,e=>captured(e)&&e.primary===true&&e.button===0&&e.hitBackdrop===false&&e.hitDrawer===true)
   assert.ok(up>move,'Missing same captured native release inside the real drawer')
-  const click=find('click',up,e=>exact(e)&&e.button===0&&e.detail>0&&e.hitBackdrop===false&&e.hitDrawer===true)
-  assert.ok(click>up,'Missing subsequent same trusted physical-scrim-target native click inside the drawer')
+  const click=find('click',up,e=>exact(e)&&e.button===0&&e.detail>0)
+  assert.ok(click>up,'Missing subsequent same trusted native click targeted at the captured physical scrim')
   assert.equal(events.filter(e=>e.type==='pointerdown').length,1,'Exactly one press, including untrusted or foreign presses, in boundary witness')
   const start=events[down],release=events[up]
   const within=e=>[start.x,start.y,e.x,e.y].every(Number.isFinite)&&Math.hypot(e.x-start.x,e.y-start.y)<=12
@@ -56,8 +56,13 @@ export function assertNoticeCapturedBoundary(events,points){
       'Capture loss before release, repeated loss, or a still-captured owner invalidates the witness')
       lostAfterUp=true
     }else if(e.type==='click'){
-      assert.ok(i===click&&within(e)&&e.hitBackdrop===false&&e.hitDrawer===true,
-        'Exact subsequent click must remain inside tap slop and physically hit the drawer')
+      // This hosted Chromium witness records its native captured click at the
+      // original touch-down point. Physical release location is proven only
+      // by the separately captured pointerup hit-test above.
+      assert.ok(i===click&&within(e)&&Math.abs(e.x-start.x)<=1&&Math.abs(e.y-start.y)<=1,
+        'Trusted native click must remain associated with the observed touch-down point inside tap slop')
+      assert.ok(e.hitBackdrop===true&&e.hitDrawer===false,
+        'Captured click must physically hit the original backdrop point')
     }else{
       assert.fail('Intervening press, cancel, or unknown native event invalidates the witness')
     }

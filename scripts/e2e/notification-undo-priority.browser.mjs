@@ -328,6 +328,40 @@ try {
           assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true)
           await shot('204-captured-touch-drawer-retained')
           await checkNotificationAuthority('captured-inside-retained',true)
+          // A distinct ordinary touch wholly inside the drawer must also stay
+          // open. The boundary-crossing click above targets its captured
+          // backdrop; this receipt proves an in-drawer press/up/click route.
+          const innerPoint=await drawer.evaluate(el=>{
+            const r=el.getBoundingClientRect(),x=Math.floor(r.right-6),y=Math.floor(r.top+r.height/2)
+            const hit=document.elementFromPoint(x,y)
+            if(!el.contains(hit)||hit.closest('button,a,input,select,textarea,[role="button"]'))
+              throw Error('No safe non-interactive physical point inside the real drawer')
+            return {x,y}
+          })
+          await page.evaluate(()=>{window.ownedNotice204.length=0})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:innerPoint.x,y:innerPoint.y,id:2,radiusX:1,radiusY:1}]})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+          await waitClick()
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+          const innerEvents=await trace()
+          const innerDownIndex=innerEvents.findIndex(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.primary&&e.button===0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer)
+          const innerDown=innerEvents[innerDownIndex]
+          const innerUpIndex=innerEvents.findIndex((e,i)=>i>innerDownIndex&&e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.primary&&e.button===0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer&&e.pointerId===innerDown?.pointerId)
+          const innerUp=innerEvents[innerUpIndex]
+          const innerClickIndex=innerEvents.findIndex((e,i)=>i>innerUpIndex&&e.type==='click'&&e.trusted&&e.pointerType==='touch'&&e.button===0&&e.detail>0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer&&e.pointerId===innerDown?.pointerId)
+          const innerClick=innerEvents[innerClickIndex]
+          assert.ok(innerDownIndex>=0&&innerUpIndex>innerDownIndex&&innerClickIndex>innerUpIndex&&
+              innerDown.pointerId===innerUp.pointerId&&innerDown.pointerId===innerClick.pointerId,
+            'A separate plain drawer touch must produce same-pointer trusted down, up, and click inside the drawer')
+          assert.equal(innerEvents.filter(e=>e.type==='pointerdown').length,1,'Plain drawer tap has exactly one physical press')
+          assert.ok(innerEvents.every(e=>e.trusted&&e.pointerType==='touch'&&e.pointerId===innerDown.pointerId&&e.ownerCurrent),
+            'Every plain drawer tap event belongs to the same current trusted touch owner')
+          assert.ok([innerDown,innerUp].every(e=>Math.abs(e.x-innerPoint.x)<=1&&Math.abs(e.y-innerPoint.y)<=1),
+            'Plain drawer touch down and release match the measured safe interior point')
+          assert.equal(await drawer.isVisible(),true,'A plain inside-drawer touch must not dismiss the Notification Center')
+          assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true,'Plain inside touch must keep focus in the modal')
+          report.backdrop.innerTap={point:innerPoint,events:innerEvents,retained:true}
+          await checkNotificationAuthority('plain-drawer-touch-retained',true)
           report.backdrop.aba=[]
           // Exact mounted drawer/backdrop remain the real Notification route.
           // These bounded adversarial mutations occur only after a genuine

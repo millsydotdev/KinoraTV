@@ -16,7 +16,7 @@ const event=(type,y,inside=false,capture=captured)=>({
 const releasedCapture={backdrop:false,drawer:false,target:false,pathOwners:[]}
 const sample=()=>[
   event('pointerdown',155),event('gotpointercapture',155),event('pointermove',166,true),
-  event('pointerup',166,true),event('click',166,true,releasedCapture),
+  event('pointerup',166,true),event('click',155,false,releasedCapture),
 ]
 test('receipt guard requires ordered exact native owner, capture and within-slop geometry',()=>{
   assert.deepEqual(assertNoticeCapturedBoundary(sample(),points),{pointerId:10,down:0,got:1,move:2,up:3,click:4,releaseToClickMs:0})
@@ -40,6 +40,7 @@ for(const [name,mutate] of [
   ['capture to wrong hit region',e=>{e[3].hitDrawer=false;e[3].hitBackdrop=true}],
   ['cancelled pointer association',e=>{e.splice(4,0,event('pointercancel',166,true))}],
   ['wrong physical movement',e=>{e[3].y=168}],
+  ['trusted click detached from observed touch-down point',e=>{e[4].y=166}],
   ['untrusted native click',e=>{e[4].trusted=false}],
   ['earlier out-of-slop move then returned inside',e=>{e.splice(2,0,event('pointermove',180,true))}],
   ['post-release out-of-slop move',e=>{e.splice(4,0,event('pointermove',180,true,releasedCapture))}],
@@ -55,7 +56,7 @@ for(const [name,mutate] of [
   ['extra same-pointer release',e=>{e.splice(4,0,event('pointerup',166,true))}],
   ['foreign pointer cancellation',e=>{const cancel=event('pointercancel',160);cancel.pointerId=11;e.splice(2,0,cancel)}],
   ['click exceeds original movement slop',e=>{e[4].y=168}],
-  ['final click physically outside drawer',e=>{e[4].hitDrawer=false;e[4].hitBackdrop=true}],
+  ['native click leaves the captured physical scrim owner',e=>{e[4].targetBackdrop=false;e[4].target.backdrop=false;e[4].targetPath[0].backdrop=false;e[4].pathIncludesBackdrop=false}],
   ['press is not a primary native pointer',e=>{e[0].primary=false}],
   ['release is not a primary native pointer',e=>{e[3].primary=false}],
   ['nonprimary press button',e=>{e[0].button=1}],
