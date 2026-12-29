@@ -105,7 +105,7 @@ function SetupTestNavigation() {
 const settle = async (rounds = 10) => { for (let i = 0; i < rounds; i++) await act(async () => { await Promise.resolve() }) }
 function SetupConcurrentSourceProbe() {
   const store = useStore()
-  return <button type="button" onClick={() => store.addPlaylist({
+  return <button type="button" data-setup-draft={Object.values(store.setupDraft).some(Boolean) ? 'present' : 'empty'} onClick={() => store.addPlaylist({
     name: 'Concurrent Owned', origin: 'file', url: null, label: 'concurrent-owned.m3u',
   }, report)}>Fixture add unrelated playlist</button>
 }
@@ -763,6 +763,51 @@ describe('a new user', () => {
     expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
+  it.each(['playlist', 'guide'])('retires an old %s busy indicator across a same-turn profile round trip', async kind => {
+    seedProfileRegistryFixture('second')
+    const guide = kind === 'guide'
+    const fetch = guide ? native.fetchGuide : native.fetchPlaylist
+    let releaseOld!: () => void
+    let releaseNew!: () => void
+    fetch.mockReturnValueOnce(new Promise(resolve => { releaseOld = () => resolve(null) }))
+      .mockReturnValueOnce(new Promise(resolve => { releaseNew = () => resolve(null) }))
+    await mount('/setup', true)
+    try {
+      await click('TV')
+      await click('Easy Setup')
+      if (guide) await click('Skip this step')
+      const input = guide ? 'input[placeholder*="epg.xml.gz"]' : 'input[placeholder*="channels.m3u"]'
+      const address = guide ? 'https://fixture.invalid/guide.xml.gz' : 'https://fixture.invalid/channel.m3u'
+      const add = guide ? 'Add XMLTV Guide' : 'Add Playlist'
+      const pending = guide ? 'Reading guide...' : 'Adding playlist...'
+      await setInput(input, address)
+      await click(add)
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(text()).toContain(pending)
+      const epoch = profileControls!.getProfileOwnershipSnapshot()!.epoch
+      await act(async () => {
+        profileControls!.switchProfile('second')
+        expect(profileControls!.getProfileOwnershipSnapshot()?.profileId).toBe('second')
+        profileControls!.switchProfile('default')
+      })
+      expect(profileControls!.activeProfile.id).toBe('default')
+      expect(profileControls!.getProfileOwnershipSnapshot()!.epoch).toBeGreaterThan(epoch)
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(address)
+      expect(text()).not.toContain(pending)
+      await click(add)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await act(async () => releaseOld())
+      expect(text()).toContain(pending)
+      expect(text()).not.toContain('needs the Kinora desktop app')
+      await act(async () => releaseNew())
+      expect(text()).not.toContain(pending)
+      expect(text()).toContain(add)
+      expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')!).pendingOperations).toEqual([])
+    } finally {
+      await act(async () => { releaseOld(); releaseNew() })
+    }
+  })
+
   it('does not let a pending guide import move the next profile through Setup', async () => {
     let finishGuide = () => {}
     native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => {
@@ -1127,6 +1172,134 @@ describe('a new user', () => {
     expect((document.querySelector('input[placeholder*="channels.m3u"]') as HTMLInputElement).value)
       .toBe('https://lists.example.com/channels.m3u?token=primary-only')
     expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('primary-only')
+  })
+
+  it.each([
+    ['Cancel setup', 'cancelled'],
+    ['Set up later', 'deferred'],
+    ['Go to Home', 'completed'],
+    ['Save and leave', 'paused'],
+    ['Reset setup progress', 'not_started'],
+    ['Retry reset', 'not_started'],
+  ] as const)('retires only the current private draft after confirmed recovery of %s', async (action, status) => {
+    seedProfileRegistryFixture('second')
+    await mount('/setup', true, true)
+    const key = 'kinora.onboarding.v2'
+    const input = 'input[placeholder*="channels.m3u"]'
+    const draft = () => document.querySelector('[data-setup-draft]')?.getAttribute('data-setup-draft')
+    const enter = async (owner: string) => {
+      await click('TV')
+      await click('Easy Setup')
+      await setInput(input, `https://fixture.invalid/channels.m3u?draft=${owner}`)
+      expect(draft()).toBe('present')
+    }
+    const switchTo = async (id: string) => {
+      await act(async () => { profileControls!.switchProfile(id) })
+      await settle()
+      expect(profileControls!.activeProfile.id).toBe(id)
+    }
+    if (status === 'cancelled') {
+      await switchTo('second')
+      await enter('second')
+      await switchTo('default')
+      expect(draft()).toBe('empty')
+    }
+    await enter('default')
+    if (status === 'deferred') await click('Back')
+    if (status === 'completed') {
+      await click('Skip this step')
+      await click('Skip guide')
+      await click('Continue setup')
+      await click('Continue without configuring')
+    }
+    const before = localStorage.getItem(key)
+    const write = localStorage.setItem.bind(localStorage)
+    let silent = false
+    const refusal = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) return write(name, value)
+      if (!silent) throw new Error('Fixture storage unavailable')
+    })
+    try {
+      await click(status === 'not_started' ? 'Cancel setup' : action)
+      expect(text()).toContain('Setup needs attention')
+      expect(draft()).toBe('present')
+      if (action === 'Retry reset') await click('Reset setup progress')
+      // Retain the ordinary thrown refusal for terminal cases so the
+      // original implementation reaches the stale-draft assertion.
+      silent = status === 'paused' || action === 'Retry reset'
+      await click('Retry saving progress')
+      expect(text()).toContain('Setup needs attention')
+      expect(localStorage.getItem(key)).toBe(before)
+      expect(draft()).toBe('present')
+    } finally {
+      refusal.mockRestore()
+    }
+    await click(action === 'Reset setup progress' ? action : 'Retry saving progress')
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ status, persistence: 'durable' })
+    expect(localStorage.getItem(key)).not.toContain('fixture.invalid')
+    expect(draft()).toBe(status === 'paused' ? 'present' : 'empty')
+    if (status === 'cancelled' || status === 'paused') {
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(status === 'paused' ? 'https://fixture.invalid/channels.m3u?draft=default' : '')
+    }
+    if (status === 'cancelled') {
+      await switchTo('second')
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe('https://fixture.invalid/channels.m3u?draft=second')
+      expect(localStorage.getItem(key + '.second')).not.toContain('fixture.invalid')
+    }
+  })
+
+  it.each([
+    ['Cancel setup', 'cancelled', 'ignored write'],
+    ['Cancel setup', 'cancelled', 'denied readback'],
+    ['Save and leave', 'paused', 'ignored write'],
+    ['Save and leave', 'paused', 'denied readback'],
+  ] as const)('keeps Setup and its draft on an unconfirmed first %s (%s, %s)', async (action, status, failure) => {
+    await mount('/setup', true, true)
+    await click('TV')
+    await click('Easy Setup')
+    const input = 'input[placeholder*="channels.m3u"]'
+    const url = 'https://fixture.invalid/channels.m3u?draft=first'
+    await setInput(input, url)
+    const key = 'kinora.onboarding.v2'
+    const draft = () => document.querySelector('[data-setup-draft]')?.getAttribute('data-setup-draft')
+    const read = localStorage.getItem.bind(localStorage)
+    const write = localStorage.setItem.bind(localStorage)
+    const before = read(key)
+    expect(JSON.parse(before!).status).toBe('in_progress')
+    expect(draft()).toBe('present')
+    let attempted = false
+    let checked = false
+    const writer = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) return write(name, value)
+      attempted = true
+      if (failure === 'denied readback') write(name, value)
+    })
+    const reader = vi.spyOn(localStorage, 'getItem').mockImplementation((name) => {
+      if (name === key && attempted) {
+        checked = true
+        if (failure === 'denied readback') throw new Error('Fixture checkpoint unavailable')
+      }
+      return read(name)
+    })
+    try {
+      await click(action)
+      expect(attempted).toBe(true)
+      expect(checked).toBe(true)
+      expect(document.querySelector('#setup-recovery-title')?.textContent).toBe('Setup needs attention')
+      expect(draft()).toBe('present')
+      if (failure === 'ignored write') expect(read(key)).toBe(before)
+      else expect(JSON.parse(read(key)!).status).toBe(status)
+      expect(read(key)).not.toContain('fixture.invalid')
+    } finally {
+      reader.mockRestore()
+      writer.mockRestore()
+    }
+    await click('Retry saving progress')
+    expect(document.querySelector('#setup-recovery-title')).toBeNull()
+    expect(JSON.parse(read(key)!)).toMatchObject({ status, persistence: 'durable', recoveryIssue: null })
+    expect(read(key)).not.toContain('fixture.invalid')
+    expect(draft()).toBe(status === 'paused' ? 'present' : 'empty')
+    expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(status === 'paused' ? url : '')
   })
 
   it('stays in Setup recovery when saving before leave fails', async () => {

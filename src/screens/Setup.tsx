@@ -630,6 +630,15 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
   const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The outgoing import lease cannot clear UI owned by a new profile epoch.
+  // Retire its indicator and preview here, keeping the profile's own draft.
+  useLayoutEffect(() => {
+    setBusy(null)
+    setError(null)
+    indexOwner.current = null
+    indexAddress.current = null
+    setIndexReport(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
   const beginOperation = (kind: Exclude<SetupOperationKind, 'guide'>) => {
     const id = createSetupOperationId(kind)
     return store.beginSetupOperation(id) ? id : null
@@ -929,6 +938,10 @@ function GuideStep({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
+  useLayoutEffect(() => {
+    setBusy(false)
+    setError(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
   const beginOperation = () => {
     const id = createSetupOperationId('guide')
     return store.beginSetupOperation(id) ? id : null

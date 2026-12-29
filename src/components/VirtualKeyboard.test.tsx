@@ -5,15 +5,19 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { seedProfileRegistryFixture, clearProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { VirtualKeyboard } from './VirtualKeyboard'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('VirtualKeyboard component', () => {
   let root: Root | null = null
   let container: HTMLDivElement
+  let originalClipboard: PropertyDescriptor | undefined
 
   beforeEach(() => {
+    originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -26,6 +30,8 @@ describe('VirtualKeyboard component', () => {
       })
       root = null
     }
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+    else Reflect.deleteProperty(navigator, 'clipboard')
     document.body.replaceChildren()
   })
 
@@ -139,6 +145,91 @@ describe('VirtualKeyboard component', () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith('replacement draft approved')
     expect(status()).toBe('Pasted from clipboard')
     expect(button().getAttribute('aria-busy')).toBe('false')
+  })
+
+  it.each(['switch', 'same-turn ABA', 'lost registry'])('retires pending paste after %s with unchanged draft', async (scenario) => {
+    seedProfileRegistryFixture('guest')
+    let profiles!: ReturnType<typeof useProfiles>
+    function Probe() { profiles = useProfiles(); return null }
+    const held: Array<(value: string) => void> = []
+    const readText = vi.fn(() => new Promise<string>(resolve => { held.push(resolve) }))
+    const onChange = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    const paste = () => container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')!.click()
+    try {
+      await act(async () => root!.render(
+        <ProfileProvider><Probe /><VirtualKeyboard open value="draft" onChange={onChange} onSubmit={vi.fn()} onClose={vi.fn()} /></ProfileProvider>
+      ))
+      const initial = profiles.getProfileOwnershipSnapshot()!
+      expect(initial.profileId).toBe('default')
+      await act(async () => paste())
+      expect(readText).toHaveBeenCalledOnce()
+      if (scenario === 'lost registry') {
+        localStorage.removeItem('kinora.active_profile.v1')
+        await act(async () => held[0]!(' stale'))
+        expect(onChange).not.toHaveBeenCalled()
+        expect(container.textContent).not.toContain('Pasted from clipboard')
+        return
+      }
+      await act(async () => {
+        profiles.switchProfile('guest')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        if (scenario === 'same-turn ABA') profiles.switchProfile('default')
+      })
+      expect(profiles.activeProfile.id).toBe(scenario === 'switch' ? 'guest' : 'default')
+      expect(profiles.getProfileOwnershipSnapshot()!.epoch).toBeGreaterThan(initial.epoch)
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('')
+      await act(async () => paste())
+      expect(readText).toHaveBeenCalledTimes(2)
+      await act(async () => held[0]!(' stale'))
+      expect(onChange).not.toHaveBeenCalled()
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('Checking clipboard…')
+      await act(async () => held[1]!(' fresh'))
+      expect(onChange).toHaveBeenCalledExactlyOnceWith('draft fresh')
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('Pasted from clipboard')
+    } finally {
+      clearProfileRegistryFixture()
+    }
+  })
+
+  it('retires a pending clipboard read when the keyboard closes and reopens', async () => {
+    const held: Array<(value: string) => void> = []
+    const readText = vi.fn(() => new Promise<string>(resolve => { held.push(resolve) }))
+    const onChange = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    const render = (open: boolean) => act(async () => root!.render(<VirtualKeyboard open={open} value="draft" onChange={onChange} onSubmit={vi.fn()} onClose={vi.fn()} />))
+    await render(true)
+    await act(async () => container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')!.click())
+    await render(false)
+    await render(true)
+    await act(async () => held[0]!(' stale text'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('')
+  })
+
+  it('admits only one overlapping clipboard read', async () => {
+    const held: Array<(value: string) => void> = []
+    const readText = vi.fn(() => new Promise<string>(resolve => { held.push(resolve) }))
+    const onChange = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    await act(async () => root!.render(<VirtualKeyboard open value="draft" onChange={onChange} onSubmit={vi.fn()} onClose={vi.fn()} />))
+    const paste = container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')!
+    await act(async () => { paste.click(); paste.click() })
+    expect(readText).toHaveBeenCalledOnce()
+    await act(async () => held[0]!(' pasted'))
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('draft pasted')
+  })
+
+  it('ignores a clipboard result after the keyboard unmounts', async () => {
+    const held: Array<(value: string) => void> = []
+    const readText = vi.fn(() => new Promise<string>(resolve => { held.push(resolve) }))
+    const onChange = vi.fn()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    await act(async () => root!.render(<VirtualKeyboard open value="draft" onChange={onChange} onSubmit={vi.fn()} onClose={vi.fn()} />))
+    await act(async () => container.querySelector<HTMLButtonElement>('.virtual-kb-btn-paste')!.click())
+    await act(async () => root!.render(null))
+    await act(async () => held[0]!(' stale text'))
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('appends characters on key click', () => {

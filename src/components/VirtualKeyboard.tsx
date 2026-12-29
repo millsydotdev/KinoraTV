@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { Icon } from './Icon'
 import { readClipboardText } from '../lib/clipboard'
+import { useProfiles } from '../state/profiles'
 import './VirtualKeyboard.css'
 
 export interface VirtualKeyboardProps {
@@ -48,6 +49,13 @@ export function VirtualKeyboard({
   masked = false,
   pinLength,
 }: VirtualKeyboardProps) {
+  const profiles = useProfiles()
+  const profileId = profiles.activeProfile.id
+  const profileCreatedAt = profiles.activeProfile.createdAt
+  const ownershipSnapshot = open ? profiles.getProfileOwnershipSnapshot() : null
+  const ownershipEpoch = ownershipSnapshot?.epoch ?? null
+  const ownerAdmitted = open && profiles.isProfileOwnershipCurrent()
+    && (ownershipSnapshot === null || ownershipSnapshot.profileId === profileId)
   const [isShift, setIsShift] = useState(false)
   const [pasteStatus, setPasteStatus] = useState<string | null>(null)
   const pasteAttempt = useRef(0)
@@ -64,7 +72,7 @@ export function VirtualKeyboard({
   useLayoutEffect(() => {
     setPasteStatus(null)
     return () => { pasteAttempt.current++; pastePending.current = false }
-  }, [open])
+  }, [open, profileId, profileCreatedAt, ownershipEpoch, ownerAdmitted])
   useLayoutEffect(() => {
     if (pastePending.current) retirePaste()
   }, [value, retirePaste])
@@ -127,19 +135,30 @@ export function VirtualKeyboard({
 
   const handlePaste = useCallback(async () => {
     if (!open || pastePending.current) return
+    // A registry can retire without a React commit. Recheck the captured
+    // epoch before asking the host and again before exposing its reply.
+    const current = () => {
+      const live = profiles.getProfileOwnershipSnapshot()
+      return ownerAdmitted && profiles.isProfileOwnershipCurrent() &&
+        (live === null ? ownershipSnapshot === null : live.profileId === profileId && live.epoch === ownershipEpoch)
+    }
+    if (!current()) {
+      setPasteStatus('Clipboard access unavailable')
+      return
+    }
     const attempt = ++pasteAttempt.current
     pastePending.current = true
     setPasteStatus('Checking clipboard…')
     const text = await readClipboardText()
     if (attempt !== pasteAttempt.current) return
     pastePending.current = false
-    if (text === null) setPasteStatus('Clipboard access unavailable')
+    if (!current() || text === null) setPasteStatus('Clipboard access unavailable')
     else if (text.length === 0) setPasteStatus('Clipboard is empty')
     else {
       onChange(value + text)
       setPasteStatus('Pasted from clipboard')
     }
-  }, [open, value, onChange])
+  }, [open, value, onChange, profiles, profileId, ownerAdmitted, ownershipSnapshot, ownershipEpoch])
 
   const numericPin = masked && pinLength !== undefined
   const pinCanAppend = numericPin && /^[0-9]*$/.test(value) && value.length < (pinLength ?? 0)

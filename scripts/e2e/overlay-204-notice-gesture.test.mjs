@@ -2,7 +2,7 @@
 // receipts, trusted events, or evidence of product dismissal behavior.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertNoticeCapturedBoundary } from './overlay-204-notice-gesture.mjs'
+import { assertNoticeCapturedBoundary, noticeBoundaryY } from './overlay-204-notice-gesture.mjs'
 
 const points={x:195,y:155,innerY:166,boundarySpan:11,settled:true}
 const scrim={backdrop:true,drawer:false,inDrawer:false}
@@ -68,4 +68,14 @@ for(const [name,mutate] of [
 ])test('receipt guard rejects '+name,()=>{const e=sample();mutate(e);assert.throws(()=>assertNoticeCapturedBoundary(e,points))})
 test('receipt guard rejects a boundary outside the product 12px slop',()=>{
   assert.throws(()=>assertNoticeCapturedBoundary(sample(),{...points,innerY:169,boundarySpan:14}))
+})
+
+test('touch boundary uses the full unchanged slop with interior clearance',()=>{
+  for(const top of [163.609375,164,164.01,70.5]){
+    const {y,innerY}=noticeBoundaryY(top,true)
+    assert.equal(innerY-y,12)
+    assert.ok(y<top&&innerY>top)
+  }
+  assert.deepEqual(noticeBoundaryY(163.609375,false),{y:161,innerY:167})
+  assert.throws(()=>noticeBoundaryY(NaN,true))
 })

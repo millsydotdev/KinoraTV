@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EncryptedBackupModal } from './EncryptedBackupModal'
@@ -103,6 +103,68 @@ describe('EncryptedBackupModal UI Component', () => {
     host.remove()
   })
 
+  function enterPassphrase(input: HTMLInputElement) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'fixture-only-passphrase')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  it('scrubs both detached export inputs when a parent closes the dialog', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const render = (open: boolean) => act(() => root.render(
+      <StoreContext.Provider value={mockStore}>
+        <EncryptedBackupModal open={open} onClose={() => undefined} mode="export" />
+      </StoreContext.Provider>,
+    ))
+    try {
+      render(true)
+      const fields = [...host.querySelectorAll<HTMLInputElement>('input[type=password]')]
+      expect(fields).toHaveLength(2)
+      for (const field of fields) act(() => enterPassphrase(field))
+      expect(host.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(false)
+      render(false)
+      for (const field of fields) {
+        expect(field.isConnected).toBe(false)
+        expect(field.value).toBe('')
+        expect(field.defaultValue).toBe('')
+      }
+      render(true)
+      expect(host.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('clears the entered backup passphrase before the owner closes the dialog', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const onClose = vi.fn(() => host.querySelector<HTMLInputElement>('#restore-pass')?.value)
+    function ControlledModal() {
+      const [open, setOpen] = useState(true)
+      return <StoreContext.Provider value={mockStore}>
+        <EncryptedBackupModal open={open} onClose={() => { onClose(); setOpen(false) }} mode="restore" />
+      </StoreContext.Provider>
+    }
+
+    act(() => root.render(<ControlledModal />))
+    const passphrase = host.querySelector<HTMLInputElement>('#restore-pass')!
+    act(() => enterPassphrase(passphrase))
+    expect(passphrase.value).toBe('fixture-only-passphrase')
+    const cancel = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Cancel')!
+    act(() => cancel.click())
+
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onClose).toHaveReturnedWith('')
+    expect(passphrase.value).toBe('')
+    expect(passphrase.defaultValue).toBe('')
+    expect(host.querySelector('dialog')).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+  })
+
   // The import spies observe actual calls. They do not stand in for checked
   // receipts, real durable writes or the renderer-wide profile lease.
   function OwnedRestoreModal({ onClose, onRestoreSuccess }: { onClose: () => void; onRestoreSuccess: () => void }) {
@@ -196,6 +258,24 @@ describe('EncryptedBackupModal UI Component', () => {
     })
 
     expect(host.textContent).toContain('Step 2 of 2: Pre-Flight Review & Migration')
+    expect(passInput!.isConnected).toBe(false)
+    expect(passInput!.value).toBe('')
+    expect(passInput!.defaultValue).toBe('')
+    if (!unavailable) {
+      const back = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Back')!
+      await act(async () => back.click())
+      const nextPass = host.querySelector<HTMLInputElement>('#restore-pass')!
+      expect(nextPass.value).toBe('')
+      expect(host.textContent).toContain(mockFile.name)
+      const recheck = host.querySelector<HTMLButtonElement>('button[type=submit]')!
+      expect(recheck.disabled).toBe(true)
+      await act(async () => enterPassphrase(nextPass))
+      expect(recheck.disabled).toBe(false)
+      await act(async () => recheck.click())
+      expect(encModule.decryptBackupPayload).toHaveBeenCalledTimes(2)
+      expect(nextPass.value).toBe('')
+      expect(host.textContent).toContain('Step 2 of 2: Pre-Flight Review & Migration')
+    }
     expect(host.textContent).toContain('Favourites')
     expect(host.textContent).toContain('Watchlist Items')
     expect(host.textContent).toContain('Apply Restoration & Migrate')

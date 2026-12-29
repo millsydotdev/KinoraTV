@@ -6,6 +6,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NumericZapHUD } from './NumericZapHUD'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { clearProfileRegistryFixture, seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { loadInputConfig, resolveKeyboardAction, saveInputConfig } from '../lib/inputManager'
 import type { Channel } from '../data/types'
 
@@ -65,6 +67,53 @@ describe('NumericZapHUD component', () => {
       root = null
     }
     document.body.replaceChildren()
+  })
+
+  it('does not tune duplicate numbers or revive a pending entry after a lineup change', () => {
+    const onTune = vi.fn()
+    const duplicate = { ...mockChannels[0]!, id: 'other-source', sourceId: 'other' }
+    const render = (channels: typeof mockChannels) => act(() => {
+      root!.render(<NumericZapHUD channels={channels} onTune={onTune} />)
+    })
+    const key = () => act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }))
+    })
+    render([mockChannels[0]!, duplicate])
+    key()
+    act(() => vi.advanceTimersByTime(1400))
+    expect(onTune).not.toHaveBeenCalled()
+    render([mockChannels[0]!])
+    key()
+    render([duplicate])
+    render([mockChannels[0]!])
+    act(() => vi.advanceTimersByTime(1400))
+    expect(onTune).not.toHaveBeenCalled()
+  })
+
+  it.each(['enter before commit', 'timer after commit'])('drops pending digits across same-turn profile ABA (%s)', mode => {
+    const onTune = vi.fn()
+    let profiles!: ReturnType<typeof useProfiles>
+    function Probe() { profiles = useProfiles(); return <NumericZapHUD channels={mockChannels} onTune={onTune} /> }
+    const key = (key: string) => { window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) }
+    seedProfileRegistryFixture('guest')
+    try {
+      act(() => { root!.render(<ProfileProvider><Probe /></ProfileProvider>) })
+      act(() => key('1'))
+      expect(container.querySelector('.numeric-zap-hud')).not.toBeNull()
+      act(() => {
+        profiles.switchProfile('guest')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        profiles.switchProfile('default')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('default')
+        if (mode === 'enter before commit') key('Enter')
+      })
+      act(() => vi.advanceTimersByTime(1400))
+      expect(onTune).not.toHaveBeenCalled()
+      expect(container.querySelector('.numeric-zap-hud')).toBeNull()
+      act(() => key('1'))
+      act(() => key('Enter'))
+      expect(onTune).toHaveBeenCalledExactlyOnceWith(mockChannels[0])
+    } finally { clearProfileRegistryFixture() }
   })
 
   it('remains inactive and unrendered until numeric keys are pressed', () => {

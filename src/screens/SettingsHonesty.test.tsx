@@ -9,7 +9,7 @@ import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
 import { classicMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial } from '../lib/material'
-import { resolveAppearance } from '../lib/theme'
+import { applyThemeTokensToElement, resolveAppearance } from '../lib/theme'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings, SETTING_DIRECT_LINKS } from './Settings'
@@ -3097,6 +3097,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const action = (name: string) => [...section.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === name)
     const source = section.querySelector<HTMLSelectElement>('#appearance-secondary-source')!
     const tint = section.querySelector<HTMLInputElement>('#appearance-environment-tint')!
+    const tintStatus = () => document.getElementById(tint.getAttribute('aria-describedby')!)?.textContent
     const first = section.querySelector<HTMLInputElement>('.settings-appearance-roles input[type="range"]')!
     const nav = section.querySelector<HTMLInputElement>('#accent-role-navigationSelection')!
     const content = section.querySelector<HTMLInputElement>('#accent-role-contentSelection')!
@@ -3125,10 +3126,15 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       expect(selectionToken()).toContain('6%')
       expect(source.value).toBe('custom')
       expect(tint.value).toBe('#345678')
+      expect(tintStatus()).toContain('Custom tint #345678')
       await reset('Reset to Automatic', source)
       expect(source.value).toBe('automatic')
       expect(tint.value).toBe('#345678')
       await reset('Clear tint', tint)
+      const secondary = section.querySelector<HTMLInputElement>('#appearance-secondary-colour')!
+      expect(tint.value).toBe(secondary.value)
+      expect(tint.value).toBe(document.documentElement.style.getPropertyValue('--effective-environment-tint'))
+      expect(tintStatus()).toContain(`Inherited from the secondary accent (${secondary.value.toUpperCase()})`)
       expect(read().appearance).toEqual(appearance)
       expect(localStorage.getItem('kinora.prefs.v2.colour-peer')).toBe(peer)
     }
@@ -3146,6 +3152,90 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(read().material).toEqual(defaultPrefs.material)
     expect(localStorage.getItem('kinora.prefs.v2.colour-peer')).toBe(peer)
   }, 20_000)
+
+  it('shows the inherited Immersive tint and distinguishes an untinted distribution without storing a swatch', async () => {
+    const appearance = { ...defaultPrefs.appearance, accentDistribution: 'immersive' as const,
+      secondaryAccentMode: 'custom' as const, secondaryAccent: '#2659a1', environmentTint: null }
+    const primary = JSON.stringify({ ...defaultPrefs, appearance })
+    localStorage.setItem('kinora.prefs.v2', primary)
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const tint = document.querySelector<HTMLInputElement>('#appearance-environment-tint')!
+    const status = document.getElementById(tint.getAttribute('aria-describedby')!)!
+    const distribution = document.querySelector<HTMLSelectElement>('#appearance-accent-distribution')!
+    const token = () => document.documentElement.style.getPropertyValue('--effective-environment-tint')
+    expect(tint.value).toBe('#2659a1')
+    expect(token()).toBe(tint.value)
+    expect(status.getAttribute('aria-live')).toBe('polite')
+    expect(status.textContent).toContain('Inherited from the secondary accent (#2659A1)')
+    await act(async () => {
+      distribution.value = 'balanced'
+      distribution.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(token()).toBe('transparent')
+    expect(status.textContent).toContain('No environmental tint')
+    expect(tint.disabled).toBe(false)
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(primary)
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).appearance).toEqual({ ...appearance, accentDistribution: 'balanced' })
+  })
+
+  it.each([false, true])('follows System dark to light and back for inherited colour controls (pending Clear tint = %s)', async (pendingClear) => {
+    const query = '(prefers-color-scheme: dark)'
+    const match = window.matchMedia.bind(window)
+    const scheme = match(query)
+    let dark = true
+    Object.defineProperty(scheme, 'matches', { configurable: true, get: () => dark })
+    vi.spyOn(window, 'matchMedia').mockImplementation(value => value === query ? scheme : match(value))
+    const appearance = { ...defaultPrefs.appearance, accentDistribution: 'immersive' as const,
+      secondaryAccentMode: 'inherited' as const, secondaryAccent: null, environmentTint: pendingClear ? '#345678' : null }
+    const prefs = { ...defaultPrefs, theme: 'dark' as const, themeMode: 'system' as const, accent: 'red' as const, appearance }
+    const primary = JSON.stringify(prefs)
+    localStorage.setItem('kinora.prefs.v2', primary)
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const section = document.querySelector<HTMLElement>('#set-colour-environment')!
+    const secondary = section.querySelector<HTMLInputElement>('#appearance-secondary-colour')!
+    const tint = section.querySelector<HTMLInputElement>('#appearance-environment-tint')!
+    const inherited = section.querySelector<HTMLOptionElement>('#appearance-secondary-source option[value="inherited"]')!
+    if (pendingClear) {
+      expect(tint.value).toBe('#345678')
+      const clear = [...section.querySelectorAll('button')].find(button => button.textContent === 'Clear tint')!
+      await act(async () => clear.click())
+    }
+    const element = document.documentElement
+    const check = (colour: string) => {
+      expect(secondary.disabled).toBe(true)
+      expect(inherited.disabled).toBe(!dark)
+      expect(secondary.value).toBe(colour)
+      const source = secondary.parentElement!.querySelector('.settings-appearance-value')!.textContent
+      expect(source).toContain(dark ? 'Inherited from Kinora Classic' : 'Automatic companion')
+      expect(source).toContain(colour.toUpperCase())
+      expect(tint.value).toBe(colour)
+      expect(document.getElementById(tint.getAttribute('aria-describedby')!)?.textContent)
+        .toContain(`Inherited from the secondary accent (${colour.toUpperCase()})`)
+      expect(element.style.getPropertyValue('--accent-secondary')).toBe(colour)
+      expect(element.style.getPropertyValue('--effective-environment-tint')).toBe(colour)
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(primary)
+    }
+    const changeScheme = async (next: boolean) => {
+      await act(async () => {
+        dark = next
+        scheme.dispatchEvent(new Event('change'))
+        // Replay App's saved-theme write after the Settings listener, before its preview frame.
+        applyThemeTokensToElement(element, prefs.theme, prefs.accent, prefs.customAccent, appearance, prefs.themeMode, dark ? 'dark' : 'light')
+        if (pendingClear) expect(element.style.getPropertyValue('--effective-environment-tint')).toBe('#345678')
+      })
+      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    }
+    const generated = resolveAppearance({ ...prefs, systemTheme: 'light' }).secondary
+    expect(generated).not.toBe('#ff253b')
+    check('#ff253b')
+    await changeScheme(false)
+    check(generated)
+    await changeScheme(true)
+    check('#ff253b')
+  })
 
   it('keeps active custom colour roles visible when switching distribution and resets their true inherited defaults', async () => {
     const appearance = { ...defaultPrefs.appearance, accentDistribution: 'custom' as const, accentIntensity: 1,
@@ -3297,6 +3387,138 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(read().geometry).toEqual({ version: 1, preset: 'rounded', intensity: 50, overrides: { navigation: 22 } })
     expect(localStorage.getItem('kinora.prefs.v2.geometry-peer')).toBe(peer)
     expect(token('navigation')).toBe('22px')
+  }, 20_000)
+
+  it('keeps unedited Refined roles inherited on entering Custom and after remount', async () => {
+    const geometry = { version: 1, preset: 'refined', intensity: 75, overrides: { control: 8 } }
+    const key = 'kinora.prefs.v2'
+    localStorage.setItem(key, JSON.stringify({ ...defaultPrefs, geometry }))
+    await renderAppearanceRoute()
+    const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
+    const intensity = document.querySelector<HTMLInputElement>('#appearance-geometry-intensity')!
+    expect(intensity.disabled).toBe(true)
+    expect(document.getElementById(intensity.getAttribute('aria-describedby')!)?.textContent).toContain('Refined')
+    await act(async () => {
+      preset.value = 'custom'
+      preset.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const resetNames = () => Array.from(document.querySelectorAll('.appearance-geometry-role button'), button => button.getAttribute('aria-label'))
+    expect(resetNames()).toEqual(['Reset Controls corner radius to inherited'])
+    expect(JSON.parse(localStorage.getItem(key)!).geometry).toEqual(geometry)
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem(key)!).geometry).toEqual({ ...geometry, preset: 'custom' })
+    await act(async () => root!.render(null))
+    await renderAppearanceRoute()
+    expect(document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!.value).toBe('custom')
+    expect(resetNames()).toEqual(['Reset Controls corner radius to inherited'])
+  })
+
+  it('reveals a focusable explanation when searching for disabled Custom geometry intensity', async () => {
+    const geometry = { version: 1, preset: 'custom', intensity: 75, overrides: { artwork: 8 } }
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, geometry }))
+    const fixture = captureSearchFixture()
+    await renderAppearanceSearchRoute(fixture)
+    const input = fixture.host.querySelector<HTMLInputElement>('input[aria-label="Find a setting"]')!
+    const before = localStorage.getItem('kinora.prefs.v2')
+    await fixture.run(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'geometry intensity')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const result = fixture.host.querySelector<HTMLButtonElement>('.settings-search-result[aria-label="Geometry intensity"]')!
+    await fixture.run(async () => result.click())
+    await fixture.settle()
+    const intensity = fixture.host.querySelector<HTMLInputElement>('#appearance-geometry-intensity')!
+    expect(intensity.disabled).toBe(true)
+    expect(intensity.closest('details:not([open])')).toBeNull()
+    expect(document.activeElement).toBe(intensity.parentElement)
+    expect(document.getElementById(document.activeElement!.getAttribute('aria-describedby')!)?.textContent).toContain('Adjust individual roles')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+  })
+
+  it('keeps displayed rounded corners on entering Custom and resets only the selected role', async () => {
+    const geometry = { version: 1, preset: 'rounded', intensity: 50, overrides: {} }
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, geometry }))
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const roles = document.querySelector('#appearance-individual-corner-roles')!.parentElement as HTMLDetailsElement
+    roles.open = true
+    const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
+    const intensity = document.querySelector<HTMLInputElement>('#appearance-geometry-intensity')!
+    const names = ['structural', 'floating', 'control', 'artwork', 'navigation', 'player']
+    const slider = (name: string) => roles.querySelector<HTMLInputElement>(`#geometry-role-${name}`)!
+    const values = () => names.map(name => slider(name).value)
+    const select = async (value: string) => act(async () => {
+      preset.value = value
+      preset.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const before = values()
+    expect(before).toEqual(['24', '20', '11', '13', '15', '22'])
+    expect(intensity.disabled).toBe(false)
+    await select('custom')
+    expect(values()).toEqual(before)
+    expect(intensity.disabled).toBe(true)
+    expect(document.getElementById(intensity.getAttribute('aria-describedby')!)?.textContent).toContain('Adjust individual roles')
+    const reset = roles.querySelector<HTMLButtonElement>('[aria-label="Reset Structural surfaces corner radius to inherited"]')!
+    await act(async () => { reset.focus(); reset.click() })
+    expect(document.activeElement).toBe(slider('structural'))
+    expect(slider('structural').getAttribute('aria-valuetext')).toBe('20 pixels')
+    expect(values().slice(1)).toEqual(before.slice(1))
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    const saved = JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry
+    expect(saved).toEqual({ version: 1, preset: 'custom', intensity: 50,
+      overrides: { floating: 20, control: 11, artwork: 13, navigation: 15, player: 22 } })
+    await select('rounded')
+    expect(intensity.disabled).toBe(false)
+    expect(intensity.hasAttribute('aria-describedby')).toBe(false)
+    expect(values()).toEqual(before)
+  }, 20_000)
+
+  it('announces inherited Custom corner values and returns keyboard reset focus to each role', async () => {
+    const geometry = { version: 1, preset: 'custom', intensity: 75, overrides: { structural: 31, artwork: 8 } }
+    const peer = JSON.stringify({ ...defaultPrefs, geometry: { ...geometry, preset: 'soft' } })
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, geometry }))
+    localStorage.setItem('kinora.prefs.v2.corner-peer', peer)
+    await renderAppearanceRoute()
+    document.querySelector<HTMLDetailsElement>('details.appearance-customize')!.open = true
+    const roles = document.querySelector('#appearance-individual-corner-roles')!.parentElement as HTMLDetailsElement
+    roles.open = true
+    const preset = document.querySelector<HTMLSelectElement>('#appearance-geometry-preset')!
+    const slider = (role: string) => roles.querySelector<HTMLInputElement>(`#geometry-role-${role}`)!
+    const reset = (name: string) => roles.querySelector<HTMLButtonElement>(`[aria-label="Reset ${name} corner radius to inherited"]`)
+    expect(roles.querySelector('label button, label input, label select')).toBeNull()
+    expect(slider('structural').getAttribute('aria-valuetext')).toBe('31 pixels')
+    expect(slider('artwork').getAttribute('aria-valuetext')).toBe('8 pixels')
+    expect(roles.textContent).toContain('Unmodified roles use the Refined values.')
+    // A mounted DOM does not synthesize native button activation from Enter.
+    const activate = async (button: HTMLButtonElement) => act(async () => {
+      button.focus()
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      button.click()
+      button.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
+    })
+    await activate(reset('Structural surfaces')!)
+    expect(document.activeElement).toBe(slider('structural'))
+    expect(slider('structural').getAttribute('aria-valuetext')).toBe('20 pixels')
+    expect(slider('artwork').getAttribute('aria-valuetext')).toBe('8 pixels')
+    expect(preset.value).toBe('custom')
+    const intensity = document.querySelector<HTMLInputElement>('#appearance-geometry-intensity')!
+    expect(intensity.disabled).toBe(true)
+    expect(document.getElementById(intensity.getAttribute('aria-describedby')!)?.textContent).toContain('Adjust individual roles')
+    expect(reset('Structural surfaces')).toBeNull()
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry).toEqual({
+      version: 1, preset: 'custom', intensity: 75, overrides: { artwork: 8 },
+    })
+    await activate(reset('Artwork')!)
+    expect(document.activeElement).toBe(slider('artwork'))
+    expect(slider('artwork').getAttribute('aria-valuetext')).toBe('10 pixels')
+    expect(reset('Artwork')).toBeNull()
+    await act(async () => appearanceDraftButton('Apply changes')!.click())
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry).toEqual({
+      version: 1, preset: 'custom', intensity: 75, overrides: {},
+    })
+    expect(localStorage.getItem('kinora.prefs.v2.corner-peer')).toBe(peer)
   }, 20_000)
 
   it('keeps a legacy Custom geometry parent and other role overrides on explicit reset', async () => {

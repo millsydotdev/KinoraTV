@@ -21,6 +21,7 @@ import {
   serverMusicFavouriteTrackId,
 } from '../lib/localMusicFavourites'
 import {
+  getMusicHistoryStorage,
   isPersistableMusicHistoryTrack,
   musicHistoryStorageKey,
   readMusicHistory,
@@ -52,6 +53,7 @@ function getPersonalLibraryStorageKey(profileId: string): string {
 }
 
 function loadPersonalLibrary(profileId: string): PersonalMediaLibraryState {
+  if (typeof window === 'undefined') return initialPersonalLibraryState
   const key = getPersonalLibraryStorageKey(profileId)
   try {
     const saved = localStorage.getItem(key)
@@ -127,6 +129,7 @@ function getAudioRepeatStorageKey(profileId: string): string {
 }
 
 function readAudioShuffle(profileId: string): boolean {
+  if (typeof window === 'undefined') return false
   try {
     return localStorage.getItem(getAudioShuffleStorageKey(profileId)) === '1'
   } catch {
@@ -135,6 +138,7 @@ function readAudioShuffle(profileId: string): boolean {
 }
 
 function readAudioRepeatMode(profileId: string): 'off' | 'all' | 'one' {
+  if (typeof window === 'undefined') return 'off'
   try {
     const raw = localStorage.getItem(getAudioRepeatStorageKey(profileId))
     return raw === 'all' || raw === 'one' ? raw : 'off'
@@ -160,6 +164,7 @@ function readOrdinaryQueue(profileId: string): { raw:string|null; tracks:StoredA
 
 function loadAudioQueue(profileId: string): { tracks: AudioTrackState[]; available: boolean; initialStatus: AudioQueueSaveStatus; authority:QueueAuthority|null } {
   const unavailable={tracks:[],available:false,initialStatus:'unavailable' as const,authority:null}
+  if (typeof window === 'undefined') return unavailable
   try {
     const parsed = readOrdinaryQueue(profileId)
     if (!parsed) return unavailable
@@ -238,6 +243,7 @@ async function persistAudioQueue(tracks: AudioTrackState[], profileId: string, a
 }
 
 function loadRecentStations(profileId: string): AudioTrackState[] {
+  if (typeof window === 'undefined') return []
   try {
     const raw = localStorage.getItem(getRecentStationsStorageKey(profileId))
     if (raw) {
@@ -347,12 +353,12 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     unavailable: boolean
     saveError: boolean
   }>(() => {
-    const loaded = readMusicHistory(localStorage, profileId)
+    const loaded = readMusicHistory(getMusicHistoryStorage(), profileId)
     return { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
   })
   const musicHistoryView = useMemo(() => {
     if (musicHistoryRecord.profileId === profileId) return musicHistoryRecord
-    const loaded = readMusicHistory(localStorage, profileId)
+    const loaded = readMusicHistory(getMusicHistoryStorage(), profileId)
     return { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
   }, [musicHistoryRecord, profileId])
   const committedMusicHistory = useRef(musicHistoryView)
@@ -368,7 +374,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     if (!active || !isPersistableMusicHistoryTrack(active) || currentHistory.profileId !== profileId || currentHistory.unavailable) return
     recordedMusicHistoryOccurrences.current.add(occurrence)
     const nextEntries = recordMusicHistoryEntry(currentHistory.entries, active, Date.now())
-    const saved = writeMusicHistory(localStorage, profileId, nextEntries)
+    const saved = writeMusicHistory(getMusicHistoryStorage(), profileId, nextEntries)
     const nextState = saved
       ? { profileId, entries: nextEntries, unavailable: false, saveError: false }
       : { ...currentHistory, saveError: true }
@@ -377,21 +383,26 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
   }, [ownerCurrent, profileId])
   const reloadMusicHistory = useCallback(() => {
     if (!ownerCurrent()) return
-    const loaded = readMusicHistory(localStorage, profileId)
+    const loaded = readMusicHistory(getMusicHistoryStorage(), profileId)
     const next = { profileId, entries: loaded.entries, unavailable: loaded.unavailable, saveError: false }
     committedMusicHistory.current = next
     setMusicHistoryRecord(next)
   }, [ownerCurrent, profileId])
   const clearMusicHistory = useCallback((): boolean => {
     if (!ownerCurrent() || committedMusicHistory.current.profileId !== profileId) return false
-    try {
-      localStorage.removeItem(musicHistoryStorageKey(profileId))
-      if (localStorage.getItem(musicHistoryStorageKey(profileId)) !== null) return false
-    } catch {
+    const fail = () => {
       const failed = { ...committedMusicHistory.current, saveError: true }
       committedMusicHistory.current = failed
       setMusicHistoryRecord(failed)
       return false
+    }
+    try {
+      const storage = getMusicHistoryStorage()
+      if (!storage) return fail()
+      storage.removeItem(musicHistoryStorageKey(profileId))
+      if (storage.getItem(musicHistoryStorageKey(profileId)) !== null) return fail()
+    } catch {
+      return fail()
     }
     const next = { profileId, entries: [], unavailable: false, saveError: false }
     committedMusicHistory.current = next
@@ -405,7 +416,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
       (entry) => !(entry.track.id === track.id && entry.track.streamUrl === track.streamUrl),
     )
     if (nextEntries.length === currentHistory.entries.length) return true
-    if (!writeMusicHistory(localStorage, profileId, nextEntries)) {
+    if (!writeMusicHistory(getMusicHistoryStorage(), profileId, nextEntries)) {
       const failed = { ...currentHistory, saveError: true }
       committedMusicHistory.current = failed
       setMusicHistoryRecord(failed)
@@ -535,7 +546,7 @@ export function usePersonalMediaLibrary(profileId = 'default', ownerCurrent: () 
     importedAudioOccurrence.current = null
     setQueuedMusicReplay(null)
     setRecentlyPlayedState({ profileId, tracks: loadRecentStations(profileId) })
-    const loadedHistory = readMusicHistory(localStorage, profileId)
+    const loadedHistory = readMusicHistory(getMusicHistoryStorage(), profileId)
     setMusicHistoryRecord({ profileId, entries: loadedHistory.entries, unavailable: loadedHistory.unavailable, saveError: false })
     setAudioShuffleRecord({ profileId, value: readAudioShuffle(profileId) })
     setAudioRepeatRecord({ profileId, value: readAudioRepeatMode(profileId) })

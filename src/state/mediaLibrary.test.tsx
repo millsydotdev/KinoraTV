@@ -1324,4 +1324,39 @@ let currentRadioOwner: ((track: AudioTrackState) => boolean) | undefined
     })
     expect(currentLib.musicHistory).toEqual([])
   })
+
+  it('reports an unconfirmed music history clear when storage readback fails', async () => {
+    const key = 'kinora.music_history.v1.default'
+    localStorage.setItem(key, '[]')
+    const storage = window.localStorage
+    const originalGetItem = storage.getItem.bind(storage)
+    const getItem = vi.spyOn(storage, 'getItem').mockImplementation((requested: string) => {
+      if (requested === key) throw new Error('fixture storage read denied')
+      return originalGetItem(requested)
+    })
+    try {
+      await act(async () => {
+        expect(currentLib.clearMusicHistory()).toBe(false)
+      })
+      expect(currentLib.musicHistorySaveError).toBe(true)
+    } finally {
+      getItem.mockRestore()
+    }
+  })
+
+  it('reports an unconfirmed music history clear when browser storage is unavailable', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get: () => { throw new Error('fixture storage unavailable') },
+    })
+    try {
+      await act(async () => {
+        expect(currentLib.clearMusicHistory()).toBe(false)
+      })
+      expect(currentLib.musicHistorySaveError).toBe(true)
+    } finally {
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor)
+    }
+  })
 })

@@ -68,3 +68,11 @@ export function assertNoticeCapturedBoundary(events,points){
   assert.ok(releaseToClickMs>=0&&releaseToClickMs<=750,'Native click must remain inside the existing 750ms release lifetime')
   return {pointerId:id,down,got,move,up,click,releaseToClickMs}
 }
+
+// The browser must still report the actual target, capture and hit regions.
+export function noticeBoundaryY(top,touch){
+  assert.ok(Number.isFinite(top),'Drawer top must be measurable')
+  if(!touch)return {y:Math.floor(top)-2,innerY:Math.ceil(top)+3}
+  const innerY=Math.ceil(top)+1
+  return {y:innerY-12,innerY}
+}

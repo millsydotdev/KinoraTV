@@ -2,6 +2,7 @@ import { defaultSoundCategoryLevels, sanitizeSoundCategoryLevels, type SoundCate
 import { reserveProfilePreferenceMutation } from './profilePreferenceAuthority'
 import { KPlayMark } from '../components/KPlayMark'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createChannelTuningIndex } from '../lib/channelTuning'
 import { flushSync } from 'react-dom'
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
@@ -39,7 +40,7 @@ import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/g
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
 import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, playlistImportIgnored, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
-import { combineChannels } from './channel-matching'
+import { combineChannels, projectGuideChannels } from './channel-matching'
 import { projectChannelPreferences } from '../lib/channelPreferenceProjection'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary, type AudioTrackState } from './mediaLibrary'
@@ -47,7 +48,7 @@ import { parseSubtitleAppearanceDocument, readSubtitleAppearance, subtitleAppear
 import { calibrationStorageKey, parseCalibrationDocument, readCalibration, notifyCalibrationRestored } from '../lib/playerCalibration'
 import { writePortableBackupSections } from '../lib/portableBackupTransaction'
 import { useUserPreferencesStore } from './userPreferences'
-import { isProfileStoreMutationAllowed, useProfiles, type ProfileRestoreLease } from './profiles'
+import { getProfileRestoreGeneration, isProfileStoreMutationAllowed, useProfiles, type ProfileRestoreLease } from './profiles'
 import { readStoredProfileRegistry } from './profileRegistry'
 import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitles, isProgrammeKidSafe } from '../lib/kidsMode'
 import { PlaybackProvider } from './playbackContext'
@@ -815,6 +816,18 @@ function useStoreValue(
       })
     }
   }, [profileId, canWriteProfileOwner])
+  // Leaving Setup can discard private form data. Confirm the exact checkpoint
+  // before publishing success on the first attempt as well as on recovery.
+  const commitSetupCheckpoint = useCallback((next: OnboardingRecord): boolean => {
+    const key = onboardingStorageKey(profileId)
+    const raw = JSON.stringify(next)
+    localStorage.setItem(key, raw)
+    if (localStorage.getItem(key) !== raw) throw new Error('Setup checkpoint was not confirmed')
+    if (!canWriteProfileOwner()) return false
+    setupRecordsRef.current.set(profileId, next)
+    setSetupState({ profileId, value: next })
+    return true
+  }, [profileId, canWriteProfileOwner])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
     if (!canWriteProfileOwner()) return false
     const current = setupRecordsRef.current.get(profileId) ?? setup
@@ -827,38 +840,37 @@ function useStoreValue(
       return true
     }
     try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, { ...next, persistence: 'durable' })
-      setSetupState({ profileId, value: { ...next, persistence: 'durable' } })
-      return true
+      return commitSetupCheckpoint({ ...next, persistence: 'durable' })
     } catch {
+      if (!canWriteProfileOwner()) return false
       const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: next.status, persistence: 'failed' as const }
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
       return false
     }
-  }, [profileId, setup, setupState, canWriteProfileOwner])
+  }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupCheckpoint])
+  // A retried terminal checkpoint must retire the same private form data
+  // as a successful first attempt. A pause or failed write stays resumable.
+  const commitSetupRecovery = useCallback((next: OnboardingRecord) => {
+    if (!commitSetupCheckpoint(next)) return
+    if (next.status === 'completed' || next.status === 'deferred' || next.status === 'cancelled' || next.status === 'not_started') {
+      clearSetupDraft()
+    }
+  }, [commitSetupCheckpoint, clearSetupDraft])
   const retrySetupPersistence = useCallback(() => {
     if (!canWriteProfileOwner()) return
     const current = setupState.profileId === profileId ? setupState.value : setup
-    if (current.recoveryIssue !== 'persistence_failed') return
+    if (current.recoveryIssue !== 'persistence_failed' || setupRecordsRef.current.get(profileId) !== current) return
     const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
-    if (typeof localStorage === 'undefined') {
-      const value = { ...next, persistence: 'session_only' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-      return
-    }
     try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, next)
-      setSetupState({ profileId, value: next })
+      commitSetupRecovery(next)
     } catch {
+      if (!canWriteProfileOwner()) return
       const value = { ...current, persistence: 'failed' as const }
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
     }
-  }, [profileId, setup, setupState, canWriteProfileOwner])
+  }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupRecovery])
   const resetSetup = useCallback(() => {
     if (!canWriteProfileOwner()) return
     const next = emptyOnboardingRecord()
@@ -866,18 +878,18 @@ function useStoreValue(
       const value = { ...next, persistence: 'session_only' as const }
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
+      clearSetupDraft()
       return
     }
     try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, next)
-      setSetupState({ profileId, value: next })
+      commitSetupRecovery(next)
     } catch {
+      if (!canWriteProfileOwner()) return
       const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: 'not_started' as const, persistence: 'failed' as const }
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
     }
-  }, [profileId, canWriteProfileOwner])
+  }, [profileId, canWriteProfileOwner, clearSetupDraft, commitSetupRecovery])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
   const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }), undefined, canWriteProfileOwner)
 
@@ -2289,12 +2301,16 @@ function useStoreValue(
   }, [clientSync.status, clientSync.channels])
 
   const useClientLineup = clientSync.status === 'connected' && clientChannels.length > 0
-  const rawChannels = useMemo(() => {
-    if (useClientLineup) {
-      return clientChannels
-    }
-    return demoActive ? playlistChannels : combineChannels(allChannels, allSources, matches)
-  }, [useClientLineup, clientChannels, demoActive, playlistChannels, allChannels, allSources, matches])
+  const previousProjection = useRef<ReturnType<typeof projectGuideChannels> | undefined>(undefined)
+  const guideProjection = useMemo(
+    () => useClientLineup || demoActive ? undefined
+      : projectGuideChannels(allChannels, allSources, matches, previousProjection.current),
+    [useClientLineup, demoActive, allChannels, allSources, matches],
+  )
+  useLayoutEffect(() => {
+    previousProjection.current = guideProjection ? { ...guideProjection, matches } : undefined
+  }, [guideProjection, matches])
+  const rawChannels = useClientLineup ? clientChannels : guideProjection?.rows ?? playlistChannels
   const channels = useMemo(
     () => isKidsMode ? filterKidSafeChannels(rawChannels, true) : rawChannels,
     [rawChannels, isKidsMode],
@@ -2339,16 +2355,68 @@ function useStoreValue(
     const current = projection.favouriteState(primaryId, receipt.value.favourites)
     return current.writable && current.present === expectedPresent
   }
-  const channelIndex = useMemo(() => {
-    const index = new Map<string, Channel>()
-    for (const c of channels) {
-      index.set(c.id, c)
-      if (c.memberIds) {
-        for (const id of c.memberIds) index.set(id, c)
+  const channelIndex = useMemo(() => createChannelTuningIndex(channels), [channels])
+  const pairingRevision = useClientLineup ? clientSyncManager.getCastPairingRevision() : null
+  const tuningOwner = useRef<{ index: typeof channelIndex; playlists: typeof playlists; profile: typeof renderedWriteOwner } | null>(null)
+  useLayoutEffect(() => {
+    const owner = { index: channelIndex, playlists, profile: renderedWriteOwner }
+    tuningOwner.current = owner
+    return () => { if (tuningOwner.current === owner) tuningOwner.current = null }
+  }, [channelIndex, playlists, renderedWriteOwner])
+  // A delayed input must still belong to the same committed catalogue occurrence.
+  const captureChannelTune = useCallback((target: { id: string; sourceId: string | null } | { number: string }) => {
+    const owner = tuningOwner.current
+    // Restore can start and finish between two React commits. All three
+    // routes to a retained decoder belong to the same restore generation.
+    const generation = getProfileRestoreGeneration()
+    const currentGeneration = () => generation === getProfileRestoreGeneration()
+    const resolve = () => {
+      if (!currentGeneration()) return undefined
+      if (pairingRevision !== null) {
+        const paired = clientSyncManager.getState()
+        if (paired.status !== 'connected' || clientSyncManager.getCastPairingRevision() !== pairingRevision ||
+            paired.channels !== clientSync.channels || paired.serverUrl !== clientSync.serverUrl ||
+            paired.authToken !== clientSync.authToken || paired.tlsFingerprint !== clientSync.tlsFingerprint) return undefined
       }
+      if (!owner || owner.index !== channelIndex || owner.playlists !== playlists || owner.profile !== renderedWriteOwner ||
+          tuningOwner.current !== owner || playlistAuthority.current !== owner.playlists ||
+          !canPublishProfileRestore()) return undefined
+      const result = 'id' in target ? owner.index.resolveId(target.id) : owner.index.resolveNumber(target.number)
+      if ('id' in target && (result.status !== 'matched' || result.channel.id !== target.id ||
+          result.channel.sourceId !== target.sourceId)) return undefined
+      return result.status === 'matched' ? result.channel : undefined
     }
-    return index
-  }, [channels])
+    // A Guide match can rebuild the projected index without changing a
+    // single local playlist channel. Retain an already admitted stream only
+    // for the exact same unambiguous row. Delayed input still uses resolve().
+    const original = owner && 'id' in target ? owner.index.get(target.id) : undefined
+    const admittedPlaylistChannel = original?.sourceId &&
+      owner?.playlists.find(row => row.id === original.sourceId)?.channels.includes(original)
+      ? original : undefined
+    const retainsStream = (channel: Channel) => {
+      if (!currentGeneration()) return false
+      if (resolve() === channel) return true
+      const live = tuningOwner.current
+      if (!owner || !live || pairingRevision !== null || !('id' in target) ||
+          target.id !== channel.id || target.sourceId !== channel.sourceId || !channel.sourceId ||
+          owner.profile !== live.profile || owner.playlists !== live.playlists ||
+          playlistAuthority.current !== owner.playlists || !canPublishProfileRestore()) return false
+      return admittedPlaylistChannel === channel && live.index.get(channel.id) === channel
+    }
+    // Sequential cold restore publishes other portals while an already admitted
+    // Stalker stream opens. Keep only the very same source row and channel.
+    const retainsStalker = (channel: Channel, sourceId: string, publication: number) => {
+      if (!currentGeneration()) return false
+      const live = tuningOwner.current
+      if (!owner || !live || owner.profile !== live.profile || !canPublishProfileRestore() ||
+          live.index.get(channel.id) !== channel || currentOwnedStalkerPublication(sourceId) !== publication) return false
+      const source = owner.playlists.find(row => row.id === sourceId)
+      return source?.label === 'Stalker Portal' && source.stalkerPublication === publication &&
+        playlistAuthority.current.find(row => row.id === sourceId) === source
+    }
+    return Object.assign(resolve, { owner, retainsStream, retainsStalker })
+  }, [channelIndex, playlists, renderedWriteOwner, canPublishProfileRestore, pairingRevision, clientSync.channels,
+    clientSync.serverUrl, clientSync.authToken, clientSync.tlsFingerprint])
   const findChannel = useCallback((id: string): Channel | undefined => channelIndex.get(id), [channelIndex])
 
   const orderGuideChannelsBySource = useCallback((candidates: Channel[]): Channel[] => {
@@ -4152,6 +4220,8 @@ function useStoreValue(
     totalPlaylistTvEntries: playlists.length > 0 ? playlistChannels.length : 0,
     totalRawTvEntries: useClientLineup ? clientChannels.length : (playlists.length > 0 ? playlistChannels.length : 0) + xtreamChannels.length,
     findChannel,
+    channelTuning: channelIndex,
+    captureChannelTune,
     orderGuideChannelsBySource,
     getPreferredServer,
     setPreferredServer: setPreferredServerChecked,

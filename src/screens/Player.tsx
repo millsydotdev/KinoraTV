@@ -44,6 +44,7 @@ import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRec
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry, describeTelemetryPipeline } from '../components/StreamTelemetry'
 import { NumericZapHUD } from '../components/NumericZapHUD'
+import { issueChannelTuneRoute, readChannelTuneRoute } from '../lib/channelTuneRoute'
 import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -277,7 +278,22 @@ function playerDrawerCanHandleTab(): boolean {
 
 export function Player() {
   const { ref = '' } = useParams()
-  const { xtreamSources } = useStore()
+  const { xtreamSources, findChannel } = useStore()
+  const { currentChannelReturn } = useUniversalPlayback()
+  const state = useLocation().state as { returnToActiveChannel?: unknown } | null
+  if (state?.returnToActiveChannel !== undefined) {
+    const channel = ref.startsWith('channel:') ? findChannel(ref.slice('channel:'.length)) : undefined
+    // Check before PlayerScreen mounts. Its effects can stop background
+    // audio or record a view even if a later decoder admission is refused.
+    if (!channel || currentChannelReturn(ref, channel) !== state.returnToActiveChannel) {
+      return <div className="page">
+        <StateBlock icon="play" title="This channel session has ended"
+          action={<Link to="/live" className="btn btn-primary">Open Guide</Link>}>
+          Select a channel in Guide to start playback.
+        </StateBlock>
+      </div>
+    }
+  }
   const providerId = /^(?:movie|episode):xt:([^:]+):/.exec(ref)?.[1]
   const disabledProvider = providerId === 'kinora-server'
     ? undefined
@@ -1238,6 +1254,24 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     }
     if (unavailableActiveLesson) playbackCtx.stopPlayback()
     if (!item || !hasRealStream || (isHistoryOwnedVideo && !entryProfileMatches)) return
+    // Returning from Guide may only reveal the still-admitted live stream.
+    // Never use a stale history entry as authority to open a replacement.
+    const intent = location.state as { channelTuneToken?: string; returnToActiveChannel?: string } | null
+    if (intent?.returnToActiveChannel) {
+      // A recovered mirror can have a different URL from its catalogue
+      // member. Only restore presentation of this exact live occurrence.
+      if (!channelItem || activeStream?.channel !== channelItem || !activeStream.sourceAdmission?.() ||
+          playbackCtx.currentChannelReturn(item.ref, channelItem) !== intent.returnToActiveChannel) return
+      setPipMode('fullscreen')
+      return () => { setPipMode('docked') }
+    }
+    const token = intent?.channelTuneToken
+    const routeOwner = token === undefined ? undefined : readChannelTuneRoute(token)
+    if (token !== undefined && (!routeOwner || routeOwner() !== channelItem)) return
+    const channelOwner = channelItem
+      ? store.captureChannelTune({ id: channelItem.id, sourceId: channelItem.sourceId })
+      : undefined
+    if (channelOwner && channelOwner() !== channelItem) return
     if (awaitingResumeChoice) return
     setPipMode('fullscreen')
 
@@ -1255,6 +1289,8 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         title: item.title,
         subtitle: channelItem ? (programme?.title ?? undefined) : ('series' in item && item.series ? ('title' in item.series ? item.series.title : item.series.name) : undefined),
         channel: channelItem ?? undefined,
+        sourceAdmission: channelOwner && channelItem ? () => channelOwner.retainsStream(channelItem) : undefined,
+        sourceOwner: channelOwner?.owner ?? null,
         isLive: channelItem !== null,
         duration: metadataDurationSec,
         position: isHistoryOwnedVideo
@@ -1995,17 +2031,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   // Channel stepping
   const channelList = store.channels
-  const currentChannelIndex = channelItem ? channelList.findIndex((c) => c.id === channelItem.id || c.memberIds?.includes(channelItem.id)) : -1
 
   const stepChannel = useCallback((delta: number) => {
-    if (currentChannelIndex < 0 || channelList.length === 0) return
-    const nextIndex = (currentChannelIndex + delta + channelList.length) % channelList.length
-    const nextChan = channelList[nextIndex]
+    if (!channelItem) return
+    const result = store.channelTuning.step(channelItem.id, delta < 0 ? -1 : 1)
+    const resolve = result.status === 'matched' ? store.captureChannelTune({ id: result.channel.id, sourceId: result.channel.sourceId }) : undefined
+    const nextChan = resolve?.()
     if (nextChan) {
       dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
-      navigate(`/watch/${encodeURIComponent(channelRef(nextChan.id))}`)
+      navigate(`/watch/${encodeURIComponent(channelRef(nextChan.id))}`, { state: { channelTuneToken: issueChannelTuneRoute(resolve!) } })
     }
-  }, [currentChannelIndex, channelList, navigate])
+  }, [channelItem, store, navigate])
 
   // OS Media Session Synchronization (MPRIS / SMTC / macOS Now Playing)
   useEffect(() => {
@@ -2960,8 +2996,11 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           disabled={mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen || castOpen}
           foregroundOwnsInput={controlHubOwnsChannelInput}
           onTune={(ch) => {
+            const resolve = store.captureChannelTune({ id: ch.id, sourceId: ch.sourceId })
+            const current = resolve()
+            if (!current) return
             dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
-            navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
+            navigate(`/watch/${encodeURIComponent(channelRef(current.id))}`, { state: { channelTuneToken: issueChannelTuneRoute(resolve) } })
           }}
         />
       )}

@@ -10,6 +10,7 @@ import {
   type StreamVariant,
   type UniversalPlaybackContextValue,
 } from './playbackContext'
+import { addMirror } from '../lib/xtreamFallback'
 import { dispatchKinoraCommand } from '../lib/commands'
 import { executeVoiceAction } from '../lib/voiceCommand'
 import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
@@ -20,6 +21,11 @@ import { mediaServerManager } from '../lib/mediaServer'
 import { AudioEnhancer } from '../lib/audioEnhancer'
 import { calibrationOwnerKey, calibrationStorageKey } from '../lib/playerCalibration'
 import { seedProfileRegistryFixture } from './profileRegistry.fixture'
+import type { Channel } from '../data/types'
+import { toSaved, type PlaylistSource } from './playlists'
+import { clientSyncManager } from '../lib/clientSync'
+import { publishOwnedStalkerVod, retireOwnedStalkerVod } from '../lib/stalker'
+import * as trakt from '../lib/trakt'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -430,6 +436,324 @@ describe('Universal PlaybackContext', () => {
     expect([pause.mock.calls.length,play.mock.calls.length]).toEqual(writes)
     await act(async()=>currentContext?.stopPlayback())
     expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+  })
+
+  it.each(['switch', 'switch-back', 'replacement', 'delete-refused', 'restore'] as const)(
+    'retires only the guarded live decoder of the previous profile occurrence (%s)', async mode => {
+      const keys = ['kinora.profiles.v1', 'kinora.active_profile.v1']
+      const saved = keys.map(key => localStorage.getItem(key))
+      seedProfileRegistryFixture('guest')
+      const row: Channel = {
+        id: 'pl-test~7', sourceId: 'pl-test', number: 7, name: 'Seven', group: 'General',
+        categories: ['General'], logoUrl: null, mark: { text: '7', tone: 'neutral' },
+        streamUrl: 'https://fixture.invalid/seven.mp4', hd: false, tvgId: null,
+      }
+      const sources: PlaylistSource[] = [{
+        id: 'pl-test', name: 'Test', origin: 'file', url: null, label: 'Test', addedAt: 1,
+        status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1, channels: [row],
+        entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+      }]
+      let store!: ReturnType<typeof useStore>
+      let profiles!: ReturnType<typeof useProfiles>
+      function Probe() {
+        store = useStore()
+        profiles = useProfiles()
+        return <TestConsumer />
+      }
+      const opened = (session: number) => ({
+        session, format: 'direct' as const, url: 'http://kstream.localhost/stream-' + session + '.mp4',
+      })
+      const open = vi.spyOn(native, 'openStream').mockResolvedValueOnce(opened(71)).mockResolvedValue(opened(72))
+      const close = vi.spyOn(native, 'closeStream').mockResolvedValue()
+      const tune = () => {
+        const resolve = store.captureChannelTune({ id: row.id, sourceId: row.sourceId })
+        expect(resolve()).toBe(row)
+        expect(resolve.retainsStream(row)).toBe(true)
+        currentContext!.playStream({
+          ref: 'channel:' + row.id, title: row.name, streamUrl: row.streamUrl!, channel: row,
+          isLive: true, sourceId: row.sourceId!, sourceOwner: resolve.owner, sourceAdmission: () => resolve() === row && resolve.retainsStream(row),
+        })
+      }
+      try {
+        await act(async () => root.render(<ProfileProvider><StoreProvider initialPlaylists={sources}><Probe /></StoreProvider></ProfileProvider>))
+        const catalogue = store.channels
+        const epoch = profiles.getProfileOwnershipSnapshot()!.epoch
+        const captured = store.captureChannelTune({ id: row.id, sourceId: row.sourceId })
+        await act(async () => tune())
+        const video = currentContext!.videoRef.current!
+        expect(video.src).toBe(opened(71).url)
+        const pause = vi.spyOn(video, 'pause')
+        if (mode === 'replacement') pause.mockImplementationOnce(tune)
+        await act(async () => {
+          if (mode === 'delete-refused') {
+            vi.spyOn(trakt, 'clearTraktTokens').mockRejectedValueOnce(new Error('Fixture refusal'))
+            expect(await profiles.deleteProfile('guest')).toBe(false)
+          } else if (mode === 'restore') {
+            const lease = profiles.acquireProfileRestoreLease(profiles.getProfileOwnershipSnapshot())
+            expect(lease).toBeTruthy()
+            lease!.release()
+          } else {
+            profiles.switchProfile('guest')
+            if (mode !== 'switch') profiles.switchProfile('default')
+          }
+        })
+        expect(profiles.activeProfile.id).toBe(mode === 'switch' ? 'guest' : 'default')
+        if (mode !== 'restore') expect(profiles.getProfileOwnershipSnapshot()!.epoch).toBeGreaterThan(epoch)
+        expect(store.channels).toBe(catalogue)
+        expect(captured()).toBeUndefined()
+        expect(captured.retainsStream(row)).toBe(false)
+        expect(pause).toHaveBeenCalled()
+        expect(close.mock.calls).toEqual([[71]])
+        if (mode === 'replacement') {
+          expect(open).toHaveBeenCalledTimes(2)
+          expect(currentContext!.videoRef.current!.src).toBe(opened(72).url)
+          expect(currentContext!.activeStream?.sourceAdmission?.()).toBe(true)
+        } else {
+          expect(open).toHaveBeenCalledOnce()
+          expect(currentContext!.activeStream).toBeNull()
+          expect(video.hasAttribute('src')).toBe(false)
+        }
+      } finally {
+        await act(async () => root.render(null))
+        keys.forEach((key, i) => {
+          const value = saved[i]
+          if (value == null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+        })
+      }
+    },
+  )
+
+  it.each([false, true])('retires active playback on session-only source removal, preserving replacement=%s', async replacement => {
+    vi.mocked(native.inNativeShell).mockReturnValue(false)
+    const channel: Channel = {
+      id: 'fixture~one', sourceId: 'fixture', number: 1, name: 'Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'F', tone: 'neutral' }, streamUrl: 'https://example.invalid/one.mp4',
+      hd: false, tvgId: null,
+    }
+    const source: PlaylistSource = {
+      id: 'fixture', name: 'Fixture', origin: 'file', url: null, label: 'Fixture',
+      addedAt: 1, status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1,
+      channels: [channel], entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+    }
+    let store!: ReturnType<typeof useStore>
+    function StoreProbe() { store = useStore(); return null }
+    vi.spyOn(native, 'openStream').mockImplementation(async url => ({
+      url: url.includes('one') ? 'http://kstream.localhost/one.mp4' : 'http://kstream.localhost/two.mp4',
+      session: 0, format: 'direct',
+    }))
+    await act(async () => root.render(<StoreProvider initialPlaylists={[source]}><PlaybackProvider><StoreProbe/><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    const resolve = store.captureChannelTune({ id: channel.id, sourceId: channel.sourceId })
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:fixture', streamUrl: channel.streamUrl!, title: 'Fixture', isLive: true,
+      channel, sourceOwner: resolve.owner, sourceAdmission: () => resolve() === channel,
+    }))
+    expect(currentContext?.activeStream?.ref).toBe('channel:fixture')
+    await act(async () => {
+      expect(await store.removePlaylist(source.id)).toBe('session')
+      if (replacement) currentContext?.playStream({ ref: 'channel:replacement', streamUrl: 'https://example.invalid/two.mp4', title: 'Replacement', isLive: true })
+    })
+    expect(currentContext?.activeStream?.ref ?? null).toBe(replacement ? 'channel:replacement' : null)
+  })
+
+
+  it.each([false, true])('retires active playback on source removal, preserving replacement=%s', async replacement => {
+    const channel: Channel = {
+      id: 'fixture~one', sourceId: 'fixture', number: 1, name: 'Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'F', tone: 'neutral' }, streamUrl: 'https://example.invalid/one.mp4',
+      hd: false, tvgId: null,
+    }
+    const source: PlaylistSource = {
+      id: 'fixture', name: 'Fixture', origin: 'file', url: null, label: 'Fixture',
+      addedAt: 1, status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1,
+      channels: [channel], entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+    }
+    let store!: ReturnType<typeof useStore>
+    function StoreProbe() { store = useStore(); return null }
+    vi.spyOn(native, 'loadSources').mockResolvedValue({ sources: [toSaved(source)], guides: [], mappings: [], xtreamSources: [], notice: null })
+    const save = vi.spyOn(native, 'saveSources').mockResolvedValue()
+    vi.spyOn(native, 'openStream').mockImplementation(async url => ({
+      url: url.includes('one') ? 'http://kstream.localhost/one.mp4' : 'http://kstream.localhost/two.mp4',
+      session: 0, format: 'direct',
+    }))
+    await act(async () => root.render(<StoreProvider initialPlaylists={[source]}><PlaybackProvider><StoreProbe/><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    const resolve = store.captureChannelTune({ id: channel.id, sourceId: channel.sourceId })
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:fixture', streamUrl: channel.streamUrl!, title: 'Fixture', isLive: true,
+      channel, sourceOwner: resolve.owner, sourceAdmission: () => resolve() === channel,
+    }))
+    expect(currentContext?.activeStream?.ref).toBe('channel:fixture')
+    let removal!: ReturnType<typeof store.removePlaylist>
+    await act(async () => {
+      removal = store.removePlaylist(source.id)
+      if (replacement) currentContext?.playStream({ ref: 'channel:replacement', streamUrl: 'https://example.invalid/two.mp4', title: 'Replacement', isLive: true })
+    })
+    expect(await removal).toBe('saved')
+    expect(save.mock.calls.at(-1)?.[0].sources).toEqual([])
+    expect(resolve()).toBeUndefined()
+    expect(currentContext?.activeStream?.ref ?? null).toBe(replacement ? 'channel:replacement' : null)
+  })
+
+  it.each(['handoff', 'same-turn ABA'] as const)('retires guarded live playback on profile %s even with the same catalogue', async change => {
+    const channel: Channel = {
+      id: 'fixture~same', sourceId: 'fixture', number: 1, name: 'Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'F', tone: 'neutral' }, streamUrl: 'https://fixture.invalid/same.mp4',
+      hd: false, tvgId: null,
+    }
+    const source: PlaylistSource = {
+      id: 'fixture', name: 'Fixture', origin: 'file', url: null, label: 'Fixture',
+      addedAt: 1, status: 'parsed', op: 1, lastAttempt: 1, lastSuccess: 1,
+      channels: [channel], entries: [], skipped: 0, duplicates: 0, warnings: [], error: null,
+    }
+    let store!: ReturnType<typeof useStore>
+    let profiles!: ReturnType<typeof useProfiles>
+    function Probe() { store = useStore(); profiles = useProfiles(); return <TestConsumer withVideo /> }
+    const open = vi.spyOn(native, 'openStream').mockResolvedValue({
+      url: 'http://kstream.localhost/stream-profile.mp4', session: 0, format: 'direct',
+    })
+    const registry = localStorage.getItem('kinora.profiles.v1')
+    const active = localStorage.getItem('kinora.active_profile.v1')
+    seedProfileRegistryFixture('guest')
+    try {
+      await act(async () => root.render(<ProfileProvider><StoreProvider initialPlaylists={[source]}><Probe /></StoreProvider></ProfileProvider>))
+      const capture = () => store.captureChannelTune({ number: '1' })
+      const tune = (resolve: ReturnType<typeof capture>) => currentContext?.playStream({
+        ref: 'channel:fixture', streamUrl: channel.streamUrl!, title: 'Fixture', isLive: true,
+        channel, sourceOwner: resolve.owner, sourceAdmission: () => resolve() === channel,
+      })
+      const old = capture()
+      expect(old()).toBe(channel)
+      await act(async () => tune(old))
+      expect(currentContext?.activeStream?.channel).toBe(channel)
+      const pause = vi.spyOn(currentContext!.videoRef.current!, 'pause')
+      const before = profiles.getProfileOwnershipSnapshot()!
+      await act(async () => {
+        profiles.switchProfile('guest')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        if (change === 'same-turn ABA') profiles.switchProfile('default')
+        expect(profiles.getProfileOwnershipSnapshot()?.epoch).toBeGreaterThan(before.epoch)
+        expect(old()).toBeUndefined()
+      })
+      expect(profiles.activeProfile.id).toBe(change === 'handoff' ? 'guest' : 'default')
+      expect(currentContext?.activeStream).toBeNull()
+      expect(pause).toHaveBeenCalled()
+      const fresh = capture()
+      expect(fresh.owner).not.toBe(old.owner)
+      expect(fresh()).toBe(channel)
+      await act(async () => tune(fresh))
+      await act(async () => tune(old))
+      expect(currentContext?.activeStream?.sourceOwner).toBe(fresh.owner)
+      expect(open).toHaveBeenCalledTimes(2)
+    } finally {
+      if (registry === null) localStorage.removeItem('kinora.profiles.v1')
+      else localStorage.setItem('kinora.profiles.v1', registry)
+      if (active === null) localStorage.removeItem('kinora.active_profile.v1')
+      else localStorage.setItem('kinora.active_profile.v1', active)
+    }
+  })
+
+  it('retires an attached Stalker stream when its native publication changes', async () => {
+    const id = 'pl-fixture-playback'
+    const receipt = (publication: number): native.OwnedStalkerSourceReceipt => ({
+      source: { id, name: id, origin: 'url', url: 'https://portal.example/c', label: 'Stalker Portal', addedAt: 1, lastSuccess: 2, skipped: 0, duplicates: 0,
+        channels: [{ key: 'stalker-live:7', tvgId: `stalker:${id}/7`, name: 'Live', group: 'Fixture', chno: 1, broadcastRole: 'channel' }] },
+      catalogue: { ownerId: id, publication, name: id, genres: [{ id: 'g', title: 'Fixture', alias: 'Fixture' }],
+        channels: [{ id: '7', number: 1, name: 'Live', genreId: 'g', hasLogo: true }], vod: [] },
+    })
+    vi.spyOn(native, 'openStream').mockResolvedValue({ url: 'http://kstream.localhost/live.mp4', session: 0, format: 'direct' })
+    try {
+      await act(async () => root.render(<StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+      // Initial source restore retires orphaned publications before a native result can arrive.
+      expect(publishOwnedStalkerVod(receipt(1))).toBe(true)
+      await act(async () => currentContext?.playStream({
+        ref: 'channel:stalker-fixture', streamUrl: native.ownedStalkerStreamUrl({ ownerId: id, role: 'live', itemId: '7', publication: 1 }),
+        title: 'Fixture', isLive: true,
+      }))
+      expect(currentContext?.activeStream?.ref).toBe('channel:stalker-fixture')
+      await act(async () => { expect(publishOwnedStalkerVod(receipt(2))).toBe(true) })
+      expect(currentContext?.activeStream).toBeNull()
+    } finally {
+      retireOwnedStalkerVod(id)
+    }
+  })
+
+  it('reuses only the same current guarded channel occurrence', async () => {
+    const open = vi.spyOn(native, 'openStream').mockResolvedValue(null)
+    const owner = {}
+    const nextOwner = {}
+    let current = true
+    await act(async () => root.render(<StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    const tune = (sourceOwner?: object, sourceAdmission?: () => boolean) => currentContext?.playStream({
+      ref: 'channel:fixture', streamUrl: 'https://example.invalid/live.m3u8',
+      title: 'Fixture', isLive: true, sourceOwner, sourceAdmission,
+    })
+    await act(async () => tune(owner, () => current))
+    await act(async () => tune(owner, () => current))
+    expect(open).toHaveBeenCalledTimes(1)
+    await act(async () => tune(nextOwner, () => current))
+    expect(open).toHaveBeenCalledTimes(2)
+    await act(async () => tune())
+    expect(open).toHaveBeenCalledTimes(3)
+    await act(async () => tune(owner, () => current))
+    expect(open).toHaveBeenCalledTimes(4)
+    current = false
+    await act(async () => tune(owner, () => true))
+    expect(open).toHaveBeenCalledTimes(5)
+  })
+
+  it('closes a stream opened after its channel source was retired', async () => {
+    let current = true
+    let release!: (value: NonNullable<Awaited<ReturnType<typeof native.openStream>>>) => void
+    const held = new Promise<NonNullable<Awaited<ReturnType<typeof native.openStream>>>>(resolve => { release = resolve })
+    const open = vi.spyOn(native, 'openStream').mockReturnValue(held)
+    const close = vi.spyOn(native, 'closeStream').mockResolvedValue()
+    await act(async () => root.render(<StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:fixture', streamUrl: 'https://example.invalid/live.m3u8',
+      title: 'Fixture', isLive: true, sourceAdmission: () => current,
+    }))
+    expect(open).toHaveBeenCalledOnce()
+    current = false
+    await act(async () => { release({ url: 'kstream://localhost/fixture', session: 42, format: 'hls' }) })
+    expect(close).toHaveBeenCalledWith(42)
+    expect(currentContext?.videoRef.current?.getAttribute('src')).toBeNull()
+    expect(currentContext?.playbackState.status).toBe('error')
+  })
+
+  it.each(['retired', 'repaired', 'missing', 'rejected'])('guards delayed paired proxy completion (%s)', async mode => {
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(false)
+    await act(async () => root.render(<StoreProvider><TestConsumer withVideo /></StoreProvider>))
+    let current = true
+    let generation = 1
+    const paired = { ...clientSyncManager.getState(), status: 'connected' as const,
+      serverUrl: 'https://fixture.invalid', authToken: 'fixture' }
+    vi.spyOn(clientSyncManager, 'getState').mockReturnValue(paired)
+    vi.spyOn(clientSyncManager, 'getCastPairingRevision').mockImplementation(() => generation)
+    type Result = Awaited<ReturnType<typeof clientSyncManager.openServerStream>>
+    let release!: (value: Result) => void
+    let reject!: () => void
+    const pending = new Promise<Result>((resolve, fail) => { release = resolve; reject = () => fail(new Error('Unavailable')) })
+    const open = vi.spyOn(clientSyncManager, 'openServerStream').mockReturnValue(pending)
+    const close = vi.spyOn(clientSyncManager, 'closeServerStream').mockResolvedValue()
+    await act(async () => currentContext?.playStream({
+      ref: 'channel:fixture', streamUrl: 'client-sync://fixture',
+      title: 'Fixture', isLive: true, sourceAdmission: () => current,
+    }))
+    expect(open).toHaveBeenCalledExactlyOnceWith('fixture')
+    if (mode === 'repaired') generation++
+    else current = false
+    await act(async () => {
+      if (mode === 'rejected') reject()
+      else release(mode === 'missing' ? null : { streamUrl: 'http://kstream.localhost/fixture.mp4', sessionKey: 'original', proxyPath: '/fixture', format: 'direct' })
+    })
+    expect(currentContext?.videoRef.current?.getAttribute('src')).toBeNull()
+    expect(currentContext?.playbackState).toMatchObject({status:'error', message:'Channel source changed. Select the channel again.'})
+    await act(async () => currentContext?.stopPlayback())
+    if (mode === 'retired') expect(close).toHaveBeenCalledExactlyOnceWith('original')
+    else expect(close).not.toHaveBeenCalled()
   })
 
   it('routes absolute remote seek once to the active seekable decoder', async () => {
@@ -1269,6 +1593,65 @@ describe('Universal PlaybackContext', () => {
     await act(async () => { expect(stale(2,rateTarget())).toBe('unavailable') })
     expect(writes).toEqual(before)
     expect(currentContext?.playbackSpeed).toBe(1)
+  })
+
+  it.each(['manual', 'automatic', 'mirror'])('keeps an active Guide return only within the same channel during %s server switching', async mode => {
+    const ref = 'channel:fixture'
+    const primary = 'https://fixture.invalid/primary.mp4'
+    const useMirror = mode === 'mirror'
+    const alternate = useMirror ? 'https://mirror.invalid/primary.mp4' : 'https://fixture.invalid/alternate.mp4'
+    const key = 'kinora.xtream_fallback.v1'
+    const saved = localStorage.getItem(key)
+    const channel: Channel = {
+      id: 'fixture', sourceId: 'source', number: 1, name: 'Fixture',
+      group: 'General', categories: ['General'], logoUrl: null,
+      mark: { text: 'F', tone: 'neutral' }, streamUrl: primary, hd: false, tvgId: null,
+    }
+    const variants: StreamVariant[] = [
+      { id: 'primary', channelId: channel.id, sourceId: 'source', sourceName: 'Primary', streamUrl: primary },
+      { id: 'alternate', channelId: channel.id, sourceId: 'peer', sourceName: 'Peer', streamUrl: alternate },
+    ]
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const open = vi.spyOn(native, 'openStream').mockImplementation(async url => {
+      if (url === primary) {
+        await held
+        if (mode !== 'manual') throw new Error('Fixture primary refused')
+      }
+      return { url: 'http://kstream.localhost/fixture.mp4', session: 0, format: 'direct' }
+    })
+    vi.spyOn(native, 'closeStream').mockResolvedValue(undefined)
+    await act(async () => root.render(<StoreProvider><PlaybackProvider><TestConsumer withVideo /></PlaybackProvider></StoreProvider>))
+    const start = () => currentContext!.playStream({
+      ref, title: channel.name, isLive: true, channel, streamUrl: primary, sourceId: 'source',
+      selectedServerId: 'primary', streamOptions: useMirror ? [] : variants, sourceOwner: {}, sourceAdmission: () => true,
+    })
+    const receipt = () => currentContext!.currentChannelReturn(ref, channel)
+    try {
+      if (useMirror) addMirror('source', 'https://mirror.invalid', 'Fixture mirror')
+      await act(async () => start())
+      expect(open).toHaveBeenCalledWith(primary)
+      const first = receipt()
+      expect(first).toBeTruthy()
+      await act(async () => { release(); await held })
+      if (mode === 'manual') await act(async () => currentContext!.selectServer('alternate'))
+      await vi.waitFor(() => expect(currentContext?.activeStream?.streamUrl).toBe(alternate))
+      if (!useMirror) expect(currentContext!.activeStream?.selectedServerId).toBe('alternate')
+      expect(open).toHaveBeenCalledWith(alternate)
+      expect(receipt()).toBe(first)
+      expect(currentContext!.currentChannelReturn(ref, { ...channel })).toBeUndefined()
+      await act(async () => currentContext!.stopPlayback())
+      expect(receipt()).toBeUndefined()
+      await act(async () => start())
+      expect(receipt()).toBeTruthy()
+      expect(receipt()).not.toBe(first)
+    } finally {
+      release()
+      if (useMirror) {
+        if (saved === null) localStorage.removeItem(key)
+        else localStorage.setItem(key, saved)
+      }
+    }
   })
 
   it('retains a confirmed rate on same-title server failover but retires the prior attempt callback', async () => {

@@ -18,6 +18,8 @@ import {
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import * as preferenceAuthority from '../state/profilePreferenceAuthority'
+import { useUniversalPlayback } from '../state/playbackContext'
+import { addMirror } from '../lib/xtreamFallback'
 import { StoreProvider, useStore } from '../state/store'
 import { ProfileProvider, useProfiles, type ProfileRestoreLease } from '../state/profiles'
 import { executeInputAction } from '../lib/remoteNav'
@@ -873,7 +875,7 @@ describe('scoped Guide requests through StoreProvider', () => {
 
     const next = captureFutureDay(5)
     await next.request(oneId)
-    await act(async () => next.requests[0]!.result.resolve([first.loadedAnswer('One.uk', 'Second day listing', 'One.uk (updated)')]))
+    await act(async () => next.requests[0]!.result.resolve([next.loadedAnswer('One.uk', 'Second day listing', 'One.uk (updated)')]))
 
     expect(activeStore.channels).not.toBe(previousCatalogue)
     expect(activeStore.guideMatch(activeStore.findChannel(oneId)!)).toMatchObject({ state: 'matched', channel: 'One.uk (updated)' })
@@ -2620,7 +2622,9 @@ describe('Live TV with a guide', () => {
     const activeId = channelId('tvg:one')
     const previewId = channelId('tvg:gone')
     const activeRef = `channel:${activeId}`
-    await mount(`/watch/${encodeURIComponent(activeRef)}`)
+    let playback!: ReturnType<typeof useUniversalPlayback>
+    function PlaybackProbe() { playback = useUniversalPlayback(); return null }
+    await mount(`/watch/${encodeURIComponent(activeRef)}`, false, false, [], settle, PlaybackProbe)
     await click(document.querySelector('[data-testid="dock-hub-btn"]')!)
     await click(document.querySelector('[data-testid="bh-mode-browse"]')!)
     await typeInto(document.querySelector<HTMLInputElement>('.bh-search-box input')!, 'Gone')
@@ -2638,6 +2642,9 @@ describe('Live TV with a guide', () => {
     expect(document.querySelector('.bh-synopsis-layout')?.textContent).toContain('Scheduled now')
     expect(document.querySelector('.bh-synopsis-layout .badge-live')).toBeNull()
     const opensBeforeGuide = native.openStream.mock.calls.length
+    const closesBeforeGuide = native.closeStream.mock.calls.length
+    expect(playback.activeStream?.ref).toBe(activeRef)
+    expect(playback.activeStream?.sourceAdmission?.()).toBe(true)
     await click(button('Full Guide'))
 
     expect(locationKey).toContain('/live?')
@@ -2646,6 +2653,9 @@ describe('Live TV with a guide', () => {
     expect(guideParams.get('focusChannel')).toBe(previewId)
     expect(guideParams.get('q')).toBe('Gone')
     expect(native.openStream).toHaveBeenCalledTimes(opensBeforeGuide)
+    expect(native.closeStream).toHaveBeenCalledTimes(closesBeforeGuide)
+    expect(playback.activeStream?.ref).toBe(activeRef)
+    expect(playback.activeStream?.sourceAdmission?.()).toBe(true)
     expect(text()).toContain('A second channel fixture.')
     const selectedCell = [...document.querySelectorAll<HTMLElement>('.prog')]
       .find((cell) => cell.textContent?.includes('Other Current Show'))!
@@ -2666,6 +2676,10 @@ describe('Live TV with a guide', () => {
     expect(native.openStream.mock.calls.length).toBeGreaterThan(opensBeforeGuide)
     expect(native.openStream).toHaveBeenLastCalledWith(otherStream)
     const opensAfterTune = native.openStream.mock.calls.length
+    const closesAfterTune = native.closeStream.mock.calls.length
+    const tuned = playback.activeStream
+    expect(tuned?.channel?.id).toBe(previewId)
+    expect(tuned?.sourceAdmission?.()).toBe(true)
 
     await click([...document.querySelectorAll<HTMLAnchorElement>('a')]
       .find((link) => link.textContent?.includes('Return to Player'))!)
@@ -2682,6 +2696,221 @@ describe('Live TV with a guide', () => {
     expect(guideParams.get('guideDay')).toBe('0')
     expect(text()).toContain('Other Current Show')
     expect(text()).toContain('Return to Player')
+    expect(playback.activeStream?.channel).toBe(tuned?.channel)
+    expect(playback.activeStream?.sourceAdmission?.()).toBe(true)
+    expect(native.openStream).toHaveBeenCalledTimes(opensAfterTune)
+    expect(native.closeStream).toHaveBeenCalledTimes(closesAfterTune)
+
+    // A stale history Return must never mount PlayerScreen with a new owner.
+    await act(async () => playback.stopPlayback())
+    await settle()
+    expect(text()).not.toContain('Return to Player')
+    const view = vi.spyOn(activeStore, 'recordView')
+    const stoppedOpens = native.openStream.mock.calls.length
+    try {
+      await act(async () => go(1))
+      await settle()
+      expect(text()).toContain('This channel session has ended')
+      expect(native.openStream).toHaveBeenCalledTimes(stoppedOpens)
+      expect(view).not.toHaveBeenCalled()
+    } finally {
+      view.mockRestore()
+    }
+  })
+
+  it.each(['manual', 'automatic'] as const)('keeps the original Guide return through a %s switch between two merged playlist members', async (mode) => {
+    const primaryId = channelId('tvg:one')
+    const mirrorId = 'pl-mirror~tvg_3a_one'
+    const primary = { ...playlist, channels: [playlist.channels[0]!] }
+    const mirror: SavedSource = { ...primary, id: 'pl-mirror', name: 'Mirror lineup', url: 'https://playlists.example/mirror.m3u' }
+    const mirrorStream = 'https://fixture.invalid/mirror.webm'
+    const firstStream = 'https://fixture.invalid/first.webm'
+    native.loadSources.mockResolvedValue({ sources: [primary, mirror], guides: [], mappings: [], notice: null })
+    native.fetchPlaylist.mockImplementation(async (url: string) => ({
+      ...fresh, channels: [{ ...fresh.channels[0]!, streamUrl: url === mirror.url ? mirrorStream : firstStream }],
+    }))
+    const automatic = mode === 'automatic'
+    const preferences = 'kinora.userPreferences.v1.default'
+    localStorage.setItem(preferences, JSON.stringify({ version: 1, autoFallbackEnabled: automatic }))
+    const first = deferred<void>()
+    const second = deferred<void>()
+    const direct = (session: number) => ({
+      session, format: 'direct' as const, url: 'http://kstream.localhost/' + String(session).repeat(32),
+    })
+    native.openStream.mockImplementation(async (url: string) => {
+      if (url === firstStream) {
+        await first.promise
+        if (automatic) throw new IngestError('network', 'Fixture primary unavailable')
+        return direct(1)
+      }
+      if (url !== mirrorStream) throw new Error('Unexpected fixture source')
+      await second.promise
+      return direct(2)
+    })
+    const returnLink = () => [...host.querySelectorAll('a')].find(link => link.textContent?.includes('Return to Player'))
+    const selector = () => host.querySelector<HTMLButtonElement>('[aria-label="Server selector: 2 available"]')!
+    const card = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.server-card-header-btn')]
+      .find(el => el.textContent?.includes('Provider: ' + name))!
+    const video = () => host.querySelector<HTMLVideoElement>('.player-video')!
+    const playAttached = async (session: number) => {
+      const node = video()
+      expect(node.currentSrc).toBe(direct(session).url)
+      Object.defineProperty(node, 'paused', { configurable: true, get: () => false })
+      await act(async () => {
+        node.dispatchEvent(new Event('loadedmetadata'))
+        node.dispatchEvent(new Event('playing'))
+      })
+      await settle()
+    }
+    const watch = '/watch/' + encodeURIComponent('channel:' + primaryId)
+    try {
+      await mount('/live?' + new URLSearchParams({ fromPlayer: '1', channel: primaryId }))
+      expect(host.querySelectorAll('.guide-row')).toHaveLength(1)
+      expect(returnLink()).toBeUndefined()
+      expect(native.openStream).not.toHaveBeenCalled()
+      await click(row('Channel One').querySelector('.guide-channel-tune')!)
+      expect(native.openStream.mock.calls).toEqual([[firstStream]])
+      if (!automatic) {
+        await act(async () => { first.resolve(); await first.promise })
+        await settle()
+        await playAttached(1)
+      }
+      const retained = video()
+      const before = localStorage.getItem(preferences)
+      await click(returnLink()!)
+      expect(locationKey).toBe(watch)
+      expect(video()).toBe(retained)
+      expect(native.openStream.mock.calls).toEqual([[firstStream]])
+      expect(native.closeStream).not.toHaveBeenCalled()
+      await click(selector())
+      expect(host.querySelectorAll('.server-card-header-btn')).toHaveLength(2)
+      expect(card(primary.name).getAttribute('aria-pressed')).toBe('true')
+      expect(card(mirror.name).getAttribute('aria-pressed')).toBe('false')
+      if (automatic) {
+        // The pending primary fails after Return. No Mirror click authorises this recovery.
+        await act(async () => { first.resolve(); await first.promise })
+        await settle()
+      } else {
+        expect(card(primary.name).querySelector('.server-badge')?.textContent).toBe('Playing')
+        await click(card(mirror.name))
+      }
+      expect(native.openStream.mock.calls).toEqual([[firstStream], [mirrorStream]])
+      expect(native.closeStream.mock.calls).toEqual(automatic ? [] : [[1]])
+      expect(text()).not.toContain('This channel session has ended')
+      expect(card(mirror.name).getAttribute('aria-pressed')).toBe('true')
+      expect(card(mirror.name).querySelector('.server-badge')?.textContent).not.toBe('Playing')
+      expect(localStorage.getItem(preferences)).toBe(before)
+      await act(async () => { second.resolve(); await second.promise })
+      await settle()
+      await playAttached(2)
+      expect(card(mirror.name).querySelector('.server-badge')?.textContent).toBe('Playing')
+      expect(card(primary.name).getAttribute('aria-pressed')).toBe('false')
+      if (automatic) expect(localStorage.getItem(preferences)).toBe(before)
+      else expect(JSON.parse(localStorage.getItem(preferences)!).preferredServers).toEqual({
+        [primaryId]: mirror.id + ':' + mirrorId,
+      })
+
+      // Revisit the original history entry, not a new link carrying a replacement token.
+      await act(async () => go(-1))
+      await settle()
+      expect(locationKey).toContain('/live?')
+      expect(returnLink()).toBeDefined()
+      await act(async () => go(1))
+      await settle()
+      expect(locationKey).toBe(watch)
+      expect(text()).not.toContain('This channel session has ended')
+      expect(video()).toBe(retained)
+      expect(video().currentSrc).toBe(direct(2).url)
+      await click(selector())
+      expect(card(mirror.name).getAttribute('aria-pressed')).toBe('true')
+      expect(card(mirror.name).querySelector('.server-badge')?.textContent).toBe('Playing')
+      expect(native.openStream.mock.calls).toEqual([[firstStream], [mirrorStream]])
+      expect(native.closeStream.mock.calls).toEqual(automatic ? [] : [[1]])
+    } finally {
+      // Let both native-open continuations reach their terminal UI state
+      // before afterEach unmounts the shared fixture.
+      await act(async () => {
+        first.resolve()
+        second.resolve()
+        await Promise.all([first.promise, second.promise])
+      })
+      await settle()
+    }
+  })
+
+  it('returns fullscreen to the selected peer mirror without using the primary account or reopening', async () => {
+    let playback!: ReturnType<typeof useUniversalPlayback>
+    function Probe() { playback = useUniversalPlayback(); return null }
+    const primary = { ...playlist, channels: [playlist.channels[0]!] }
+    const peer: SavedSource = { ...primary, id: 'pl-peer', name: 'Peer', url: 'https://playlists.example/peer.m3u' }
+    const original = 'https://first.invalid/one.webm'
+    const alternate = 'https://second.invalid/two.webm'
+    const mirror = 'https://peer-mirror.invalid/two.webm'
+    native.loadSources.mockResolvedValue({ sources: [primary, peer], guides: [], mappings: [], notice: null })
+    native.fetchPlaylist.mockImplementation(async (url: string) => ({
+      ...fresh, channels: [{ ...fresh.channels[0]!, streamUrl: url === peer.url ? alternate : original }],
+    }))
+    localStorage.setItem('kinora.userPreferences.v1.default', JSON.stringify({ version: 1, autoFallbackEnabled: true }))
+    addMirror(primary.id, 'https://wrong-account.invalid', 'Original account')
+    addMirror(peer.id, 'https://peer-mirror.invalid', 'Peer account')
+    const direct = 'http://kstream.localhost/' + '3'.repeat(32)
+    const first = deferred<void>()
+    const second = deferred<void>()
+    native.openStream.mockImplementation(async (url: string) => {
+      if (url === original) await first.promise
+      if (url === alternate) await second.promise
+      if (url !== mirror) throw new IngestError('network', 'Fixture unavailable')
+      return { session: 3, format: 'direct' as const, url: direct }
+    })
+    try {
+      await mount('/live?' + new URLSearchParams({ fromPlayer: '1', channel: channelId('tvg:one') }),
+        false, false, [], settle, Probe)
+      await click(row('Channel One').querySelector('.guide-channel-tune')!)
+      expect(native.openStream.mock.calls).toEqual([[original]])
+      await act(async () => { first.resolve(); await first.promise })
+      await settle()
+      expect(native.openStream.mock.calls).toEqual([[original], [alternate]])
+      // The peer has not answered. A stale primary error must not advance
+      // this new attempt to its mirror or mark the peer as failed.
+      expect(playback.activeStream?.streamUrl).toBe(alternate)
+      expect(playback.playbackState.status).toBe('loading')
+      expect(playback.telemetryStateCurrent).toBe(true)
+      expect(playback.activeStream?.selectedServerId).toBe('pl-peer:pl-peer~tvg_3a_one')
+      expect(playback.attemptedServers).toEqual(new Set([primary.id + ':' + channelId('tvg:one')]))
+      await act(async () => { second.resolve(); await second.promise })
+      await settle()
+      const node = host.querySelector<HTMLVideoElement>('.player-video')!
+      expect(node.currentSrc).toBe(direct)
+      expect(playback.pipMode).toBe('docked')
+      await click([...host.querySelectorAll('a')].find(link => link.textContent?.includes('Return to Player'))!)
+      expect(playback.pipMode).toBe('fullscreen')
+      expect(host.querySelector('.player-video')).toBe(node)
+      expect(node.currentSrc).toBe(direct)
+      expect(playback.activeStream?.streamUrl).toBe(mirror)
+      expect(native.openStream.mock.calls).toEqual([[original], [alternate], [mirror]])
+      expect(native.closeStream).not.toHaveBeenCalled()
+    } finally {
+      // Let both native-open continuations reach their terminal UI state
+      // before afterEach unmounts the shared fixture.
+      await act(async () => {
+        first.resolve()
+        second.resolve()
+        await Promise.all([first.promise, second.promise])
+      })
+      await settle()
+    }
+  })
+
+  it('leaves a context-only channel untuned until the same Channels card is explicitly opened', async () => {
+    const id = channelId('tvg:one')
+    await mount('/live?' + new URLSearchParams({ view: 'channels', channel: id, fromPlayer: '1' }))
+    expect(text()).not.toContain('Return to Player')
+    expect(native.openStream).not.toHaveBeenCalled()
+    const card = [...document.querySelectorAll('.channel-card')].find(c => c.textContent?.includes('Channel One'))!
+    await click(card.querySelector('.channel-card-primary')!)
+    await settle()
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('fromPlayer')).toBeNull()
+    expect(native.openStream).toHaveBeenCalledTimes(1)
   })
 
   it('channels view and other days use the same guide data', async () => {

@@ -56,6 +56,28 @@ export function sanitizeGeometry(value: unknown): GeometryConfig {
   }
 }
 
+// Entering Custom keeps the displayed radii so the user can edit one role at a time.
+export function selectGeometryPreset(config: GeometryConfig, preset: GeometryPreset): GeometryConfig {
+  if (preset === config.preset) return config
+  if (preset !== 'custom') return { ...config, preset, overrides: {} }
+  const current = resolveGeometry(config)
+  // Preserve actual edits, even when equal to the parent. Only pin inherited
+  // radii that would visibly change when switching to the Custom baseline.
+  const overrides = { ...current.config.overrides }
+  for (const role of Object.keys(current.values) as GeometryRole[]) {
+    if (overrides[role] === undefined && current.values[role] !== GEOMETRY_PRESETS.custom[role]) {
+      overrides[role] = current.values[role]
+    }
+  }
+  return { ...current.config, preset, overrides }
+}
+
+export function resetGeometryRole(config: GeometryConfig, role: GeometryRole): GeometryConfig {
+  const overrides = { ...config.overrides }
+  delete overrides[role]
+  return { ...config, overrides }
+}
+
 export function resolveGeometry(value: GeometryConfig) {
   const config = sanitizeGeometry(value)
   const base = GEOMETRY_PRESETS.refined
@@ -118,5 +140,6 @@ export function resolveGeometry(value: GeometryConfig) {
     '--radius-l': derived.artwork,
     '--radius-lg': derived.artwork,
   })
-  return { config, values, derived, tokens }
+  const canAdjustIntensity = roles.some(role => config.overrides[role] === undefined && preset[role] !== base[role])
+  return { config, values, derived, tokens, canAdjustIntensity }
 }
