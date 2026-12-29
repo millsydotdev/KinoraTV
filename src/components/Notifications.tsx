@@ -556,6 +556,20 @@ function NotificationCenterDrawer({
     // Opening history should land on its non-mutating Close control, even when receipts are unread.
     closeRef.current?.focus({ preventScroll: true })
     const drawer = drawerRef.current
+    const onFocusOut = (event: FocusEvent) => {
+      if (!drawer || !(event.target instanceof Node) || !drawer.contains(event.target)) return
+      const next = event.relatedTarget
+      if (next instanceof Node && drawer.contains(next)) return
+      // Some touch browsers clear focus to the document when a user taps a
+      // non-interactive part of a custom modal. Restore only that document
+      // root state, and only while this drawer remains the top overlay. Keep
+      // real focus on controls, including a newly opened higher overlay.
+      queueMicrotask(() => {
+        if (!drawer.isConnected || getTopOverlay() !== drawer) return
+        if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return
+        closeRef.current?.focus({ preventScroll: true })
+      })
+    }
     const onKey = (e: KeyboardEvent) => {
       if (!drawer || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || getTopOverlay() !== drawer) return
       if (e.key === 'Escape') {
@@ -585,8 +599,10 @@ function NotificationCenterDrawer({
         }
       }
     }
+    document.addEventListener('focusout', onFocusOut, true)
     window.addEventListener('keydown', onKey, true)
     return () => {
+      document.removeEventListener('focusout', onFocusOut, true)
       window.removeEventListener('keydown', onKey, true)
       const opener = previousFocus.current
       const top = getTopOverlay()

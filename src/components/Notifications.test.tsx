@@ -178,6 +178,29 @@ describe('unified toast and notification provider', () => {
     expect(document.activeElement).toBe(opener)
   })
 
+  it('recovers document-root focus loss from non-interactive drawer content without stealing control focus', async () => {
+    await renderProviders()
+    const opener = host.querySelector<HTMLButtonElement>('#open-center')!
+    await act(async () => { opener.focus(); opener.click() })
+    const drawer = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Notification Center"]')!
+    const close = drawer.querySelector<HTMLButtonElement>('[aria-label="Close notification center"]')!
+    const filter = drawer.querySelector<HTMLButtonElement>('.ds-notif-filter-chip')!
+
+    expect(document.activeElement).toBe(close)
+    filter.focus()
+    expect(document.activeElement).toBe(filter)
+
+    await act(async () => {
+      filter.blur()
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(close)
+    expect(drawer.contains(document.activeElement)).toBe(true)
+
+    filter.focus()
+    expect(document.activeElement).toBe(filter)
+  })
+
   it('requires an owned trusted backdrop gesture, preserving drawer and unread receipt on synthetic or foreign input', async () => {
     const seed=[{id:'owner',category:'library',level:'info',title:'Owned receipt',message:'Keep unread',timestamp:400,read:false}]
     localStorage.setItem('kinora.notifications.v1',JSON.stringify(seed))
