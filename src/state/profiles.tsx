@@ -214,6 +214,9 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
   latestParental.current = parentalPin
   const pinOperation = useRef<symbol|null>(null)
   const ownerEpoch=useRef(0)
+  // Deletion can await cleanup and fail without publishing a registry change.
+  // Surface both boundaries to consumers of getProfileOwnershipSnapshot.
+  const [, publishDeletionEpoch] = useState(0)
   const deletingProfile=useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -587,7 +590,8 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     if(deletingActive&&needsPin(fallback))throw new ProfilePermissionError('Switch to another unlocked profile before deleting this active profile.')
     const preferenceWriteLease=reserveProfilePreferenceMutation()
     if(!preferenceWriteLease)return false
-    deletingProfile.current=true;ownerEpoch.current++
+    deletingProfile.current=true
+    publishDeletionEpoch(++ownerEpoch.current)
     try{
     let scopedEntries: Array<[string, string]> = []
     try {
@@ -628,7 +632,11 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       try{for(const [key,value] of scopedEntries)if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}catch{/* Unconfirmed cleanup remains a failure. */}
       return false
     }
-    }finally{deletingProfile.current=false;ownerEpoch.current++;preferenceWriteLease.release()}
+    } finally {
+      deletingProfile.current=false
+      publishDeletionEpoch(++ownerEpoch.current)
+      preferenceWriteLease.release()
+    }
   }
 
   return (

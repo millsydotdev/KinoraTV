@@ -5,6 +5,12 @@ import { parseOwnedStalkerItemAddress, parseOwnedStalkerStreamUrl } from './nati
 export type StalkerLiveTune = { state: 'ordinary' } | { state: 'refused' } |
   { state: 'waiting' | 'ready'; identity: string; publication?: number }
 
+export function currentStalkerLiveStream(url: string, publication: (owner: string) => number | null): boolean {
+  if (!url.startsWith('stalker-owned:')) return true
+  const selected = parseOwnedStalkerStreamUrl(url)
+  return Boolean(selected && selected.role === 'live' && publication(selected.ownerId) === selected.publication)
+}
+
 /** A cold restored Stalker channel has its exact owner-qualified guide ID,
  * but no admitted stream URL. Never fall through to another source's stream. */
 export function assessStalkerLiveTune(

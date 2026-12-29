@@ -7,7 +7,7 @@ import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {physicalPackageBinary,assertLauncherIdentity} from './bundle-lane-049-identity.mjs'
+import {physicalPackageBinary,readLauncherIdentity} from './bundle-lane-049-identity.mjs'
 
 const deadline=performance.now()+330_000
 const remaining=()=>{const ms=Math.floor(deadline-performance.now());assert.ok(ms>0,'overall native operator deadline expired');return ms}
@@ -80,7 +80,8 @@ const descriptor={
  staging:{identifier:stageId,name:'Kinora Staging',title:'Kinora [Staging]',environment:'Staging',packageName:'kinora-staging',binaryName:'kinora-staging',wrongEndpoint:prodEndpoint}
 }
 const report={head,tree,version,scope:'Actual unpacked unsigned Linux Debian packages; native WebDriver and X11 window. No installed-system, signature, physical-device or cross-platform claim.',isolation:{...isolation,hostNetworkNamespace:hostNet,hostPidNamespace:hostPid,overallLimitSeconds:330},network:{interfaces:net.map(link=>link.ifname),defaultIPv4:false,defaultIPv6:false},source:{},packages:{},launches:[],headless:[],failure:null}
-for(const file of ['src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/bundle-lane-049-identity.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
+for(const file of ['package.json','scripts/tauri-command.mjs','vite.config.ts','src/lib/native.ts','src-tauri/build.rs',
+ 'src-tauri/src/headless.rs','src-tauri/tauri.linux-speech.conf.json','src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/bundle-lane-049-identity.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
  const bytes=fs.readFileSync(file);assert.equal(sha(bytes),sha(execFileSync('git',['show',head+':'+file])));report.source[file]=sha(bytes)
 }
 function fileTree(root){
@@ -117,14 +118,10 @@ function extract(lane){
  const desktopFiles=findFiles(path.join(root,'usr/share/applications'),'.desktop')
  assert.equal(desktopFiles.length,1)
  const desktop=fs.readFileSync(desktopFiles[0],'utf8')
- const section=desktop.split(/\r?\n/).filter(line=>line&&!line.startsWith('#'))
- const field=key=>section.find(line=>line.startsWith(key+'='))?.slice(key.length+1)
- assert.equal(field('Name'),def.name)
- const icon=field('Icon')
- assertLauncherIdentity(field('Exec'),icon,def.binaryName)
+ const {launcherName,launcherExec,icon}=readLauncherIdentity(desktop,def)
  const icons=findFiles(path.join(root,'usr/share/icons'),'.png').filter(file=>path.basename(file,'.png')===icon)
  assert.ok(icons.length>0,'declared package launcher icon must exist')
- report.packages[lane]={sha256:expected[lane],fields,executable:path.relative(root,binary),executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName:field('Name'),launcherExec:field('Exec'),icon,iconSha256:icons.map(file=>shaFile(file))}
+ report.packages[lane]={sha256:expected[lane],fields,executable:path.relative(root,binary),executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName,launcherExec,icon,iconSha256:icons.map(file=>shaFile(file))}
  return binary
 }
 const W='http://127.0.0.1:4444'
@@ -233,8 +230,12 @@ try{
  const prodBefore=authoritySnapshot(prodId)
  const standalone=path.join(data,'kinora')
  assert.equal(fs.existsSync(standalone),false)
- for(const flag of ['--server','--headless']){
-  const refused=spawnSync(stage,[flag,'--data-dir',prodData],{env:{...env,KINORA_DATA_DIR:prodData},encoding:'utf8',timeout:Math.min(8000,remaining()),killSignal:'SIGKILL'})
+ for(const flag of ['--server','--headless','KINORA_MODE=server']){
+  const byEnv=flag==='KINORA_MODE=server'
+  const args=byEnv?[]:[flag,'--data-dir',prodData]
+  const refusalEnv={...env,KINORA_DATA_DIR:prodData}
+  if(byEnv)refusalEnv.KINORA_MODE='server'
+  const refused=spawnSync(stage,args,{env:refusalEnv,encoding:'utf8',timeout:Math.min(8000,remaining()),killSignal:'SIGKILL'})
   assert.equal(refused.error,undefined);assert.equal(refused.status,2);assert.match(refused.stderr,/Headless server mode is unavailable for this desktop bundle/)
   assert.deepEqual(authoritySnapshot(prodId),prodBefore);assert.equal(fs.existsSync(stageData),false);assert.equal(fs.existsSync(standalone),false)
   report.headless.push({flag,exit:refused.status,productionTree:prodBefore})

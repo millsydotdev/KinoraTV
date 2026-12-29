@@ -5,7 +5,15 @@ import packageJson from './package.json' with { type: 'json' }
 import { configDefaults } from 'vitest/config'
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react()],
+  plugins: [
+    react(),
+    mode === 'staging' && {
+      name: 'kinora-staging-title',
+      transformIndexHtml(html: string) {
+        return html.replace('<title>Kinora</title>', '<title>Kinora [Staging]</title>')
+      },
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
     __APP_NAME__: JSON.stringify(packageJson.name),

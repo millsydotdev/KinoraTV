@@ -250,3 +250,41 @@ export function combineChannels(channels: Channel[], sources: (PlaylistSource | 
 
   return combined
 }
+
+type GuideProjection = {
+  channels: Channel[]
+  sources: ChannelSourceLike[]
+  rows: Channel[]
+  matches: MatchMap
+}
+
+function hasChangedResolvedGuideIdentity(previous: MatchMap, next: MatchMap): boolean {
+  for (const [id, before] of previous) {
+    if (before.state !== 'matched') continue
+    const after = next.get(id)
+    if (after?.state !== 'matched' || after.guide !== before.guide ||
+        after.channel !== before.channel || after.manual !== before.manual) return true
+  }
+  return false
+}
+
+/** Only reuse an unchanged, ordered lineup produced from the very same immutable
+ * inputs. Guide matches can change grouping, the matched TVG ID and sort order.
+ * Source replacement, ambiguous raw IDs and changed member order fail closed. */
+export function projectGuideChannels(
+  channels: Channel[], sources: ChannelSourceLike[], matches: MatchMap, previous?: GuideProjection,
+): GuideProjection {
+  const rows = combineChannels(channels, sources, matches)
+  if (previous && !hasChangedResolvedGuideIdentity(previous.matches, matches) &&
+      previous.channels === channels && previous.sources === sources &&
+      rows.length === previous.rows.length && new Set(channels.map(c => c.id)).size === channels.length &&
+      rows.every((row, i) => {
+        const prior = previous.rows[i]!
+        if (row === prior) return true
+        const members = row.memberIds
+        return Boolean(members?.length && row.id === prior.id && row.sourceId === prior.sourceId &&
+          row.tvgId === prior.tvgId && members.length === prior.memberIds?.length &&
+          members.every((id, j) => id === prior.memberIds?.[j]))
+      })) return previous
+  return { channels, sources, rows, matches }
+}

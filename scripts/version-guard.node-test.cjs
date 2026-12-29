@@ -104,3 +104,23 @@ test('staging development and build select their own frontend mode and isolated 
   assert.deepEqual(staging.plugins.updater.endpoints, ['https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json']);
   assert.equal(staging.plugins.updater.requireSignedVersion, true);
 });
+
+test('staging browser title matches the native main window in dev and build without relabelling production', async () => {
+  const { loadConfigFromFile } = await import('vite');
+  const root = path.resolve(__dirname, '..');
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const html = read('index.html');
+  for (const [command, mode] of [['serve', 'development'], ['build', 'production'], ['serve', 'staging'], ['build', 'staging']]) {
+    // Load the real Vite configuration and exercise its title hook in memory.
+    // No server, app build, launcher or native updater is involved.
+    const loaded = await loadConfigFromFile({ command, mode }, path.join(root, 'vite.config.ts'), root, 'error', undefined, 'runner');
+    assert.equal(loaded.config.define.__APP_ENV__, JSON.stringify(mode));
+    const plugin = loaded.config.plugins.flat().find(item => item?.name === 'kinora-staging-title');
+    const result = plugin ? plugin.transformIndexHtml(html) : html;
+    const config = JSON.parse(read(mode === 'staging' ? 'src-tauri/tauri.staging.conf.json' : 'src-tauri/tauri.conf.json'));
+    const expected = config.app.windows.find(window => window.label === 'main').title;
+    assert.equal(expected, mode === 'staging' ? 'Kinora [Staging]' : 'Kinora');
+    assert.deepEqual([...result.matchAll(/<title>([^<]*)<\/title>/g)].map(match => match[1]), [expected], command + ' ' + mode);
+    if (mode !== 'staging') assert.equal(result, html);
+  }
+});

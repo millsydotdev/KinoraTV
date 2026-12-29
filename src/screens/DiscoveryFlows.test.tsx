@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import type { PlaylistChannel, PlaylistReport, SavedSource, SavedState, SavedSourceIndex, SourceIndexReport } from '../lib/native'
 import { StoreProvider } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LiveTV } from './LiveTV'
 import { Sources } from './Sources'
 
@@ -98,6 +99,21 @@ const saved: SavedSource = {
 let root: Root | null = null
 let host: HTMLDivElement
 
+function ProfileSwitchFixture() {
+  const profiles = useProfiles()
+  return <>
+    <button type="button" data-testid="switch-test-profile-b" onClick={() => profiles.switchProfile('adult-b')}>Switch to adult B</button>
+    <button type="button" data-testid="switch-test-profile-a" onClick={() => profiles.switchProfile('default')}>Switch to adult A</button>
+  </>
+}
+
+function seedProfiles(activeId: string, profiles: Array<{ id: string; name: string; isKids: boolean }>) {
+  localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles.map(profile => ({
+    ...profile, avatarColor: '#123456', avatarIcon: 'user', createdAt: 1,
+  }))))
+  localStorage.setItem('kinora.active_profile.v1', activeId)
+}
+
 async function mount(path: string) {
   host = document.createElement('div')
   document.body.append(host)
@@ -105,14 +121,17 @@ async function mount(path: string) {
   await act(async () => {
     root!.render(
       <MemoryRouter initialEntries={[path]}>
-        <StoreProvider>
-          <ToastProvider>
-            <Routes>
-              <Route path="/sources" element={<Sources />} />
-              <Route path="/live" element={<LiveTV />} />
-            </Routes>
-          </ToastProvider>
-        </StoreProvider>
+        <ProfileProvider>
+          <StoreProvider>
+            <ToastProvider>
+              <ProfileSwitchFixture />
+              <Routes>
+                <Route path="/sources" element={<Sources />} />
+                <Route path="/live" element={<LiveTV />} />
+              </Routes>
+            </ToastProvider>
+          </StoreProvider>
+        </ProfileProvider>
       </MemoryRouter>,
     )
   })
@@ -138,7 +157,11 @@ beforeEach(() => {
   native.fetchSourceIndex.mockResolvedValue(sampleIndex)
   let savedIndexes: SavedSourceIndex[] = []
   native.loadSourceIndexes.mockImplementation(async () => structuredClone(savedIndexes))
-  native.saveSourceIndexes.mockImplementation(async (indexes: SavedSourceIndex[]) => { savedIndexes = structuredClone(indexes) })
+  native.saveSourceIndexes.mockImplementation(async (indexes: SavedSourceIndex[], isCurrent: () => boolean = () => true) => {
+    if (!isCurrent()) return false
+    savedIndexes = structuredClone(indexes)
+    return true
+  })
 })
 
 afterEach(async () => {
@@ -260,6 +283,118 @@ describe('User-supplied Source Index Discovery', () => {
     expect(text()).not.toContain('Imported EPG guide:')
   })
 
+  it('keeps every source-index mutation locked in Kids Mode and enables it for an adult owner', async () => {
+    // No saved playlists here. Their startup refresh is independent of Discovery.
+    native.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], notice: null })
+    seedProfiles('kid', [
+      { id: 'default', name: 'Adult A', isKids: false },
+      { id: 'adult-b', name: 'Adult B', isKids: false },
+      { id: 'kid', name: 'Kid', isKids: true },
+    ])
+    native.loadSourceIndexes.mockResolvedValue([{ id: 'idx-owned', ...sampleIndex }])
+    await mount('/sources?tab=discovery')
+
+    const input = document.querySelector<HTMLInputElement>('#source-index-url-input')!
+    const refresh = () => [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Refresh index')) as HTMLButtonElement
+    const remove = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Remove') as HTMLButtonElement
+    const importButton = [...document.querySelectorAll('.source-row button')][0] as HTMLButtonElement
+    expect(text()).toContain('read-only in Kids Mode')
+    expect(input.disabled).toBe(true)
+    expect(refresh().disabled).toBe(true)
+    expect(remove.disabled).toBe(true)
+    expect(importButton.disabled).toBe(true)
+    await act(async () => {
+      input.removeAttribute('disabled')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://example.invalid/authored-index.json')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(input.value).toBe('https://example.invalid/authored-index.json')
+    await act(async () => {
+      document.querySelector<HTMLFormElement>('.source-index-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      refresh().click()
+      remove.click()
+      importButton.click()
+    })
+    expect(native.fetchSourceIndex).not.toHaveBeenCalled()
+    expect(native.fetchPlaylist).not.toHaveBeenCalled()
+    expect(native.fetchGuide).not.toHaveBeenCalled()
+    expect(native.saveSourceIndexes).not.toHaveBeenCalled()
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="switch-test-profile-b"]')!.click())
+    await settle()
+    expect(document.querySelector<HTMLInputElement>('#source-index-url-input')!.value).toBe('')
+    expect(refresh().disabled).toBe(false)
+    await act(async () => refresh().click())
+    await settle()
+    expect(native.fetchSourceIndex).toHaveBeenCalledExactlyOnceWith(sampleIndex.sourceUrl)
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('Refreshed Public Broadcasts')
+  })
+
+  it('lets owner B act while A is unresolved and drops A stale results', async () => {
+    seedProfiles('default', [
+      { id: 'default', name: 'Adult A', isKids: false },
+      { id: 'adult-b', name: 'Adult B', isKids: false },
+    ])
+    native.loadSourceIndexes.mockResolvedValue([{ id: 'idx-owned', ...sampleIndex }])
+    let resolve!: (value: SourceIndexReport) => void
+    native.fetchSourceIndex.mockReturnValueOnce(new Promise<SourceIndexReport>(done => { resolve = done }))
+    await mount('/sources?tab=discovery')
+    const refresh = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Refresh index')) as HTMLButtonElement
+    await act(async () => refresh.click())
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(1)
+
+    let resolveOwnerB!: (value: SavedSourceIndex[]) => void
+    native.loadSourceIndexes.mockReturnValueOnce(new Promise<SavedSourceIndex[]>(done => { resolveOwnerB = done }))
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="switch-test-profile-b"]')!.click())
+    await settle()
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(1)
+    expect([...document.querySelectorAll('button')].some(button => button.textContent?.includes('Refresh index'))).toBe(false)
+
+    await act(async () => resolveOwnerB([{ id: 'idx-owned', ...sampleIndex }]))
+    await settle()
+    const refreshB = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Refresh index')) as HTMLButtonElement
+    await act(async () => refreshB.click())
+    await settle()
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(2)
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('Refreshed Public Broadcasts')
+
+    await act(async () => resolve({ ...sampleIndex, title: 'Stale owner result' }))
+    await settle()
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+    expect(text()).not.toContain('Refreshed Stale owner result')
+  })
+
+  it('retires owner A lease across A→B→A epoch change while the first A fetch remains held', async () => {
+    seedProfiles('default', [
+      { id: 'default', name: 'Adult A', isKids: false },
+      { id: 'adult-b', name: 'Adult B', isKids: false },
+    ])
+    native.loadSourceIndexes.mockResolvedValue([{ id: 'idx-owned', ...sampleIndex }])
+    let resolveOldA!: (value: SourceIndexReport) => void
+    native.fetchSourceIndex.mockReturnValueOnce(new Promise<SourceIndexReport>(done => { resolveOldA = done }))
+    await mount('/sources?tab=discovery')
+    const refresh = () => [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Refresh index')) as HTMLButtonElement
+    await act(async () => refresh().click())
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(1)
+
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="switch-test-profile-b"]')!.click())
+    await settle()
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="switch-test-profile-a"]')!.click())
+    await settle()
+    expect(refresh().disabled).toBe(false)
+    await act(async () => refresh().click())
+    await settle()
+    expect(native.fetchSourceIndex).toHaveBeenCalledTimes(2)
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+
+    await act(async () => resolveOldA({ ...sampleIndex, title: 'Retired A epoch' }))
+    await settle()
+    expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
+    expect(text()).not.toContain('Refreshed Retired A epoch')
+  })
+
   it('adds a GitHub source index, saves it natively, reopens it and imports a playlist', async () => {
     await mount('/sources?tab=discovery')
 
@@ -282,7 +417,7 @@ describe('User-supplied Source Index Discovery', () => {
     expect(text()).toContain('United Kingdom')
     expect(text()).toContain('UK XMLTV Schedule')
     expect(native.saveSourceIndexes).toHaveBeenCalledTimes(1)
-    expect(native.saveSourceIndexes).toHaveBeenCalledWith([expect.objectContaining({ id: expect.any(String), ...sampleIndex })])
+    expect(native.saveSourceIndexes).toHaveBeenCalledWith([expect.objectContaining({ id: expect.any(String), ...sampleIndex })], expect.any(Function))
     await act(async () => root!.unmount())
     host.remove()
     await mount('/sources?tab=discovery')

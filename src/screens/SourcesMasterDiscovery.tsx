@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { ResourceCard } from '../components/ResourceCard'
 import { ResourceDetailModal } from '../components/ResourceDetailModal'
@@ -64,6 +64,9 @@ export function SourcesMasterDiscovery({
   const [detailResourceId, setDetailResourceId] = useState<string | null>(null)
   const [importingId, setImportingId] = useState<string | null>(null)
   const beginSourceImport = useSourceImportLease(store.sourceEditOwner, store.canWriteSourceOwner, !store.isKidsMode)
+  useLayoutEffect(() => {
+    setImportingId(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
 
   const allResources = useMemo(() => store.mediaLibrary.allResources.filter((resource) => !isEducationLesson(resource)), [store.mediaLibrary.allResources])
 

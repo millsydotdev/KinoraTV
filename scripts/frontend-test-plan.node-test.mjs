@@ -86,6 +86,7 @@ test('ordinary frontend plans the exact Node suite inventory once, including Rea
     'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
     'scripts/e2e/fixtures/reader-focus-observer.test.mjs',
     'scripts/e2e/overlay-204-notice-gesture.test.mjs',
+  'scripts/e2e/overlay-204-serialization.test.mjs',
   ].sort()
   const result = plan(root, listing)
   assert.deepEqual(result.nodeSuiteFiles, nodeSuites)

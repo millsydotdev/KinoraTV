@@ -7,6 +7,8 @@ import * as native from '../lib/native'
 import type { MediaResource } from '../data/personalLibrary'
 import { ToastContext, ToastProvider } from '../components/Toast'
 import { StoreContext, StoreProvider, useStore } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { Library } from './Library'
 import { SourcesMasterDiscovery } from './SourcesMasterDiscovery'
 import { SourcesPersonalTab } from './SourcesPersonalTab'
@@ -87,6 +89,60 @@ it('imports a discovered XMLTV guide without a lineup scan or programme request 
     fetch.mockRestore()
     query.mockRestore()
     discard.mockRestore()
+  }
+})
+
+it('retires the previous profile’s importing indicator without clearing a newer directory import', async () => {
+  localStorage.clear()
+  seedProfileRegistryFixture('second')
+  const guide: MediaResource = {
+    id: 'shared-guide', name: 'Shared guide', description: 'XMLTV fixture',
+    resourceType: 'xmltv', category: 'tv', subcategory: 'guides', provider: 'Fixture',
+    url: 'https://fixture.invalid/schedule.xml', discoveryUrl: 'https://fixture.invalid/about',
+    dateDiscovered: '2026-12-07', lastVerified: '2026-12-07', verificationStatus: 'discovered',
+    provides: 'TV listings', supportedByKinora: true, tags: [],
+  }
+  let releaseOld!: () => void
+  let releaseNew!: () => void
+  const fetch = vi.spyOn(native, 'fetchGuide')
+    .mockReturnValueOnce(new Promise(resolve => { releaseOld = () => resolve(null) }))
+    .mockReturnValueOnce(new Promise(resolve => { releaseNew = () => resolve(null) }))
+  const discard = vi.spyOn(native, 'removeGuide').mockResolvedValue(undefined)
+  const notify = vi.fn()
+  let profiles!: ReturnType<typeof useProfiles>
+  function Directory() {
+    profiles = useProfiles()
+    const store = useStore()
+    const value = { ...store, mediaLibrary: { ...store.mediaLibrary, allResources: [guide] } }
+    return <StoreContext.Provider value={value}><ToastContext.Provider value={notify}><SourcesMasterDiscovery /></ToastContext.Provider></StoreContext.Provider>
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...document.querySelectorAll('button')].find(node => node.textContent?.includes(label))
+  try {
+    await act(async () => root.render(<MemoryRouter><ProfileProvider><StoreProvider><Directory /></StoreProvider></ProfileProvider></MemoryRouter>))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open details for Shared guide"]')!.click())
+    await act(async () => button('Import to XMLTV Guides')!.click())
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(button('Scanning Guide...')?.disabled).toBe(true)
+    await act(async () => profiles.switchProfile('second'))
+    expect(profiles.activeProfile.id).toBe('second')
+    expect(button('Import to XMLTV Guides')?.disabled).toBe(false)
+    await act(async () => button('Import to XMLTV Guides')!.click())
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await act(async () => releaseOld())
+    expect(button('Scanning Guide...')?.disabled).toBe(true)
+    expect(notify).not.toHaveBeenCalled()
+    await act(async () => releaseNew())
+    expect(button('Import to XMLTV Guides')?.disabled).toBe(false)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(discard).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => { releaseOld(); releaseNew(); root.unmount() })
+    host.remove()
+    fetch.mockRestore()
+    discard.mockRestore()
+    localStorage.clear()
   }
 })
 
