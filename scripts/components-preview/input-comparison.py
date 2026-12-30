@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from input_receipt_policy import box, exact_crop, same_rect, stable_snapshot, focus_edge_witness, verify_png_inventory, png_dimensions, verify_lab_view_receipt
+from input_native_tab import advance_native_tab_to_target
 from playwright.sync_api import sync_playwright
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
@@ -280,6 +281,29 @@ def main():
               fullyVisible:r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}}""",arg=form)
             if side=="official" and not forced:
                 page.wait_for_function("""e=>{const c=e.querySelector('canvas');if(!c||!e.hasAttribute('data-glass-ready'))return false;const s=getComputedStyle(c),d=Math.min(devicePixelRatio||1,2);return c.width===Math.max(2,Math.round(parseFloat(s.width)*d))&&c.height===Math.max(2,Math.round(parseFloat(s.height)*d))&&!(c.width===300&&c.height===150)&&c.getBoundingClientRect().width>0&&c.getBoundingClientRect().height>0}""",arg=host,timeout=15000)
+            # The reference docs page may return to its top while the actual
+            # glass canvas initializes. Recheck the real form after that wait;
+            # if needed, use a trusted wheel event to bring the native form
+            # inside the viewport before any state or screenshot admission.
+            viewport_state=page.evaluate("""form=>{const r=form.getBoundingClientRect();return {rect:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},
+              viewport:{width:innerWidth,height:innerHeight},scroll:[scrollX,scrollY],visible:r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}}""",arg=form)
+            wheel_receipt={"before":viewport_state,"events":[]}
+            if side=="official" and not viewport_state["visible"]:
+                page.evaluate("""()=>{window.__inputViewportWheel=[];document.addEventListener('wheel',e=>{
+                  if(window.__inputViewportWheel.length<8)window.__inputViewportWheel.push({trusted:e.isTrusted,deltaX:e.deltaX,deltaY:e.deltaY,target:e.target?.tagName?.toLowerCase()||null});
+                },{capture:true,passive:true})}""")
+                delta=page.evaluate("""form=>{const r=form.getBoundingClientRect();if(r.bottom>innerHeight)return Math.max(1,Math.ceil(r.bottom-innerHeight+.5));
+                  if(r.top<0)return Math.min(-1,Math.floor(r.top-.5));return 0}""",arg=form)
+                assert delta!=0,"Offscreen official form has no scroll correction"
+                page.mouse.wheel(0,delta)
+                page.wait_for_function("""form=>{const r=form.getBoundingClientRect();return r.width>0&&r.height>0&&
+                  r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}""",arg=form,timeout=5000)
+                wheel_receipt["events"]=page.evaluate("()=>window.__inputViewportWheel")
+                wheel_receipt["after"]=page.evaluate("""form=>{const r=form.getBoundingClientRect();return {rect:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},
+                  scroll:[scrollX,scrollY],visible:r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}}""",arg=form)
+                assert any(e["trusted"] and e["deltaY"]!=0 for e in wheel_receipt["events"]),wheel_receipt
+                assert wheel_receipt["after"]["visible"],wheel_receipt
+            record["viewportWheelReceipt"]=wheel_receipt
             record["theme"]=page.evaluate("""()=>({tag:document.documentElement.dataset.theme,choice:document.documentElement.dataset.prismAppearanceChoice,
              scheme:getComputedStyle(document.documentElement).colorScheme,inline:document.documentElement.style.colorScheme,
              direction:getComputedStyle(document.documentElement).direction,forced:matchMedia('(forced-colors:active)').matches})""")
@@ -302,7 +326,11 @@ def main():
                 assert s["owner"] and s["required"] and s["name"]=="email" and s["labelText"]=="Email" and not s["disabled"] and not s["readOnly"],s
                 assert s["documentWidth"]==s["documentClientWidth"] and s["bodyWidth"]<=s["documentClientWidth"]<=width and s["viewport"]==[width,height],s
                 assert_box(s["form"],"actual complete native form")
-                assert s["visible"] and s["fieldStyle"]["direction"]==("rtl" if rtl else "ltr"),s
+                # Email addresses have native LTR directionality even when the
+                # containing documentation page is explicitly RTL. The root
+                # direction is checked independently above.
+                expected_field_direction="ltr" if side=="official" and node.type=="email" else ("rtl" if rtl else "ltr")
+                assert s["visible"] and s["fieldStyle"]["direction"]==expected_field_direction,s
                 for key in ("field","host","label","submit"):assert_box(s[key],key,44 if key in ("field","submit") else 1,44 if key in ("field","submit") else 1)
                 assert s["inputHit"] and s["submitHit"] and s["labelHit"],s
                 assert s["label"]["bottom"]<=s["field"]["top"]+.01,s
@@ -397,12 +425,21 @@ def main():
                 assert tier.evaluate("e=>e.isConnected&&document.activeElement===e"),"Tab did not reach exact selected Material tier"
                 appearance_now()
                 record["nativeTabTrace"].append({"step":"before-tier-to-email","owner":focus_owner()})
-                page.keyboard.press("Tab")
-                record["nativeTabTrace"].append({"step":"after-tier-to-email-tab","owner":focus_owner(),
-                  "emailIsActive":page.evaluate("e=>document.activeElement===e",arg=node)})
-                record["nativeTabEvents"]=page.evaluate("()=>window.__inputNativeTabEvents")
-                checkpoint()
-                assert page.evaluate("e=>document.activeElement===e",arg=node),"Expected Material tier → Email"
+                tab_limit=page.evaluate("""()=>[...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+                  .filter(e=>e.isConnected&&!e.disabled&&e.tabIndex>=0&&e.getClientRects().length>0&&
+                    getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).display!=='none').length""")
+                assert tab_limit>0,"No visible native Tab stops after selected Material tier"
+                def record_tab_step(step):
+                    owner=focus_owner()
+                    record["nativeTabTrace"].append({"step":"native-tab-toward-email","index":step+1,
+                      "owner":owner,"emailIsActive":page.evaluate("e=>document.activeElement===e",arg=node)})
+                    record["nativeTabEvents"]=page.evaluate("()=>window.__inputNativeTabEvents")
+                    checkpoint()
+                advance_native_tab_to_target(
+                  press_tab=lambda:page.keyboard.press("Tab"),
+                  target_active=lambda:page.evaluate("e=>document.activeElement===e",arg=node),
+                  wrapped=lambda:tier.evaluate("e=>document.activeElement===e"),
+                  on_step=record_tab_step,limit=tab_limit)
                 entry=read()
                 assert entry["focusVisible"] and entry["scroll"]==empty["scroll"] and same_rect(entry["form"],empty["form"],.01),entry
                 record["nativeTabEntry"]=entry

@@ -652,7 +652,7 @@
   border-radius: var(--geometry-radius-card, 1rem);
 }
 [data-sample="action-button"] > h2 { margin: 0 0 .25rem; }
-[data-sample="action-button"][data-comparison-only="true"] {
+[data-sample="action-button-stock"][data-comparison-only="true"] {
   display: flex;
   min-block-size: 0;
   flex-direction: column;
@@ -679,7 +679,7 @@
   font-size: .875rem;
   line-height: 1.25rem;
 }
-[data-comparison-only="true"] .kp-action-glyph > svg.tabler-icon-arrow-left:first-child { transform: scaleX(-1); }
+[data-sample="action-button-stock"] .kp-action-glyph > svg.tabler-icon-arrow-left:first-child { transform: scaleX(-1); }
 [data-sample="action-button"] .kp-button-group > button {
   max-inline-size: 100%;
   block-size: auto;

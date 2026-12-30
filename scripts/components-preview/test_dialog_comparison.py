@@ -3,6 +3,8 @@ import importlib.util
 import unittest
 import json
 import tempfile
+import shutil
+import subprocess
 from pathlib import Path
 from PIL import Image
 
@@ -10,6 +12,13 @@ spec=importlib.util.spec_from_file_location("dialog_comparison",Path(__file__).w
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class DialogEvidenceMath(unittest.TestCase):
+    def test_snapshot_javascript_parses(self):
+        node=shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is unavailable; browser comparator syntax was not checked")
+        result=subprocess.run([node,"--check","-"],input=f"const snapshot = {m.SNAPSHOT};\n",text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+
     def test_kinora_uses_the_dedicated_dev_rename_board_fixture(self):
         self.assertEqual(m.SOURCE["kinora"],{
             "path":"/prism-controls-lab.html?study=component-parity&family=dialog",

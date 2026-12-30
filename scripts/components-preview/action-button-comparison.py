@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genuine original timed Deploy and manually acknowledged Request playback, not matched semantics."""
+"""Pinned original timed Deploy and isolated local stock-like Kinora fixture."""
 import argparse
 import base64
 import hashlib
@@ -16,14 +16,32 @@ PINS={"src/routes/{-$locale}/light-lab.tsx":"3fbea64c3e8d9aba1dfc81825fd1b3bfae7
       "src/docs/demos/glass-action-button-basic.tsx":"3b7a31314cdb63f5a733f6eca77db0457da3a697",
       "src/components/liquid-glass/glass-action-button.tsx":"9aa7d4c6fa3b1ac9f31798e591b981ea2d890679"}
 SIDES=("official","kinora")
-COMMON=("idle","keyboard-focus","pending","success","reset")
-EXTRA=("rejected","retry-pending")
-STATES={"official":COMMON,"kinora":(*COMMON,*EXTRA)}
-SOURCE={"official":{"route":"/light-lab","label":"Deploy to production","pending":"Deploying","success":"Deployed","kind":"original authored local timed promise and page sweep; no rejection fixture or measured request count"},
+PRODUCT_COMMON=("idle","keyboard-focus","pending","success","reset")
+PRODUCT_STATES={"official":PRODUCT_COMMON,"kinora":(*PRODUCT_COMMON,"rejected","retry-pending")}
+PRODUCT_SOURCE={"official":{"route":"/light-lab","label":"Deploy to production","pending":"Deploying","success":"Deployed","kind":"original authored local timed promise and page sweep; no rejection fixture or measured request count"},
         "kinora":{"route":"/prism-controls-lab.html","label":"Request playback","pending":"Waiting for TV","success":"Request acknowledged","kind":"actual Lab-only manually resolved/rejected promise, actual request count; no real TV or page sweep"}}
+STOCK_COMMON=("idle","keyboard-focus","pressed","pending","success","reset")
+STOCK_STATES={"official":STOCK_COMMON,"kinora":STOCK_COMMON}
+STOCK_SOURCE={"official":{"route":"/light-lab","label":"Deploy to production","pending":"Deploying","success":"Deployed","kind":"pinned original authored local timed promise and page sweep; no real deployment or network call"},
+        "kinora":{"route":"/prism-controls-lab.html?comparison=action-button","label":"Deploy to production","pending":"Deploying","success":"Deployed","kind":"separate DEV-only stock-like fixture; local timed promise only, no deployment or network call"}}
+PRODUCT_SAMPLE={"route":"/prism-controls-lab.html","label":"Request playback","purpose":"production playback-request Lab sample with local responder; unchanged and separately qualified"}
+STOCK_REFERENCE=False
+COMPARISON_MODE="product-request-playback"
+COMMON=PRODUCT_COMMON
+STATES=PRODUCT_STATES
+SOURCE=PRODUCT_SOURCE
 ORIGINS={"official":"http://127.0.0.1:4202","kinora":"http://127.0.0.1:4201"}
 KNOWN_BLOCKED={"https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap","https://v.akalan.dev/_v/s.js","https://api.github.com/repos/bilalgursen/liquid-glass"}
 PHASES=("original","backing","black","white","restored")
+
+
+def configure_comparison(stock_reference=False):
+    global STOCK_REFERENCE,COMPARISON_MODE,COMMON,STATES,SOURCE
+    STOCK_REFERENCE=bool(stock_reference)
+    COMPARISON_MODE="stock-reference" if STOCK_REFERENCE else "product-request-playback"
+    COMMON=STOCK_COMMON if STOCK_REFERENCE else PRODUCT_COMMON
+    STATES=STOCK_STATES if STOCK_REFERENCE else PRODUCT_STATES
+    SOURCE=STOCK_SOURCE if STOCK_REFERENCE else PRODUCT_SOURCE
 
 
 def expected_files():
@@ -68,14 +86,17 @@ def theme_expected(side,scheme,forced):
 
 
 def state_expected(side,state):
-    if state=="keyboard-focus":state="idle"
+    if state=="keyboard-focus" or (STOCK_REFERENCE and state=="pressed"):state="idle"
     if side=="official":
         return {"idle":("idle","Deploy to production","",False),"pending":("pending","Deploying","Deploying",True),
             "success":("success","Deployed","Deployed",True),"reset":("idle","Deploy to production","",False)}[state]
-    return {"idle":("ready","Request playback","",False),"pending":("pending","Waiting for TV","Waiting for acknowledgement",True),
-        "success":("success","Request acknowledged","Playback acknowledged (Lab sample)",True),
-        "reset":("ready","Request playback","",False),"rejected":("error","Retry request","Demo acknowledgement refused; retry is available",False),
-        "retry-pending":("pending","Waiting for TV","Waiting for acknowledgement",True)}[state]
+    if not STOCK_REFERENCE:
+        return {"idle":("ready","Request playback","",False),"pending":("pending","Waiting for TV","Waiting for acknowledgement",True),
+            "success":("success","Request acknowledged","Playback acknowledged (Lab sample)",True),
+            "reset":("ready","Request playback","",False),"rejected":("error","Retry request","Demo acknowledgement refused; retry is available",False),
+            "retry-pending":("pending","Waiting for TV","Waiting for acknowledgement",True)}[state]
+    return {"idle":("ready","Deploy to production","",False),"pending":("pending","Deploying","Deploying",True),
+        "success":("success","Deployed","Deployed",True),"reset":("ready","Deploy to production","",False)}[state]
 
 
 def validate(s,vp,side,state,scheme,forced,transient):
@@ -86,6 +107,7 @@ def validate(s,vp,side,state,scheme,forced,transient):
     assert s["state"]==expected and s["label"]==label and s["status"]==status and s["ariaDisabled"] is disabled
     if side=="kinora":assert s["ariaBusy"] is (expected=="pending") and (not status or s["statusVisible"] is True)
     assert s["native"] is True and s["buttonEnabled"] is True and s["labelVisible"] is True and s["glyphVisible"] is True
+    if STOCK_REFERENCE:assert s["pressed"] is (state=="pressed"),"native button press state differs from requested capture"
     if state=="keyboard-focus":assert s["focus"] is s["focusVisible"] is True
     if state=="idle":assert s["focusVisible"] is False
     assert s["glyphKind"]==("spinner" if expected=="pending" else "check" if expected=="success" else "retry" if expected=="error" else "idle")
@@ -127,7 +149,7 @@ SNAP=r"""(button,p)=>{
  const rect=n=>{const q=n.getBoundingClientRect();return {left:q.left,top:q.top,right:q.right,bottom:q.bottom}};
  const audit=window.__actionAudit;
  if(!audit||!audit.check(p.persistent)||!audit.check(p.phase)||!button.isConnected||!p.stage.contains(button))throw Error('exact action occurrence retired');
- const stages=p.side==='official'?[...document.querySelectorAll('section')].filter(x=>[...x.querySelectorAll(':scope > h2')].some(h=>h.textContent.trim()==='Action Button')):[...document.querySelectorAll('[data-sample="action-button"]')];
+ const stages=p.side==='official'?[...document.querySelectorAll('section')].filter(x=>[...x.querySelectorAll(':scope > h2')].some(h=>h.textContent.trim()==='Action Button')):[...document.querySelectorAll('[data-sample="action-button-stock"][data-comparison-only="true"]')];
  if(stages.length!==1||stages[0]!==p.stage)throw Error('original action stage changed');
  const targets=[...p.stage.querySelectorAll(p.side==='official'?'button[data-glass-host]':'.kp-action-button')];
  if(targets.length!==1||targets[0]!==button)throw Error('actual native button ambiguous');
@@ -198,7 +220,7 @@ SNAP=r"""(button,p)=>{
    theme:{theme:root.dataset.theme??null,choice:root.dataset.prismAppearanceChoice??null,selected:localStorage.getItem('liquid-glass-theme'),rootScheme:getComputedStyle(root).colorScheme,inlineScheme:root.style.colorScheme,preferLight:matchMedia('(prefers-color-scheme: light)').matches,preferDark:matchMedia('(prefers-color-scheme: dark)').matches,forcedAdjust:getComputedStyle(root).forcedColorAdjust},
    stage:rect(p.stage),scroll:[scrollX,scrollY],state,label:label.textContent.trim(),status:status.textContent.trim(),statusVisible:shown(status),labelVisible,labelRects:ranges,labelClips:clips(label),glyph:g,glyphNodeRect:rect(glyphNode),glyphClips:clips(glyphNode),
    glyphVisible:shown(glyph)&&shown(glyphNode),glyphKind,glyphShape:{paths,iconClass},
-   native:button instanceof HTMLButtonElement,buttonEnabled:!button.disabled,ariaDisabled:button.getAttribute('aria-disabled')==='true',ariaBusy:button.getAttribute('aria-busy')==='true',
+   native:button instanceof HTMLButtonElement,buttonEnabled:!button.disabled,pressed:button.matches(':active'),ariaDisabled:button.getAttribute('aria-disabled')==='true',ariaBusy:button.getAttribute('aria-busy')==='true',
    button:b,clips:clips(button),buttonBackground:cs.backgroundColor,canvasPresent:!!canvas,ready,canvas:raw,renderMode:mode,
    fallbackVisible:[...button.querySelectorAll('[data-glass-fallback]')].filter(shown).length,
    count,focus:document.activeElement===button,focusVisible:button.matches(':focus-visible'),
@@ -216,7 +238,7 @@ def snap(button,args,timed=False):
 
 
 def phase_geometry(s):
-    # Transient official pending or success can resize the droplet/label,
+    # Transient pending can resize the button/label,
     # never pretend two bracketing samples represent exact screenshot phase.
     return {k:s[k] for k in ("theme","state","label","status","statusVisible","native","buttonEnabled","ariaDisabled","ariaBusy","glyphKind","count","forced","reduced","renderMode","glyphShape")}
 
@@ -228,7 +250,8 @@ def phase_args(page,base,button):
     status=button.evaluate_handle("e=>e.closest('.kp-action').querySelector(':scope > [role=status]')").as_element() if lab else button.query_selector(':scope > [role="status"].sr-only')
     assert label and glyph and status
     glyph_node=glyph.query_selector("svg,.kp-action-spinner");assert glyph_node
-    return {**base,"label":label,"glyph":glyph,"glyphNode":glyph_node,"status":status,"phase":admit(page,[label,glyph,glyph_node,status])}
+    base["phase"]=admit(page,[label,glyph,glyph_node,status])
+    return {**base,"label":label,"glyph":glyph,"glyphNode":glyph_node,"status":status,"phase":base["phase"]}
 
 
 def capture(page,out,row,side,state,button,base,vp,scheme,forced,transient=False):
@@ -255,7 +278,7 @@ def capture(page,out,row,side,state,button,base,vp,scheme,forced,transient=False
 
 
 def admit(page,nodes):
-    return page.evaluate("""nodes=>{if(!window.__actionAudit){const records=new Map();let n=0;const consume=rows=>{for(const row of rows)for(const removed of row.removedNodes)for(const item of records.values())if(item.ancestry.has(removed)||item.nodes.some(x=>removed===x||removed.contains?.(x)))item.retired=true};const observer=new MutationObserver(consume);observer.observe(document,{subtree:true,childList:true});window.__actionAudit={admit(nodes){consume(observer.takeRecords());const ancestry=new Set();for(const x of nodes){if(!x.isConnected)throw Error('cannot pin retired node');for(let a=x;a;a=a.parentNode)ancestry.add(a)}const id=++n;records.set(id,{nodes,ancestry,retired:false});return id},check(id){consume(observer.takeRecords());const r=records.get(id);return !!r&&!r.retired&&r.nodes.every(x=>x.isConnected)}}}return window.__actionAudit.admit(nodes)}""",nodes)
+    return page.evaluate("""nodes=>{if(!window.__actionAudit){const records=new Map();let n=0;const describe=x=>({tag:x?.nodeName?.slice(0,24)||'unknown',id:(x?.id||'').slice(0,64),classes:(typeof x?.className==='string'?x.className:'').slice(0,96)});const consume=rows=>{for(const row of rows)for(const removed of row.removedNodes)for(const [id,item] of records)if(!item.retired&&(item.ancestry.has(removed)||item.nodes.some(x=>removed===x||removed.contains?.(x)))){item.retired=true;item.retiredBy={removed:describe(removed),exact:item.nodes.some(x=>x===removed),trackedDescendant:item.nodes.some(x=>removed!==x&&removed.contains?.(x)),time:performance.now()};item.retirementId=id}};const observer=new MutationObserver(consume);observer.observe(document,{subtree:true,childList:true});window.__actionAudit={admit(nodes){consume(observer.takeRecords());const ancestry=new Set();for(const x of nodes){if(!x.isConnected)throw Error('cannot pin retired node');for(let a=x;a;a=a.parentNode)ancestry.add(a)}const id=++n;records.set(id,{nodes,ancestry,retired:false,retiredBy:null});while(records.size>64)records.delete(records.keys().next().value);return id},check(id){consume(observer.takeRecords());const r=records.get(id);return !!r&&!r.retired&&r.nodes.every(x=>x.isConnected)},describe(ids){consume(observer.takeRecords());return ids.map(id=>{const r=records.get(id);return {id,known:!!r,retired:!!r?.retired,connected:!!r&&r.nodes.every(x=>x.isConnected),retiredBy:r?.retiredBy||null}})}}}return window.__actionAudit.admit(nodes)}""",nodes)
 
 
 def one(locator):
@@ -270,6 +293,16 @@ def trusted_click(page,button):
     observed=button.evaluate("(e,n)=>e.__actionClicks.slice(n)",prior)
     assert click_receipt(observed),observed
     return observed
+
+
+def trusted_press(page,button):
+    button.evaluate("""e=>{if(!e.__actionPresses){e.__actionPresses=[];e.addEventListener('pointerdown',v=>e.__actionPresses.push({trusted:v.isTrusted,owner:v.target===e&&v.composedPath().includes(e),pointerType:v.pointerType,time:v.timeStamp}),{capture:true,passive:true})}}""")
+    prior=button.evaluate("e=>e.__actionPresses.length");b=button.bounding_box();assert b
+    x=b["x"]+b["width"]/2;y=b["y"]+b["height"]/2;page.mouse.move(x,y);page.mouse.down()
+    events=button.evaluate("(e,n)=>e.__actionPresses.slice(n)",prior)
+    assert len(events)==1 and events[0]["trusted"] is True and events[0]["owner"] is True and events[0]["pointerType"]=="mouse" and valid_time(events[0]["time"]),events
+    assert button.evaluate("e=>e.matches(':active')"),"trusted pointerdown did not press actual native target"
+    return events
 
 
 def valid_time(v):
@@ -317,7 +350,7 @@ def contrast(a,b):
     x,y=sorted((lum(a),lum(b)));return (y+.05)/(x+.05)
 
 
-def focus_edge_witness(before,after,rect_,prior_rect):
+def focus_edge_witness(before,after,rect_,prior_rect,diagnostics=False):
     assert before.size==after.size and rect_==prior_rect
     a=before.convert("RGB");b=after.convert("RGB");w,h=a.size
     l,t,r,d=[round(rect_[k]) for k in ("left","top","right","bottom")]
@@ -325,20 +358,28 @@ def focus_edge_witness(before,after,rect_,prior_rect):
     for name,edge,lo,hi,vertical,sign in (("top",t,l+(r-l)//4,r-(r-l)//4,False,-1),("bottom",d,l+(r-l)//4,r-(r-l)//4,False,1),("left",l,t+(d-t)//4,d-(d-t)//4,True,-1),("right",r,t+(d-t)//4,d-(d-t)//4,True,1)):
         for offset in range(7):
             line=edge+sign*offset;back=edge+sign*(offset+3);longest=run=0
+            stable_changed=visible=0;best_contrast=0.0
             for v in range(lo,hi):
                 xy=(line,v) if vertical else (v,line);side=(back,v) if vertical else (v,back)
                 if not all(0<=x<w and 0<=y<h for x,y in (xy,side)):run=0;continue
                 old,new,old_back,new_back=a.getpixel(xy),b.getpixel(xy),a.getpixel(side),b.getpixel(side)
                 stable=max(abs(x-y) for x,y in zip(old_back,new_back))<=4
                 changed=max(abs(x-y) for x,y in zip(old,new))>=12
-                new_visible=contrast(new,new_back)>=3 and contrast(old,old_back)<1.8
+                new_contrast=contrast(new,new_back);old_contrast=contrast(old,old_back)
+                if stable and changed:
+                    stable_changed+=1;best_contrast=max(best_contrast,new_contrast)
+                    visible+=new_contrast>=3 and old_contrast<1.8
+                new_visible=new_contrast>=3 and old_contrast<1.8
                 run=run+1 if stable and changed and new_visible else 0;longest=max(longest,run)
-            candidates.append({"edge":name,"offset":offset,"longestContiguousNew":longest})
-    return {"qualified":any(v["longestContiguousNew"]>=5 for v in candidates),"lines":candidates}
+            if diagnostics:candidates.append({"edge":name,"offset":offset,"stableChangedSamples":stable_changed,"samplesMeetingContrast":visible,"maxNewContrast":round(best_contrast,6),"longestContiguousNew":longest})
+            else:candidates.append({"edge":name,"offset":offset,"longestContiguousNew":longest})
+    receipt={"qualified":any(v["longestContiguousNew"]>=5 for v in candidates),"lines":candidates}
+    if diagnostics:receipt.update({"minimumContrast":3.0,"minimumContiguousSamples":5})
+    return receipt
 
 
 def transitions(side):
-    chain=("idle","pending","success","reset") if side=="official" else ("idle","pending","rejected","retry-pending","success","reset")
+    chain=("idle","pressed","pending","success","reset") if STOCK_REFERENCE else (("idle","pending","rejected","retry-pending","success","reset") if side=="kinora" else ("idle","pending","success","reset"))
     return list(zip(chain,chain[1:]))
 
 
@@ -356,20 +397,32 @@ def state_raster_delta(a,b,prior,current):
     return {"bounds":list(box),"changedPixels":sum(max(px)>=12 for px in ImageChops.difference(a.crop(box).convert("RGB"),b.crop(box).convert("RGB")).getdata())}
 
 
-def glyph_witness(actual,backing,black,white,restored,rects):
+def glyph_witness(actual,backing,black,white,restored,button_rect,rects,whole_viewport_restore=True):
     from PIL import ImageChops,ImageDraw
     a,b,k,w,r=[x.convert("RGB") for x in (actual,backing,black,white,restored)]
-    assert all(x.size==a.size for x in (b,k,w,r)) and a.tobytes()==r.tobytes()
-    mask=Image.new("1",a.size);draw=ImageDraw.Draw(mask);locs=set()
+    assert all(x.size==a.size for x in (b,k,w,r))
+    br=rect(button_rect);bl,bt,brx,bb=math.floor(br["left"]),math.floor(br["top"]),math.ceil(br["right"]),math.ceil(br["bottom"])
+    assert 0<=bl<brx<=a.width and 0<=bt<bb<=a.height
+    crop=(bl,bt,brx,bb)
+    if whole_viewport_restore:assert a.tobytes()==r.tobytes(),"actual full viewport did not restore exactly"
+    else:assert a.crop(crop).tobytes()==r.crop(crop).tobytes(),"actual button crop did not restore exactly"
+    mask=Image.new("1",a.size);draw=ImageDraw.Draw(mask);button_mask=Image.new("1",a.size);ImageDraw.Draw(button_mask).rectangle((bl,bt,brx-1,bb-1),fill=1);locs=set()
     for q in rects:
         l,t,d,f=math.floor(q["left"]),math.floor(q["top"]),math.ceil(q["right"]),math.ceil(q["bottom"])
         assert 0<=l<d<=a.width and 0<=t<f<=a.height
         draw.rectangle((l,t,d-1,f-1),fill=1);locs.update((x,y) for x in range(l,d) for y in range(t,f))
-    outside=ImageChops.invert(mask.convert("L")).convert("RGB")
-    for im in (b,k,w):assert ImageChops.multiply(ImageChops.difference(a,im),outside).getbbox() is None,"non-glyph original scene changed"
+    label_outside=ImageChops.invert(mask.convert("L"))
+    if not whole_viewport_restore:label_outside=ImageChops.multiply(label_outside,button_mask.convert("L"))
+    outside_label=label_outside.convert("RGB")
+    for im in (b,k,w):assert ImageChops.multiply(ImageChops.difference(a,im),outside_label).getbbox() is None,("non-glyph original scene changed" if whole_viewport_restore else "non-glyph pixels changed within actual button crop")
+    def drift(im):
+        outside=ImageChops.invert(button_mask.convert("L")).convert("RGB");diff=ImageChops.multiply(ImageChops.difference(a,im),outside)
+        box=diff.getbbox();return {"changedPixels":sum(max(px)>0 for px in diff.getdata()),"bounds":list(box) if box else None}
     scores=[contrast(a.getpixel(p),b.getpixel(p)) for p in locs if all(hi-lo>=240 for lo,hi in zip(k.getpixel(p),w.getpixel(p)))]
     assert scores,"no actual glyph cores"
-    return {"corePixels":len(scores),"worst":min(scores),"below4_5":sum(x<4.5 for x in scores)}
+    result={"corePixels":len(scores),"worst":min(scores),"below4_5":sum(x<4.5 for x in scores)}
+    if not whole_viewport_restore:result["outsideButtonViewportChanges"]={"backing":drift(b),"black":drift(k),"white":drift(w),"restored":drift(r)}
+    return result
 
 
 def reduced_idle_contrast(page,out,side,button,base,vp,scheme,forced):
@@ -400,7 +453,7 @@ def reduced_idle_contrast(page,out,side,button,base,vp,scheme,forced):
     restored=out/f"{side}-reduced-idle-contrast-restored.png";page.screenshot(path=str(restored),animations="allow");assert snap(button,args)==s
     with ExitStack() as stack:
         images=[stack.enter_context(Image.open(p)) for p in [original,*files,restored]]
-        witness=glyph_witness(*images,s["labelRects"])
+        witness=glyph_witness(*images,s["button"],s["labelRects"],whole_viewport_restore=not STOCK_REFERENCE)
     if side=="kinora":assert witness["below4_5"]==0
     return {"scope":"actual reduced idle text only, no claim of transient contrast","actual":s,"witness":witness,
         "diagnostics":{phase:sha(f) for phase,f in zip(PHASES,[original,*files,restored])}}
@@ -409,7 +462,8 @@ def reduced_idle_contrast(page,out,side,button,base,vp,scheme,forced):
 def compose(out,state):
     with Image.open(out/f"official-{state}.png") as a,Image.open(out/f"kinora-{state}.png") as b:
         w,h=a.size;assert b.size==(w,h);board=Image.new("RGB",(2*w+48,h+60),"#20242a");d=ImageDraw.Draw(board)
-        d.text((16,12),"Liquid Glass – original local timed Deploy",fill="white");d.text((w+32,12),"Kinora – original manual Request playback",fill="white")
+        d.text((16,12),"Liquid Glass – pinned local Deploy",fill="white")
+        d.text((w+32,12),"Kinora – stock-like local Deploy fixture" if STOCK_REFERENCE else "Kinora – Request playback",fill="white")
         board.paste(a,(16,38));board.paste(b,(w+32,38));board.save(out/f"{state}-side-by-side.png")
 
 
@@ -440,7 +494,8 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
         else:
             theme="light" if scheme=="light" else "dim-charcoal";page.get_by_label("Lab theme").select_option(theme);page.get_by_label("Material tier").select_option("full")
             page.wait_for_function("v=>document.documentElement.dataset.prismAppearanceChoice===v",arg=theme)
-            stage_locator=page.locator('[data-sample="action-button"]');target=stage_locator.locator(".kp-action-button")
+            stage_locator=page.locator('[data-sample="action-button-stock"][data-comparison-only="true"]' if STOCK_REFERENCE else '[data-sample="action-button"]');target=stage_locator.locator(".kp-action-button")
+            if STOCK_REFERENCE:assert stage_locator.get_attribute("data-comparison-scenario")=="liquid-glass-action-button-basic-v1"
         stage=one(stage_locator);button=one(target);canvas=button.query_selector(":scope > canvas")
         if side=="official":assert canvas
         else:assert not canvas
@@ -455,12 +510,18 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
         row["steps"].append({"action":"keyboard-focus","event":native_tab_focus(page,button)})
         focus=capture(page,out,row,side,"keyboard-focus",button,base,vp,scheme,forced);checkpoint()
         with Image.open(out/f"{side}-idle-viewport.png") as a,Image.open(out/f"{side}-keyboard-focus-viewport.png") as b:
-            row["focusWitness"]=focus_edge_witness(a,b,focus["before"]["button"],cap["before"]["button"])
+            row["focusWitness"]=focus_edge_witness(a,b,focus["before"]["button"],cap["before"]["button"],diagnostics=STOCK_REFERENCE)
         assert row["focusWitness"]["qualified"]
+        if STOCK_REFERENCE:
+            row["steps"].append({"action":"press","event":trusted_press(page,button)})
+            pressed=capture(page,out,row,side,"pressed",button,base,vp,scheme,forced);checkpoint()
+            assert pressed["before"]["pressed"] is True and pressed["before"]["native"] is True
+            page.mouse.up();page.mouse.move(1,1)
+            assert snap(button,phase_args(page,base,button))["pressed"] is False
         row["steps"].append({"action":"activate","event":trusted_click(page,button)})
         wait_state(page,button,side,"pending")
         cap=capture(page,out,row,side,"pending",button,base,vp,scheme,forced,True);checkpoint()
-        if side=="kinora":
+        if side=="kinora" and not STOCK_REFERENCE:
             assert cap["before"]["count"]==1
             # A real repeat pointer and keyboard attempt must not create a
             # second request while the exact local promise remains unresolved.
@@ -477,23 +538,28 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
             wait_state(page,button,side,"retry-pending");cap=capture(page,out,row,side,"retry-pending",button,base,vp,scheme,forced,True);checkpoint();assert cap["before"]["count"]==2
             accept=one(stage_locator.get_by_role("button",name="Acknowledge demo request",exact=True))
             row["steps"].append({"action":"acknowledge","event":trusted_click(page,accept)})
+        elif side=="kinora":
+            stock_wait={"action":"await-stock-local-promise","classification":"separate local timed stock-like fixture; no deployment or network request"}
+            row["steps"].append(stock_wait)
         else:
             # Original source promise and sweep run unmodified. Do not infer
             # native request count, fake rejection, or compare timing to Kinora.
             row["steps"].append({"action":"await-original-local-promise","classification":"authored local wait; actual rendered success required; no sweep phase timing claim"})
         wait_state(page,button,side,"success")
+        if side=="kinora" and STOCK_REFERENCE:stock_wait["settlementObservedAt"]=page.evaluate("performance.now()")
         page.mouse.move(1,1)
         cap=capture(page,out,row,side,"success",button,base,vp,scheme,forced);checkpoint()
-        if side=="kinora":assert cap["before"]["count"]==2
+        if side=="kinora":assert cap["before"]["count"]==(1 if STOCK_REFERENCE else 2)
         # Success must refuse another real native activation until reset.
         row["steps"].append({"action":"repeat-success","event":trusted_click(page,button)})
         wait_state(page,button,side,"success")
-        if side=="kinora":assert snap(button,phase_args(page,base,button))["count"]==2
-        reset=one(stage_locator.get_by_role("button",name="Start over" if side=="official" else "Reset sample request",exact=True))
+        if side=="kinora":assert snap(button,phase_args(page,base,button))["count"]==(1 if STOCK_REFERENCE else 2)
+        reset_name="Start over" if side=="official" or STOCK_REFERENCE else "Reset sample request"
+        reset=one(stage_locator.get_by_role("button",name=reset_name,exact=True))
         row["steps"].append({"action":"reset","event":trusted_click(page,reset)})
         wait_state(page,button,side,"reset");page.mouse.move(1,1)
         cap=capture(page,out,row,side,"reset",button,base,vp,scheme,forced);checkpoint()
-        if side=="kinora":assert cap["before"]["count"]==2
+        if side=="kinora":assert cap["before"]["count"]==(1 if STOCK_REFERENCE else 2)
         row["statePaint"]=[]
         for prior,current in transitions(side):
             with Image.open(out/f"{side}-{prior}-viewport.png") as a,Image.open(out/f"{side}-{current}-viewport.png") as b:
@@ -503,7 +569,10 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
         row["contrast"]=reduced_idle_contrast(page,out,side,button,base,vp,scheme,forced)
         row["functional"]=True
     except Exception as err:
-        row["failure"]=repr(err);row["traceback"]=traceback.format_exc(limit=6);report["failures"].append({"side":side,"failure":repr(err)})
+        row["failure"]=repr(err);row["traceback"]=traceback.format_exc(limit=6)
+        try:row["occurrenceAudit"]=page.evaluate("ids=>window.__actionAudit?.describe(ids)||null",[base.get("persistent"),base.get("phase")]) if "base" in locals() else None
+        except Exception:row["occurrenceAudit"]="unavailable after page teardown"
+        report["failures"].append({"side":side,"failure":repr(err),"occurrenceAudit":row.get("occurrenceAudit")})
     finally:
         if row["blocked"] or row["errors"]:report["failures"].append({"side":side,"blocked":row["blocked"],"pageErrors":row["errors"]})
         ctx.close();checkpoint()
@@ -515,7 +584,8 @@ def verify_group(root,commit,run,attempt,scheme,width,candidate=None):
     vp=(width,844 if width==390 else 900);forced=scheme=="forced";color="dark" if scheme=="dark" else "light";required=expected_files()
     r=json.loads((root/"action-button-comparison-report.json").read_text()) if candidate is None else candidate
     assert (r["kinoraSha"],r["officialSha"],r["runId"],r["runAttempt"],r["scheme"],r["viewport"])==(commit,UPSTREAM,run,attempt,scheme,list(vp))
-    assert r["sources"]==SOURCE and r["officialBlobs"]==PINS and r["passed"] is r["complete"] is r["executionComplete"] is True and not r["failures"]
+    assert r.get("comparisonMode","product-request-playback")==COMPARISON_MODE and r["sources"]==SOURCE and r["officialBlobs"]==PINS and r["passed"] is r["complete"] is r["executionComplete"] is True and not r["failures"]
+    if STOCK_REFERENCE:assert r["productSample"]==PRODUCT_SAMPLE
     assert r["requiredFiles"]==required and set(r["artifactSha256"])==set(required)=={p.name for p in root.glob("*.png")} and set(r["cases"])==set(SIDES)
     for side in SIDES:
         row=r["cases"][side];assert row["functional"] is True and not row["blocked"] and not row["errors"] and set(row["captures"])==set(STATES[side])
@@ -528,30 +598,35 @@ def verify_group(root,commit,run,attempt,scheme,width,candidate=None):
             assert cap["viewportSha256"]==sha(full) and cap["copySha256"]==sha(copy)
             with Image.open(full) as f,Image.open(copy) as c:
                 assert f.format==c.format=="PNG" and f.size==c.size==vp and f.convert("RGB").tobytes()==c.convert("RGB").tobytes()
-        wanted=["keyboard-focus","activate","await-original-local-promise","repeat-success","reset"] if side=="official" else ["keyboard-focus","activate","repeat-pointer","repeat-keyboard","reject","retry","acknowledge","repeat-success","reset"]
+        wanted=(["keyboard-focus","press","activate","await-original-local-promise","repeat-success","reset"] if side=="official" else ["keyboard-focus","press","activate","repeat-pointer","repeat-keyboard","await-stock-local-promise","repeat-success","reset"]) if STOCK_REFERENCE else (["keyboard-focus","activate","await-original-local-promise","repeat-success","reset"] if side=="official" else ["keyboard-focus","activate","repeat-pointer","repeat-keyboard","reject","retry","acknowledge","repeat-success","reset"])
         assert [x["action"] for x in row["steps"]]==wanted
         for step in row["steps"]:
             if step["action"]=="keyboard-focus":assert key_receipt(step["event"],"Tab")
+            elif step["action"]=="press":assert len(step["event"])==1 and step["event"][0]["trusted"] is True and step["event"][0]["owner"] is True and step["event"][0]["pointerType"]=="mouse" and valid_time(step["event"][0]["time"])
             elif step["action"]=="repeat-keyboard":assert key_receipt(step["event"],"Enter") and step["countAfter"]==1
-            elif step["action"]!="await-original-local-promise":assert click_receipt(step["event"])
+            elif step["action"] not in ("await-original-local-promise","await-stock-local-promise"):assert click_receipt(step["event"])
             if step["action"]=="repeat-pointer":assert step["countAfter"]==1
         acts={s["action"]:s for s in row["steps"]}
         assert acts["keyboard-focus"]["event"][0]["time"]<=row["captures"]["keyboard-focus"]["timingBracket"]["beforeMs"]
+        if STOCK_REFERENCE:assert acts["press"]["event"][0]["time"]<=row["captures"]["pressed"]["timingBracket"]["beforeMs"]
         assert acts["activate"]["event"][0]["time"]<=row["captures"]["pending"]["timingBracket"]["beforeMs"]
         assert acts["reset"]["event"][0]["time"]<=row["captures"]["reset"]["timingBracket"]["beforeMs"]
-        if side=="kinora":
+        if side=="kinora" and STOCK_REFERENCE:
+            pending=row["captures"]["pending"]["timingBracket"]
+            assert pending["afterMs"]<=acts["repeat-pointer"]["event"][0]["time"]<=acts["repeat-keyboard"]["event"][0]["time"]<=acts["await-stock-local-promise"]["settlementObservedAt"]<=row["captures"]["success"]["timingBracket"]["beforeMs"]
+        elif side=="kinora":
             pending=row["captures"]["pending"]["timingBracket"];retry=row["captures"]["retry-pending"]["timingBracket"]
             assert pending["afterMs"]<=acts["repeat-pointer"]["event"][0]["time"]<=acts["repeat-keyboard"]["event"][0]["time"]<=acts["reject"]["event"][0]["time"]
             assert acts["reject"]["event"][0]["time"]<=row["captures"]["rejected"]["timingBracket"]["beforeMs"]
             assert acts["retry"]["event"][0]["time"]<=retry["beforeMs"]<=retry["afterMs"]<=acts["acknowledge"]["event"][0]["time"]
             assert acts["acknowledge"]["event"][0]["time"]<=row["captures"]["success"]["timingBracket"]["beforeMs"]
-        chronology=["idle","keyboard-focus","pending","success","reset"] if side=="official" else ["idle","keyboard-focus","pending","rejected","retry-pending","success","reset"]
+        chronology=( ["idle","keyboard-focus","pressed","pending","success","reset"] if STOCK_REFERENCE else ( ["idle","keyboard-focus","pending","rejected","retry-pending","success","reset"] if side=="kinora" else ["idle","keyboard-focus","pending","success","reset"] ) )
         for prior,current in zip(chronology,chronology[1:]):
             assert row["captures"][prior]["timingBracket"]["afterMs"]<=row["captures"][current]["timingBracket"]["beforeMs"]
         idle,focus=row["captures"]["idle"]["before"],row["captures"]["keyboard-focus"]["before"]
         assert not idle["focusVisible"] and focus["focusVisible"] and idle["scroll"]==focus["scroll"]
         with Image.open(root/f"{side}-idle-viewport.png") as a,Image.open(root/f"{side}-keyboard-focus-viewport.png") as b:
-            witness=focus_edge_witness(a,b,focus["button"],idle["button"])
+            witness=focus_edge_witness(a,b,focus["button"],idle["button"],diagnostics=STOCK_REFERENCE)
         assert witness["qualified"] and witness==row["focusWitness"]
         deltas=[]
         for prior,current in transitions(side):
@@ -561,13 +636,14 @@ def verify_group(root,commit,run,attempt,scheme,width,candidate=None):
             deltas.append({"prior":prior,"current":current,**delta})
         assert row["statePaint"]==deltas
         if side=="kinora":
-            for state,count in (("idle",0),("pending",1),("rejected",1),("retry-pending",2),("success",2),("reset",2)):assert row["captures"][state]["before"]["count"]==count
+            counts=( (("idle",0),("pending",1),("success",1),("reset",1)) if STOCK_REFERENCE else (("idle",0),("pending",1),("rejected",1),("retry-pending",2),("success",2),("reset",2)) )
+            for state,count in counts:assert row["captures"][state]["before"]["count"]==count
         contrast_receipt=row["contrast"];s=contrast_receipt["actual"];assert s["reduced"] and validate(s,vp,side,"reset",color,forced,False)==[0,0,*vp]
         files={phase:root/f"{side}-reduced-idle-contrast-{phase}.png" for phase in PHASES}
         with ExitStack() as stack:
             ims={phase:stack.enter_context(Image.open(p)) for phase,p in files.items()}
             assert all(im.size==vp and im.format=="PNG" for im in ims.values())
-            witness=glyph_witness(ims["original"],ims["backing"],ims["black"],ims["white"],ims["restored"],s["labelRects"])
+            witness=glyph_witness(ims["original"],ims["backing"],ims["black"],ims["white"],ims["restored"],s["button"],s["labelRects"],whole_viewport_restore=not STOCK_REFERENCE)
         assert contrast_receipt["witness"]==witness and contrast_receipt["diagnostics"]=={p:sha(f) for p,f in files.items()}
         if side=="kinora":assert witness["below4_5"]==0
     for state in COMMON:
@@ -583,9 +659,10 @@ def promote_verified(report,verify):
 
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--output");p.add_argument("--official-sha");p.add_argument("--kinora-sha",required=True);p.add_argument("--run-id",required=True);p.add_argument("--run-attempt",required=True);p.add_argument("--scheme",choices=("light","dark","forced"));p.add_argument("--width",type=int,choices=(390,1440));p.add_argument("--verify-aggregate");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--output");p.add_argument("--official-sha");p.add_argument("--kinora-sha",required=True);p.add_argument("--run-id",required=True);p.add_argument("--run-attempt",required=True);p.add_argument("--scheme",choices=("light","dark","forced"));p.add_argument("--width",type=int,choices=(390,1440));p.add_argument("--verify-aggregate");p.add_argument("--stock-reference",action="store_true",help="opt in to the isolated DEV-only stock-like Deploy fixture; default remains the Request playback gate");a=p.parse_args()
+    configure_comparison(a.stock_reference)
     assert len(a.kinora_sha)==40 and all(c in "0123456789abcdef" for c in a.kinora_sha) and a.run_id.isdecimal() and a.run_attempt.isdecimal()
-    group=lambda s,w:f"action-button-comparison-{a.kinora_sha}-{s}-{w}-attempt-{a.run_attempt}"
+    group=lambda s,w:f"action-button-comparison-{a.kinora_sha}-{s}-{w}-attempt-{a.run_attempt}"+("-stock-reference" if STOCK_REFERENCE else "")
     if a.verify_aggregate:
         base=Path(a.verify_aggregate);assert {d.name for d in base.iterdir()}=={group(s,w) for s in ("light","dark","forced") for w in (390,1440)}
         for s in ("light","dark","forced"):
@@ -597,7 +674,8 @@ def main():
     assert a.output and a.official_sha==UPSTREAM and a.scheme and a.width
     clean(".",a.kinora_sha);clean(".comparison-reference",UPSTREAM)
     out=Path(a.output);out.mkdir(parents=True,exist_ok=False);vp=(a.width,844 if a.width==390 else 900);forced=a.scheme=="forced";required=expected_files()
-    report={"classification":"Actual official local timed Deploy vs genuine Kinora Lab manually settled Request playback; different purposes/behaviour, no sweep/timing parity or superiority claim","sources":SOURCE,"officialBlobs":PINS,"kinoraSha":a.kinora_sha,"officialSha":UPSTREAM,"runId":a.run_id,"runAttempt":a.run_attempt,"scheme":a.scheme,"viewport":vp,"requiredFiles":required,"cases":{},"failures":[],"executionComplete":False,"complete":False,"passed":False}
+    classification=("Pinned official local timed Deploy vs isolated Kinora DEV-only stock-like local Deploy fixture; no deployment/network call" if STOCK_REFERENCE else "Actual official local timed Deploy vs Kinora Lab manually acknowledged Request playback; distinct behavior, product state gate and whole-viewport restore")
+    report={"classification":classification,"comparisonMode":COMPARISON_MODE,"sources":SOURCE,"productSample":PRODUCT_SAMPLE if STOCK_REFERENCE else None,"officialBlobs":PINS,"kinoraSha":a.kinora_sha,"officialSha":UPSTREAM,"runId":a.run_id,"runAttempt":a.run_attempt,"scheme":a.scheme,"viewport":vp,"requiredFiles":required,"cases":{},"failures":[],"executionComplete":False,"complete":False,"passed":False}
     def checkpoint():
         target=out/"action-button-comparison-report.json";tmp=target.with_suffix(".tmp");tmp.write_text(json.dumps(report,indent=2)+"\n");tmp.replace(target)
     checkpoint()

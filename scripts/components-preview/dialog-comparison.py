@@ -135,8 +135,8 @@ SNAPSHOT=r"""(e,p)=>{
    const bytes=ctx.getImageData(0,0,c.width,c.height).data;let count=0,l=c.width,t=c.height,r=-1,b=-1;
    for(let i=3;i<bytes.length;i+=4)if(bytes[i]){count++;const px=(i-3)/4,x=px%c.width,y=Math.floor(px/c.width);l=Math.min(l,x);t=Math.min(t,y);r=Math.max(r,x);b=Math.max(b,y)}
    let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-   const q=box(c),sx=q.width/c.width,sy=q.height/c.height;
-   canvas.push({width:c.width,height:c.height,rect:q,count,alpha:count?{left:q.left+l*sx,top:q.top+t*sy,right:q.left+(r+1)*sx,bottom:q.top+(b+1)*sy}:null,rgba:btoa(binary)});
+   const paintBox=box(c),sx=paintBox.width/c.width,sy=paintBox.height/c.height;
+   canvas.push({width:c.width,height:c.height,rect:paintBox,count,alpha:count?{left:paintBox.left+l*sx,top:paintBox.top+t*sy,right:paintBox.left+(r+1)*sx,bottom:paintBox.top+(b+1)*sy}:null,rgba:btoa(binary)});
  }
  return {viewport:vp,scene,rect:r,labels,actions:p.actions.map(check),focusInside:e.contains(focus),focused:focus===p.trigger?"trigger":focus?.getAttribute('aria-label')??focus?.textContent?.trim().slice(0,80),modal:e.getAttribute('aria-modal'),labelledBy:titleId,describedBy:descId,ariaTitleIdCount:titles.length,ariaDescriptionIdCount:descs.length,background:style.backgroundColor,opacity:style.opacity,filter:style.backdropFilter,shadow:style.boxShadow,canvas,hiddenCanvases,transform:style.transform};
 }"""

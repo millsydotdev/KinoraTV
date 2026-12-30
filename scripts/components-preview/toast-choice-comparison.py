@@ -441,6 +441,23 @@ def main(args):
                         trigger.wait_for(state="visible",timeout=45000);assert stage.count()==trigger.count()==1
                         trigger=trigger.element_handle();stage=stage.element_handle()
                         assert trigger and stage and trigger.evaluate("(e,s)=>e.isConnected&&s.isConnected&&s.contains(e)&&e instanceof HTMLButtonElement&&!e.disabled",stage)
+                        if side=="official":
+                            # Passive evidence only: if the pinned demo does not
+                            # produce a toast, distinguish a delivered trusted
+                            # Notify click from a route/queue lifecycle failure.
+                            trigger.evaluate("""e=>{
+                              const r={tag:e.tagName,text:(e.innerText||e.textContent||'').trim(),
+                                connected:e.isConnected,disabled:e.disabled,events:[]};
+                              window.__toastChoiceNotifyProbe=r;
+                              for(const type of ['pointerdown','pointerup','click'])
+                                e.addEventListener(type,ev=>r.events.push({type,trusted:ev.isTrusted,
+                                  detail:ev.detail??null,button:ev.button??null,buttons:ev.buttons??null,
+                                  pointerId:ev.pointerId??null,primary:ev.isPrimary??null,
+                                  x:ev.clientX??null,y:ev.clientY??null,targetTag:ev.target?.tagName??null,
+                                  targetText:(ev.target?.innerText||ev.target?.textContent||'').trim(),
+                                  pathContainsTarget:ev.composedPath().includes(e)}),
+                                  {capture:true,once:true,passive:true});
+                            }""")
                         receipt["initialStatus"]=current_status(stage,side)
                         if side=="kinora":assert receipt["initialStatus"]=="Event not saved"
                         trigger.click()
@@ -474,6 +491,15 @@ def main(args):
                                 return {controls,hosts};
                               }""")
                             }
+                            if side=="official":
+                                receipt["officialNotifyProbe"]=page.evaluate("""()=>({
+                                  ...(window.__toastChoiceNotifyProbe||{missing:true}),
+                                  toastHosts:[...document.querySelectorAll('[data-glass-toast],.ds-toast,[data-glass-host]')]
+                                    .filter(e=>e.matches('[data-glass-toast],.ds-toast')||e.querySelector('[data-glass-pick]'))
+                                    .map(e=>({tag:e.tagName,role:e.getAttribute('role'),
+                                      text:(e.innerText||e.textContent||'').trim().slice(0,240),
+                                      connected:e.isConnected,visible:(()=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return s.display!=='none'&&s.visibility==='visible'&&Number(s.opacity)>0&&r.width>0&&r.height>0})()}))
+                                })""")
                             checkpoint()
                             raise
                         assert locator.count()==1

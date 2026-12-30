@@ -39,7 +39,7 @@ export function LabAsyncActionStudy(){
     pending.current=null;setAwaiting(false)
     if(accepted)exact.resolve();else exact.reject(new Error('Authored sample acknowledgement refused'))
   }
-  if (comparisonOnly) return <section data-sample="action-button" data-comparison-only="true"
+  if (comparisonOnly) return <section data-sample="action-button-stock" data-comparison-only="true"
     data-comparison-scenario={COMPARISON_SCENARIO} data-comparison-duration-ms={COMPARISON_DURATION_MS}
     aria-label="Action button comparison fixture">
     <span className="kp-sr-only" id="kp-action-comparison-note">Comparison only. This local timed simulation does not deploy or contact a service.</span>

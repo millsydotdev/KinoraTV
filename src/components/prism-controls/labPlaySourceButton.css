@@ -18,3 +18,15 @@
   stroke-width: 1.5;
   translate: none;
 }
+
+/* Keep the native hit target stationary while the pinned optical lens lifts. */
+.kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play]:active:not(:disabled) {
+  transform: none;
+}
+
+/* The held glass face is bright in both dark Lab themes; keep white optics at rest,
+   and switch only the pressed label to an ink that clears text contrast. */
+:root[data-theme="dim"] .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play]:active:not(:disabled) .ds-btn-label,
+:root[data-theme="slate"] .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play]:active:not(:disabled) .ds-btn-label {
+  color: #17212f;
+}

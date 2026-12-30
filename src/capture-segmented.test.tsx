@@ -49,6 +49,8 @@ test('keeps the basic range demo labels, selection, and form owner aligned', () 
     const group = container.querySelector('[role="radiogroup"]')
     const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
     expect(group?.getAttribute('aria-label')).toBe('Range')
+    const fixtureCss=[...container.querySelectorAll('style')].map(style=>style.textContent??'').join('\n')
+    expect(fixtureCss).toContain('.segment-stage--basic .segment-measure{min-width:157px}')
     expect(radios.map(radio => radio.labels?.[0]?.textContent?.trim())).toEqual(['Day', 'Week', 'Month', 'Year'])
     expect(radios.filter(radio => radio.checked).map(radio => radio.value)).toEqual(['week'])
     expect(radios.every(radio => radio.form === radios[0]?.form)).toBe(true)

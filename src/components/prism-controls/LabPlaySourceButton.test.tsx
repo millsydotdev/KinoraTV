@@ -112,3 +112,11 @@ it('uses the pinned clear Button fallback in light, dark, and forced-colors mode
   expect(css).toContain('color: ButtonText !important;')
   expect(css).toContain('border-color: ButtonText !important;')
 })
+
+it('keeps the native source Play target fixed and the dark held label readable', () => {
+  const css = readFileSync('src/components/prism-controls/labPlaySourceButton.css', 'utf8')
+  expect(css).toMatch(/\.kp-lab-optical-stage\[data-sample="play"\]\[data-play-visual="aligned"\] > \.kp-button\[data-lab-source-play\]:active:not\(:disabled\)\s*\{[^}]*transform:\s*none;/s)
+  expect(css).toContain(':root[data-theme="dim"] .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play]:active:not(:disabled) .ds-btn-label')
+  expect(css).toContain(':root[data-theme="slate"] .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play]:active:not(:disabled) .ds-btn-label')
+  expect(css).toContain('color: #17212f;')
+})

@@ -109,6 +109,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       .segment-demo{position:relative;width:100%;height:100%}
       .segment-content{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center}
       .segment-measure{position:absolute;top:80px;left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap}
+      .segment-stage--basic .segment-measure{min-width:157px}
       .segment-value{margin:0;color:currentColor;font-size:60px;line-height:1.2;letter-spacing:-.025em;font-weight:600;font-variant-numeric:tabular-nums}
       .segment-value .kp-counter-visible-label{display:none}
       .segment-value span{margin-left:6px;color:#a1a1aa;font-size:24px;line-height:1;font-weight:500;letter-spacing:0}
