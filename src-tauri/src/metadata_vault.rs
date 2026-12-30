@@ -24,6 +24,8 @@ const SALT_FILE: &str = ".metadata.salt";
 const VAULT_VERSION: u32 = 1;
 const VAULT_ITERATIONS: usize = 100_000;
 const MAX_VAULT_PLAINTEXT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_VAULT_FILE_BYTES: u64 = (MAX_VAULT_PLAINTEXT_BYTES as u64) * 2 + 16 * 1024;
+const MAX_SALT_FILE_BYTES: u64 = 128;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 const AAD_BYTES: &[u8] = b"kinora-metadata-credentials-v1";
@@ -120,14 +122,38 @@ fn get_machine_identifier() -> Vec<u8> {
     format!("kinora-meta-machine-{user}-{home}").into_bytes()
 }
 
+fn read_salt_file(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, IngestError> {
+    let failed = || {
+        IngestError::new(ErrorCode::Storage, "Saved credentials key could not be verified.")
+    };
+    let Some(file) = sources::open_regular_receipt_file(&dir.join(name), MAX_SALT_FILE_BYTES)
+        .map_err(|_| failed())?
+    else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_SALT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failed())?;
+    if bytes.len() as u64 > MAX_SALT_FILE_BYTES {
+        return Err(failed());
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| failed())?
+        .trim_matches(|character: char| character.is_ascii_whitespace());
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failed());
+    }
+    let salt = hex_decode(text).map_err(|_| failed())?;
+    if salt.len() != 32 {
+        return Err(failed());
+    }
+    Ok(Some(salt))
+}
+
 fn get_or_create_salt_file(dir: &Path, name: &str) -> Result<Vec<u8>, IngestError> {
-    let salt_path = dir.join(name);
-    if let Ok(raw) = fs::read_to_string(&salt_path) {
-        if let Ok(decoded) = hex_decode(raw.trim()) {
-            if decoded.len() == 32 {
-                return Ok(decoded);
-            }
-        }
+    if let Some(salt) = read_salt_file(dir, name)? {
+        return Ok(salt);
     }
     let mut salt = [0u8; 32];
     rand_bytes(&mut salt).map_err(|_| {
@@ -155,7 +181,24 @@ fn get_or_create_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
 
 fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
     let machine_id = get_machine_identifier();
-    let salt = get_or_create_salt(dir)?;
+    let vault_exists = sources::open_regular_receipt_file(
+        &dir.join(VAULT_FILE),
+        MAX_VAULT_FILE_BYTES,
+    )
+    .map_err(|_| {
+        IngestError::new(ErrorCode::Storage, "Saved credentials could not be read safely.")
+    })?
+    .is_some();
+    let salt = match read_salt_file(dir, SALT_FILE)? {
+        Some(salt) => salt,
+        None if vault_exists => {
+            return Err(IngestError::new(
+                ErrorCode::Storage,
+                "Saved credentials key could not be verified.",
+            ));
+        }
+        None => get_or_create_salt(dir)?,
+    };
     let mut key = [0u8; 32];
     pbkdf2_hmac(
         &machine_id,
@@ -336,14 +379,21 @@ impl MetadataVault {
             return Ok(MetadataCredentials::default());
         };
         let path = dir.join(VAULT_FILE);
-        let raw = match fs::read_to_string(&path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let file = match sources::open_regular_receipt_file(&path, MAX_VAULT_FILE_BYTES) {
+            Ok(Some(file)) => file,
+            Ok(None) => {
                 return Ok(MetadataCredentials::default());
             }
             Err(_) => return Err(damaged()),
         };
-        let payload = serde_json::from_str::<VaultPayload>(&raw).map_err(|_| damaged())?;
+        let mut bounded = Vec::new();
+        file.take(MAX_VAULT_FILE_BYTES + 1)
+            .read_to_end(&mut bounded)
+            .map_err(|_| damaged())?;
+        if bounded.len() as u64 > MAX_VAULT_FILE_BYTES {
+            return Err(damaged());
+        }
+        let payload = serde_json::from_slice::<VaultPayload>(&bounded).map_err(|_| damaged())?;
         if payload.version != VAULT_VERSION
             || payload.ciphertext.len() > MAX_VAULT_PLAINTEXT_BYTES * 2
         {
@@ -739,6 +789,127 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_metadata_salt_preserves_vault_and_salt_for_recovery() {
+        for damaged_salt in ["malformed", "missing"] {
+            let dir = temp_dir(&format!("salt-recovery-{damaged_salt}"));
+            let vault = MetadataVault::new(Some(dir.clone()));
+            vault
+                .save_metadata(MetadataCredentials {
+                    tmdb_api_key: "nonsecret-fixture-key".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            let source_dir = dir.join("sources");
+            let vault_path = source_dir.join(VAULT_FILE);
+            let salt_path = source_dir.join(SALT_FILE);
+            let original_vault = fs::read(&vault_path).unwrap();
+            let source_url_ciphertext = seal_source_url(
+                &source_dir,
+                "fixture-source",
+                "https://example.invalid/fixture.m3u",
+            )
+            .unwrap();
+            if damaged_salt == "malformed" {
+                fs::write(&salt_path, b"not-a-32-byte-hex-salt").unwrap();
+            } else {
+                fs::remove_file(&salt_path).unwrap();
+            }
+            let damaged_salt_bytes = fs::read(&salt_path).ok();
+
+            let cold = MetadataVault::new(Some(dir.clone()));
+            assert!(cold.load_checked().is_err(), "{damaged_salt}");
+            assert!(cold
+                .save_metadata(MetadataCredentials::default())
+                .is_err(),
+                "{damaged_salt}");
+            assert_eq!(
+                fs::read(&vault_path).unwrap(),
+                original_vault,
+                "{damaged_salt}"
+            );
+            assert_eq!(fs::read(&salt_path).ok(), damaged_salt_bytes, "{damaged_salt}");
+            assert_eq!(
+                open_source_url(
+                    &source_dir,
+                    "fixture-source",
+                    &source_url_ciphertext
+                )
+                .unwrap(),
+                "https://example.invalid/fixture.m3u",
+                "source URL salt is independent of the metadata vault salt"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_or_oversized_metadata_salt_preserves_vault_for_recovery() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        for damaged_salt in ["symlink", "fifo", "oversized"] {
+            let dir = temp_dir(&format!("salt-special-{damaged_salt}"));
+            let vault = MetadataVault::new(Some(dir.clone()));
+            vault
+                .save_metadata(MetadataCredentials {
+                    tmdb_api_key: "fixture-key-for-recovery".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            let source_dir = dir.join("sources");
+            let vault_path = source_dir.join(VAULT_FILE);
+            let salt_path = source_dir.join(SALT_FILE);
+            let original_vault = fs::read(&vault_path).unwrap();
+            let original_salt = fs::read(&salt_path).unwrap();
+            fs::remove_file(&salt_path).unwrap();
+            let symlink_target = match damaged_salt {
+                "symlink" => {
+                    let target = source_dir.join("salt-target-fixture");
+                    fs::write(&target, &original_salt).unwrap();
+                    symlink(&target, &salt_path).unwrap();
+                    Some(target)
+                }
+                "fifo" => {
+                    let path = std::ffi::CString::new(salt_path.as_os_str().as_bytes()).unwrap();
+                    // This is a filesystem fixture only; the reader must reject it without opening
+                    // in blocking mode or altering the existing vault.
+                    let result = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+                    assert_eq!(result, 0, "failed to create FIFO fixture");
+                    None
+                }
+                "oversized" => {
+                    fs::write(&salt_path, vec![b'a'; MAX_SALT_FILE_BYTES as usize + 1]).unwrap();
+                    None
+                }
+                _ => unreachable!(),
+            };
+            let oversized_salt = (damaged_salt == "oversized").then(|| fs::read(&salt_path).unwrap());
+
+            let cold = MetadataVault::new(Some(dir.clone()));
+            assert!(cold.load_checked().is_err(), "{damaged_salt}");
+            assert!(cold.save_metadata(MetadataCredentials::default()).is_err(), "{damaged_salt}");
+            assert_eq!(fs::read(&vault_path).unwrap(), original_vault, "{damaged_salt}");
+            let after = fs::symlink_metadata(&salt_path).unwrap();
+            match damaged_salt {
+                "symlink" => {
+                    assert!(after.file_type().is_symlink());
+                    assert_eq!(fs::read_link(&salt_path).unwrap(), symlink_target.unwrap());
+                }
+                "fifo" => {
+                    use std::os::unix::fs::FileTypeExt;
+                    assert!(after.file_type().is_fifo());
+                }
+                "oversized" => assert_eq!(fs::read(&salt_path).unwrap(), oversized_salt.unwrap()),
+                _ => unreachable!(),
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
     fn source_url_encryption_uses_separate_salt_and_preserves_metadata_vault() {
         let dir = temp_dir("source-url-salt");
         let vault = MetadataVault::new(Some(dir.clone()));
@@ -1020,5 +1191,100 @@ mod tests {
             .is_err());
         assert_eq!(fs::read(&vault_path).unwrap(), damaged);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsupported_vault_versions_fail_closed_without_destroying_recoverable_bytes() {
+        for unsupported_version in [Some(0), Some(VAULT_VERSION + 1), None] {
+            let label = unsupported_version.map_or("missing", |version| {
+                if version == 0 { "legacy" } else { "future" }
+            });
+            let dir = temp_dir(&format!("version-recovery-{label}"));
+            let vault = MetadataVault::new(Some(dir.clone()));
+            let fixture = MetadataCredentials {
+                tmdb_api_key: "synthetic-nonsecret-recovery-fixture".into(),
+                ..Default::default()
+            };
+            vault.save_metadata(fixture.clone()).unwrap();
+
+            let source_dir = dir.join("sources");
+            let path = source_dir.join(VAULT_FILE);
+            let salt_path = source_dir.join(SALT_FILE);
+            let compatible_bytes = fs::read(&path).unwrap();
+            let original_salt = fs::read(&salt_path).unwrap();
+            let mut unsupported: serde_json::Value =
+                serde_json::from_slice(&compatible_bytes).unwrap();
+            if let Some(version) = unsupported_version {
+                unsupported["version"] = serde_json::json!(version);
+            } else {
+                unsupported.as_object_mut().unwrap().remove("version");
+            }
+            fs::write(&path, serde_json::to_vec(&unsupported).unwrap()).unwrap();
+            let unsupported_bytes = fs::read(&path).unwrap();
+
+            let incompatible = MetadataVault::new(Some(dir.clone()));
+            assert!(incompatible.load_checked().is_err(), "{label} vault version");
+            assert!(
+                incompatible.save_metadata(MetadataCredentials::default()).is_err(),
+                "{label} vault version"
+            );
+            assert_eq!(fs::read(&path).unwrap(), unsupported_bytes, "{label} vault version");
+            assert_eq!(fs::read(&salt_path).unwrap(), original_salt, "{label} vault version");
+
+            fs::write(&path, &compatible_bytes).unwrap();
+            assert_eq!(MetadataVault::new(Some(dir.clone())).load_checked().unwrap(), fixture);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn vault_rollback_requires_matching_salt_and_preserves_recoverable_pair() {
+        let source_dir_a = temp_dir("rollback-pair-a").join("sources");
+        let source_dir_b = temp_dir("rollback-pair-b").join("sources");
+        fs::create_dir_all(&source_dir_a).unwrap();
+        fs::create_dir_all(&source_dir_b).unwrap();
+
+        let salt_a = [0x24_u8; 32];
+        let salt_b = [0x42_u8; 32];
+        fs::write(source_dir_a.join(SALT_FILE), hex_encode(&salt_a)).unwrap();
+        fs::write(source_dir_b.join(SALT_FILE), hex_encode(&salt_b)).unwrap();
+
+        let credentials_a = MetadataCredentials {
+            tmdb_api_key: "synthetic-rollback-fixture-a".into(),
+            ..Default::default()
+        };
+        let credentials_b = MetadataCredentials {
+            tmdb_api_key: "synthetic-rollback-fixture-b".into(),
+            ..Default::default()
+        };
+        MetadataVault::new(Some(source_dir_a.parent().unwrap().to_path_buf()))
+            .save_metadata(credentials_a)
+            .unwrap();
+        MetadataVault::new(Some(source_dir_b.parent().unwrap().to_path_buf()))
+            .save_metadata(credentials_b.clone())
+            .unwrap();
+
+        let vault_a_bytes = fs::read(source_dir_a.join(VAULT_FILE)).unwrap();
+        let vault_b_path = source_dir_b.join(VAULT_FILE);
+        let salt_b_path = source_dir_b.join(SALT_FILE);
+        let vault_b_bytes = fs::read(&vault_b_path).unwrap();
+        let salt_b_bytes = fs::read(&salt_b_path).unwrap();
+
+        // Simulate rolling back the encrypted payload without its paired salt.
+        fs::write(&vault_b_path, &vault_a_bytes).unwrap();
+        let mismatched_vault_bytes = fs::read(&vault_b_path).unwrap();
+        let cold = MetadataVault::new(Some(source_dir_b.parent().unwrap().to_path_buf()));
+        assert!(cold.load_checked().is_err());
+        assert!(cold.save_metadata(MetadataCredentials::default()).is_err());
+        assert_eq!(fs::read(&vault_b_path).unwrap(), mismatched_vault_bytes);
+        assert_eq!(fs::read(&salt_b_path).unwrap(), salt_b_bytes);
+
+        // Restoring the matching B pair recovers the previous supported value.
+        fs::write(&vault_b_path, &vault_b_bytes).unwrap();
+        let recovered = MetadataVault::new(Some(source_dir_b.parent().unwrap().to_path_buf()));
+        assert_eq!(recovered.load_checked().unwrap(), credentials_b);
+
+        let _ = fs::remove_dir_all(source_dir_a.parent().unwrap());
+        let _ = fs::remove_dir_all(source_dir_b.parent().unwrap());
     }
 }

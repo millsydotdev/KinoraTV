@@ -11871,8 +11871,13 @@ mod tests {
         let series_protected_path = path_for(&series_protected);
         let quota_old_path = path_for(&quota_old);
         let quota_new_path = path_for(&quota_new);
-        *engine.recordings.lock().unwrap() =
-            vec![series_old, series_new, series_protected, quota_old, quota_new];
+        *engine.recordings.lock().unwrap() = vec![
+            series_old,
+            series_new,
+            series_protected,
+            quota_old,
+            quota_new,
+        ];
         engine.save_recordings_internal().unwrap();
 
         let retention = engine.evaluate_series_rules_with_recording_sources(
@@ -11889,7 +11894,10 @@ mod tests {
         let mut after_rule = engine.get_recordings();
         after_rule.sort_by(|left, right| left.id.cmp(&right.id));
         assert_eq!(
-            after_rule.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            after_rule
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["quota-new", "quota-old", "series-new", "series-protected"]
         );
 
@@ -11912,7 +11920,10 @@ mod tests {
         let mut after_quota = cold.get_recordings();
         after_quota.sort_by(|left, right| left.id.cmp(&right.id));
         assert_eq!(
-            after_quota.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            after_quota
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["quota-new", "series-new", "series-protected"]
         );
         assert!(after_quota
@@ -11923,7 +11934,10 @@ mod tests {
         let mut persisted = restarted.get_recordings();
         persisted.sort_by(|left, right| left.id.cmp(&right.id));
         assert_eq!(
-            persisted.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            persisted
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
             ["quota-new", "series-new", "series-protected"]
         );
         assert!(persisted

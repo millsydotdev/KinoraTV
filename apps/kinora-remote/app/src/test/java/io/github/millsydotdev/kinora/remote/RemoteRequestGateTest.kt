@@ -12,4 +12,14 @@ class RemoteRequestGateTest {
         gate.finish()
         assertTrue(gate.tryStart())
     }
+
+    @Test fun destroyedActivityCannotDeliverOrStartRequestCompletions() {
+        val gate = RemoteRequestGate()
+        assertTrue(gate.tryStart())
+        assertTrue(gate.mayDeliverCompletion())
+
+        gate.destroy()
+        assertFalse(gate.mayDeliverCompletion())
+        assertFalse(gate.tryStart())
+    }
 }

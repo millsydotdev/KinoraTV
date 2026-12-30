@@ -18,6 +18,8 @@ const profileDir = process.env.KINORA_CDP_PROFILE ?? '/tmp/kinora-setup-matrix-p
 const evidenceDir = process.env.KINORA_E2E_EVIDENCE_DIR
   ? path.resolve(process.env.KINORA_E2E_EVIDENCE_DIR)
   : path.join(root, '.local/v0.6.2-browser-evidence')
+const materialTierWitness = process.env.KINORA_191_SETUP_MATERIAL_TIER ?? ''
+assert.ok(['', 'full', 'lightweight', 'solid'].includes(materialTierWitness), 'Choose one exact Setup material tier')
 
 assert.ok(existsSync(path.join(root, 'dist/index.html')), 'Run npm run build first')
 mkdirSync(evidenceDir, { recursive: true })
@@ -32,6 +34,7 @@ const VIEWPORTS = [
   { label: '1920x1080-tv', width: 1920, height: 1080, dpr: 1, mode: 'tv' },
   { label: '3840x2160-tv', width: 3840, height: 2160, dpr: 1, mode: 'tv' },
 ]
+const matrixViewports = materialTierWitness ? VIEWPORTS.filter((viewport) => viewport.mode === 'tv') : VIEWPORTS
 
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root,
@@ -136,15 +139,17 @@ try {
 
   await navigate(`${origin}/`)
 
-  for (const viewport of VIEWPORTS) {
+  for (const viewport of matrixViewports) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr, mobile: viewport.width < 600,
     }, session)
+    const prefsSeed = { viewMode: viewport.mode }
+    if (materialTierWitness) prefsSeed.material = { preset: 'spatial', values: { tier: materialTierWitness }, surfaces: {} }
     await evaluate(`(() => {
       for (const key of Object.keys(localStorage)) {
         if (key.startsWith('kinora.onboarding') || key === 'kinora.last_session.v1') localStorage.removeItem(key)
       }
-      localStorage.setItem('kinora.prefs.v2', JSON.stringify({ viewMode: '${viewport.mode}' }))
+      localStorage.setItem('kinora.prefs.v2', ${JSON.stringify(JSON.stringify(prefsSeed))})
       localStorage.setItem('kinora.active_profile.v1', 'default')
       return true
     })()`)
@@ -166,6 +171,14 @@ try {
         secondaryCount: secondary.length,
         actionHeights: actions.map((action) => Math.round(action.getBoundingClientRect().height)),
         actionBottoms: actions.map((action) => action.getBoundingClientRect().bottom),
+        actionDetails: actions.map((action) => {
+          const icons = [...action.querySelectorAll(':scope > svg')]
+          const bounds = (icon) => { const r = icon?.getBoundingClientRect(); return r ? { width: r.width, height: r.height } : null }
+          return { label: action.querySelector('strong')?.textContent?.trim() ?? '',
+            copy: action.querySelector(':scope > span')?.textContent?.trim() ?? '',
+            icons: icons.length, iconNamesHidden: icons.every((icon) => icon.getAttribute('aria-hidden') === 'true'),
+            leadingIcon: bounds(icons[0]), directionIcon: bounds(icons.at(-1)) }
+        }),
         actionsBeforeInterests: !!(document.querySelector(".setup-welcome-actions")?.compareDocumentPosition(document.querySelector(".setup-interests")) & Node.DOCUMENT_POSITION_FOLLOWING),
         firstAction: actions[0] ? rect(actions[0]) : null,
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight },
@@ -189,6 +202,26 @@ try {
       assert.ok(welcome.actionBottoms.every((bottom) => bottom + 4 <= viewport.height), `${viewport.label}: both setup paths are visible without scrolling`)
     }
     if (viewport.mode === 'tv') {
+      if (materialTierWitness) {
+        const materials = await evaluate(`(() => {
+          const root = document.documentElement
+          const filter = (element) => getComputedStyle(element).backdropFilter || getComputedStyle(element).webkitBackdropFilter
+          return { tier: root.dataset.materialTier,
+            globalFilter: getComputedStyle(root).getPropertyValue('--material-filter-effective-global').trim(),
+            actions: [...document.querySelectorAll('.setup-tv-actions > *')].map(filter),
+            interests: [...document.querySelectorAll('.setup-tv-interests .setup-interest')].map(filter) }
+        })()`)
+        assert.equal(materials.tier, materialTierWitness, `${viewport.label}: material resolver publishes the seeded effective tier (${JSON.stringify(materials)})`)
+        assert.ok(materials.actions.length === 5 && materials.interests.length > 0, `${viewport.label}: measure mounted actions and optional interests (${JSON.stringify(materials)})`)
+        assert.ok([...materials.actions, ...materials.interests].every((filter) => filter === materials.globalFilter),
+          `${viewport.label}: Setup action and interest cards consume the resolved global filter (${JSON.stringify(materials)})`)
+        assert.equal(materials.globalFilter === 'none', materialTierWitness !== 'full',
+          `${viewport.label}: Lightweight/Solid opt out of backdrop sampling; Full retains it (${JSON.stringify(materials)})`)
+        console.log(`MATERIAL ${viewport.label}: ${materialTierWitness} filter ${materials.globalFilter}; ${materials.actions.length} actions and ${materials.interests.length} interests use the resolved token`)
+      }
+      assert.deepEqual(welcome.actionDetails.map((action) => action.label), ['Easy Setup', 'Advanced Setup', 'Restore a backup', 'Explore sample content', 'Set up later'], `${viewport.label}: TV setup keeps its five named choices in the requested order`)
+      assert.ok(welcome.actionDetails.every((action) => action.copy.length > 0 && action.icons === 2 && action.iconNamesHidden), `${viewport.label}: each TV choice has explanatory copy and two decorative icons (${JSON.stringify(welcome.actionDetails)})`)
+      assert.ok(welcome.actionDetails.every((action) => action.leadingIcon?.width >= 30 && action.leadingIcon.height >= 30 && action.directionIcon?.width >= 18 && action.directionIcon.height >= 18), `${viewport.label}: leading and directional indicators remain visible at TV size (${JSON.stringify(welcome.actionDetails)})`)
       assert.ok(welcome.actionBottoms.every((bottom) => bottom + 7 <= viewport.height), `${viewport.label}: every setup choice and its focus ring are visible without scrolling`)
       assert.ok(await evaluate(`getComputedStyle(document.querySelector('.setup--tv'), '::before').backgroundImage.includes('/onboarding/low-orbit.jpg')`), `${viewport.label}: approved artwork is still used`)
       const focusStep = (index) => evaluate(`document.activeElement === document.querySelectorAll('.setup-tv-actions > *')[${index}]`)
@@ -200,6 +233,8 @@ try {
       for (let i = 1; i < 5; i += 1) {
         await press('ArrowDown', 40)
         await waitFor(() => focusStep(i), `${viewport.label}: Down to choice ${i + 1}`)
+        const focusRing = await evaluate(`(() => { const s=getComputedStyle(document.activeElement); return {visible:document.activeElement.matches(':focus-visible'), width:parseFloat(s.outlineWidth), style:s.outlineStyle} })()`)
+        assert.ok(focusRing.visible && focusRing.width >= 4 && focusRing.style === 'solid', `${viewport.label}: remote-direction navigation keeps a visible focus ring on choice ${i + 1} (${JSON.stringify(focusRing)})`)
       }
       await press('ArrowUp', 38)
       await waitFor(() => focusStep(3), `${viewport.label}: Up returns to sample content`)
@@ -210,6 +245,34 @@ try {
       await evaluate(`Object.keys(localStorage).filter((key) => key.startsWith('kinora.onboarding')).forEach((key) => localStorage.removeItem(key))`)
       await navigate(`${origin}/setup`)
       await waitFor(() => evaluate(`!!document.querySelector('.setup-tv-actions')`), `fresh TV Welcome at ${viewport.label}`)
+
+      await evaluate(`localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+        version: 2, status: 'in_progress', path: 'advanced', step: 'welcome', interests: [],
+        completedSteps: [], pendingOperations: ['guide-previous-session'], unresolvedRequirements: [],
+        startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+        recoveryIssue: null, recoveryResumeStatus: null
+      }))`)
+      await navigate(`${origin}/setup`)
+      await waitFor(() => evaluate(`!!document.querySelector('.setup-storage-notice')`), `${viewport.label}: interrupted operation notice`)
+      const interruptedWelcome = await evaluate(`(() => {
+        const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
+        const notice = document.querySelector('.setup-storage-notice')
+        const actions = [...document.querySelectorAll('.setup-tv-actions > *')]
+        return { notice: rect(notice), text: notice.textContent.trim(),
+          labels: actions.map((action) => action.querySelector('strong')?.textContent?.trim()),
+          bounds: actions.map(rect), viewport: { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth } }
+      })()`)
+      assert.match(interruptedWelcome.text, /A source request was interrupted before its result could be confirmed/)
+      assert.deepEqual(interruptedWelcome.labels, ['Easy Setup', 'Advanced Setup', 'Restore a backup', 'Explore sample content', 'Set up later'], `${viewport.label}: interrupted-state TV actions retain their intended order`)
+      assert.ok(interruptedWelcome.notice.left >= 0 && interruptedWelcome.notice.right <= viewport.width + 0.5 &&
+        interruptedWelcome.notice.top >= 0 && interruptedWelcome.notice.bottom <= viewport.height, `${viewport.label}: interrupted notice stays within the viewport`)
+      assert.ok(interruptedWelcome.bounds.every((box) => box.left >= 0 && box.right <= viewport.width + 0.5 && box.top >= interruptedWelcome.notice.bottom && box.bottom + 7 <= viewport.height),
+        `${viewport.label}: all five action targets and their focus rings remain visible after the notice (${JSON.stringify(interruptedWelcome)})`)
+      assert.ok(interruptedWelcome.viewport.scrollWidth <= viewport.width, `${viewport.label}: interrupted-state TV Welcome has no horizontal overflow`)
+      await screenshot(`setup-welcome-${viewport.label}-interrupted.png`)
+      await evaluate(`localStorage.removeItem('kinora.onboarding.v2')`)
+      await navigate(`${origin}/setup`)
+      await waitFor(() => evaluate(`!!document.querySelector('.setup-tv-actions') && !document.querySelector('.setup-storage-notice')`), `clean TV Welcome after interrupted-state witness at ${viewport.label}`)
     }
 
 
@@ -294,7 +357,8 @@ try {
   }
 
   assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
-  console.log('PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at all eight tested viewports, including compact portrait, landscape, 1080p TV and 4K TV.')
+  const viewportScope = materialTierWitness ? 'both tested TV viewports for the selected material tier' : 'all eight tested viewports, including compact portrait, landscape, 1080p TV and 4K TV'
+  console.log(`PASS: setup Welcome and Studio keep their actions, headings, preview columns and footer inside the viewport with no horizontal overflow at ${viewportScope}.`)
 } finally {
   try { cdp?.ws.close() } catch { /* ignore */ }
   chrome.kill('SIGTERM')

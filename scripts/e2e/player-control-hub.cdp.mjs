@@ -4,7 +4,8 @@
 // Drives Chrome over the DevTools protocol with no extra dependency.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -27,7 +28,9 @@ const VIEWPORTS = [
   { label: '1024x768', width: 1024, height: 768, dpr: 1 },
   { label: '720x450', width: 720, height: 450, dpr: 2 },
   { label: '375x812', width: 375, height: 812, dpr: 2 },
+  { label: '375x812-safe-area', width: 375, height: 812, dpr: 2, safeInsets: { top: 42, right: 18, bottom: 28, left: 12 } },
 ]
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root,
@@ -86,9 +89,22 @@ async function waitFor(check, label, timeoutMs = 20_000) {
 let cdp
 let session
 const errors = []
+let safeAreaEvidence
 
 try {
   await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'production preview')
+  const expectedIndexDigest = process.env.KINORA_E2E_DIST_INDEX_SHA256
+  const localIndex = readFileSync(path.join(root, 'dist/index.html'))
+  const localIndexDigest = createHash('sha256').update(localIndex).digest('hex')
+  if (expectedIndexDigest !== undefined) assert.match(expectedIndexDigest, /^[a-f0-9]{64}$/, 'Invalid exact pre-browser index digest')
+  const servedIndexResponse = await fetch(origin + '/')
+  assert.equal(servedIndexResponse.status, 200, 'The owned preview must serve its built index')
+  const servedIndex = Buffer.from(await servedIndexResponse.arrayBuffer())
+  assert.equal(createHash('sha256').update(servedIndex).digest('hex'), expectedIndexDigest ?? localIndexDigest,
+    'The Player browser must load the exact manifest-bound built index')
+  assert.deepEqual(servedIndex, localIndex,
+    'The owned preview index must match the verified on-disk build')
+  console.log(JSON.stringify({ overlayFamily: 'player', servedIndexSha256: expectedIndexDigest ?? localIndexDigest }))
   const version = await waitFor(async () => {
     const response = await fetch(`http://127.0.0.1:${chromePort}/json/version`).catch(() => null)
     return response?.ok ? response.json() : null
@@ -152,6 +168,16 @@ try {
   })()`)
   await navigate(`${origin}/watch/movie%3Aharbour-lights`)
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub-btn"]\')'), 'Control Hub dock trigger')
+  await evaluate(`(() => {
+    window.overlay204TrustedInput = []
+    for (const type of ['keydown', 'keyup', 'click', 'pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(type, event => {
+      const element = event.target instanceof Element ? event.target : null
+      const control = element?.closest('[data-testid]')
+      window.overlay204TrustedInput.push({ type, trusted: event.isTrusted, key: event.key ?? null,
+        testId: control?.getAttribute('data-testid') ?? null, inDrawer: Boolean(element?.closest('.player-drawer')) })
+    }, true)
+    return true
+  })()`)
 
   const observeEntrance = async (target, panel) => {
     await evaluate(`(() => {
@@ -181,11 +207,31 @@ try {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr, mobile: viewport.width < 600,
     }, session)
+    const requestedInsets = viewport.safeInsets ?? ZERO_INSETS
+    try {
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: requestedInsets }, session)
+    } catch (error) {
+      console.log(JSON.stringify({ overlayFamily: 'player-safe-area', classification: 'unsupported', method: 'Emulation.setSafeAreaInsetsOverride', message: String(error) }))
+      throw new Error(`Pinned Chromium cannot set a real nonzero safe-area inset: ${String(error)}`)
+    }
     await delay(250)
+    const measuredInsets = await evaluate(`(() => {
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+      document.body.append(probe)
+      const s = getComputedStyle(probe)
+      const result = { top: parseFloat(s.paddingTop), right: parseFloat(s.paddingRight), bottom: parseFloat(s.paddingBottom), left: parseFloat(s.paddingLeft) }
+      probe.remove()
+      return result
+    })()`)
+    assert.deepEqual(measuredInsets, requestedInsets, `${viewport.label}: browser env() must report requested safe-area insets`)
+    if (viewport.safeInsets) safeAreaEvidence = { requestedInsets, measuredInsets }
     await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
     await observeEntrance('.pch-head [data-autofocus]', '.player-drawer')
-    await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
+    await key('Enter', 'Enter', 13)
     await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub"]\')'), `Control Hub open at ${viewport.label}`)
+    const trustedOpen = await evaluate(`window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='keydown'&&e.key==='Enter'&&e.testId==='player-control-hub-btn')&&window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click'&&e.testId==='player-control-hub-btn')`)
+    assert.equal(trustedOpen, true, `${viewport.label}: trusted Enter must open the exact player drawer trigger`)
     await checkEntrance('Controls ' + viewport.label)
     await delay(250)
 
@@ -202,6 +248,7 @@ try {
         hub: rect(hub),
         body: { clientHeight: body.clientHeight, scrollHeight: body.scrollHeight },
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth },
+        safeInsets: ${JSON.stringify(requestedInsets)},
         focusInsideDrawer: drawer.contains(active),
         focusLabel: active.getAttribute('aria-label'),
         drawerCount: document.querySelectorAll('.player-drawer').length,
@@ -213,11 +260,15 @@ try {
     assert.equal(geometry.focusLabel, 'Close Playback Control Hub', `${viewport.label}: the Control Hub close control takes focus`)
     assert.ok(geometry.drawer.left >= 0, `${viewport.label}: drawer left edge inside the viewport`)
     assert.ok(geometry.drawer.right <= geometry.viewport.width + 0.5, `${viewport.label}: drawer right edge inside the viewport`)
+    assert.ok(geometry.drawer.left >= geometry.safeInsets.left - 0.5 && geometry.drawer.right <= geometry.viewport.width - geometry.safeInsets.right + 0.5,
+      `${viewport.label}: drawer must remain inside actual horizontal safe area ${JSON.stringify(geometry)}`)
+    assert.ok(geometry.drawer.top >= geometry.safeInsets.top - 0.5 && geometry.dock.bottom <= geometry.viewport.height - geometry.safeInsets.bottom + 0.5,
+      `${viewport.label}: drawer and playback dock must clear actual top/bottom safe areas ${JSON.stringify(geometry)}`)
     assert.ok(geometry.drawer.bottom <= geometry.dock.top + 0.5, `${viewport.label}: drawer must not overlap the playback dock`)
     assert.ok(geometry.drawer.height >= 150, `${viewport.label}: drawer keeps a usable height (${geometry.drawer.height})`)
     assert.ok(geometry.viewport.scrollWidth <= geometry.viewport.width, `${viewport.label}: no horizontal page overflow`)
     assert.ok(geometry.body.scrollHeight >= geometry.body.clientHeight, `${viewport.label}: hub body reports its scroll extent`)
-    console.log(`MEASURE ${viewport.label}: drawer ${Math.round(geometry.drawer.width)}x${Math.round(geometry.drawer.height)} at (${Math.round(geometry.drawer.left)}, ${Math.round(geometry.drawer.top)}); dock top ${Math.round(geometry.dock.top)}; clear gap ${(geometry.dock.top - geometry.drawer.bottom).toFixed(1)}px; hub body ${geometry.body.clientHeight}/${geometry.body.scrollHeight}px; page ${geometry.viewport.scrollWidth}/${geometry.viewport.width}px`)
+    console.log(`MEASURE ${viewport.label}: envInsets=${JSON.stringify(measuredInsets)} drawer ${Math.round(geometry.drawer.width)}x${Math.round(geometry.drawer.height)} at (${Math.round(geometry.drawer.left)}, ${Math.round(geometry.drawer.top)}); dock top ${Math.round(geometry.dock.top)}; clear gap ${(geometry.dock.top - geometry.drawer.bottom).toFixed(1)}px; hub body ${geometry.body.clientHeight}/${geometry.body.scrollHeight}px; page ${geometry.viewport.scrollWidth}/${geometry.viewport.width}px`)
 
     // Real Tab from the last drawer control must wrap to the first drawer control
     const tabProbe = await evaluate(`(() => {
@@ -255,15 +306,19 @@ try {
     }))()`)
     assert.equal(afterEscape.drawer, false, `${viewport.label}: Escape closes the Control Hub drawer`)
     assert.equal(afterEscape.focusTestId, 'player-control-hub-btn', `${viewport.label}: Escape returns focus to the Controls trigger`)
+    const trustedEscape = await evaluate(`window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='keydown'&&e.key==='Escape'&&e.inDrawer)`)
+    assert.equal(trustedEscape, true, `${viewport.label}: trusted Escape must dismiss from inside the drawer`)
   }
 
   // The busiest submenu keeps its inner scroll at the narrowest viewport
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true }, session)
   await delay(250)
-  await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').click()')
+  await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
+  await key('Enter', 'Enter', 13)
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-cat-audio"]\')'), 'Control Hub category grid')
   await observeEntrance('[data-testid="pch-back-btn"]', '[data-testid="pch-sub-audio"]')
-  await evaluate('document.querySelector(\'[data-testid="pch-cat-audio"]\').click()')
+  await evaluate('document.querySelector(\'[data-testid="pch-cat-audio"]\').focus()')
+  await key('Enter', 'Enter', 13)
   await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="pch-sub-audio"]\')'), 'Audio submenu')
   await checkEntrance('Audio submenu')
   const audioScroll = await evaluate(`(() => {
@@ -281,11 +336,38 @@ try {
   assert.ok(audioScroll.scrolls, 'Audio submenu scrolls inside the hub body')
   assert.ok(audioScroll.panelBottom > audioScroll.bodyBottom, 'Audio submenu content extends past the visible body, so it scrolls')
   assert.ok(audioScroll.pageScrollWidth <= audioScroll.viewportWidth, 'Audio submenu adds no page overflow')
+  const trustedAudio = await evaluate(`window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click'&&e.testId==='pch-cat-audio')`)
+  assert.equal(trustedAudio, true, 'Trusted keyboard activation must open the real Audio submenu')
   await screenshot('player-control-hub-audio-375x812.png')
 
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: ZERO_INSETS }, session)
+  const clearedInsets = await evaluate(`(() => {
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+    document.body.append(probe)
+    const s = getComputedStyle(probe)
+    const result = { top: parseFloat(s.paddingTop), right: parseFloat(s.paddingRight), bottom: parseFloat(s.paddingBottom), left: parseFloat(s.paddingLeft) }
+    probe.remove()
+    return result
+  })()`)
+  assert.deepEqual(clearedInsets, ZERO_INSETS, 'Safe-area override must be cleared before the operator exits')
+  console.log(JSON.stringify({ overlayFamily: 'player-safe-area', classification: 'supported', viewport: '375x812', ...safeAreaEvidence, clearedInsets }))
+
   assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
+  const trustedInput = await evaluate(`(()=>{
+    const e=window.overlay204TrustedInput.filter(e=>e.trusted)
+    return {count:e.length,
+      enterOpens:e.filter(x=>x.type==='keydown'&&x.key==='Enter'&&x.testId==='player-control-hub-btn').length,
+      escapeDismissals:e.filter(x=>x.type==='keydown'&&x.key==='Escape'&&x.inDrawer).length,
+      audioActivation:e.some(x=>x.type==='click'&&x.testId==='pch-cat-audio')}
+  })()`)
+  assert.ok(trustedInput.count > 0, 'Trusted browser input receipt must be nonempty')
+  assert.ok(trustedInput.enterOpens >= VIEWPORTS.length && trustedInput.escapeDismissals >= VIEWPORTS.length && trustedInput.audioActivation,
+    'Trusted Enter, Escape, and Audio activation receipts must cover the Player drawer cases')
+  console.log(JSON.stringify({ overlayFamily: 'player-input', ...trustedInput }))
   console.log('PASS: Player Control Hub drawer keeps focus, wraps Tab and Shift+Tab, returns focus to the Controls trigger on Escape, and clears the playback dock and viewport at 1440x900, 1024x768, 720x450 (200 percent) and 375x812.')
 } finally {
+  try { if (cdp && session) await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: ZERO_INSETS }, session) } catch { /* target teardown clears the CDP override */ }
   try { cdp?.ws.close() } catch { /* ignore */ }
   chrome.kill('SIGTERM')
   preview.kill('SIGTERM')

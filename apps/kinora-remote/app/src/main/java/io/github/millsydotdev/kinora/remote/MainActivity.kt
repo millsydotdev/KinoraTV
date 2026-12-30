@@ -17,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -33,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private var pairingButton: Button? = null
     private var pairingConfirmed = false
     private var requestInFlight = false
+    private var browsePanel: LinearLayout? = null
+    private var activeCapabilities: Set<String> = emptySet()
     private lateinit var qrScanner: ActivityResultLauncher<ScanOptions>
     private var pairingInputs: List<EditText>? = null
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPairing() {
         pairingButton = null
         pairingConfirmed = false
+        activeCapabilities = emptySet()
         root = column()
 
         root.addView(label("Kinora Remote v${currentVersionName()}"))
@@ -120,13 +124,17 @@ class MainActivity : AppCompatActivity() {
                         url, certPin, "/pair", "POST", body = JSONObject()
                             .put("pin", pairingPin).put("deviceName", "Kinora Remote").put("deviceType", "androidremote")
                     )
-                    val token = JSONObject(response).optString("token")
-                    require(token.isNotBlank()) { JSONObject(response).optString("error", "Pairing was rejected.") }
                     val normalized = RemoteTransport.normalizeFingerprint(certPin)
-                    tokenStore.save(RemoteTransport.validateServerUrl(url).toString().trimEnd('/'), normalized, token)
-                    Triple(RemoteTransport.validateServerUrl(url).toString().trimEnd('/'), normalized, token)
+                    val pairing = RemoteApi.parsePairingResponse(
+                        response,
+                        RemoteTransport.validateServerUrl(url).toString().trimEnd('/'),
+                        normalized,
+                    )
+                    tokenStore.save(pairing)
+                    pairing
                 }
                 runOnUiThread {
+                    if (!requestGate.mayDeliverCompletion()) return@runOnUiThread
                     requestGate.finish()
                     if (result.isSuccess) {
                         showToast("Paired securely with Kinora TV.")
@@ -162,42 +170,229 @@ class MainActivity : AppCompatActivity() {
             checkForAppUpdates(manual = true)
         }) else root.addView(label("Updates managed by your app store"))
         root.addView(button("Unpair and forget this TV") {
-            tokenStore.clear()
-            showToast("Cleared saved TV pairing.")
-            showPairing()
+            confirmLocalForget()
         })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun showControls(pairing: Triple<String, String, String>) {
+    private fun showControls(pairing: SavedPairing) {
         pairingInputs = null
         pairingButton = null
         requestInFlight = false
+        browsePanel = null
+        activeCapabilities = pairing.capabilities
         root = column()
 
         root.addView(label("Kinora Remote v${currentVersionName()}"))
-        root.addView(label("Paired to ${pairing.first}. Certificate pin is checked on every request."))
-        root.addView(button("▲") { send(pairing, "dpad_up") }.apply { contentDescription = "Navigate up" })
+        root.addView(label("Paired to ${pairing.server}. Certificate pin is checked on every request."))
+        if (pairing.capabilities.isEmpty()) {
+            root.addView(label("This saved pairing has no current capability receipt. Re-pair to restore controls safely."))
+        }
+        root.addView(button("▲") { send(pairing, "dpad_up") }.apply {
+            tag = "capability:dpad_up"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "dpad_up"); contentDescription = "Navigate up"
+        })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        row.addView(button("◀") { send(pairing, "dpad_left") }.apply { contentDescription = "Navigate left" })
-        row.addView(button("OK") { send(pairing, "dpad_select") })
-        row.addView(button("▶") { send(pairing, "dpad_right") }.apply { contentDescription = "Navigate right" })
+        row.addView(button("◀") { send(pairing, "dpad_left") }.apply {
+            tag = "capability:dpad_left"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "dpad_left"); contentDescription = "Navigate left"
+        })
+        row.addView(button("OK") { send(pairing, "dpad_select") }.apply {
+            tag = "capability:dpad_select"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "dpad_select")
+        })
+        row.addView(button("▶") { send(pairing, "dpad_right") }.apply {
+            tag = "capability:dpad_right"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "dpad_right"); contentDescription = "Navigate right"
+        })
         root.addView(row)
-        root.addView(button("▼") { send(pairing, "dpad_down") }.apply { contentDescription = "Navigate down" })
-        root.addView(button("Play / Pause") { send(pairing, "play_pause") })
-        root.addView(button("Back") { send(pairing, "back") })
+        root.addView(button("▼") { send(pairing, "dpad_down") }.apply {
+            tag = "capability:dpad_down"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "dpad_down"); contentDescription = "Navigate down"
+        })
+        root.addView(button("Play / Pause") { send(pairing, "play_pause") }.apply {
+            tag = "capability:play_pause"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "play_pause")
+        })
+        root.addView(button("Back") { send(pairing, "back") }.apply {
+            tag = "capability:back"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "back")
+        })
+        val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        transport.addView(button("−10s") { send(pairing, "step_back") }.apply {
+            tag = "capability:step_back"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "step_back")
+            contentDescription = if (isEnabled) "Seek backward ten seconds" else "Playback control capability unavailable"
+        })
+        transport.addView(button("+30s") { send(pairing, "step_forward") }.apply {
+            tag = "capability:step_forward"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "step_forward")
+            contentDescription = if (isEnabled) "Seek forward thirty seconds" else "Playback control capability unavailable"
+        })
+        transport.addView(button("Mute") { send(pairing, "toggle_mute") }.apply {
+            tag = "capability:toggle_mute"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "toggle_mute")
+        })
+        root.addView(transport)
+        val rockers = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        rockers.addView(button("Volume −") { send(pairing, "volume_down") }.apply {
+            tag = "capability:volume_down"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "volume_down")
+        })
+        rockers.addView(button("Volume +") { send(pairing, "volume_up") }.apply {
+            tag = "capability:volume_up"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "volume_up")
+        })
+        rockers.addView(button("Channel −") { send(pairing, "channel_down") }.apply {
+            tag = "capability:channel_down"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "channel_down")
+        })
+        rockers.addView(button("Channel +") { send(pairing, "channel_up") }.apply {
+            tag = "capability:channel_up"
+            isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "channel_up")
+        })
+        root.addView(rockers)
+        val canReadChannels = RemoteCommandPolicy.canReadChannels(pairing.capabilities)
+        val canReadMedia = RemoteCommandPolicy.canReadMedia(pairing.capabilities)
+        root.addView(button("Load channels and guide") { loadChannelsAndGuide(pairing) }.apply {
+            tag = "capability:browse_channels"
+            isEnabled = canReadChannels && RemoteCommandPolicy.canReadGuide(pairing.capabilities)
+            contentDescription = if (isEnabled) "Browse channels and guide" else "Media Browse capability unavailable"
+        })
+        root.addView(button("Load media") { loadMedia(pairing) }.apply {
+            tag = "capability:browse_media"
+            isEnabled = canReadMedia
+            contentDescription = if (isEnabled) "Browse media" else "Media Browse capability unavailable"
+        })
+        root.addView(label("Device selection is unavailable for this Remote pairing."))
+        browsePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(browsePanel)
         status = label("Ready")
         root.addView(status)
         if (!updater.isStoreManaged()) root.addView(button("Check for updates") { checkForAppUpdates(manual = true) }) else root.addView(label("Updates managed by your app store"))
         root.addView(button("Unpair") {
-            tokenStore.clear()
-            showToast("Unpaired from Kinora TV.")
-            showPairing()
+            confirmLocalForget()
         })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun send(pairing: Triple<String, String, String>, command: String) {
+    private fun confirmLocalForget() {
+        AlertDialog.Builder(this)
+            .setTitle("Forget this TV locally?")
+            .setMessage(LocalForgetPolicy.WARNING)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Forget locally") { _, _ ->
+                try {
+                    LocalForgetPolicy.runIfConfirmed(true) {
+                        tokenStore.clear()
+                        showToast("Saved pairing cleared from this phone.")
+                        showPairing()
+                    }
+                } catch (_: RuntimeException) {
+                    showToast("Could not confirm the local pairing was cleared. This screen was left open.", longDuration = true)
+                }
+            }
+            .show()
+    }
+
+    private fun loadChannelsAndGuide(pairing: SavedPairing) {
+        if (!RemoteCommandPolicy.canReadChannels(pairing.capabilities) || !RemoteCommandPolicy.canReadGuide(pairing.capabilities)) {
+            status.text = "Channel and guide browsing is unavailable for this pairing."
+            return
+        }
+        if (!requestGate.tryStart()) { status.text = "A request is already in progress."; return }
+        setBusy(true, "Loading channels and guide…")
+        worker.execute {
+            val result = runCatching {
+                val channels = RemoteApi.parseChannels(RemoteTransport.request(
+                    pairing.server, pairing.fingerprint, "/api/channels", "GET", pairing.token,
+                ))
+                val from = System.currentTimeMillis()
+                val to = from + 6L * 60L * 60L * 1000L
+                val guide = RemoteApi.parseGuide(RemoteTransport.request(
+                    pairing.server, pairing.fingerprint, "/api/epg?from=$from&to=$to", "GET", pairing.token,
+                ))
+                channels to guide
+            }
+            runOnUiThread {
+                if (!requestGate.mayDeliverCompletion()) return@runOnUiThread
+                requestGate.finish()
+                if (result.isSuccess) {
+                    setBusy(false, "Loaded ${result.getOrThrow().first.size} channels and ${result.getOrThrow().second.size} guide entries.")
+                    showChannelsAndGuide(pairing, result.getOrThrow().first, result.getOrThrow().second)
+                } else showRequestFailure(result.exceptionOrNull())
+            }
+        }
+    }
+
+    private fun loadMedia(pairing: SavedPairing) {
+        if (!RemoteCommandPolicy.canReadMedia(pairing.capabilities)) {
+            status.text = "Media browsing is unavailable for this pairing."
+            return
+        }
+        if (!requestGate.tryStart()) { status.text = "A request is already in progress."; return }
+        setBusy(true, "Loading media…")
+        worker.execute {
+            val result = runCatching {
+                RemoteApi.parseMedia(RemoteTransport.request(
+                    pairing.server, pairing.fingerprint, "/api/media", "GET", pairing.token,
+                ))
+            }
+            runOnUiThread {
+                if (!requestGate.mayDeliverCompletion()) return@runOnUiThread
+                requestGate.finish()
+                if (result.isSuccess) {
+                    setBusy(false, "Loaded ${result.getOrThrow().size} media items.")
+                    showMedia(pairing, result.getOrThrow())
+                } else showRequestFailure(result.exceptionOrNull())
+            }
+        }
+    }
+
+    private fun showChannelsAndGuide(pairing: SavedPairing, channels: List<RemoteChannelSummary>, guide: List<RemoteProgrammeSummary>) {
+        val panel = browsePanel ?: return
+        panel.removeAllViews()
+        if (channels.isEmpty()) panel.addView(label("No channels are available."))
+        channels.forEach { channel ->
+            val current = channel.currentProgramme?.let { " · $it" }.orEmpty()
+            val title = channel.number?.let { "$it · ${channel.name}" } ?: channel.name
+            panel.addView(button("Tune $title$current") {
+                val payload = JSONObject().put("channelId", channel.id)
+                channel.number?.let { payload.put("channelNumber", it) }
+                send(pairing, "tune_channel", payload)
+            }.apply { tag = "capability:tune_channel"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "tune_channel") })
+        }
+        val channelNames = channels.associate { it.id to (it.number?.let { n -> "$n · ${it.name}" } ?: it.name) }
+        guide.sortedBy(RemoteProgrammeSummary::start).take(80).forEach { programme ->
+            val channelName = channelNames[programme.channelId] ?: programme.channelId
+            val time = android.text.format.DateFormat.getTimeFormat(this)
+            val labelText = "$channelName · ${time.format(java.util.Date(programme.start))} ${programme.title}"
+            panel.addView(button(labelText) {
+                val channel = channels.firstOrNull { it.id == programme.channelId } ?: return@button
+                val payload = JSONObject().put("channelId", channel.id)
+                channel.number?.let { payload.put("channelNumber", it) }
+                send(pairing, "tune_channel", payload)
+            }.apply { tag = "capability:tune_channel"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "tune_channel") })
+        }
+    }
+
+    private fun showMedia(pairing: SavedPairing, items: List<RemoteMediaSummary>) {
+        val panel = browsePanel ?: return
+        panel.removeAllViews()
+        if (items.isEmpty()) panel.addView(label("No media items are available."))
+        items.take(100).forEach { item ->
+            val year = item.year?.let { " ($it)" }.orEmpty()
+            panel.addView(button("Play ${item.title}$year") {
+                val payload = JSONObject().put("mediaId", item.id).put("title", item.title).put("kind", item.kind)
+                send(pairing, "play_media_item", payload)
+            }.apply { tag = "capability:play_media_item"; isEnabled = RemoteCommandPolicy.canRun(pairing.capabilities, "play_media_item") })
+        }
+    }
+
+    private fun showRequestFailure(error: Throwable?) {
+        val message = RemoteApi.requestFailureMessage(error)
+        setBusy(false, message)
+        showToast(message, longDuration = true)
+    }
+
+    private fun send(pairing: SavedPairing, command: String, payload: JSONObject = JSONObject()) {
+        if (!RemoteCommandPolicy.canRun(pairing.capabilities, command)) {
+            status.text = "This pairing is not authorized for that control. Re-pair after reviewing its capabilities."
+            return
+        }
         if (!requestGate.tryStart()) {
             status.text = "A request is already in progress."
             return
@@ -206,17 +401,17 @@ class MainActivity : AppCompatActivity() {
         worker.execute {
             val result = runCatching {
                 RemoteTransport.request(
-                    pairing.first, pairing.second, "/api/command", "POST", pairing.third,
-                    JSONObject().put("command", command).put("payload", JSONObject())
-                )
+                    pairing.server, pairing.fingerprint, "/api/command", "POST", pairing.token,
+                    RemoteApi.commandRequest(command, payload)
+                ).also { require(RemoteApi.commandAccepted(it)) { "The TV rejected the command." } }
             }
             runOnUiThread {
+                if (!requestGate.mayDeliverCompletion()) return@runOnUiThread
                 requestGate.finish()
                 if (result.isSuccess) {
                     setBusy(false, "Ready")
                 } else {
-                    setBusy(false, "Request failed. Check the TV and pin.")
-                    showToast("Command failed. Check the TV connection and pin.")
+                    showRequestFailure(result.exceptionOrNull())
                 }
             }
         }
@@ -230,10 +425,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setEnabled(view: View, enabled: Boolean) {
-        view.isEnabled = enabled
+        val capabilityAction = (view.tag as? String)?.takeIf { it.startsWith("capability:") }?.removePrefix("capability:")
+        view.isEnabled = enabled && (capabilityAction == null || capabilityAllows(capabilityAction))
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) setEnabled(view.getChildAt(index), enabled)
         }
+    }
+
+    private fun capabilityAllows(action: String): Boolean = when (action) {
+        "browse_channels" -> RemoteCommandPolicy.canReadChannels(activeCapabilities) && RemoteCommandPolicy.canReadGuide(activeCapabilities)
+        "browse_media" -> RemoteCommandPolicy.canReadMedia(activeCapabilities)
+        else -> RemoteCommandPolicy.canRun(activeCapabilities, action)
     }
 
     private fun column() = LinearLayout(this).apply {
@@ -256,6 +458,7 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onDestroy() {
+        requestGate.destroy()
         worker.shutdownNow()
         updater.close()
         super.onDestroy()

@@ -207,10 +207,10 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
   }}>
     <span className="sr-only" role="status" aria-live="polite">{reviewText!==null?`Recognised voice command: ${reviewText}. Proposed action: ${reviewDescription}. Review before running it.`:''}</span>
     <button ref={micButton} type="button" className={`voice-search-btn ${busy?'listening':''}`}
-      onClick={toggleListening} aria-label="Search by voice"
+      onClick={toggleListening} aria-label={busy ? state === 'listening' ? 'Stop voice input' : 'Cancel voice input' : 'Search by voice'}
       aria-busy={busy} aria-expanded={confirmBrowser||reviewText!==null}
       aria-controls={reviewText!==null?'voice-command-review':undefined}
-      title={mode==='unavailable'?'Voice search unavailable':busy?'Voice input pending. Click to stop.':mode==='offline'?'Search with offline voice':'Search with voice'}>
+      title={mode==='unavailable'?'Voice search unavailable':busy?state==='listening'?'Voice input is listening. Click to stop.':state==='processing'?'Voice input is finishing. Click to cancel.':'Voice input is starting. Click to cancel.':mode==='offline'?'Search with offline voice':'Search with voice'}>
       <Icon name="mic" size={16}/>
     </button>
     {confirmBrowser&&<div ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Browser voice recognition consent">

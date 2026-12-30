@@ -8,8 +8,10 @@ import { mediaServerManager } from '../lib/mediaServer'
 import { musicHistoryStorageKey, writeMusicHistory } from '../lib/musicHistory'
 import { localMusicPlaylistStorageKey } from '../lib/localMusicPlaylists'
 import { smartMusicStorageKey } from '../lib/localSmartMusicPlaylists'
+import { serverMusicPlaylistStorageKey } from '../lib/mediaServer/localMusicPlaylists'
 import { kstreamOrigin, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
 import { StoreProvider, useStore } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMusicPlaylists } from './LocalMusicPlaylists'
 import { LocalSmartMusicPlaylists } from './LocalSmartMusicPlaylists'
 import { MusicScreen } from './MusicScreen'
@@ -191,6 +193,142 @@ describe('MusicScreen S06.2 integration (media-server music, history, queue, pla
       await Promise.resolve()
     })
     expect(host.textContent).not.toContain('Stale Track')
+  })
+
+  it('evaluates saved profile-local smart rules against the checked server catalogue without provider playlist writes', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    await mediaServerManager.saveServer({
+      id: 'srv-smart', serverType: 'jellyfin', name: 'Fixture Jellyfin', url: 'https://jellyfin.example.invalid',
+      authToken: 'server-fixture-secret', userId: 'user-1',
+      libraries: [{ id: 'lib-music', name: 'Music', kind: 'music', enabled: true }],
+    })
+    localStorage.setItem(smartMusicStorageKey('default'), JSON.stringify({ version: 1, lists: [
+      { id: 'sp_fixture', name: 'Fixture Artist Mix', field: 'artist', query: 'Fixture Artist', sort: 'album' },
+    ] }))
+    localStorage.setItem(smartMusicStorageKey('guest'), JSON.stringify({ version: 1, lists: [
+      { id: 'sp_private', name: 'Sibling Private Mix', field: 'artist', query: 'Other Artist', sort: 'title' },
+    ] }))
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      Items: [
+        { Type: 'Audio', MediaType: 'Audio', Id: 'same-id', Name: 'Second Disc', Artists: ['Fixture Artist'], Album: 'Owned Album', IndexNumber: 1, ParentIndexNumber: 2 },
+        { Type: 'Audio', MediaType: 'Audio', Id: 'other', Name: 'Excluded Song', Artists: ['Other Artist'], Album: 'Other Album', IndexNumber: 1 },
+        { Type: 'Audio', MediaType: 'Audio', Id: 'first', Name: 'First Disc', Artists: ['Fixture Artist'], Album: 'Owned Album', IndexNumber: 1, ParentIndexNumber: 1 },
+      ], StartIndex: 0, TotalRecordCount: 3,
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | undefined
+    const ProfileProbe = () => { switchProfile = useProfiles().switchProfile; return null }
+    await act(async () => root.render(
+      <ProfileProvider>
+        <ProfileProbe />
+        <MemoryRouter initialEntries={['/music']}>
+          <ToastProvider><StoreProvider initialDemo={false}><MusicHarness /></StoreProvider></ToastProvider>
+        </MemoryRouter>
+      </ProfileProvider>,
+    ))
+    const serverPanel = host.querySelector('[aria-label="Browse media-server music"]')!.closest('section')!
+    await act(async () => {
+      [...serverPanel.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Smart rules')!.click()
+    })
+    const ruleSelect = [...serverPanel.querySelectorAll<HTMLSelectElement>('select')].find(select =>
+      serverPanel.querySelector(`label[for="${select.id}"]`)?.textContent === 'Saved local smart rule')!
+    expect([...ruleSelect.options].map(option => option.value)).toEqual(['', 'sp_fixture'])
+    await act(async () => {
+      ruleSelect.value = 'sp_fixture'
+      ruleSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(serverPanel.textContent).toContain('does not create or edit a server playlist')
+    expect(serverPanel.textContent).toContain('First Disc')
+    expect(serverPanel.textContent).toContain('Second Disc')
+    expect(serverPanel.textContent).not.toContain('Excluded Song')
+    await clickButton('Add all to Up Next')
+    expect(stateOutput().queue).toEqual(['ms:srv-smart:lib-music:first', 'ms:srv-smart:lib-music:same-id'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls.every(([url, options]) => new URL(String(url)).pathname === '/Items' &&
+      (!options?.method || options.method === 'GET'))).toBe(true)
+
+    localStorage.setItem(smartMusicStorageKey('default'), JSON.stringify({ version: 1, lists: [
+      { id: 'sp_fixture', name: 'Fixture Artist Mix', field: 'artist', query: 'Changed rule', sort: 'album' },
+    ] }))
+    await clickButton('Add all to Up Next')
+    await act(async () => serverPanel.querySelector<HTMLButtonElement>('[aria-label="Add First Disc to Up Next"]')?.click())
+    expect(stateOutput().queue).toEqual(['ms:srv-smart:lib-music:first', 'ms:srv-smart:lib-music:same-id'])
+    expect(serverPanel.textContent).toContain('Saved smart playlists changed. Reload the rules before playing or queueing.')
+
+    await act(async () => { switchProfile?.('guest') })
+    expect([...ruleSelect.options].map(option => option.value)).toEqual(['', 'sp_private'])
+    expect(serverPanel.textContent).not.toContain('Fixture Artist Mix')
+    expect(serverPanel.textContent).toContain('Sibling Private Mix')
+    await act(async () => { switchProfile?.('default') })
+    expect([...ruleSelect.options].map(option => option.value)).toEqual(['', 'sp_fixture'])
+    expect(serverPanel.textContent).not.toContain('Sibling Private Mix')
+  })
+
+  it('creates and queues a manually curated profile-local server playlist from current exact catalogue tracks', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#10b981', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    await mediaServerManager.saveServer({
+      id: 'srv-manual', serverType: 'jellyfin', name: 'Fixture Jellyfin', url: 'https://jellyfin.example.invalid',
+      authToken: 'server-fixture-secret', userId: 'user-1',
+      libraries: [{ id: 'lib-manual', name: 'Music', kind: 'music', enabled: true }],
+    })
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      Items: [{ Type: 'Audio', MediaType: 'Audio', Id: 'track-a', Name: 'Fixture Track', Artists: ['Fixture Artist'], Album: 'Fixture Album' }],
+      StartIndex: 0, TotalRecordCount: 1,
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | undefined
+    const ProfileProbe = () => { switchProfile = useProfiles().switchProfile; return null }
+    await act(async () => root.render(
+      <ProfileProvider><ProfileProbe /><MemoryRouter initialEntries={['/music']}>
+        <ToastProvider><StoreProvider initialDemo={false}><MusicHarness /></StoreProvider></ToastProvider>
+      </MemoryRouter></ProfileProvider>,
+    ))
+    const serverPanel = host.querySelector('[aria-label="Browse media-server music"]')!.closest('section')!
+    await act(async () => {
+      [...serverPanel.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Playlists')!.click()
+    })
+    const nameInput = [...serverPanel.querySelectorAll<HTMLInputElement>('input')].find(input =>
+      serverPanel.querySelector(`label[for="${input.id}"]`)?.textContent === 'New playlist name')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(nameInput, 'Road Set')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const createButton = [...serverPanel.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.trim() === 'Create playlist')!
+    await act(async () => createButton.click())
+    expect(serverPanel.textContent).toContain('Road Set')
+    expect(serverPanel.textContent).toContain('not included in backups')
+    await act(async () => serverPanel.querySelector<HTMLButtonElement>('[aria-label="Add Fixture Track to saved server playlist"]')?.click())
+    expect(serverPanel.textContent).toContain('Added Fixture Track to Road Set.')
+    await clickButton('Add playlist to Up Next')
+    expect(stateOutput().queue).toEqual(['ms:srv-manual:lib-manual:track-a'])
+    const saved = JSON.parse(localStorage.getItem(serverMusicPlaylistStorageKey('default')) ?? '{}')
+    expect(saved.lists[0].tracks).toEqual([{ serverType: 'jellyfin', serverId: 'srv-manual', libraryId: 'lib-manual', trackId: 'track-a' }])
+    expect(localStorage.getItem(serverMusicPlaylistStorageKey('guest'))).toBeNull()
+    expect(fetchMock.mock.calls.every(([url, options]) => new URL(String(url)).pathname === '/Items' &&
+      (!options?.method || options.method === 'GET'))).toBe(true)
+
+    localStorage.setItem(serverMusicPlaylistStorageKey('default'), JSON.stringify({ version: 1, lists: [
+      { ...saved.lists[0], name: 'Changed elsewhere' },
+    ] }))
+    await clickButton('Add playlist to Up Next')
+    expect(stateOutput().queue).toEqual(['ms:srv-manual:lib-manual:track-a'])
+    expect(serverPanel.textContent).toContain('Saved server music playlists changed. Reload them before playing or queueing.')
+    const playlistSelect = [...serverPanel.querySelectorAll<HTMLSelectElement>('select')].find(select =>
+      serverPanel.querySelector(`label[for="${select.id}"]`)?.textContent === 'Saved server music playlist')!
+    await act(async () => { switchProfile?.('guest') })
+    expect([...playlistSelect.options].map(option => option.value)).toEqual([''])
+    await act(async () => { switchProfile?.('default') })
+    expect([...playlistSelect.options].map(option => option.textContent?.trim())).toEqual(['Choose a saved playlist', 'Changed elsewhere'])
   })
 
   it('displays persisted listening history with honest unavailability and supports removal/clear', async () => {

@@ -1,0 +1,147 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { createHash } = require('node:crypto')
+const test = require('node:test')
+
+const root = path.resolve(__dirname, '../..')
+const plan = JSON.parse(fs.readFileSync(path.join(__dirname, 'p01-production-route-mount.plan.json'), 'utf8'))
+const inventoryOperator = import('../p01-production-inventory.mjs')
+const verifier = import('./verify-p01-production-route-mount.mjs')
+
+function captureFile(root, filename, content) {
+  fs.mkdirSync(root, { recursive: true })
+  const bytes = Buffer.from(content)
+  fs.writeFileSync(path.join(root, filename), bytes)
+  return { filename, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+function reportFor(inventory, report226 = null, captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))) {
+  const specialistRoutes = report226 ? ['/education', '/language'] : []
+  const routeRecords = inventory.routes.filter((route) => route.kind !== 'development' && !specialistRoutes.includes(route.path))
+  return {
+    schema: plan.schema,
+    commit: inventory.snapshot.commit,
+    staticRouteEntryCount: inventory.routeCounts.declarations,
+    devOnlyRoutesSkipped: inventory.routeCounts.development,
+    excludedRoutePatterns: specialistRoutes,
+    excludedRouteCount: specialistRoutes.length,
+    runtimeRouteCount: routeRecords.length,
+    settingsStateCount: plan.settings_state_cases.length,
+    settingsSectionResults: plan.settings_state_cases.map((state) => ({
+      path: state.path,
+      label: state.label,
+      moduleSources: state.module_sources,
+      mounted: true,
+      mountChecks: state.mount_checks.map((check) => ({ ...check, count: 1, mounted: true })),
+    })),
+    results: routeRecords.map((route, index) => {
+      const routePlan = plan.route_records.find((item) => item.route_pattern === route.path)
+      const filename = `route-${index + 1}.png`
+      const screenshot = captureFile(captureRoot, filename, `synthetic screenshot for ${route.path}`)
+      return {
+        routePattern: route.path,
+        component: routePlan.component,
+        source: routePlan.source,
+        finalPath: routePlan.expected_final_path,
+        observed: {
+          mainVisible: true,
+          mainChildCount: 1,
+          routeSkeletonCount: 0,
+          sidebarVisible: !['/setup', '/watch/:ref'].includes(route.path),
+        },
+        screenshot,
+      }
+    }),
+    pageErrors: [],
+    actions: {
+      moviesSort: { before: 'title', after: 'release' },
+      homeHub: { closed: true },
+      commandPalette: { close: 'Escape' },
+      shortcuts: { close: 'Escape' },
+      noItemPlayback: { status: 'Nothing to play here' },
+    },
+    native: 'not exercised by browser witness',
+    physicalDevices: 'not exercised by browser witness',
+  }
+}
+
+test('route plan exactly follows the source census and excludes only the DEV route', async () => {
+  const { buildProductionInventory } = await inventoryOperator
+  const inventory = buildProductionInventory()
+  assert.equal(plan.route_count, inventory.routeCounts.declarations)
+  const specialistOperator = inventory.runtimeOperators.educationLanguage
+  assert.equal(specialistOperator.operatorAvailableInSnapshot, true)
+  assert.equal(specialistOperator.reportAvailableInWorkspace, false)
+  assert.equal(plan.runtime_route_count_excluding_dev_only, 44)
+  assert.deepEqual(plan.route_records.map((route) => route.route_pattern), inventory.routes.map((route) => route.path))
+  assert.deepEqual(plan.route_records.map((item) => ({ path: item.route_pattern, component: item.component, source: item.source, kind: item.disposition })), inventory.routes.map((item) => ({ path: item.path, component: item.component, source: item.source ?? item.declarationSource, kind: item.kind === 'development' ? 'exclude_production_dev_only' : item.kind === 'redirect' ? 'redirect' : 'route_mount' })))
+  assert.equal(plan.route_records.filter((route) => route.disposition === 'exclude_production_dev_only').length, 1)
+  assert.equal(plan.settings_state_cases.length, 7)
+  for (const state of plan.settings_state_cases) {
+    for (const source of state.module_sources) assert.ok(inventory.screenModules.some((row) => row.source === source), `${state.label}: source module must be present in inventory`)
+    for (const check of state.mount_checks) {
+      assert.ok(state.module_sources.includes(check.source))
+      if (check.viaSource) assert.ok(state.module_sources.includes(check.viaSource))
+    }
+  }
+})
+
+test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {
+  const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
+  const inventory = buildProductionInventory()
+  const captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))
+  const report = reportFor(inventory, null, captureRoot)
+  const captureDirs = { route: captureRoot }
+  assert.equal(verifyP01RouteMountReceipt(inventory, report, null, captureDirs).routeCount, 44)
+
+  const stale = { ...report, commit: '0'.repeat(40) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, stale, null, captureDirs), /checked-out source SHA/)
+  const duplicate = { ...report, results: [...report.results, report.results[0]], runtimeRouteCount: 45 }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, duplicate, null, captureDirs), /all non-development declarations/)
+  const missingScreenshotHash = { ...report, results: report.results.map((item, index) => index ? item : { ...item, screenshot: { filename: 'route-1.png' } }) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, missingScreenshotHash, null, captureDirs), /screenshot SHA-256/)
+  const wrongScreenshotHash = { ...report, results: report.results.map((item, index) => index ? item : { ...item, screenshot: { ...item.screenshot, sha256: 'f'.repeat(64) } }) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, wrongScreenshotHash, null, captureDirs), /screenshot bytes must match SHA-256/)
+  const missingSettings = { ...report, settingsStateCount: report.settingsStateCount - 1 }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, missingSettings, null, captureDirs), /every nested Settings case/)
+  const nonUniqueSettingMarker = { ...report, settingsSectionResults: report.settingsSectionResults.map((row, index) => index ? row : { ...row, mountChecks: row.mountChecks.map((check, checkIndex) => checkIndex ? check : { ...check, count: 2 }) }) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, nonUniqueSettingMarker, null, captureDirs), /unique source-backed nested module markers/)
+  const pageError = { ...report, pageErrors: ['synthetic error'] }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, pageError, null, captureDirs), /uncaught browser errors/)
+})
+
+test('#226 owns Education and Language only when its complete exact-SHA receipt is supplied', async () => {
+  const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
+  const inventory = buildProductionInventory()
+  const specialistCaptureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-226-test-'))
+  const routeCaptureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))
+  const indexFile = path.join(specialistCaptureDir, 'index.html')
+  const authoredManifest = path.join(specialistCaptureDir, 'A-master.m3u8')
+  fs.writeFileSync(indexFile, '<html>synthetic compiled app</html>')
+  fs.writeFileSync(authoredManifest, '#EXTM3U\nsynthetic authored fixture\n')
+  const report226 = {
+    stamp: inventory.snapshot.commit,
+    staticRouteEntryCount: inventory.routeCounts.declarations,
+    failures: [],
+    indexSha256: createHash('sha256').update(fs.readFileSync(indexFile)).digest('hex'),
+    authoredManifestSha256: createHash('sha256').update(fs.readFileSync(authoredManifest)).digest('hex'),
+    reports: [
+      { width: 1440, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-desktop.png', 'owner desktop')], profileDataUnchanged: true },
+      { width: 390, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-mobile.png', 'owner mobile')], profileDataUnchanged: true },
+      { width: 1440, profile: 'empty', language: true, captures: [captureFile(specialistCaptureDir, 'empty-desktop.png', 'empty desktop')], profileDataUnchanged: true },
+      { width: 390, profile: 'child', language: false, captures: [captureFile(specialistCaptureDir, 'child-mobile.png', 'child mobile')], profileDataUnchanged: true },
+    ],
+  }
+  const routeReport = reportFor(inventory, report226, routeCaptureDir)
+  const captureDirs = { route: routeCaptureDir, educationLanguage: specialistCaptureDir, indexFile, authoredManifest }
+  const summary = verifyP01RouteMountReceipt(inventory, routeReport, report226, captureDirs)
+  assert.equal(summary.routeCount, 42)
+  assert.equal(summary.specialistRouteCount, 2)
+  const duplicateCaptureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-duplicate-test-'))
+  const duplicate = { ...routeReport, results: [...routeReport.results, ...reportFor(inventory, null, duplicateCaptureDir).results.filter((item) => item.routePattern === '/education')], runtimeRouteCount: 43 }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, duplicate, report226, captureDirs), /all non-development declarations/)
+  const wrong226Hash = { ...report226, reports: report226.reports.map((scene, index) => index ? scene : { ...scene, captures: [{ ...scene.captures[0], sha256: 'f'.repeat(64) }] }) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, routeReport, wrong226Hash, captureDirs), /screenshot bytes must match SHA-256/)
+})

@@ -27,7 +27,7 @@ The configured defaults differ as follows. Verify actual runtime paths and mode 
 | **Data Directory (Linux)** | `~/.local/share/io.github.millsydotdev.kinora/` or browser storage | `~/.local/share/io.github.millsydotdev.kinora.staging/` | `~/.local/share/io.github.millsydotdev.kinora/` |
 | **Data Directory (macOS)** | `~/Library/Application Support/io.github.millsydotdev.kinora/` | `~/Library/Application Support/io.github.millsydotdev.kinora.staging/` | `~/Library/Application Support/io.github.millsydotdev.kinora/` |
 | **Data Directory (Windows)** | `%APPDATA%\io.github.millsydotdev.kinora\` | `%APPDATA%\io.github.millsydotdev.kinora.staging\` | `%APPDATA%\io.github.millsydotdev.kinora\` |
-| **Updater Endpoint** | Debug/configuration-dependent; do not exercise live updates in local smoke | `.../releases/download/staging-latest/latest.json` | `.../releases/latest/download/latest.json` |
+| **Updater Endpoint** | Debug/configuration-dependent; do not exercise live updates in local smoke | Disabled (`endpoints: []`); no staging update feed | `.../releases/latest/download/latest.json` |
 | **Build Mode (`__APP_ENV__`)** | `development` | `staging` for packaged Web bundle; verify dev mode separately | `production` |
 
 ---
@@ -59,7 +59,7 @@ Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inhe
 - `build.beforeDevCommand`: "npm run dev -- --mode staging"
 - `build.beforeBuildCommand`: "npm run build:staging"
 - `app.windows[0].title`: "Kinora [Staging]"
-- `plugins.updater.endpoints`: `["https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json"]`
+- `plugins.updater.endpoints`: `[]`; staging update discovery stays disabled until explicitly enabled in a separately reviewed change.
 
 ---
 
@@ -87,7 +87,7 @@ Do not push a branch or tag to test this workflow. Check the exact revision and 
 
 3. `verify-staging` requires all four platform artifacts for the same run, attempt and commit. Compare the package paths, architecture, counts, byte sizes and SHA-256 values in each `staging-platform.json` with the downloaded files. Each required family must be present. Record extra packages and updater sidecars separately. Consolidation creates `staging-dist/staging-build-receipts.json` and the final hash step writes `SHA256SUMS-staging.txt` in that directory.
 4. Only the authorized non-dry manual run can enter `publish-staging` after successful verification. It checks version and reviewed release metadata. The current 0.7.0 development record does not satisfy that publication guard. Preserve the guard.
-5. The publication job consolidates signed packages, generates `latest.json` for `staging-latest`, checks manifest consistency and regenerates final hashes before uploading `staging-dist/*` to the prerelease. It can replace prior staging assets. A matching manifest alone does not establish signature authenticity, approval to publish, or a successful upgrade. Verify those independently in an authorized isolated environment.
+5. The publication job consolidates signed packages and regenerates final hashes before uploading `staging-dist/*` to the prerelease. It does not generate or publish an updater `latest.json` feed while staging endpoints are disabled. Signed updater package pairs remain package artifacts; without the manifest and a configured endpoint, the staging app cannot discover or apply an update. The publication can replace prior staging assets. A package signature alone does not establish approval to publish or a successful upgrade.
 
 ---
 

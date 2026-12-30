@@ -17,6 +17,8 @@ export interface MediaSessionCallbacks {
   onSeekForward?: (deltaSec: number) => void
   onSeekBackward?: (deltaSec: number) => void
   onSeekTo?: (timeSec: number) => void
+  seekForwardFallbackSec?: number
+  seekBackwardFallbackSec?: number
   onPreviousTrack?: () => void
   onNextTrack?: () => void
   onStop?: () => void
@@ -107,15 +109,36 @@ export function clearMediaSessionPositionState(): void {
  * Registers supported browser Media Session transport callbacks for one owner.
  * Returns cleanup that only removes this registration if it remains current.
  */
-export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): () => void {
+export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks, onCleanup?: () => void): () => void {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
     return () => {}
   }
 
   const ms = navigator.mediaSession
-  if (!ms || typeof ms.setActionHandler !== 'function') return () => {}
+  if (!ms) return () => {}
   const registration = Symbol('media-session-registration')
   activeMediaSessionRegistrations.set(ms, registration)
+
+  const cleanup = () => {
+    if (activeMediaSessionRegistrations.get(ms) !== registration) return
+    activeMediaSessionRegistrations.delete(ms)
+    if (typeof ms.setActionHandler === 'function') {
+      for (const action of mediaSessionActions) {
+        try {
+          ms.setActionHandler(action, null)
+        } catch {
+          // Unsupported actions in certain OS web engines
+        }
+      }
+    }
+    try {
+      onCleanup?.()
+    } catch {
+      // Cleanup observers must not break Media Session action teardown.
+    }
+  }
+
+  if (typeof ms.setActionHandler !== 'function') return cleanup
 
   const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
     try {
@@ -142,10 +165,10 @@ export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): 
     bind('pause', () => callbacks.onPause?.())
   }
   if (callbacks.onSeekForward) {
-    bind('seekforward', (details) => callbacks.onSeekForward?.(details.seekOffset ?? 10))
+    bind('seekforward', (details) => callbacks.onSeekForward?.(details.seekOffset ?? callbacks.seekForwardFallbackSec ?? 10))
   }
   if (callbacks.onSeekBackward) {
-    bind('seekbackward', (details) => callbacks.onSeekBackward?.(details.seekOffset ?? 10))
+    bind('seekbackward', (details) => callbacks.onSeekBackward?.(details.seekOffset ?? callbacks.seekBackwardFallbackSec ?? 10))
   }
   if (callbacks.onSeekTo) {
     bind('seekto', (details) => {
@@ -164,9 +187,5 @@ export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): 
     bind('stop', () => callbacks.onStop?.())
   }
 
-  return () => {
-    if (activeMediaSessionRegistrations.get(ms) !== registration) return
-    activeMediaSessionRegistrations.delete(ms)
-    for (const action of mediaSessionActions) setHandler(action, null)
-  }
+  return cleanup
 }

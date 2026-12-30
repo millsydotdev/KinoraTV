@@ -41,6 +41,16 @@ try {
      const {action,source,rawInput}=e.detail??{}
      if(window.tourAdaptationInput.length<50)window.tourAdaptationInput.push({action,source,rawInput})
    })
+   window.overlay204TrustedInput=[]
+   for(const type of ['keydown','keyup','click','pointerdown','pointerup','pointercancel'])document.addEventListener(type,event=>{
+     if(window.overlay204TrustedInput.length>=100)return
+     const element=event.target instanceof Element?event.target:null
+     const control=element?.closest('button,a,[role="button"]')
+     window.overlay204TrustedInput.push({type,trusted:event.isTrusted,key:event.key??null,
+       controlTag:control?.tagName??null,controlId:control?.id??null,
+       controlClass:typeof control?.className==='string'?control.className:null,
+       pointerType:event.pointerType??null,pointerId:Number.isInteger(event.pointerId)?event.pointerId:null})
+   },true)
 
  },{tv,touch})
  const hit=l=>touch?l.tap():l.click()
@@ -116,5 +126,19 @@ try {
    }
  }
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({adaptation:adaptation||'desktop-escape',foregroundBeforeTour:true,routeRetained:true,exactStep:paused.stepId,protectedState:true}))
+ const trustedInput=await page.evaluate(()=>window.overlay204TrustedInput.filter(e=>e.trusted))
+ const trustedClicks=trustedInput.filter(e=>e.type==='click').length
+ assert.ok(trustedClicks>=3,'Trusted clicks must open the tour, advance to the preview and open/dismiss its dialog')
+ if(touch){
+   assert.ok(trustedInput.some(e=>e.type==='pointerdown'&&e.pointerType==='touch')&&trustedInput.some(e=>e.type==='pointerup'&&e.pointerType==='touch'),
+     'Touch dismissal must retain its actual trusted pointer down/up evidence')
+ }else{
+   assert.ok(trustedInput.some(e=>e.type==='keydown'&&e.key===(tv?'Backspace':'Escape')),
+     'Keyboard dismissal must retain its actual trusted key evidence')
+ }
+ console.log(JSON.stringify({adaptation:adaptation||'desktop-escape',foregroundBeforeTour:true,routeRetained:true,
+   exactStep:paused.stepId,protectedState:true,trustedInput:{clicks:trustedClicks,
+     pointerDowns:trustedInput.filter(e=>e.type==='pointerdown').length,
+     pointerUps:trustedInput.filter(e=>e.type==='pointerup').length,
+     keyboardKeys:trustedInput.filter(e=>e.type==='keydown').map(e=>e.key)}}))
 } finally { await browser.close() }

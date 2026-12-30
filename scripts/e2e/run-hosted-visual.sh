@@ -194,4 +194,26 @@ run_overlay_mode material 300 scripts/e2e/overlay-context-resize.browser.mjs KIN
 run_overlay_mode gesture 360 scripts/e2e/overlay-backdrop-touch-204.browser.mjs
 run_overlay_mode notice-1440 180 scripts/e2e/notification-undo-priority.browser.mjs KINORA_204_WIDTH=1440
 run_overlay_mode notice-390 180 scripts/e2e/notification-undo-priority.browser.mjs KINORA_204_WIDTH=390
+# Extend the same exact-source matrix with the existing real Player drawer and
+# Appearance tour operators. They reuse their production routes and each emit
+# an independent receipt; no synthetic replacement UI is introduced.
+matrix_status=0
+matrix_dir="$KINORA_VISUAL_EVIDENCE/overlay-204/family-matrix"
+if ! mkdir -p "$matrix_dir"; then
+  matrix_status=1
+  status=1
+fi
+KINORA_VISUAL_EVIDENCE="$KINORA_VISUAL_EVIDENCE" \
+  KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
+  KINORA_E2E_DIST_MANIFEST="$overlay_manifest" \
+  KINORA_E2E_DIST_MANIFEST_SHA256="$overlay_manifest_sha" \
+  KINORA_E2E_EVIDENCE_DIR="$matrix_dir" \
+  KINORA_BROWSER_TOOLS="$(dirname "$PW_REQUIRE")/node_modules" \
+  KINORA_CHROMIUM="$KINORA_CHROMIUM" VISUAL_NODE="$VISUAL_NODE" \
+  KINORA_204_EXACT_HOSTED=1 \
+  timeout --kill-after=10 1100 "$VISUAL_NODE" scripts/e2e/overlay-204-family-matrix.browser.mjs \
+  > "$matrix_dir/operator.txt" 2>&1 || matrix_status=$?
+printf '\ncap_seconds=1100 kill_after_seconds=10 exit_status=%s\n' "$matrix_status" \
+  >> "$matrix_dir/operator.txt" || status=1
+if (( matrix_status != 0 )); then status=1; fi
 exit "$status"

@@ -144,6 +144,57 @@ describe('Home Redesign Layout and Visual Composition', () => {
     }
   })
 
+  it('updates the Home hero collection action from its confirmed membership state', async () => {
+    const storage = Array.from({ length: localStorage.length }, (_, index) => {
+      const key = localStorage.key(index)!
+      return [key, localStorage.getItem(key)!] as const
+    })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/']}>
+            <ProfileProvider><StoreProvider initialDemo><LocalMediaProvider><NotificationProvider><ToastProvider>
+              <Home />
+            </ToastProvider></NotificationProvider></LocalMediaProvider></StoreProvider></ProfileProvider>
+          </MemoryRouter>,
+        )
+      })
+      const action = () => host.querySelector<HTMLButtonElement>('.home-btn-bookmark')!
+      const initialLabel = action().getAttribute('aria-label')
+      expect(['Add to Library', 'Add to favourites', 'Remove from watchlist', 'Remove from favourites']).toContain(initialLabel)
+      const initialPressed = action().getAttribute('aria-pressed')
+      expect(['true', 'false']).toContain(initialPressed)
+      const listName = initialLabel?.includes('favourites') ? 'favourites' : 'watchlist'
+
+      await act(async () => action().click())
+      const toggledLabel = initialLabel === 'Add to favourites' ? 'Remove from favourites'
+        : initialLabel === 'Remove from favourites' ? 'Add to favourites'
+          : initialLabel === 'Add to Library' ? 'Remove from watchlist' : 'Add to Library'
+      expect(action().getAttribute('aria-label')).toBe(toggledLabel)
+      expect(action().getAttribute('aria-pressed')).toBe(initialPressed === 'true' ? 'false' : 'true')
+      expect(host.querySelector('.ds-toast-stack')?.textContent).toContain(
+        `${initialPressed === 'true' ? 'Removed from' : 'Added to'} ${listName}`,
+      )
+
+      await act(async () => action().click())
+      expect(action().getAttribute('aria-label')).toBe(initialLabel)
+      expect(action().getAttribute('aria-pressed')).toBe(initialPressed)
+      expect(host.querySelector('.ds-toast-stack')?.textContent).toContain(
+        `${initialPressed === 'true' ? 'Added to' : 'Removed from'} ${listName}`,
+      )
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      for (const key of Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!)) {
+        localStorage.removeItem(key)
+      }
+      for (const [key, value] of storage) localStorage.setItem(key, value)
+    }
+  })
+
   it('renders quick action buttons for navigation without dead links', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>

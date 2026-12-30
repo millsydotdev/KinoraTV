@@ -11,6 +11,7 @@ import { clearTraktTokens } from '../lib/trakt'
 import {createProfilePin,decodeStoredPinHash,verifyProfilePin} from '../lib/profilePin'
 import { hasDuplicateJsonKeys } from '../lib/jsonKeys'
 import { clearPodcastProfile } from './podcastSubscriptions'
+import { retireClientSyncProfile } from '../lib/native'
 import {
   isValidPinFormat,
   isPinVerificationLockedOut,
@@ -593,6 +594,9 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     deletingProfile.current=true
     publishDeletionEpoch(++ownerEpoch.current)
     try{
+    // Retire remote authorization before deleting local profile state. This
+    // IPC is revocation-only and preserves the server's retained profile data.
+    if(!await retireClientSyncProfile(target.id,target.createdAt))return false
     let scopedEntries: Array<[string, string]> = []
     try {
       const suffix = `.${id}`

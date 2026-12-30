@@ -3971,6 +3971,33 @@ export interface TrustedDevice {
   revoked: boolean
 }
 
+export interface ClientSyncHostProfile {
+  id: string
+  createdAt: number
+}
+
+export interface ClientSyncProfileAuthorityStatus {
+  available: boolean
+  configured: boolean
+  generation: number | null
+  profiles: ClientSyncHostProfile[]
+  legacyLibraryAvailable: boolean
+}
+
+export interface ClientSyncDeviceProfileBinding {
+  deviceId: string
+  profileId: string
+  profileCreatedAt: number
+  epoch: number
+}
+
+export interface ClientSyncPrincipalReceipt {
+  profileId: string
+  profileCreatedAt: number
+  epoch: number
+  bindingGeneration: string
+}
+
 export interface AuditedAction {
   id: string
   timestamp: number
@@ -4075,6 +4102,96 @@ export async function getTrustedDevices(strict = false): Promise<TrustedDevice[]
   } catch {
     if (strict) throw new Error('Could not read trusted devices.')
     return []
+  }
+}
+
+export async function getClientSyncProfileAuthority(): Promise<ClientSyncProfileAuthorityStatus | null> {
+  if (!isTauri()) return null
+  try {
+    const result = await invoke<ClientSyncProfileAuthorityStatus>('get_client_sync_profile_authority')
+    if (!result || typeof result.available !== 'boolean' || typeof result.configured !== 'boolean' || typeof result.legacyLibraryAvailable !== 'boolean' ||
+        (result.generation !== null && (!Number.isSafeInteger(result.generation) || result.generation < 0)) ||
+        !Array.isArray(result.profiles) || result.profiles.some(profile =>
+          !profile || typeof profile.id !== 'string' || !Number.isSafeInteger(profile.createdAt) || profile.createdAt < 0)) {
+      throw new Error('invalid receipt')
+    }
+    return result
+  } catch {
+    throw new Error('Could not read native profile protection status.')
+  }
+}
+
+export async function bootstrapClientSyncProfileAuthority(
+  profiles: ClientSyncHostProfile[], ownerPin: string, ownerPinConfirmation: string,
+): Promise<ClientSyncProfileAuthorityStatus> {
+  if (!isTauri()) throw new Error('Profile protection is available only in the native app.')
+  try {
+    return await invoke<ClientSyncProfileAuthorityStatus>('bootstrap_client_sync_profile_authority', {
+      profiles, ownerPin, ownerPinConfirmation,
+    })
+  } catch {
+    throw new Error('Could not set up native profile protection. Check the PIN and try again.')
+  }
+}
+
+export async function refreshClientSyncOwnerProfiles(
+  profiles: ClientSyncHostProfile[], expectedGeneration: number | null, ownerPin: string,
+): Promise<ClientSyncProfileAuthorityStatus> {
+  if (!isTauri()) throw new Error('Profile protection is available only in the native app.')
+  try {
+    return await invoke<ClientSyncProfileAuthorityStatus>('refresh_client_sync_owner_profiles', { profiles, expectedGeneration, ownerPin })
+  } catch {
+    throw new Error('Could not refresh native profile ownership. Confirm the owner PIN and try again.')
+  }
+}
+
+export async function bindClientSyncDeviceProfile(
+  profiles: ClientSyncHostProfile[], deviceId: string, profileId: string,
+  expectedGeneration: number | null, expectedEpoch: number | null, ownerPin: string,
+): Promise<ClientSyncPrincipalReceipt> {
+  if (!isTauri()) throw new Error('Profile protection is available only in the native app.')
+  try {
+    return await invoke<ClientSyncPrincipalReceipt>('bind_client_sync_device_profile', {
+      profiles, deviceId, profileId, expectedGeneration, expectedEpoch, ownerPin,
+    })
+  } catch {
+    throw new Error('Could not bind this device. Confirm the owner PIN and current profile list.')
+  }
+}
+
+export async function getClientSyncDeviceProfileBindings(): Promise<ClientSyncDeviceProfileBinding[]> {
+  if (!isTauri()) return []
+  try {
+    const result = await invoke<ClientSyncDeviceProfileBinding[]>('get_client_sync_device_bindings')
+    if (!Array.isArray(result) || result.some(binding => !binding || typeof binding.deviceId !== 'string' ||
+        typeof binding.profileId !== 'string' || !Number.isSafeInteger(binding.profileCreatedAt) ||
+        !Number.isSafeInteger(binding.epoch))) throw new Error('invalid receipt')
+    return result
+  } catch {
+    throw new Error('Could not read device profile bindings.')
+  }
+}
+
+/** Revokes one exact profile identity without deleting its retained server data. */
+export async function retireClientSyncProfile(profileId: string, profileCreatedAt: number): Promise<boolean> {
+  if (!isTauri()) return true
+  try {
+    return await invoke<boolean>('retire_client_sync_profile', { profileId, profileCreatedAt })
+  } catch {
+    return false
+  }
+}
+
+export async function migrateClientSyncLegacyLibrary(
+  ownerPin: string, profileId: string, profileCreatedAt: number, expectedGeneration: number | null,
+): Promise<ClientSyncProfileAuthorityStatus> {
+  if (!isTauri()) throw new Error('Profile protection is available only in the native app.')
+  try {
+    return await invoke<ClientSyncProfileAuthorityStatus>('migrate_client_sync_legacy_library', {
+      ownerPin, profileId, profileCreatedAt, expectedGeneration,
+    })
+  } catch {
+    throw new Error('Could not migrate the retained server sync data. Confirm the owner PIN and selected profile.')
   }
 }
 

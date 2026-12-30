@@ -88,7 +88,6 @@ export function Setup() {
   useEffect(() => {
     const orientation = window.matchMedia?.('(orientation: landscape)')
     const viewport = window.visualViewport
-    if (!orientation?.addEventListener && !viewport?.addEventListener) return
     let frame = 0
     const keepActiveFieldInView = () => {
       window.cancelAnimationFrame(frame)
@@ -111,11 +110,13 @@ export function Setup() {
       })
     }
     orientation?.addEventListener('change', keepActiveFieldInView)
+    window.addEventListener('resize', keepActiveFieldInView)
     viewport?.addEventListener('resize', keepActiveFieldInView)
     viewport?.addEventListener('scroll', keepActiveFieldInView)
     return () => {
       window.cancelAnimationFrame(frame)
       orientation?.removeEventListener('change', keepActiveFieldInView)
+      window.removeEventListener('resize', keepActiveFieldInView)
       viewport?.removeEventListener('resize', keepActiveFieldInView)
       viewport?.removeEventListener('scroll', keepActiveFieldInView)
     }
@@ -766,6 +767,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
         An index lists sources; it does not supply channels by itself. Only add sources you are allowed to use.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved playlist tells Kinora where to find channels; open a channel in Live TV to check that it plays.</p>
+      <p className="sr-only" role="status" aria-live="polite">{busy === 'direct' ? 'Adding playlist...' : busy === 'index' ? 'Reading source index...' : busy ? 'Adding selected playlist...' : ''}</p>
       <ContextualTip beforeHelp={store.pauseSetup}>Start with a playlist you already have permission to use. You can skip this step and connect a source later. Opening Help saves your setup position first.</ContextualTip>
 
       {!inNativeShell() ? (
@@ -1020,6 +1022,7 @@ function GuideStep({
         Add your guide's .xml or .xml.gz address separately from your channel playlist.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved guide can be matched to channels; it does not verify their streams.</p>
+      <p className="sr-only" role="status" aria-live="polite">{busy ? 'Reading guide...' : ''}</p>
       {existingGuides.length > 0 && <p className="muted">{canCheckGuideMatches
         ? 'Check channel matches and listing availability in TV Guide.'
         : 'Save a channel source before matching this guide to channels.'}</p>}

@@ -102,6 +102,7 @@ test('refuses missing platform, tampered bytes, undeclared file and case-folded 
 });
 test('signed mode requires updater pairs for every platform and hashes generated manifest',t=>{
  const f=fixture(t,true);f.makeAll();consolidate(f.input,f.out,'signed',ctx);
+ assert(!fs.existsSync(path.join(f.out,'latest.json')),'signed package consolidation alone does not create an updater feed');
  // Run the genuine repository generator and note renderer, with explicitly
  // synthetic eligible release metadata in a disposable copy. The current
  // development changelog is deliberately not changed or waived in publishing.
@@ -199,7 +200,7 @@ test('workflow gates guard both signing and writing; configured all-family matri
  assert.deepEqual([...workflow.matchAll(/- platform: '([^']+)'/g)].map(m=>m[1]),Object.keys(platforms));
 });
 
-test('the signed staging job generates, verifies and hashes the native staging feed before publishing',()=>{
+test('signed staging publication keeps four-platform packages and omits the disabled updater feed',()=>{
  const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8').replaceAll('\r\n','\n');
  const workflow=read('.github/workflows/staging.yml');
  const [before,publish,...duplicates]=workflow.split('\n  publish-staging:');
@@ -209,18 +210,17 @@ test('the signed staging job generates, verifies and hashes the native staging f
  const commands=publish.split('\n').map(line=>line.trim()).filter(line=>
   /^node scripts\/(?:staging-artifacts|generate-updater-manifest)\.cjs\b/.test(line)||
   line.startsWith('uses: softprops/action-gh-release@'));
- assert.deepEqual(commands.slice(0,4),[
+ assert.deepEqual(commands.slice(0,2),[
   'node scripts/staging-artifacts.cjs consolidate staging-artifacts staging-dist signed',
-  'node scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest',
-  'node scripts/staging-artifacts.cjs verify-latest staging-dist',
   'node scripts/staging-artifacts.cjs hashes staging-dist',
  ]);
- assert.equal(commands.length,5);
- assert.match(commands[4],/^uses: softprops\/action-gh-release@/);
- const release=publish.slice(publish.indexOf(commands[4]));
+ assert.equal(commands.length,3);
+ assert.match(commands[2],/^uses: softprops\/action-gh-release@/);
+ const release=publish.slice(publish.indexOf(commands[2]));
  assert.match(release,/^ +tag_name: staging-latest$/m);
  assert.match(release,/^ +prerelease: true$/m);
  assert.match(release,/^ +files: \|\n +staging-dist\/\*$/m);
+ assert.doesNotMatch(publish,/generate-updater-manifest|verify-latest|latest\.json/);
  const updater=read('src-tauri/src/updater.rs');
  for(const [config,constant,feed] of [
   ['tauri.conf.json','DEFAULT_UPDATE_ENDPOINT','latest/download/latest.json'],
@@ -235,4 +235,7 @@ test('the signed staging job generates, verifies and hashes the native staging f
   if(config==='tauri.staging.conf.json')
    assert.match(updater,/pub fn updates_enabled\(self\) -> bool \{\s*self == Self::Production\s*\}/);
  }
+ const guide=read('STAGING.md');
+ assert.match(guide,/\*\*Updater Endpoint\*\*[^\n]*Disabled/);
+ assert.match(guide,/does not generate or publish an updater `latest\.json` feed/);
 });

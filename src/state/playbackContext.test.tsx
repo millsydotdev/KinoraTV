@@ -4,18 +4,20 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PlaybackProvider,
+  isPlayerVolumeOwnerCurrent,
   usePlaybackTime,
   useUniversalPlayback,
   type ActiveStreamItem,
   type StreamVariant,
   type UniversalPlaybackContextValue,
+  type PlayerVolumeOwner,
 } from './playbackContext'
 import { addMirror } from '../lib/xtreamFallback'
 import { dispatchKinoraCommand } from '../lib/commands'
 import { executeVoiceAction } from '../lib/voiceCommand'
 import { handleIncomingRemoteCommand } from '../lib/remoteServerSync'
 import { StoreProvider, useStore } from './store'
-import { ProfileProvider, useProfiles } from './profiles'
+import { getProfileRestoreGeneration, ProfileProvider, useProfiles } from './profiles'
 import * as native from '../lib/native'
 import { mediaServerManager } from '../lib/mediaServer'
 import { AudioEnhancer } from '../lib/audioEnhancer'
@@ -33,11 +35,56 @@ describe('Universal PlaybackContext', () => {
   let host: HTMLDivElement
   let root: Root
   let currentContext: UniversalPlaybackContextValue | null = null
+  let currentVolumeOwner: PlayerVolumeOwner | null = null
+
+  it('fences captured volume authority against current provider stream and profile epoch', () => {
+    const expectedStream = { ref: 'watch:one', streamUrl: 'fixture://one', title: 'Fixture' } satisfies ActiveStreamItem
+    const input = {
+      expectedStream,
+      currentStream: expectedStream,
+      expectedProfileId: 'profile-a',
+      currentProfileId: 'profile-a',
+      expectedProfileEpoch: 7,
+      currentProfileIdFromAuthority: 'profile-a',
+      currentProfileEpoch: 7,
+      expectedRestoreGeneration: 11,
+      profileAuthorityCurrent: true,
+      restoreBoundaryCurrent: true,
+      currentRestoreGeneration: 11,
+      playbackReady: true,
+      expectedTelemetryOwner: {} as object,
+      currentTelemetryOwner: null as object | null,
+      expectedVideo: document.createElement('video'),
+      currentVideo: null as HTMLVideoElement | null,
+      leaseActive: true,
+      policyAllowed: true,
+    }
+    input.currentTelemetryOwner = input.expectedTelemetryOwner
+    input.currentVideo = input.expectedVideo
+    expect(isPlayerVolumeOwnerCurrent(input)).toBe(true)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentStream: { ...expectedStream } })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentProfileEpoch: 8 })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentProfileId: 'profile-b' })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentRestoreGeneration: 12 })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, profileAuthorityCurrent: false })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, restoreBoundaryCurrent: false })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, playbackReady: false })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentTelemetryOwner: {} })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, currentVideo: document.createElement('video') })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, leaseActive: false })).toBe(false)
+    expect(isPlayerVolumeOwnerCurrent({ ...input, policyAllowed: false })).toBe(false)
+  })
 
   function TestConsumer({ withVideo = false }: { withVideo?: boolean }) {
     const ctx = useUniversalPlayback()
+    const store = useStore()
+    const profiles = useProfiles()
     useEffect(() => {
       currentContext = ctx
+      const snapshot = profiles.getProfileOwnershipSnapshot()
+      currentVolumeOwner = ctx.activeStream && snapshot?.profileId === store.activeProfile.id
+        ? { stream: ctx.activeStream, profileId: store.activeProfile.id, profileEpoch: snapshot.epoch, restoreGeneration: getProfileRestoreGeneration() }
+        : null
     })
     return withVideo ? <video ref={ctx.videoRef} /> : null
   }
@@ -70,6 +117,33 @@ describe('Universal PlaybackContext', () => {
     expect(currentContext?.telemetryReady).toBe(true)
     return video
   }
+
+  it('rejects a captured provider volume lease after the provider retires its stream', async () => {
+    const previousRegistry = localStorage.getItem('kinora.profiles.v1')
+    const previousActive = localStorage.getItem('kinora.active_profile.v1')
+    seedProfileRegistryFixture()
+    try {
+      await act(async () => root.render(
+        <ProfileProvider><StoreProvider><TestConsumer withVideo /></StoreProvider></ProfileProvider>,
+      ))
+      const video = await openRateDecoder('movie:volume-lease', 'volume-lease')
+      const owner = currentVolumeOwner
+      if (!owner || !currentContext) throw new Error('Expected a current profile and stream owner')
+      const lease = currentContext.acquirePlayerVolumeLease(owner, true)
+      if (!lease) throw new Error('Expected a ready provider volume lease')
+      expect(currentContext.setVolumeForLease(lease, 0.42)).toBe(true)
+      expect(video.volume).toBeCloseTo(0.42)
+      await act(async () => currentContext?.stopPlayback())
+      expect(currentContext?.setVolumeForLease(lease, 0.8)).toBe(false)
+      expect(video.volume).toBeCloseTo(0.42)
+      currentContext?.releasePlayerVolumeLease(lease)
+    } finally {
+      if (previousRegistry === null) localStorage.removeItem('kinora.profiles.v1')
+      else localStorage.setItem('kinora.profiles.v1', previousRegistry)
+      if (previousActive === null) localStorage.removeItem('kinora.active_profile.v1')
+      else localStorage.setItem('kinora.active_profile.v1', previousActive)
+    }
+  })
 
   beforeEach(() => {
     vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
@@ -448,9 +522,16 @@ describe('Universal PlaybackContext', () => {
     // and command authority, not a nested second idle provider/listener.
     await act(async()=>root.render(<StoreProvider><TestConsumer/></StoreProvider>))
     const voice=(command:'pause'|'play')=>executeVoiceAction({type:'playback',command},()=>{})
+    const voicePiP=()=>executeVoiceAction({type:'playback',command:'toggle_pip'},()=>{})
     expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+    expect(voicePiP()).toBe(false);expect(currentContext?.pipMode).toBe('hidden')
     await act(async()=>{ currentContext?.playStream({ref:'movie:voice-owned',title:'Owned stream',streamUrl:'http://kstream.localhost/voice-owned.mp4',isLive:false}) })
     expect(currentContext?.telemetryReady).toBe(false)
+    expect(currentContext?.pipMode).toBe('docked')
+    await act(async()=>{ expect(voicePiP()).toBe(true) })
+    expect(currentContext?.pipMode).toBe('minimized')
+    await act(async()=>{ expect(voicePiP()).toBe(true) })
+    expect(currentContext?.pipMode).toBe('docked')
     const video=currentContext!.videoRef.current!
     let paused=false
     Object.defineProperty(video,'paused',{configurable:true,get:()=>paused})
@@ -482,6 +563,7 @@ describe('Universal PlaybackContext', () => {
     expect([pause.mock.calls.length,play.mock.calls.length]).toEqual(writes)
     await act(async()=>currentContext?.stopPlayback())
     expect(voice('pause')).toBe(false);expect(voice('play')).toBe(false)
+    expect(voicePiP()).toBe(false);expect(currentContext?.pipMode).toBe('hidden')
   })
 
   it.each(['switch', 'switch-back', 'replacement', 'delete-refused', 'restore'] as const)(
@@ -1314,8 +1396,14 @@ describe('Universal PlaybackContext', () => {
   })
 
   it('provides fallback defaults when consumed outside provider', async () => {
+    function PlaybackOnlyConsumer() {
+      const ctx = useUniversalPlayback()
+      useEffect(() => { currentContext = ctx })
+      return null
+    }
+
     await act(async () => {
-      root.render(<TestConsumer />)
+      root.render(<PlaybackOnlyConsumer />)
     })
 
     expect(currentContext).not.toBeNull()

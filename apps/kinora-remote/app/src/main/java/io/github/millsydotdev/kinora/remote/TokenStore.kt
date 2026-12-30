@@ -13,29 +13,32 @@ import javax.crypto.spec.GCMParameterSpec
 internal class TokenStore(context: Context) {
     private val prefs = context.getSharedPreferences("paired_server", Context.MODE_PRIVATE)
 
-    fun save(server: String, fingerprint: String, token: String) {
+    fun save(pairing: SavedPairing) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val encrypted = cipher.doFinal(pairing.token.toByteArray(Charsets.UTF_8))
         check(prefs.edit()
-            .putString("server", server)
-            .putString("fingerprint", fingerprint)
+            .putString("server", pairing.server)
+            .putString("fingerprint", pairing.fingerprint)
             .putString("token", Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP))
+            .putString("capabilities", pairing.capabilities.sorted().joinToString(","))
             .commit())
     }
 
-    fun load(): Triple<String, String, String>? = runCatching {
+    fun load(): SavedPairing? = runCatching {
         val server = prefs.getString("server", null) ?: return null
         val fingerprint = prefs.getString("fingerprint", null) ?: return null
         val blob = Base64.decode(prefs.getString("token", null) ?: return null, Base64.NO_WRAP)
         require(blob.size > 12)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, blob.copyOfRange(0, 12)))
-        Triple(server, fingerprint, String(cipher.doFinal(blob.copyOfRange(12, blob.size)), Charsets.UTF_8))
+        val token = String(cipher.doFinal(blob.copyOfRange(12, blob.size)), Charsets.UTF_8)
+        val capabilities = RemoteCommandPolicy.parseStoredCapabilities(prefs.getString("capabilities", null))
+        SavedPairing(server, fingerprint, token, capabilities)
     }.getOrNull()
 
     fun clear() {
-        prefs.edit().clear().commit()
+        check(prefs.edit().clear().commit()) { "Could not clear the saved pairing." }
         runCatching {
             (KeyStore.getInstance("AndroidKeyStore").apply { load(null) }).deleteEntry(KEY_ALIAS)
         }

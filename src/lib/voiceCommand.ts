@@ -24,6 +24,7 @@ export type VoiceAction =
         | 'mute'
         | 'unmute'
         | 'toggle_mute'
+        | 'toggle_pip'
         | 'volume_up'
         | 'volume_down'
         | 'fullscreen'
@@ -68,6 +69,9 @@ export function parseVoiceIntent(rawTranscript: string): VoiceAction {
   }
   if (clean === 'toggle mute') {
     return { type: 'playback', command: 'toggle_mute' }
+  }
+  if (clean === 'picture in picture' || clean === 'toggle picture in picture' || clean === 'pip') {
+    return { type: 'playback', command: 'toggle_pip' }
   }
   if (clean === 'volume up' || clean === 'turn it up' || clean === 'louder') {
     return { type: 'playback', command: 'volume_up' }
@@ -163,6 +167,9 @@ export function executeVoiceAction(
       }
       if (action.command === 'toggle_mute') {
         return dispatchKinoraCommand({ type: 'toggleMute', payload: {}, source: 'voice' }, { requireHandler: true })
+      }
+      if (action.command === 'toggle_pip') {
+        return dispatchKinoraCommand({ type: 'togglePiP', payload: {}, source: 'voice' }, { requireHandler: true })
       }
       if (action.command === 'fullscreen') {
         return false

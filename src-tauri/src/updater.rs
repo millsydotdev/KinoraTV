@@ -1223,6 +1223,12 @@ pub async fn check_for_updates_in_lane(
     allow_prereleases: bool,
     force: bool,
 ) -> Result<UpdateCheckResult, IngestError> {
+    if !lane.updates_enabled() {
+        return Err(IngestError::new(
+            ErrorCode::Blocked,
+            "Updates are disabled for this installed bundle.",
+        ));
+    }
     let endpoint_override = lane.endpoint(endpoint_override.as_deref(), false)?;
     let policy = Policy::updater();
     check_for_updates_with_lane(
@@ -2217,6 +2223,21 @@ mod tests {
                 .into();
         assert!(prod.validate_manifest(&manifest, false).is_err());
         assert!(prod.validate_asset("https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0/foo%2Fbar.AppImage", "0.7.0", false).is_err());
+    }
+
+    #[tokio::test]
+    async fn disabled_bundle_lanes_refuse_update_discovery_before_network_access() {
+        let cache = UpdaterCache::default();
+        for lane in [UpdateBundleLane::Staging, UpdateBundleLane::Unknown] {
+            let error = check_for_updates_in_lane(&cache, lane, None, "0.7.0", true, false)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Blocked);
+            assert_eq!(
+                error.message,
+                "Updates are disabled for this installed bundle."
+            );
+        }
     }
 
     #[test]

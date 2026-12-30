@@ -7,6 +7,11 @@ import { useFocusTrap } from '../lib/useFocusTrap'
 import { Icon } from './Icon'
 import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import {
+  bindClientSyncDeviceProfile,
+  bootstrapClientSyncProfileAuthority,
+  getClientSyncDeviceProfileBindings,
+  getClientSyncProfileAuthority,
+  migrateClientSyncLegacyLibrary,
   getRemoteServerStatus,
   inNativeShell,
   startRemoteServer,
@@ -14,11 +19,16 @@ import {
   getTrustedDevices,
   revokeTrustedDevice,
   renameTrustedDevice,
+  refreshClientSyncOwnerProfiles,
   getAuditLog,
+  type ClientSyncDeviceProfileBinding,
+  type ClientSyncHostProfile,
+  type ClientSyncProfileAuthorityStatus,
   type RemoteServerStatus,
   type TrustedDevice,
   type AuditedAction,
 } from '../lib/native'
+import { useProfiles } from '../state/profiles'
 import { generateQrMatrix, qrMatrixToSvgPath } from '../lib/qrCode'
 import './RemoteControlModal.css'
 
@@ -39,6 +49,10 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const nativeAvailable = inNativeShell()
+  const { profiles, activeProfile } = useProfiles()
+  const profileSnapshot = useMemo<ClientSyncHostProfile[]>(() => profiles.map(profile => ({
+    id: profile.id, createdAt: profile.createdAt,
+  })), [profiles])
   useFocusTrap(dialogRef, true)
   const [status, setStatus] = useState<RemoteServerStatus | null>(null)
   const [checkingStatus, setCheckingStatus] = useState(nativeAvailable)
@@ -48,8 +62,23 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
   // Do not expose an old actionable device card after a failed or pending read.
   const [deviceRead, setDeviceRead] = useState<RemoteRead<TrustedDevice>>({ status: 'pending' })
   const [auditRead, setAuditRead] = useState<RemoteRead<AuditedAction>>({ status: 'pending' })
+  const [profileAuthorityRead, setProfileAuthorityRead] = useState<
+    | {status:'pending'}
+    | {status:'unavailable'}
+    | {status:'ready';authority:ClientSyncProfileAuthorityStatus;bindings:ClientSyncDeviceProfileBinding[]}
+  >({status:'pending'})
+  const [ownerPin, setOwnerPin] = useState('')
+  const [ownerPinConfirm, setOwnerPinConfirm] = useState('')
+  const [ownerConsent, setOwnerConsent] = useState(false)
+  const [legacyMigrationConsent, setLegacyMigrationConsent] = useState(false)
+  const [legacyMigrationProfileId, setLegacyMigrationProfileId] = useState('')
+  const [bindingSelection, setBindingSelection] = useState<Record<string,string>>({})
   const devices = deviceRead.status === 'ready' ? deviceRead.value : []
   const auditLog = auditRead.status === 'ready' ? auditRead.value : []
+  const profileAuthorityMatches = profileAuthorityRead.status === 'ready' &&
+    profileAuthorityRead.authority.profiles.length === profileSnapshot.length &&
+    profileAuthorityRead.authority.profiles.every((saved, index) =>
+      saved.id === profileSnapshot[index]?.id && saved.createdAt === profileSnapshot[index]?.createdAt)
   const mutationOwner = useRef(false)
   const [deviceMutationPending, setDeviceMutationPending] = useState(false)
   const [activeTab, setActiveTab] = useState<'pairing' | 'devices' | 'audit'>('pairing')
@@ -95,6 +124,19 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
+  const readProfileAuthority = useCallback(async (generation: number) => {
+    setProfileAuthorityRead({status:'pending'})
+    try {
+      const [authority, bindings] = await Promise.all([
+        getClientSyncProfileAuthority(), getClientSyncDeviceProfileBindings(),
+      ])
+      if (generation !== readGeneration.current || !authority) return
+      setProfileAuthorityRead({status:'ready', authority, bindings})
+    } catch {
+      if (generation === readGeneration.current) setProfileAuthorityRead({status:'unavailable'})
+    }
+  }, [])
+
   // Each stream is independently settled; a refused audit must not hide a
   // successful device read, and old responses cannot replace a newer read.
   useEffect(() => {
@@ -102,6 +144,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
     const generation = ++readGeneration.current
     void readDevices(generation)
     void readAudit(generation)
+    void readProfileAuthority(generation)
     void getRemoteServerStatus().catch(() => null).then((res) => {
       if (generation !== readGeneration.current) return
       setStatus(res)
@@ -113,7 +156,114 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
       deviceReadGeneration.current++
       auditReadGeneration.current++
     }
-  }, [nativeAvailable, readDevices, readAudit])
+  }, [nativeAvailable, readDevices, readAudit, readProfileAuthority])
+
+  const refreshProfileAuthority = async () => {
+    const generation = readGeneration.current
+    if (profileAuthorityRead.status !== 'ready' || !profileAuthorityRead.authority.available) {
+      setOperationError('Native profile protection is unavailable. The profile list was not changed.')
+      return
+    }
+    setDeviceMutationPending(true)
+    setOperationError('')
+    try {
+      if (profileAuthorityRead.status !== 'ready') throw new Error('profile authority unavailable')
+      const authority = await refreshClientSyncOwnerProfiles(profileSnapshot, profileAuthorityRead.authority.generation, ownerPin)
+      const bindings = await getClientSyncDeviceProfileBindings()
+      if (generation === readGeneration.current) {
+        setProfileAuthorityRead({status:'ready', authority, bindings})
+        setOwnerPin('')
+        setOperationError('')
+      }
+    } catch {
+      if (generation === readGeneration.current) setOperationError('Could not confirm the current household profile list. Check the owner PIN and try again.')
+    } finally {
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
+    }
+  }
+
+  const bootstrapProfileAuthority = async () => {
+    const generation = readGeneration.current
+    if (!ownerConsent || profileAuthorityRead.status !== 'ready' || !profileAuthorityRead.authority.available || profileAuthorityRead.authority.configured) return
+    setDeviceMutationPending(true)
+    setOperationError('')
+    try {
+      const authority = await bootstrapClientSyncProfileAuthority(profileSnapshot, ownerPin, ownerPinConfirm)
+      if (generation === readGeneration.current) {
+        setProfileAuthorityRead({status:'ready', authority, bindings:[]})
+        setOwnerPin('')
+        setOwnerPinConfirm('')
+        setOwnerConsent(false)
+        setOperationError('')
+      }
+    } catch {
+      if (generation === readGeneration.current) setOperationError('Could not set up native profile protection. Confirm the new owner PIN and try again.')
+    } finally {
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
+    }
+  }
+
+  const bindDeviceProfile = async (deviceId: string) => {
+    const generation = readGeneration.current
+    if (profileAuthorityRead.status !== 'ready' || !profileAuthorityRead.authority.available) {
+      setOperationError('Native profile protection is unavailable. No device binding was changed.')
+      return
+    }
+    const profileId = bindingSelection[deviceId] ?? activeProfile.id
+    const prior = profileAuthorityRead.status === 'ready'
+      ? profileAuthorityRead.bindings.find(binding => binding.deviceId === deviceId) : undefined
+    setDeviceMutationPending(true)
+    setOperationError('')
+    try {
+      await bindClientSyncDeviceProfile(
+        profileSnapshot, deviceId, profileId,
+        profileAuthorityRead.authority.generation, prior?.epoch ?? null, ownerPin,
+      )
+      const [authority, bindings] = await Promise.all([
+        getClientSyncProfileAuthority(), getClientSyncDeviceProfileBindings(),
+      ])
+      if (generation === readGeneration.current && authority) {
+        setProfileAuthorityRead({status:'ready', authority, bindings})
+        setOwnerPin('')
+        setOperationError('')
+      }
+    } catch {
+      if (generation === readGeneration.current) setOperationError('Could not bind this device. Check the owner PIN, device status, and current profile list.')
+    } finally {
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
+    }
+  }
+
+  const migrateLegacyLibrary = async () => {
+    const generation = readGeneration.current
+    const profileId = legacyMigrationProfileId || activeProfile.id
+    if (profileAuthorityRead.status !== 'ready' || !profileAuthorityRead.authority.available) {
+      setOperationError('Native profile protection is unavailable. Retained data was not copied.')
+      return
+    }
+    const selectedProfile = profileSnapshot.find(profile => profile.id === profileId)
+    if (!selectedProfile) {
+      setOperationError('The selected profile is no longer available. Retained data was not copied.')
+      return
+    }
+    setDeviceMutationPending(true)
+    setOperationError('')
+    try {
+      const authority = await migrateClientSyncLegacyLibrary(
+        ownerPin, selectedProfile.id, selectedProfile.createdAt, profileAuthorityRead.authority.generation,
+      )
+      const bindings = await getClientSyncDeviceProfileBindings()
+      if (generation === readGeneration.current) {
+        setProfileAuthorityRead({status:'ready', authority, bindings})
+        setOwnerPin('')
+        setLegacyMigrationConsent(false)
+      }
+    } catch {
+      if (generation === readGeneration.current) setOperationError('Could not copy the retained data. Confirm the owner PIN and selected profile; existing data will remain unchanged on failure.')
+    } finally {
+      if (generation === readGeneration.current) setDeviceMutationPending(false)
+    }
+  }
 
   // Generate QR code SVG
   const qrSvgData = useMemo(() => {
@@ -384,6 +534,79 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
             </>
           ) : activeTab === 'devices' ? (
             <div className="remote-devices-list">
+              {nativeAvailable && (
+                <section className="remote-profile-security" aria-labelledby="client-sync-owner-title">
+                  <h3 id="client-sync-owner-title">Personal library access</h3>
+                  {profileAuthorityRead.status === 'pending' ? (
+                    <p role="status">Checking native profile protection…</p>
+                  ) : profileAuthorityRead.status === 'unavailable' ? (
+                    <p role="alert">Native profile protection is unavailable. Personal library sync stays disabled.</p>
+                  ) : !profileAuthorityRead.authority.available ? (
+                    <div className="remote-profile-warning" role="alert">This platform or native storage cannot durably protect profile data. Personal sync stays disabled here.</div>
+                  ) : !profileAuthorityRead.authority.configured ? (
+                    <>
+                      <p>Set a new owner PIN to protect personal data on paired devices. Existing server data remains unchanged and is not assigned automatically.</p>
+                      <label>
+                        New owner PIN
+                        <input className="remote-url-input" type="password" inputMode="numeric" autoComplete="new-password" value={ownerPin}
+                          onChange={event => setOwnerPin(event.target.value)} aria-label="New native owner PIN" />
+                      </label>
+                      <label>
+                        Confirm owner PIN
+                        <input className="remote-url-input" type="password" inputMode="numeric" autoComplete="new-password" value={ownerPinConfirm}
+                          onChange={event => setOwnerPinConfirm(event.target.value)} aria-label="Confirm native owner PIN" />
+                      </label>
+                      <label>
+                        <input type="checkbox" checked={ownerConsent} onChange={event => setOwnerConsent(event.target.checked)} />
+                        I am the household owner. Import the current profile identities for owner-approved device access.
+                      </label>
+                      <button type="button" className="btn btn-primary btn-small" disabled={!ownerConsent || !ownerPin || !ownerPinConfirm || deviceMutationPending}
+                        onClick={() => void bootstrapProfileAuthority()}>
+                        Set up native profile protection
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p>Native owner protection is set. A device can receive personal data only after an owner PIN confirms its profile binding.</p>
+                      <label>
+                        Owner PIN
+                        <input className="remote-url-input" type="password" inputMode="numeric" autoComplete="current-password" value={ownerPin}
+                          onChange={event => setOwnerPin(event.target.value)} aria-label="Native owner PIN" />
+                      </label>
+                      {!profileAuthorityMatches ? (
+                        <div>
+                          <p role="status">The current household profile list needs owner confirmation before it can authorize a device.</p>
+                          <button type="button" className="btn btn-ghost btn-small" disabled={!ownerPin || deviceMutationPending}
+                            onClick={() => void refreshProfileAuthority()}>
+                            Confirm current profile list
+                          </button>
+                        </div>
+                      ) : null}
+                      <p>Legacy singleton library data is preserved. Rebinding requires the owner PIN and never imports that data into a profile.</p>
+                      {profileAuthorityRead.authority.legacyLibraryAvailable && profileAuthorityMatches && (
+                        <div className="remote-profile-migration">
+                          <p>Old server sync data is available. It can be copied once to one profile after the owner confirms where it belongs. The old copy is retained.</p>
+                          <label htmlFor="legacy-migration-profile">Copy old server data to</label>
+                          <select id="legacy-migration-profile" value={legacyMigrationProfileId || activeProfile.id}
+                            onChange={event => setLegacyMigrationProfileId(event.target.value)}>
+                            {profiles.map(profile => <option key={`${profile.id}:${profile.createdAt}`} value={profile.id}>{profile.name}</option>)}
+                          </select>
+                          <label>
+                            <input type="checkbox" checked={legacyMigrationConsent}
+                              onChange={event => setLegacyMigrationConsent(event.target.checked)} />
+                            I confirm this old personal sync data belongs to the selected profile.
+                          </label>
+                          <button type="button" className="btn btn-ghost btn-small"
+                            disabled={!ownerPin || !legacyMigrationConsent || deviceMutationPending || profiles.length === 0}
+                            onClick={() => void migrateLegacyLibrary()}>
+                            Copy legacy sync data
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
               {deviceRead.status === 'pending' ? (
                 <p className="remote-read-feedback" role="status">Checking trusted devices…</p>
               ) : deviceRead.status === 'unavailable' ? (
@@ -421,6 +644,25 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                         <span>IP: {dev.ipAddress || 'LAN'}</span> &bull;{' '}
                         <span>Capabilities: {dev.capabilities.join(', ')}</span>
                       </div>
+                      {!dev.revoked && dev.capabilities.includes('clientSync') && profileAuthorityRead.status === 'ready' && profileAuthorityRead.authority.configured && (
+                        <div className="remote-device-profile-binding">
+                          <label htmlFor={`profile-binding-${dev.id}`}>Personal data profile</label>
+                          <select id={`profile-binding-${dev.id}`} value={bindingSelection[dev.id] ??
+                            profileAuthorityRead.bindings.find(binding => binding.deviceId === dev.id)?.profileId ?? activeProfile.id}
+                            onChange={event => setBindingSelection(current => ({...current, [dev.id]:event.target.value}))}>
+                            {profiles.map(profile => <option key={`${profile.id}:${profile.createdAt}`} value={profile.id}>{profile.name}</option>)}
+                          </select>
+                          <button type="button" className="btn btn-primary btn-small" disabled={!ownerPin || deviceMutationPending || profiles.length === 0}
+                            onClick={() => void bindDeviceProfile(dev.id)}>
+                            Bind personal data
+                          </button>
+                          {(() => {
+                            const binding = profileAuthorityRead.bindings.find(row => row.deviceId === dev.id)
+                            const bound = binding && profiles.find(profile => profile.id === binding.profileId && profile.createdAt === binding.profileCreatedAt)
+                            return <span role="status">{bound ? `Currently bound to ${bound.name}` : 'No personal data profile is bound'}</span>
+                          })()}
+                        </div>
+                      )}
                     </div>
                     {!dev.revoked && (
                       <div className="remote-device-actions">

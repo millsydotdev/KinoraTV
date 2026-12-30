@@ -6,6 +6,7 @@ import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router-d
 import { BROWSER_VOICE_START_TIMEOUT_MS, BROWSER_VOICE_TERMINAL_TIMEOUT_MS, BROWSER_VOICE_STOP_TIMEOUT_MS } from '../lib/voiceCommand'
 import { VoiceSearchButton } from './VoiceSearchButton'
 import { voiceAndAgentManager } from '../lib/voiceAndAgent'
+import { registerCommandHandler } from '../lib/commands'
 import * as native from '../lib/native'
 import { handleRemoteBack } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -52,6 +53,86 @@ describe('VoiceSearchButton component', () => {
     const btn = host.querySelector('.voice-search-btn')
     expect(btn).toBeTruthy()
     expect(btn?.getAttribute('aria-label')).toBe('Search by voice')
+  })
+
+  it('announces the available voice-input action as capture changes state', async () => {
+    let recognition: { onstart: (() => void) | null; start: () => void; stop: () => void; abort: () => void } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      start = () => {}
+      stop = () => {}
+      abort = () => {}
+      constructor() { recognition = this }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
+    try {
+      await act(async () => root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>))
+      await startBrowser()
+      const button = host.querySelector<HTMLButtonElement>('.voice-search-btn')!
+      expect(button.getAttribute('aria-label')).toBe('Cancel voice input')
+      expect(button.title).toBe('Voice input is starting. Click to cancel.')
+
+      await act(async () => recognition?.onstart?.())
+      expect(button.getAttribute('aria-label')).toBe('Stop voice input')
+      expect(button.title).toBe('Voice input is listening. Click to stop.')
+
+      await act(async () => button.click())
+      expect(button.getAttribute('aria-label')).toBe('Cancel voice input')
+      expect(button.title).toBe('Voice input is finishing. Click to cancel.')
+      await act(async () => button.click())
+      expect(button.getAttribute('aria-label')).toBe('Search by voice')
+    } finally { delete (window as any).SpeechRecognition }
+  })
+
+  it('requires Run approval before dispatching a reviewed picture-in-picture command', async () => {
+    let recognition: {
+      onstart: (() => void) | null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+      abort: () => void
+    } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onend: (() => void) | null = null
+      start = () => {}
+      stop = () => {}
+      abort = () => {}
+      constructor() { recognition = this }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
+    const handlePiP = vi.fn()
+    const unregister = registerCommandHandler('togglePiP', handlePiP)
+    try {
+      await act(async () => root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>))
+      await startBrowser()
+      await act(async () => recognition?.onstart?.())
+      await act(async () => {
+        recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'picture in picture' } }] })
+        recognition?.onend?.()
+      })
+
+      const review = host.querySelector('[aria-label="Review voice command"]')!
+      expect(review.textContent).toContain('picture in picture')
+      expect(review.textContent).toContain('Playback: toggle pip')
+      expect(review.textContent).toContain('Run voice command')
+      expect(handlePiP).not.toHaveBeenCalled()
+
+      const run = [...review.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Run voice command')!
+      await act(async () => run.click())
+      expect(handlePiP).toHaveBeenCalledOnce()
+      const dispatchedCall = handlePiP.mock.calls[0]
+      expect(dispatchedCall).toBeDefined()
+      expect(dispatchedCall?.[0]).toMatchObject({ type: 'togglePiP', source: 'voice' })
+      expect(host.querySelector('[aria-label="Review voice command"]')).toBeNull()
+    } finally {
+      unregister()
+      delete (window as any).SpeechRecognition
+    }
   })
 
   it('displays tooltip message when clicked outside speech recognition support', async () => {

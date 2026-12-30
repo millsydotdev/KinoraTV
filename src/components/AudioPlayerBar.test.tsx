@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
@@ -12,6 +13,9 @@ import { StoreProvider, useStore } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { deleteCustomArtwork, saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
+import { registerMediaSessionHandlers } from '../lib/mediaSession'
+import { requestAudioNowPlaying } from '../lib/audioNowPlaying'
+import { reportInputActivity, resetInputModality } from '../lib/inputManager'
 
 const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -119,8 +123,10 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     })
     host.remove()
     document.body.replaceChildren()
+    window.history.replaceState({}, '', '/')
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    resetInputModality()
   })
 
   // Deterministic component-only decoder event emulation. The compiled browser
@@ -756,6 +762,98 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     } finally {
       if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
       else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('does not let retiring audio cleanup clear a newer Media Session owner', async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      metadata: null as MediaMetadata | null,
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    const newerPlay = vi.fn()
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={{ ...sampleTrack, mediaType: 'music' }} isPlaying
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+      await settle()
+      expect(handlers.has('play')).toBe(true)
+
+      const unregisterNewerOwner = registerMediaSessionHandlers({
+        onPlay: newerPlay,
+        onPause: () => {},
+        onSeekForward: () => {},
+        onSeekBackward: () => {},
+        onSeekTo: () => {},
+        onPreviousTrack: () => {},
+        onNextTrack: () => {},
+        onStop: () => {},
+      })
+      const newerMetadata = { title: 'Current owner' } as MediaMetadata
+      session.metadata = newerMetadata
+      session.playbackState = 'playing'
+      const newerHandlers = new Map(handlers)
+      const newerPlayHandler = handlers.get('play')
+      expect(newerPlayHandler).toBeDefined()
+
+      await act(async () => root.render(null))
+      expect([...handlers]).toEqual([...newerHandlers])
+      expect(handlers.get('play')).toBe(newerPlayHandler)
+      expect(session.metadata).toBe(newerMetadata)
+      expect(session.playbackState).toBe('playing')
+      await act(async () => newerPlayHandler!({ action: 'play' }))
+      expect(newerPlay).toHaveBeenCalledTimes(1)
+      unregisterNewerOwner()
+      expect(handlers.has('play')).toBe(false)
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('clears its metadata, playback state, and all transport actions on current-owner cleanup', async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      metadata: null as MediaMetadata | null,
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    const previousMetadata = Object.getOwnPropertyDescriptor(globalThis, 'MediaMetadata')
+    Object.defineProperty(globalThis, 'MediaMetadata', {
+      value: class TestMediaMetadata { constructor(readonly init: MediaMetadataInit) {} },
+      configurable: true,
+    })
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={{ ...sampleTrack, mediaType: 'music' }} isPlaying
+        queue={[{ ...sampleTrack, id: 'queued-next', mediaType: 'music' }]}
+        onPlayNext={() => {}}
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+      await settle()
+      expect(session.metadata).not.toBeNull()
+      expect(session.playbackState).toBe('playing')
+      for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto']) {
+        expect(handlers.has(action as MediaSessionAction)).toBe(true)
+      }
+
+      await act(async () => root.render(null))
+      expect(session.metadata).toBeNull()
+      expect(session.playbackState).toBe('none')
+      expect(handlers.size).toBe(0)
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+      if (previousMetadata) Object.defineProperty(globalThis, 'MediaMetadata', previousMetadata)
+      else Reflect.deleteProperty(globalThis, 'MediaMetadata')
     }
   })
 
@@ -1564,6 +1662,47 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(overlay).not.toBeNull()
     expect(bar.contains(overlay)).toBe(false)
     expect(overlay.parentElement).toBe(document.body)
+  })
+
+  it('returns focus to the current route when the page that opened shared Now Playing has unmounted', async () => {
+    function SourceRoute() {
+      const navigate = useNavigate()
+      return <main>
+        <button type="button" onClick={(event) => requestAudioNowPlaying(sampleTrack.id, event.currentTarget)}>Open Now Playing</button>
+        <button type="button" onClick={() => navigate('/podcasts')}>Go to Podcasts</button>
+      </main>
+    }
+    function PodcastsRoute() {
+      return <main>
+        <h1 className="page-title" tabIndex={-1} data-nav-default="true">Podcasts</h1>
+        <button type="button">Browse podcasts</button>
+      </main>
+    }
+    await act(async () => root.render(<MemoryRouter initialEntries={['/radio']}>
+      <Routes>
+        <Route path="/radio" element={<SourceRoute />} />
+        <Route path="/podcasts" element={<PodcastsRoute />} />
+      </Routes>
+      <AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />
+    </MemoryRouter>))
+    await settle()
+
+    const opener = document.querySelector<HTMLButtonElement>('main button')!
+    await act(async () => opener.click())
+    await settle()
+    expect(document.querySelector('[role="dialog"][aria-label="Now Playing: Example Jazz FM"]')).not.toBeNull()
+
+    await act(async () => document.querySelector<HTMLButtonElement>('main button:nth-of-type(2)')!.click())
+    await settle()
+    expect(opener.isConnected).toBe(false)
+    window.history.replaceState({}, '', '/podcasts')
+    reportInputActivity({ action: 'down', source: 'keyboard', profile: 'keyboard', deviceLabel: 'route-focus-test', rawInput: 'ArrowDown' })
+    const close = document.querySelector<HTMLButtonElement>('[aria-label="Close now playing overlay"]')!
+    await act(async () => close.click())
+    await settle()
+
+    expect(document.activeElement).toBe(document.querySelector('.page-title'))
+    window.history.replaceState({}, '', '/')
   })
 
   it('closes the Rust stream session explicitly on Stop and enforces mutual exclusion with active video', async () => {

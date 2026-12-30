@@ -210,10 +210,11 @@ describe('a new user', () => {
     expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
   })
 
-  it('keeps a focused setup field visible when the mobile visual viewport resizes without rotating', async () => {
+  it('keeps a focused setup field visible on window and visual viewport resize without rotating', async () => {
     const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
     const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
     const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 360, width: 390, scale: 1 })
+    const windowAdd = vi.spyOn(window, 'addEventListener')
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
     try {
@@ -224,10 +225,20 @@ describe('a new user', () => {
       field.focus()
       const scrollIntoView = vi.fn()
       field.scrollIntoView = scrollIntoView
+      const windowRemove = vi.spyOn(window, 'removeEventListener')
+      const resizeHandlers = windowAdd.mock.calls
+        .filter(([type]) => type === 'resize')
+        .map(([, handler]) => handler)
       vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({
         x: 0, y: 420, top: 420, right: 300, bottom: 460, left: 0, width: 300, height: 40,
         toJSON: () => ({}),
       })
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
 
       await act(async () => {
         viewport.height = 250
@@ -237,6 +248,13 @@ describe('a new user', () => {
 
       expect(document.activeElement).toBe(field)
       expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+      const mountedRoot = root
+      await act(async () => mountedRoot.unmount())
+      root = createRoot(document.createElement('div'))
+      expect(resizeHandlers.length).toBeGreaterThan(0)
+      expect(resizeHandlers.some((handler) => windowRemove.mock.calls.some(([type, removed]) => type === 'resize' && removed === handler))).toBe(true)
+      windowRemove.mockRestore()
+      windowAdd.mockRestore()
     } finally {
       if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth)
       else Reflect.deleteProperty(window, 'innerWidth')
@@ -416,6 +434,7 @@ describe('a new user', () => {
     const writes=native.saveSources.mock.calls.length
     const busyButton=[...document.querySelectorAll<HTMLButtonElement>('.setup-row')].find(el=>el.textContent?.includes('United States'))
     expect(busyButton?.disabled).toBe(true)
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Adding selected playlist...')
     native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
     await act(async()=>reject(new Error('Authored storage refusal')));await settle()
     expect(text()).toContain('Kinora read the playlist but could not save it')
@@ -483,6 +502,7 @@ describe('a new user', () => {
     await click('Easy Setup')
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
     await click('Load Source Index')
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Reading source index...')
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
 
     await act(async () => { finishIndex(sampleIndex); await Promise.resolve() })
@@ -854,6 +874,7 @@ describe('a new user', () => {
       await click(add)
       expect(fetch).toHaveBeenCalledOnce()
       expect(text()).toContain(pending)
+      expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain(pending)
       const epoch = profileControls!.getProfileOwnershipSnapshot()!.epoch
       await act(async () => {
         profileControls!.switchProfile('second')
@@ -890,6 +911,7 @@ describe('a new user', () => {
     await setInput('input[placeholder*="epg.xml.gz"]', 'https://epg.example.com/guide.xml.gz')
     await click('Add XMLTV Guide')
     expect(text()).toContain('Reading guide...')
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Reading guide...')
 
     let nextProfileId = ''
     await act(async () => { nextProfileId = profileControls!.addProfile('Kids', true).id })

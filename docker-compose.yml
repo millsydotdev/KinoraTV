@@ -18,9 +18,10 @@ services:
     build:
       context: ./docker/fixtures
       dockerfile: Dockerfile
-    container_name: kinora-fixtures
+      secrets:
+        - runner-ca
     ports:
-      - "${FIXTURE_PORT:-18765}:18765"
+      - "127.0.0.1:${FIXTURE_PORT:-18765}:18765"
     environment:
       - FIXTURE_HOST=0.0.0.0
       - FIXTURE_PORT=18765
@@ -45,9 +46,10 @@ services:
     build:
       context: .
       target: web-dev
-    container_name: kinora-web
+      secrets:
+        - runner-ca
     ports:
-      - "${WEB_PORT:-5199}:5199"
+      - "127.0.0.1:${WEB_PORT:-5199}:5199"
     environment:
       - NODE_ENV=development
       - VITE_DEV_HOST=0.0.0.0
@@ -57,7 +59,6 @@ services:
       - ./index.html:/app/index.html:ro
       - ./vite.config.ts:/app/vite.config.ts:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
-      - /app/node_modules
     depends_on:
       fixtures:
         condition: service_healthy
@@ -83,7 +84,6 @@ services:
       target: builder
       secrets:
         - runner-ca
-    container_name: kinora-test-runner
     profiles:
       - test
     environment:
@@ -109,7 +109,6 @@ services:
       target: builder
       secrets:
         - runner-ca
-    container_name: kinora-package-builder
     profiles:
       - build
     environment:

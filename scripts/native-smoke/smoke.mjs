@@ -3050,6 +3050,84 @@ try {
     assert.ok(await until(`!document.querySelector(${JSON.stringify(matchRuleCard)})`))
     assert.deepEqual(await nativeRules(),[])
     assert.deepEqual(diskRules(),[])
+
+    // Exercise retention protection and quota cleanup with two genuinely
+    // captured loopback HLS recordings. Start and stop through the live player;
+    // accept media only after the native worker has written nonempty segments.
+    const invokeDvr=async(command,args={})=>{
+      const receipt=await jsAsync(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke(arguments[0],arguments[1]).then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,command,args)
+      assert.ok(Object.hasOwn(receipt,'value'),'Native DVR operation failed: '+command+' '+receipt.error)
+      return receipt.value
+    }
+    const captureLive=async(label)=>{
+      const channelId=await watch('Fixture Live DVR')
+      assert.ok(channelId,'Authored fixture DVR channel was not mounted in the live player')
+      const button='button[data-testid="player-record-btn"]'
+      assert.ok(await until(`(()=>{const b=document.querySelector(${JSON.stringify(button)});return b&&!b.disabled&&b.getAttribute('aria-label')==='Record live TV'})()`,15000),'Real player Record Live TV control was not available')
+      const logPath=path.join(process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke','fixture.log')
+      const before=fs.existsSync(logPath)?fs.statSync(logPath).size:0
+      await clickStableNative(button,'dvr075-'+label+'-start',{route:`/watch/${encodeURIComponent('channel:'+channelId)}`})
+      const active=await until(`(()=>{const rows=window.__kinora_store?.recordings??[];const found=rows.filter(r=>r.channelId===${JSON.stringify(channelId)}&&r.status==='recording'&&r.scheduledCapture===false);return found.length===1?found[0]:null})()`,15000)
+      assert.ok(active?.id,'Real player action did not create one exact live capture owner')
+      const deadline=Date.now()+20000
+      let manifest='',segments=[]
+      while(Date.now()<deadline){
+        const rows=await nativeRead('dvr_get_recordings'),matches=rows.filter(r=>r.id===active.id&&r.status==='recording'&&r.channelId===channelId)
+        assert.equal(matches.length,1,'Live capture owner changed before media arrived')
+        assert.ok(active.filePath&&fs.existsSync(active.filePath),'Native recorder did not create its owned playlist')
+        manifest=fs.readFileSync(active.filePath,'utf8')
+        segments=manifest.split(/\r?\n/).filter(line=>line&&!line.startsWith('#')).map(line=>path.resolve(path.dirname(active.filePath),line))
+        if(segments.length&&segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188))break
+        await wait(250)
+      }
+      assert.ok(segments.length&&segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188),'No nonempty HLS media segment was captured from the authored loopback stream')
+      const trace=fs.existsSync(logPath)?fs.readFileSync(logPath).subarray(before).toString('utf8'):''
+      assert.match(trace,/ GET \/live-dvr\/index\.m3u8(?:[? ]|$)/,'Native capture never requested the authored live playlist')
+      assert.match(trace,/ GET \/long\/seg\d+\.ts(?:[? ]|$)/,'Native capture never fetched an authored media segment')
+      await clickStableNative(button,'dvr075-'+label+'-stop',{route:`/watch/${encodeURIComponent('channel:'+channelId)}`})
+      const done=await until(`(()=>{const rows=window.__kinora_store?.recordings??[];const found=rows.filter(r=>r.id===${JSON.stringify(active.id)}&&r.channelId===${JSON.stringify(channelId)}&&r.status==='completed');return found.length===1?found[0]:null})()`,15000)
+      assert.ok(done?.filePath&&done.durationSecs>0&&done.fileSizeBytes>0,'Real stop did not finalize a completed recording with media')
+      const saved=fs.readFileSync(done.filePath,'utf8')
+      assert.match(saved,/#EXT-X-ENDLIST/,'Completed recording playlist was not finalized')
+      assert.ok(segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188),'Completed recording lost a captured media segment')
+      return done
+    }
+    const protectedCapture=await captureLive('protected')
+    const protectedRow=await invokeDvr('dvr_protect_recording',{recordingId:protectedCapture.id,isProtected:true})
+    assert.equal(protectedRow.isProtected,true)
+    assert.ok(fs.existsSync(protectedCapture.filePath))
+    const unprotectedCapture=await captureLive('quota')
+    assert.notEqual(protectedCapture.id,unprotectedCapture.id)
+    assert.ok(unprotectedCapture.fileSizeBytes>1)
+    const beforeQuotaIds=[protectedCapture.id,unprotectedCapture.id]
+    const beforeQuotaNative=(await nativeRead('dvr_get_recordings')).filter(r=>beforeQuotaIds.includes(r.id))
+    const beforeQuotaDisk=diskRows().filter(r=>beforeQuotaIds.includes(r.id))
+    for(const capture of [protectedCapture,unprotectedCapture]){
+      assert.equal(beforeQuotaNative.filter(r=>r.id===capture.id).length,1,'Exact completed native owner missing before quota cleanup')
+      assert.equal(beforeQuotaDisk.filter(r=>r.id===capture.id).length,1,'Exact completed durable owner missing before quota cleanup')
+      assert.equal(beforeQuotaNative.find(r=>r.id===capture.id)?.status,'completed')
+      assert.equal(beforeQuotaDisk.find(r=>r.id===capture.id)?.status,'completed')
+      assert.equal(beforeQuotaNative.find(r=>r.id===capture.id)?.filePath,capture.filePath)
+      assert.equal(beforeQuotaDisk.find(r=>r.id===capture.id)?.filePath,capture.filePath)
+    }
+    const pressure={...await nativeRead('dvr_get_config'),maxStorageBytes:1,minFreeDiskSpaceBytes:0,autoDeleteUnprotected:true,retentionDays:30}
+    assert.deepEqual(await invokeDvr('dvr_save_config',{config:pressure}),pressure)
+    const cleanupDeadline=Date.now()+65000
+    let surviving=[]
+    while(Date.now()<cleanupDeadline){
+      surviving=(await nativeRead('dvr_get_recordings')).filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id))
+      const persisted=diskRows().filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id))
+      if(surviving.length===1&&surviving[0].id===protectedCapture.id&&persisted.length===1&&persisted[0].id===protectedCapture.id&&!fs.existsSync(unprotectedCapture.filePath))break
+      await wait(500)
+    }
+    assert.equal(surviving.length,1,'Quota cleanup did not remove the exact unprotected completed recording')
+    assert.equal(surviving[0].id,protectedCapture.id,'Quota cleanup removed or replaced the protected recording owner')
+    assert.equal(surviving[0].isProtected,true)
+    assert.deepEqual(diskRows().filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id)).map(r=>r.id),[protectedCapture.id])
+    assert.ok(fs.existsSync(protectedCapture.filePath),'Protected recording media was removed under quota pressure')
+    assert.equal(fs.existsSync(unprotectedCapture.filePath),false,'Unprotected completed recording media survived quota cleanup')
+    ok('dvr075 production HLS completion and background quota cleanup preserve protected owner',true)
+    note('dvr075 actual capture receipt',JSON.stringify({protectedId:protectedCapture.id,protectedBytes:protectedCapture.fileSizeBytes,protectedDuration:protectedCapture.durationSecs,quotaId:unprotectedCapture.id,quotaBytes:unprotectedCapture.fileSizeBytes,quotaDuration:unprotectedCapture.durationSecs,configuredQuota:pressure.maxStorageBytes,cleanup:'background native DVR tick'}))
   }
 
   if (phase === 'dvr') {

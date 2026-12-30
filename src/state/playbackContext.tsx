@@ -152,6 +152,50 @@ export interface ActiveStreamItem {
   edl?: EdlEntry[] | string
 }
 
+export interface PlayerVolumeOwner {
+  stream: ActiveStreamItem
+  profileId: string
+  profileEpoch: number | null
+  restoreGeneration: number
+}
+
+export interface PlayerVolumeLease {
+  owner: PlayerVolumeOwner
+  telemetryOwner: object
+  video: HTMLVideoElement
+  policyAllowed: boolean
+}
+
+export function isPlayerVolumeOwnerCurrent(input: {
+  expectedStream: ActiveStreamItem
+  currentStream: ActiveStreamItem | null
+  expectedProfileId: string
+  currentProfileId: string
+  expectedProfileEpoch: number | null
+  currentProfileIdFromAuthority: string | null
+  currentProfileEpoch: number | null
+  expectedRestoreGeneration: number
+  profileAuthorityCurrent: boolean
+  restoreBoundaryCurrent: boolean
+  currentRestoreGeneration: number
+  playbackReady: boolean
+  expectedTelemetryOwner: object
+  currentTelemetryOwner: object | null
+  expectedVideo: HTMLVideoElement
+  currentVideo: HTMLVideoElement | null
+  leaseActive: boolean
+  policyAllowed: boolean
+}): boolean {
+  return input.currentStream === input.expectedStream &&
+    input.currentProfileId === input.expectedProfileId &&
+    input.currentProfileIdFromAuthority === input.expectedProfileId &&
+    input.currentProfileEpoch === input.expectedProfileEpoch &&
+    input.profileAuthorityCurrent && input.restoreBoundaryCurrent &&
+    input.currentRestoreGeneration === input.expectedRestoreGeneration && input.playbackReady &&
+    input.currentTelemetryOwner === input.expectedTelemetryOwner && input.currentVideo === input.expectedVideo &&
+    input.leaseActive && input.policyAllowed
+}
+
 type NativeLiveAdmissionReceipt = {
   event: 'live-admission-retired'
   wallClockMs: number
@@ -246,6 +290,10 @@ export interface UniversalPlaybackContextValue {
   togglePlay: () => void
   toggleMute: () => void
   setVolume: (v: number) => void
+  acquirePlayerVolumeLease: (owner: PlayerVolumeOwner, policyAllowed: boolean) => PlayerVolumeLease | null
+  releasePlayerVolumeLease: (lease: PlayerVolumeLease) => void
+  setVolumeForLease: (lease: PlayerVolumeLease, v: number) => boolean
+  toggleMuteForLease: (lease: PlayerVolumeLease) => boolean
   setAudioTrack: (id: number) => void
   setSubtitleTrack: (id: number) => void
   setLevel: (id: number) => void
@@ -555,6 +603,81 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   )
   const playbackRef = useRef(playback)
   playbackRef.current = playback
+  const playerVolumeLeases = useRef(new Set<PlayerVolumeLease>())
+  const isVolumeOwnerCurrent = useCallback((owner: PlayerVolumeOwner) => {
+    try {
+      const snapshot = profileAuthorityRef.current.getProfileOwnershipSnapshot()
+      const video = videoRef.current
+      const telemetryOwner = playbackRef.current.telemetryOwner
+      if (!video || !telemetryOwner) return false
+      return isPlayerVolumeOwnerCurrent({
+      expectedStream: owner.stream,
+      currentStream: activeStreamRef.current,
+      expectedProfileId: owner.profileId,
+      currentProfileId: storeRef.current.activeProfile.id,
+      expectedProfileEpoch: owner.profileEpoch,
+      currentProfileIdFromAuthority: snapshot?.profileId ?? null,
+      currentProfileEpoch: snapshot?.epoch ?? null,
+      expectedRestoreGeneration: owner.restoreGeneration,
+      currentRestoreGeneration: getProfileRestoreGeneration(),
+      profileAuthorityCurrent: profileAuthorityRef.current.isProfileOwnershipCurrent(),
+      restoreBoundaryCurrent: isProfileStoreMutationAllowed(),
+      playbackReady: playbackRef.current.ready,
+      expectedTelemetryOwner: telemetryOwner,
+      currentTelemetryOwner: telemetryOwner,
+      expectedVideo: video,
+      currentVideo: video,
+      leaseActive: true,
+      policyAllowed: true,
+      })
+    } catch { return false }
+  }, [])
+  const acquirePlayerVolumeLease = useCallback((owner: PlayerVolumeOwner, policyAllowed: boolean): PlayerVolumeLease | null => {
+    const video = videoRef.current
+    const telemetryOwner = playbackRef.current.telemetryOwner
+    if (!policyAllowed || !video || !telemetryOwner || playbackRef.current.telemetryReady !== true || !isVolumeOwnerCurrent(owner)) return null
+    const lease: PlayerVolumeLease = { owner, telemetryOwner, video, policyAllowed }
+    playerVolumeLeases.current.add(lease)
+    return lease
+  }, [isVolumeOwnerCurrent])
+  const releasePlayerVolumeLease = useCallback((lease: PlayerVolumeLease) => {
+    playerVolumeLeases.current.delete(lease)
+  }, [])
+  const isVolumeLeaseCurrent = useCallback((lease: PlayerVolumeLease) => {
+    try {
+      const snapshot = profileAuthorityRef.current.getProfileOwnershipSnapshot()
+      return isPlayerVolumeOwnerCurrent({
+      expectedStream: lease.owner.stream,
+      currentStream: activeStreamRef.current,
+      expectedProfileId: lease.owner.profileId,
+      currentProfileId: storeRef.current.activeProfile.id,
+      expectedProfileEpoch: lease.owner.profileEpoch,
+      currentProfileIdFromAuthority: snapshot?.profileId ?? null,
+      currentProfileEpoch: snapshot?.epoch ?? null,
+      expectedRestoreGeneration: lease.owner.restoreGeneration,
+      currentRestoreGeneration: getProfileRestoreGeneration(),
+      profileAuthorityCurrent: profileAuthorityRef.current.isProfileOwnershipCurrent(),
+      restoreBoundaryCurrent: isProfileStoreMutationAllowed(),
+      playbackReady: playbackRef.current.ready && playbackRef.current.telemetryReady === true,
+      expectedTelemetryOwner: lease.telemetryOwner,
+      currentTelemetryOwner: playbackRef.current.telemetryOwner as object | null,
+      expectedVideo: lease.video,
+      currentVideo: videoRef.current,
+      leaseActive: playerVolumeLeases.current.has(lease),
+      policyAllowed: lease.policyAllowed,
+      })
+    } catch { return false }
+  }, [])
+  const setVolumeForLease = useCallback((lease: PlayerVolumeLease, value: number) => {
+    if (!isVolumeLeaseCurrent(lease) || !Number.isFinite(value)) return false
+    playbackRef.current.setVolume(Math.max(0, Math.min(1, value)))
+    return true
+  }, [isVolumeLeaseCurrent])
+  const toggleMuteForLease = useCallback((lease: PlayerVolumeLease) => {
+    if (!isVolumeLeaseCurrent(lease)) return false
+    playbackRef.current.toggleMute()
+    return true
+  }, [isVolumeLeaseCurrent])
   const progressOwnerCurrent=useCallback((admission:PlaybackProgressAdmission|null,stream:ActiveStreamItem,video:HTMLVideoElement,reporter:typeof playback)=>{
     return !!admission&&reporter.progressAdmission===admission&&admission.isCurrent()&&activeStreamRef.current===stream&&videoRef.current===video&&
       playbackRef.current.telemetryOwner===reporter.telemetryOwner
@@ -1544,8 +1667,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     })
 
     const unregPip = registerCommandHandler('togglePiP', (cmd) => {
-      if (cmd.payload?.state) {
-        setPipMode(cmd.payload.state)
+      const requestedState = cmd.payload?.state
+      if (requestedState !== 'hidden' && !activeStreamRef.current) return false
+      if (requestedState) {
+        setPipMode(requestedState)
       } else {
         setPipMode((curr) => (curr === 'docked' ? 'minimized' : curr === 'minimized' ? 'docked' : 'docked'))
       }
@@ -1691,6 +1816,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     togglePlay: playback.togglePlay,
     toggleMute: playback.toggleMute,
     setVolume: playback.setVolume,
+    acquirePlayerVolumeLease,
+    releasePlayerVolumeLease,
+    setVolumeForLease,
+    toggleMuteForLease,
     setAudioTrack: playback.setAudioTrack,
     setSubtitleTrack: playback.setSubtitleTrack,
     setLevel: playback.setLevel,
@@ -1755,6 +1884,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     playback.togglePlay,
     playback.toggleMute,
     playback.setVolume,
+    acquirePlayerVolumeLease,
+    releasePlayerVolumeLease,
+    setVolumeForLease,
+    toggleMuteForLease,
     playback.setAudioTrack,
     playback.setSubtitleTrack,
     playback.setLevel,
@@ -1836,6 +1969,10 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   togglePlay: () => {},
   toggleMute: () => {},
   setVolume: () => {},
+  acquirePlayerVolumeLease: () => null,
+  releasePlayerVolumeLease: () => {},
+  setVolumeForLease: () => false,
+  toggleMuteForLease: () => false,
   setAudioTrack: () => {},
   setSubtitleTrack: () => {},
   setLevel: () => {},

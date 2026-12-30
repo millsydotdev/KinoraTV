@@ -8,6 +8,7 @@ import {
   makeMediaServerMusicStreamRef,
   mediaServerMusicAudioTrack,
   parseMediaServerMusicStreamRef,
+  resolveMediaServerSmartMusic,
   readMusicTrack,
 } from './musicCatalogue'
 import type {MediaServerConfig,MediaServerType} from './types'
@@ -33,6 +34,46 @@ beforeEach(()=>localStorage.clear())
 afterEach(()=>vi.unstubAllGlobals())
 
 describe('owned media-server music metadata is separate from video and transport',()=>{
+  it('evaluates a device-local smart rule only against the exact server and library catalogue',()=>{
+    const source=(id:string,artist:string,album:string,trackNumber:number,discNumber:number)=>readMusicTrack({
+      Type:'Audio',MediaType:'Audio',Id:id,Name:'Track '+id,Artists:[artist],Album:album,IndexNumber:trackNumber,ParentIndexNumber:discNumber,
+    },'jellyfin','source-a',musicLibrary.id)
+    const catalogue={serverId:'source-a',serverType:'jellyfin' as const,libraryId:musicLibrary.id,catalogueGeneration:'generation-1',tracks:[
+      source('disc-2','Fixture Artist','Night Set',1,2),source('disc-1-2','Fixture Artist','Night Set',2,1),
+      source('disc-1-1','Fixture Artist','Night Set',1,1),source('sibling','Other Artist','Other Album',1,1),
+    ]}
+    expect(resolveMediaServerSmartMusic({name:'Set',field:'artist',query:' fixture artist ',sort:'album'},catalogue))
+      .toMatchObject({count:3,tracks:[{id:'disc-1-1'},{id:'disc-1-2'},{id:'disc-2'}]})
+    expect(resolveMediaServerSmartMusic({name:'Other',field:'any',query:'other',sort:'title'},catalogue))
+      .toMatchObject({count:1,tracks:[{id:'sibling'}]})
+    const crossed={...catalogue,tracks:[...catalogue.tracks,{...catalogue.tracks[0]!,serverId:'source-b'}]}
+    expect(()=>resolveMediaServerSmartMusic({name:'Set',field:'any',query:'track',sort:'title'},crossed))
+      .toThrow('Invalid current media-server music catalogue.')
+  })
+
+  it('reports every smart-rule match while limiting the selectable server queue to 500 tracks',()=>{
+    const tracks=Array.from({length:505},(_,index)=>readMusicTrack({
+      Type:'Audio',MediaType:'Audio',Id:`cap-${String(index).padStart(3,'0')}`,Name:`Owned ${String(index).padStart(3,'0')}`,
+      Artists:['Fixture Artist'],Album:'Cap Set',IndexNumber:index+1,
+    },'jellyfin','source-a',musicLibrary.id))
+    const result=resolveMediaServerSmartMusic({name:'All owned',field:'artist',query:'Fixture Artist',sort:'title'},
+      {serverId:'source-a',serverType:'jellyfin',libraryId:musicLibrary.id,catalogueGeneration:'generation-cap',tracks})
+    expect(result.count).toBe(505)
+    expect(result.tracks).toHaveLength(500)
+    expect(result.tracks[0]?.id).toBe('cap-000')
+    expect(result.tracks.at(-1)?.id).toBe('cap-499')
+  })
+
+  it.each(['jellyfin','emby','plex'] as const)('%s adapter output can feed the exact-owner local smart-rule contract',async type=>{
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(page(type,[track(type,'rule-'+type)],0,1)))
+    const tracks=await adapter(type).getMusicTracks(musicLibrary.id,'source-a',()=>true)
+    expect(tracks).toHaveLength(1)
+    expect(tracks[0]).toMatchObject({serverId:'source-a',serverType:type,libraryId:musicLibrary.id})
+    expect(resolveMediaServerSmartMusic({name:'Owned',field:'any',query:'authored',sort:'title'},
+      {serverId:'source-a',serverType:type,libraryId:musicLibrary.id,catalogueGeneration:'adapter-test',tracks}))
+      .toMatchObject({count:1,tracks:[{id:'rule-'+type,serverType:type}]})
+  })
+
   it.each(['jellyfin','emby','plex'] as const)('%s walks a complete exact track query and drops transport/path/credential fields',async type=>{
     const fetch=vi.fn().mockResolvedValueOnce(page(type,Array.from({length:200},(_,i)=>track(type,'track-'+i)),0,201))
       .mockResolvedValueOnce(page(type,[track(type,'last')],200,201))

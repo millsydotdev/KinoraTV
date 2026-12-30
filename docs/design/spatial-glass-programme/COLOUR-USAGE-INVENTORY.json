@@ -4,12 +4,12 @@
   "sourceRoots": [
     "src/"
   ],
-  "recordCount": 8976,
+  "recordCount": 8988,
   "summary": {
     "brand asset": 31,
     "cinematic context": 1190,
-    "configurable appearance": 3593,
-    "legacy or erroneous declaration": 2517,
+    "configurable appearance": 3597,
+    "legacy or erroneous declaration": 2525,
     "media artwork": 620,
     "official classification asset": 70,
     "semantic status": 935,
@@ -47948,9 +47948,207 @@
       "reviewNote": null
     },
     {
-      "id": "clr-ee3963f4f0a8da7e",
+      "id": "clr-785a242c5f40db7e",
       "file": "src/components/RemoteControlModal.css",
-      "line": 275,
+      "line": 266,
+      "selector": ".remote-profile-security",
+      "property": "border",
+      "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.12))",
+      "colors": [
+        "rgba(255, 255, 255, 0.12)"
+      ],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-8ac161047067971e",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 267,
+      "selector": ".remote-profile-security",
+      "property": "border-radius",
+      "value": "8px",
+      "colors": [],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-7e4a5b36edb790ce",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 268,
+      "selector": ".remote-profile-security",
+      "property": "background",
+      "value": "rgba(255, 255, 255, 0.035)",
+      "colors": [
+        "rgba(255, 255, 255, 0.035)"
+      ],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-d5b63a7328746b72",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 283,
+      "selector": ".remote-device-profile-binding select",
+      "property": "color",
+      "value": "var(--text-primary, #fff)",
+      "colors": [
+        "#fff"
+      ],
+      "classification": "configurable appearance",
+      "reason": "A semantic role or theme-owned value follows the resolved palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "configurable appearance",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-d3a29ea97553bc94",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 284,
+      "selector": ".remote-device-profile-binding select",
+      "property": "background",
+      "value": "var(--surface-2, #20202a)",
+      "colors": [
+        "#20202a"
+      ],
+      "classification": "configurable appearance",
+      "reason": "A semantic role or theme-owned value follows the resolved palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "configurable appearance",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-f18a373d3f486a5a",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 285,
+      "selector": ".remote-device-profile-binding select",
+      "property": "border",
+      "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.16))",
+      "colors": [
+        "rgba(255, 255, 255, 0.16)"
+      ],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-8ad703ed6b23a341",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 286,
+      "selector": ".remote-device-profile-binding select",
+      "property": "border-radius",
+      "value": "6px",
+      "colors": [],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-ef2521d5a01ce05b",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 295,
+      "selector": ".remote-profile-migration",
+      "property": "border-top",
+      "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.12))",
+      "colors": [
+        "rgba(255, 255, 255, 0.12)"
+      ],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-a62a6c75dd1906d8",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 301,
+      "selector": ".remote-profile-migration select",
+      "property": "color",
+      "value": "var(--text-primary, #fff)",
+      "colors": [
+        "#fff"
+      ],
+      "classification": "configurable appearance",
+      "reason": "A semantic role or theme-owned value follows the resolved palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "configurable appearance",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-b85efd01f1e577b4",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 302,
+      "selector": ".remote-profile-migration select",
+      "property": "background",
+      "value": "var(--surface-2, #20202a)",
+      "colors": [
+        "#20202a"
+      ],
+      "classification": "configurable appearance",
+      "reason": "A semantic role or theme-owned value follows the resolved palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "configurable appearance",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-8edaa88e3dd9de8a",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 303,
+      "selector": ".remote-profile-migration select",
+      "property": "border",
+      "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.16))",
+      "colors": [
+        "rgba(255, 255, 255, 0.16)"
+      ],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-d01e0bd0baf07168",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 304,
+      "selector": ".remote-profile-migration select",
+      "property": "border-radius",
+      "value": "6px",
+      "colors": [],
+      "classification": "legacy or erroneous declaration",
+      "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-1bf0f6e0756c4e7a",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 323,
       "selector": ".device-name-row",
       "property": "color",
       "value": "var(--text-primary, #ffffff)",
@@ -47965,9 +48163,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-2f213f2babb3bb13",
+      "id": "clr-c6655e1d3336f55a",
       "file": "src/components/RemoteControlModal.css",
-      "line": 281,
+      "line": 329,
       "selector": ".device-badge",
       "property": "border-radius",
       "value": "4px",
@@ -47980,9 +48178,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-9cc02ba8b3209473",
+      "id": "clr-2596aece45a3046f",
       "file": "src/components/RemoteControlModal.css",
-      "line": 282,
+      "line": 330,
       "selector": ".device-badge",
       "property": "background",
       "value": "var(--accent-soft, color-mix(in oklab, var(--accent) 15%, transparent))",
@@ -47998,9 +48196,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-3d7c97dc447e765e",
+      "id": "clr-c8576e8a3b4422e0",
       "file": "src/components/RemoteControlModal.css",
-      "line": 283,
+      "line": 331,
       "selector": ".device-badge",
       "property": "color",
       "value": "var(--accent-text, #ff6b73)",
@@ -48015,9 +48213,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-763ccd7d207a66a6",
+      "id": "clr-aaebe45e9b5f3524",
       "file": "src/components/RemoteControlModal.css",
-      "line": 289,
+      "line": 337,
       "selector": ".device-meta-row",
       "property": "color",
       "value": "var(--text-muted, #94a3b8)",
@@ -48032,9 +48230,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-fd07fe67f9c98d40",
+      "id": "clr-0fead0a30428d83a",
       "file": "src/components/RemoteControlModal.css",
-      "line": 294,
+      "line": 342,
       "selector": ".audit-table",
       "property": "border-collapse",
       "value": "collapse",
@@ -48047,9 +48245,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-c6e391e8b21266d3",
+      "id": "clr-1554722fd3c92589",
       "file": "src/components/RemoteControlModal.css",
-      "line": 303,
+      "line": 351,
       "selector": ".audit-table th",
       "property": "border-bottom",
       "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.1))",
@@ -48064,9 +48262,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-927032af62fd7108",
+      "id": "clr-5616d11b4b2fac84",
       "file": "src/components/RemoteControlModal.css",
-      "line": 304,
+      "line": 352,
       "selector": ".audit-table th",
       "property": "color",
       "value": "var(--text-muted, #94a3b8)",
@@ -48081,9 +48279,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-6d3b4a1081935be1",
+      "id": "clr-00438baf1444f126",
       "file": "src/components/RemoteControlModal.css",
-      "line": 310,
+      "line": 358,
       "selector": ".audit-table td",
       "property": "border-bottom",
       "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.05))",
@@ -48098,9 +48296,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-f8f1f73812e528b7",
+      "id": "clr-7308b2ca5c10f5c6",
       "file": "src/components/RemoteControlModal.css",
-      "line": 311,
+      "line": 359,
       "selector": ".audit-table td",
       "property": "color",
       "value": "var(--text-primary, #ffffff)",
@@ -48115,9 +48313,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-05a88a053fd086c7",
+      "id": "clr-1d694b388262f65b",
       "file": "src/components/RemoteControlModal.css",
-      "line": 323,
+      "line": 371,
       "selector": ".remote-modal-footer",
       "property": "border-top",
       "value": "1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))",
@@ -48132,9 +48330,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-d4255e28d5046648",
+      "id": "clr-4e0b3cfb5f57a862",
       "file": "src/components/RemoteControlModal.css",
-      "line": 324,
+      "line": 372,
       "selector": ".remote-modal-footer",
       "property": "background",
       "value": "rgba(0, 0, 0, 0.2)",
@@ -48149,9 +48347,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-6f7c4283d593a2d8",
+      "id": "clr-6566b9559dc03dcf",
       "file": "src/components/RemoteControlModal.css",
-      "line": 333,
+      "line": 381,
       "selector": ".remote-read-feedback",
       "property": "color",
       "value": "var(--text-2)",
@@ -48164,9 +48362,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-9271660f8fcce162",
+      "id": "clr-189bc7383ef5d665",
       "file": "src/components/RemoteControlModal.css",
-      "line": 334,
+      "line": 382,
       "selector": ".remote-read-feedback",
       "property": "background",
       "value": "var(--surface-2)",
@@ -48179,9 +48377,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-bc42818f233365e3",
+      "id": "clr-6c61f02ecc9f53a7",
       "file": "src/components/RemoteControlModal.css",
-      "line": 335,
+      "line": 383,
       "selector": ".remote-read-feedback",
       "property": "border",
       "value": "1px solid var(--line-strong)",
@@ -48194,9 +48392,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-ac4efb6ed869212d",
+      "id": "clr-7bf442330503d86a",
       "file": "src/components/RemoteControlModal.css",
-      "line": 336,
+      "line": 384,
       "selector": ".remote-read-feedback",
       "property": "border-radius",
       "value": "var(--r-m)",
@@ -48209,9 +48407,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-8b79537b33857e55",
+      "id": "clr-8f42b3f4b7982ccc",
       "file": "src/components/RemoteControlModal.css",
-      "line": 351,
+      "line": 399,
       "selector": ".remote-modal-card button:focus-visible, .remote-modal-card input:focus-visible",
       "property": "outline-offset",
       "value": "-3px",
@@ -48224,9 +48422,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-beb3f29490d15505",
+      "id": "clr-a03a432e53aac470",
       "file": "src/components/RemoteControlModal.css",
-      "line": 399,
+      "line": 447,
       "selector": ".audit-table tbody tr",
       "property": "border",
       "value": "1px solid var(--line)",
@@ -48239,24 +48437,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-34516bfb3937ae95",
+      "id": "clr-98d363c5c804e71b",
       "file": "src/components/RemoteControlModal.css",
-      "line": 400,
-      "selector": ".audit-table tbody tr",
-      "property": "background",
-      "value": "var(--surface-2)",
-      "colors": [],
-      "classification": "configurable appearance",
-      "reason": "A semantic role or theme-owned value follows the resolved palette.",
-      "sourceKind": "stylesheet declaration",
-      "automaticClassification": "configurable appearance",
-      "reviewStatus": "unverified consumer",
-      "reviewNote": null
-    },
-    {
-      "id": "clr-c1bf2c799220f509",
-      "file": "src/components/RemoteControlModal.css",
-      "line": 400,
+      "line": 448,
       "selector": ".audit-table tbody tr",
       "property": "border-radius",
       "value": "var(--r-m)",
@@ -48269,9 +48452,24 @@
       "reviewNote": null
     },
     {
-      "id": "clr-8b1e0df417e08623",
+      "id": "clr-f2ab8b0e65fdbd34",
       "file": "src/components/RemoteControlModal.css",
-      "line": 404,
+      "line": 448,
+      "selector": ".audit-table tbody tr",
+      "property": "background",
+      "value": "var(--surface-2)",
+      "colors": [],
+      "classification": "configurable appearance",
+      "reason": "A semantic role or theme-owned value follows the resolved palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "configurable appearance",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-2346a3e33e801e9a",
+      "file": "src/components/RemoteControlModal.css",
+      "line": 452,
       "selector": ".audit-table td",
       "property": "border-bottom",
       "value": "0",
@@ -48284,9 +48482,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-31fb9a2f087036fe",
+      "id": "clr-60ad3d1cac3a0233",
       "file": "src/components/RemoteControlModal.css",
-      "line": 407,
+      "line": 455,
       "selector": ".audit-cell-label",
       "property": "color",
       "value": "var(--text-2)",
@@ -48299,9 +48497,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-ec3e5eb8455a4fd5",
+      "id": "clr-139e39e9b0816655",
       "file": "src/components/RemoteControlModal.tsx",
-      "line": 323,
+      "line": 473,
       "selector": "<path d={qrSvgData.path} fill=\"#0d0f14\" />",
       "property": "inline or source color",
       "value": "#0d0f14",
@@ -48316,9 +48514,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-9b1af49e82690e28",
+      "id": "clr-045ebc549479fcf3",
       "file": "src/components/RemoteControlModal.tsx",
-      "line": 418,
+      "line": 641,
       "selector": "{dev.revoked && <span style={{ color: '#ef4444', fontSize: '0.75rem' }}>(Revoked)</span>}",
       "property": "inline or source color",
       "value": "#ef4444",
@@ -48333,9 +48531,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-a4c4ddadc8359291",
+      "id": "clr-b8ce5e4c881ad047",
       "file": "src/components/RemoteControlModal.tsx",
-      "line": 463,
+      "line": 705,
       "selector": "style={{ color: '#ef4444' }}",
       "property": "inline or source color",
       "value": "#ef4444",
@@ -48350,9 +48548,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-66b2773f016743a2",
+      "id": "clr-315d5e20da92b04d",
       "file": "src/components/RemoteControlModal.tsx",
-      "line": 502,
+      "line": 744,
       "selector": "<td role=\"cell\" style={{ color: a.status === 'success' ? '#10b981' : '#f59e0b' }}>",
       "property": "inline or source color",
       "value": "#f59e0b",
@@ -48367,9 +48565,9 @@
       "reviewNote": null
     },
     {
-      "id": "clr-9a5a5d2f80c52b24",
+      "id": "clr-f47a5e505c530a78",
       "file": "src/components/RemoteControlModal.tsx",
-      "line": 502,
+      "line": 744,
       "selector": "<td role=\"cell\" style={{ color: a.status === 'success' ? '#10b981' : '#f59e0b' }}>",
       "property": "inline or source color",
       "value": "#10b981",
@@ -116922,21 +117120,6 @@
       "reviewNote": null
     },
     {
-      "id": "clr-4006547ae6e86665",
-      "file": "src/screens/Setup.css",
-      "line": 493,
-      "selector": ".setup-tv-actions > *",
-      "property": "backdrop-filter",
-      "value": "blur(18px) saturate(1.1)",
-      "colors": [],
-      "classification": "media artwork",
-      "reason": "The source artwork supplies its own palette.",
-      "sourceKind": "stylesheet declaration",
-      "automaticClassification": "media artwork",
-      "reviewStatus": "unverified consumer",
-      "reviewNote": null
-    },
-    {
       "id": "clr-6fde66e41ed5d087",
       "file": "src/screens/Setup.css",
       "line": 493,
@@ -116987,12 +117170,12 @@
       "reviewNote": null
     },
     {
-      "id": "clr-e17d5b0d90c4dc5f",
+      "id": "clr-cb0f53dab16021d2",
       "file": "src/screens/Setup.css",
       "line": 493,
       "selector": ".setup-tv-actions > *",
-      "property": "-webkit-backdrop-filter",
-      "value": "blur(18px) saturate(1.1)",
+      "property": "backdrop-filter",
+      "value": "var(--material-filter-effective-global, blur(18px) saturate(1.1))",
       "colors": [],
       "classification": "media artwork",
       "reason": "The source artwork supplies its own palette.",
@@ -117013,6 +117196,21 @@
       "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
       "sourceKind": "stylesheet declaration",
       "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-ed037e198d557954",
+      "file": "src/screens/Setup.css",
+      "line": 493,
+      "selector": ".setup-tv-actions > *",
+      "property": "-webkit-backdrop-filter",
+      "value": "var(--material-filter-effective-global, blur(18px) saturate(1.1))",
+      "colors": [],
+      "classification": "media artwork",
+      "reason": "The source artwork supplies its own palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "media artwork",
       "reviewStatus": "unverified consumer",
       "reviewNote": null
     },
@@ -117143,21 +117341,6 @@
       "reviewNote": null
     },
     {
-      "id": "clr-0c17e7ae5e577463",
-      "file": "src/screens/Setup.css",
-      "line": 502,
-      "selector": ".setup-interest",
-      "property": "-webkit-backdrop-filter",
-      "value": "blur(18px) saturate(1.08)",
-      "colors": [],
-      "classification": "media artwork",
-      "reason": "The source artwork supplies its own palette.",
-      "sourceKind": "stylesheet declaration",
-      "automaticClassification": "media artwork",
-      "reviewStatus": "unverified consumer",
-      "reviewNote": null
-    },
-    {
       "id": "clr-26955f6f8f31aff0",
       "file": "src/screens/Setup.css",
       "line": 502,
@@ -117190,21 +117373,6 @@
       "reviewNote": null
     },
     {
-      "id": "clr-a1e1c5e7cba3f323",
-      "file": "src/screens/Setup.css",
-      "line": 502,
-      "selector": ".setup-interest",
-      "property": "backdrop-filter",
-      "value": "blur(18px) saturate(1.08)",
-      "colors": [],
-      "classification": "media artwork",
-      "reason": "The source artwork supplies its own palette.",
-      "sourceKind": "stylesheet declaration",
-      "automaticClassification": "media artwork",
-      "reviewStatus": "unverified consumer",
-      "reviewNote": null
-    },
-    {
       "id": "clr-d850492078462256",
       "file": "src/screens/Setup.css",
       "line": 502,
@@ -117219,6 +117387,36 @@
       "reason": "Fixed color remains in the production surface; review before changing its functional or brand meaning.",
       "sourceKind": "stylesheet declaration",
       "automaticClassification": "legacy or erroneous declaration",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-d85dc10b1c50007a",
+      "file": "src/screens/Setup.css",
+      "line": 502,
+      "selector": ".setup-interest",
+      "property": "backdrop-filter",
+      "value": "var(--material-filter-effective-global, blur(18px) saturate(1.08))",
+      "colors": [],
+      "classification": "media artwork",
+      "reason": "The source artwork supplies its own palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "media artwork",
+      "reviewStatus": "unverified consumer",
+      "reviewNote": null
+    },
+    {
+      "id": "clr-f7d6e09e0237721e",
+      "file": "src/screens/Setup.css",
+      "line": 502,
+      "selector": ".setup-interest",
+      "property": "-webkit-backdrop-filter",
+      "value": "var(--material-filter-effective-global, blur(18px) saturate(1.08))",
+      "colors": [],
+      "classification": "media artwork",
+      "reason": "The source artwork supplies its own palette.",
+      "sourceKind": "stylesheet declaration",
+      "automaticClassification": "media artwork",
       "reviewStatus": "unverified consumer",
       "reviewNote": null
     },

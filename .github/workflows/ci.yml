@@ -83,8 +83,10 @@ jobs:
     # 240 + 240 + 300 + 360 + 180 + 180 seconds, plus six 10-second
     # kill reserves: exactly 26 additional minutes, no prior cap changed.
     # Required #258 real CDATA product acceptance adds 110 seconds plus its
-    # 10-second kill reserve; preserve the existing 94-minute budget.
-    timeout-minutes: 96
+    # 10-second kill reserve; preserve the existing 94-minute budget. P01
+    # adds the separate 226 and general route witnesses (up to 10 minutes)
+    # plus two kill reserves and preview setup; add a 12-minute envelope.
+    timeout-minutes: 108
     permissions:
       contents: read
     steps:
@@ -120,6 +122,10 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
           google-chrome --version > "$RUNNER_TEMP/kinora-visual-evidence/browser.txt"
+      - name: Check P01 inventory and receipt joins
+        id: visual_p01_unit
+        shell: bash
+        run: node --test scripts/p01-production-inventory.node-test.cjs scripts/e2e/p01-production-route-mount.node-test.cjs
       - name: Install locked dependencies and build the actual app
         id: visual_build
         shell: bash
@@ -174,6 +180,37 @@ jobs:
               VISUAL_NODE="$8" PW_REQUIRE="$9" \
               bash scripts/e2e/run-hosted-visual.sh
           ' _ "$uid" "$gid" "$visual_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json"
+      # Separate P01 step runs after the #204 overlay matrix without editing
+      # its family list or re-running another operator over these routes.
+      - name: P01 full production route and nested Settings mount witness
+        id: visual_p01_route
+        if: always() && steps.visual_build.outcome == 'success' && steps.visual_playwright.outcome == 'success'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          uid=$(id -u)
+          gid=$(id -g)
+          node_bin=$(command -v node)
+          chrome_bin=$(command -v google-chrome)
+          evidence="$RUNNER_TEMP/kinora-visual-evidence"
+          route_home="$RUNNER_TEMP/kinora-p01-route-home"
+          mkdir -p "$route_home" "$evidence/p01-route-mount"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            { ip -o link show; ip route show; ip -6 route show; } > "$5/p01-route-mount/network.txt"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
+              PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$3" TMPDIR="$3" \
+              KINORA_VISUAL_ROOT="$4" KINORA_VISUAL_EVIDENCE="$5" \
+              KINORA_EXPECTED_SHA="$6" KINORA_CHROMIUM="$7" \
+              VISUAL_NODE="$8" PW_REQUIRE="$9" KINORA_226_HLS_DIR="${10}" \
+              bash scripts/e2e/run-p01-production-route-mount.sh
+          ' _ "$uid" "$gid" "$route_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json" "$RUNNER_TEMP/kinora-visual-home/kinora-cast-203-hls"
       - name: Bind visual evidence to exact revision
         id: visual_bind
         if: always()
@@ -758,6 +795,26 @@ jobs:
       - name: Build packages
         run: npm run tauri:build -- --no-sign
 
+      - name: Create and verify package SHA-256 manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=src-tauri/target/release/bundle
+          cd "$bundle"
+          mapfile -d '' formats < <(find . -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+          found=0
+          for format in "${formats[@]}"; do
+            mapfile -d '' packages < <(find "$format" -mindepth 1 -maxdepth 1 -type f -name '*.*' ! -name 'SHA256SUMS.txt' -print0 | sort -z)
+            if ((${#packages[@]} == 0)); then continue; fi
+            found=1
+            (
+              cd "$format"
+              mapfile -d '' local_packages < <(find . -maxdepth 1 -type f -name '*.*' ! -name 'SHA256SUMS.txt' -print0 | sort -z)
+              printf '%s\0' "${local_packages[@]}" | xargs -0 sha256sum > SHA256SUMS.txt
+              sha256sum --check SHA256SUMS.txt
+            )
+          done
+          test "$found" -eq 1
       - name: Upload CI Packages Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

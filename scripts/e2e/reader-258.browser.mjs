@@ -436,7 +436,7 @@ try{
    await handle.evaluate(el=>{el.__reader258Touch?.controller.abort();delete el.__reader258Touch})
    await handle.dispose()
   }
-  const next=button(e,'Next page')
+  const next=button(e,'Next section')
   const nextHandle=await next.elementHandle({timeout:remaining()});assert.ok(nextHandle)
   try{
    // An observer only: no dispatch, focus, scroll mutation or product helper.
@@ -523,7 +523,7 @@ try{
  // Exercise actual stored bookmark navigation and deletion, not synthetic app state.
  await hit(button(e,'Bookmark'))
  await e.getByRole('status').filter({hasText:'Bookmarked Section 2'}).waitFor()
- await hit(button(e,'Previous page'))
+ await hit(button(e,'Previous section'))
  await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
  await hit(contentsToggle)
  // Search state is retained while the panel is closed; clear user input before

@@ -135,6 +135,29 @@ try{
     }
     // Normal Home shell is the first navigation owner; no direct specialist URL bypass.
     await page.goto(new URL('/',origin).href)
+    const homeHero=main.locator('[data-tour="home-featured"]')
+    await homeHero.waitFor()
+    const homeHeading=homeHero.getByRole('heading',{level:1})
+    await homeHeading.waitFor()
+    const homeTitle=(await homeHeading.innerText()).trim()
+    assert.ok(homeTitle,'The completed sample/profile setup must mount a real Home hero')
+    const homeTabs=homeHero.getByRole('tablist',{name:'Hero slides',exact:true}).getByRole('tab')
+    const homeSlideCount=await homeTabs.count()
+    assert.ok(homeSlideCount===0||homeSlideCount>=2,'Home omits carousel controls unless multiple slides exist')
+    let homeInteraction='no carousel controls for this profile’s available Home content'
+    if(homeSlideCount>1){
+     const before=await homeTabs.evaluateAll(tabs=>tabs.findIndex(tab=>tab.getAttribute('aria-selected')==='true'))
+     assert.ok(before>=0,'Home hero has one selected slide')
+     await hit(button('Next slide',homeHero))
+     const expectedSlide=(before+1)%homeSlideCount
+     await page.waitForFunction(expected=>{
+      const tabs=[...document.querySelectorAll('[data-tour="home-featured"] [role="tablist"][aria-label="Hero slides"] [role="tab"]')]
+      return tabs.findIndex(tab=>tab.getAttribute('aria-selected')==='true')===expected
+     },expectedSlide)
+     homeInteraction=`trusted Next slide selected ${expectedSlide+1}/${homeSlideCount}`
+    }
+    const homeRoute={path:'/',heading:homeTitle,slideCount:homeSlideCount,interaction:homeInteraction}
+    await take('home','hero')
     for(const v of variants){
      const nav=w===390?page.getByRole('dialog',{name:'Navigation menu',exact:true}):page.locator('aside.sidebar')
      if(w===390){await hit(button('Open menu'));await nav.waitFor()}
@@ -224,12 +247,62 @@ try{
      assert.deepEqual(await read(),baseline,'Read-only browse and dismiss must not alter Owner or Guest data')
      records.push({route:v.route,mode,w,initialCount:initial.length,selectedTitle:name,role,provenance,narrow,restoredAfterReset:true,resetFocus,profileDataUnchanged:true})
     }
+    let profileSwitchRoute=null
+    if(authored){
+     const switchProfile=async(from,to,id)=>{
+      await hit(button('Profile: '+from))
+      const menu=page.getByRole('menu',{name:'Profile Switcher',exact:true})
+      await menu.waitFor()
+      await hit(menu.getByRole('menuitem',{name:to,exact:true}))
+      await page.waitForFunction(id=>localStorage.getItem('kinora.active_profile.v1')===id,id)
+      await button('Profile: '+to).waitFor()
+     }
+     await switchProfile('Authored S02 Owner','Authored S02 Guest',guest)
+     await page.waitForFunction(title=>![...document.querySelectorAll('.media-result-section .res-card-name')].some(n=>n.textContent.trim()===title),variants[2].ownTitle)
+     const guestAll=main.getByRole('radiogroup',{name:'View filter',exact:true}).getByRole('radio',{name:'All results',exact:true})
+     if(await guestAll.getAttribute('aria-checked')!=='true')await hit(guestAll)
+     await guestAll.waitFor({state:'visible'})
+     await page.waitForFunction(()=>[...document.querySelectorAll('[role="radiogroup"][aria-label="View filter"] [role="radio"][aria-checked="true"]')].some(r=>r.textContent.trim()==='All results'))
+     await main.getByRole('heading',{name:/^Discovery sources/}).waitFor()
+     const guestGaming=await cardNames()
+     assert.ok(guestGaming.includes(variants[2].publicTitle))
+     assert.ok(!guestGaming.includes(variants[2].ownTitle),'The owner-only Gaming entry must not leak into Guest')
+     const profileNav=w===390?page.getByRole('dialog',{name:'Navigation menu',exact:true}):page.locator('aside.sidebar')
+     if(w===390){await hit(button('Open menu'));await profileNav.waitFor()}
+     const discover=button('Discover',profileNav)
+     if(await discover.getAttribute('aria-expanded')!=='true')await hit(discover)
+     const cultureLink=profileNav.getByRole('link',{name:'Culture & Arts',exact:true})
+     await hit(cultureLink)
+     await page.waitForURL(new URL('/culture',origin).href)
+     if(w===390)await profileNav.waitFor({state:'hidden'})
+     await heading('Art, Culture and Performance').waitFor()
+     await hit(main.getByRole('radiogroup',{name:'View filter',exact:true}).getByRole('radio',{name:'Saved (1)',exact:true}))
+     await main.getByRole('heading',{name:/^Saved discovery sources/}).waitFor()
+     assert.deepEqual(await cardNames(),[sentinel],'Guest sees only the Guest-owned Culture entry')
+     await switchProfile('Authored S02 Guest','Authored S02 Owner',owned)
+     await page.waitForFunction(title=>[...document.querySelectorAll('.media-result-section .res-card-name')].some(n=>n.textContent.trim()===title),variants[0].ownTitle)
+     await main.getByRole('heading',{name:/^Saved discovery sources/}).waitFor()
+     assert.deepEqual(await cardNames(),[variants[0].ownTitle],'Returning Owner sees only the Owner-owned Culture entry')
+     assert.ok(!(await cardNames()).includes(sentinel))
+     assert.deepEqual(await read(),baseline,'Profile overlay switching changes active owner only and preserves both authored catalogs')
+     profileSwitchRoute={from:owned,to:guest,roundTrip:true,guestCulture:[sentinel],ownerCulture:[variants[0].ownTitle]}
+    }
+    const watchBefore=await read()
+    const watchPath='/watch/s02-missing-reference'
+    await page.goto(new URL(watchPath,origin).href)
+    await heading('Nothing to play here').waitFor()
+    assert.equal(new URL(page.url()).pathname,watchPath)
+    assert.match(await main.innerText(),/does not point to anything in the current catalogue/i)
+    assert.equal(await page.locator('video,audio').count(),0)
+    assert.deepEqual(await read(),watchBefore,'An unresolved Player route must not mutate sample or profile-owned discovery data')
+    const watchRoute={path:watchPath,state:'Nothing to play here',mediaElements:0,profileDataUnchanged:true}
+    await take('watch','unresolved-reference')
     // Image previews from the static directory may attempt artwork EGRESS: all were aborted before request.
     // Checks/assets never turn into a provider API, media fetch, cross-origin document, or popup.
     assert.deepEqual(network.filter(r=>r.type!=='image'),[])
     assert.deepEqual(popups,[]);assert.equal(context.pages().length,1)
     assert.deepEqual(errors,[])
-    report.observations.push({w,mode,records,blockedArtworkHosts:[...new Set(network.map(x=>x.host))],allowedProviderRequests:0})
+    report.observations.push({w,mode,home:homeRoute,profileSwitch:profileSwitchRoute,watch:watchRoute,records,blockedArtworkHosts:[...new Set(network.map(x=>x.host))],allowedProviderRequests:0})
    }catch(error){
     await take('matrix','failure').catch(()=>{})
     report.failures.push({w,mode,error:error.stack??String(error),errors,records,network,popups})
