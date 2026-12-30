@@ -184,6 +184,7 @@ impl RecordingGeneration {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingLineageOwner {
@@ -191,6 +192,7 @@ pub struct RecordingLineageOwner {
     pub generation: RecordingGeneration,
 }
 
+#[cfg(test)]
 impl RecordingLineageOwner {
     pub fn from_recording(row: &Recording) -> Option<Self> {
         Some(Self {
