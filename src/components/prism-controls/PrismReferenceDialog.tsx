@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { PrismOpticalSurface, type PrismOpticalScene } from './PrismOpticalSurface'
 import type { OpticalColor } from './prismOpticalSurfaceMath'
 import './PrismReferenceDialog.css'
@@ -92,6 +92,27 @@ function restoreFocus(dialog: HTMLDialogElement, previous: HTMLElement | null) {
   if (document.activeElement === document.body || document.activeElement === dialog || dialog.contains(document.activeElement)) {
     previous.focus({ preventScroll: true })
   }
+}
+
+/** Keep sequential keyboard focus cycling inside the native modal at its edges.
+ * Chromium can leave a native <dialog> after the last control on some setups;
+ * only intervene when a real Tab keydown starts at a known boundary. */
+function wrapDialogTab(dialog: HTMLDialogElement, event: ReactKeyboardEvent<HTMLDialogElement>) {
+  if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !dialog.open) return
+  const candidates = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'a[href], area[href], button, input:not([type="hidden"]), select, textarea, iframe, object, embed, [contenteditable="true"], [tabindex]',
+  )).filter(element => {
+    if (element.tabIndex < 0 || element.matches(':disabled') || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false
+    const style = getComputedStyle(element)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+  })
+  const first = candidates[0], last = candidates[candidates.length - 1]
+  if (!first || !last) return
+  const active = dialog.ownerDocument.activeElement
+  const target = event.shiftKey ? active === first ? last : null : active === last ? first : null
+  if (!target) return
+  event.preventDefault()
+  target.focus({ preventScroll: true })
 }
 
 /**
@@ -260,6 +281,7 @@ export function PrismReferenceDialog({
       latest.current.onDismiss('backdrop')
     }}
     onKeyDown={event => {
+      wrapDialogTab(event.currentTarget, event)
       if (event.metaKey && event.key === '.' && !event.repeat && event.currentTarget.open && latest.current.open) {
         event.preventDefault(); event.stopPropagation(); clearPress(); latest.current.onDismiss('escape')
       }

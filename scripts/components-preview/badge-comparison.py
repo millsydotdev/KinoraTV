@@ -25,6 +25,13 @@ KNOWN_BLOCKED={
 }
 SOURCE={"official":{"route":"/light-lab","specimen":"Badge section, unmodified glass-badge-basic.tsx","label":"New","kind":"decorative flowing short-word badge"},
         "kinora":{"route":"/prism-controls-lab.html","specimen":"Playback controls heading, existing PrismBadge tone=live","label":"Live","kind":"static broadcast status"}}
+KINORA_NEW_SOURCE={"route":"/prism-controls-lab.html","specimen":"DEV stock-glass-badge-new card fixture","label":"New","kind":"decorative CSS-flowing short-word badge; not a production status"}
+
+def kinora_source(specimen):
+    return KINORA_NEW_SOURCE if specimen=="new" else SOURCE["kinora"]
+
+def animated_bracket(side,state,specimen="live"):
+    return state!="reduced" and (side=="official" or side=="kinora" and specimen=="new")
 
 def states(forced):
     return ("reduced",) if forced else ("moving-a","moving-b","hover","reduced")
@@ -83,11 +90,13 @@ def bounds(s,viewport,moving=False):
         r={k:(min(r[k],c["alpha"][k]) if k in ("left","top") else max(r[k],c["alpha"][k])) for k in r}
     return [math.floor(r["left"]),math.floor(r["top"]),math.ceil(r["right"]),math.ceil(r["bottom"])]
 
-def qualify_render(v,side,forced):
+def qualify_render(v,side,forced,specimen="live"):
     assert v["forced"] is forced
     if side=="kinora":
-        assert v["label"]=="Live" and v["canvasPresent"] is False and v["canvas"] is None and v["ready"] is False and not v["fallbacks"] and v["visibleLabel"] is True
-        return "kinora-native-static"
+        expected=kinora_source(specimen)["label"]
+        assert v["label"]==expected and v["canvasPresent"] is False and v["canvas"] is None and v["ready"] is False and not v["fallbacks"] and v["visibleLabel"] is True
+        if specimen=="new":assert v["decorativeFlow"]["running"] is (not v["reduced"] and not forced),"actual CSS decorative flow lifecycle differs from motion preference"
+        return "kinora-native-decorative-css" if specimen=="new" else "kinora-native-static"
     assert side=="official" and v["label"]=="New"
     canvas=v["canvas"]
     if v["ready"] is True and v["canvasPresent"] is True and canvas and canvas["count"]>0 and not v["fallbacks"]:
@@ -105,6 +114,21 @@ def qualify_render(v,side,forced):
 def pixel_change(a,b,box):
     assert a.size==b.size
     return sum(max(v)>=12 for v in ImageChops.difference(a.crop(box).convert("RGB"),b.crop(box).convert("RGB")).getdata())
+
+def restoration_diff(actual,restored,bounds):
+    """Record exact full-frame and badge-ROI deltas without relaxing ROI equality."""
+    a=actual.convert("RGB");b=restored.convert("RGB");assert a.size==b.size
+    l,t,r,bot=bounds;assert 0<=l<r<=a.width and 0<=t<bot<=a.height
+    full=ImageChops.difference(a,b);crop=ImageChops.difference(a.crop(bounds),b.crop(bounds))
+    changed=lambda im:sum(any(pixel) for pixel in im.getdata())
+    full_box=full.getbbox();crop_box=crop.getbbox()
+    full_changed=changed(full);badge_changed=changed(crop)
+    return {"fullChangedPixels":full_changed,"fullDiffBounds":None if full_box is None else [full_box[0],full_box[1],full_box[2]-1,full_box[3]-1],
+            "badgeChangedPixels":badge_changed,
+            "badgeDiffBounds":None if crop_box is None else [crop_box[0]+l,crop_box[1]+t,crop_box[2]-1+l,crop_box[3]-1+t],
+            "outsideBadgeChangedPixels":full_changed-badge_changed,
+            "fullViewportRestored":full_changed==0,"badgeCropRestored":badge_changed==0,
+            "originalFullViewportWitness":"PASS" if full_changed==0 else "FAIL"}
 
 def sample_contrast(image,host,ink):
     """Conservative local raster sample, not glyph reconstruction/WCAG certification.
@@ -134,11 +158,11 @@ SAMPLE=r"""(e,p)=>{
  const visibleBox=n=>visible(n)&&typeof n.checkVisibility==='function'&&n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true,contentVisibilityAuto:true})&&[...n.getClientRects()].some(r=>r.width>0&&r.height>0);
  const rect=n=>{const r=n.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom}};
  if(!window.__badgeOwner.check(p.owner)||!e.isConnected||!p.stage.isConnected||!p.stage.contains(e)||!visible(e)||(p.side==='official'?e.offsetParent:e.parentElement)!==p.parent)throw Error('exact original badge owner retired');
- const stages=p.side==='official'?[...document.querySelectorAll('section')].filter(s=>[...s.querySelectorAll(':scope > h2')].some(h=>h.textContent.trim()==='Badge')):[...document.querySelectorAll('[aria-labelledby="kp-lab-controls"]')];
+ const stages=p.side==='official'?[...document.querySelectorAll('section')].filter(s=>[...s.querySelectorAll(':scope > h2')].some(h=>h.textContent.trim()==='Badge')):p.kinoraSpecimen==='new'?[...document.querySelectorAll('[data-sample="stock-glass-badge-new"]')]:[...document.querySelectorAll('[aria-labelledby="kp-lab-controls"]')];
  if(stages.length!==1||stages[0]!==p.stage)throw Error('exact specimen stage changed');
- const candidates=[...p.stage.querySelectorAll(p.selector)].filter(x=>p.side==='official'?x.querySelector('.sr-only')?.textContent.trim()==='New':x.querySelector('.ds-badge-text')?.textContent.trim()==='Live');
+ const candidates=[...p.stage.querySelectorAll(p.selector)].filter(x=>p.side==='official'||p.kinoraSpecimen==='new'?x.querySelector('.sr-only,.kp-lab-stock-new-badge-label')?.textContent.trim()==='New':x.querySelector('.ds-badge-text')?.textContent.trim()==='Live');
  if(candidates.length!==1||candidates[0]!==e)throw Error('current badge ambiguous');
- const label=p.side==='official'?e.querySelector('.sr-only'):e.querySelector('.ds-badge-text');
+ const label=p.side==='official'?e.querySelector('.sr-only'):p.kinoraSpecimen==='new'?e.querySelector('.kp-lab-stock-new-marquee-item:first-child > span:first-child'):e.querySelector('.ds-badge-text');
  if(label!==p.label||!label.isConnected||label.textContent.trim()!==p.text)throw Error('current label changed');
  const cs=getComputedStyle(e),stage=getComputedStyle(p.stage),textStyle=getComputedStyle(label);
  const ancestorClips=[];
@@ -154,7 +178,8 @@ SAMPLE=r"""(e,p)=>{
  if(c&&visible(c)&&c.width&&c.height){
    if(c.width*c.height>2000000)throw Error('canvas bound exceeded');
    const q=rect(c),style=getComputedStyle(c),dpr=Math.min(devicePixelRatio||1,2);
-   if(c.width!==Math.max(2,Math.round(parseFloat(style.width)*dpr))||c.height!==Math.max(2,Math.round(parseFloat(style.height)*dpr)))throw Error('current canvas size changed');
+   const expected={width:Math.max(2,Math.round(parseFloat(style.width)*dpr)),height:Math.max(2,Math.round(parseFloat(style.height)*dpr))};
+   if(c.width!==expected.width||c.height!==expected.height)throw Error('current canvas size changed: '+JSON.stringify({intrinsic:{width:c.width,height:c.height},css:{width:style.width,height:style.height},dpr,expected,forced:matchMedia('(forced-colors: active)').matches,ready:e.hasAttribute('data-glass-ready')}));
    const context=c.getContext('2d');if(!context)throw Error('actual canvas not readable');
    const data=context.getImageData(0,0,c.width,c.height).data;
    let count=0,l=c.width,t=c.height,r=-1,b=-1;
@@ -163,15 +188,17 @@ SAMPLE=r"""(e,p)=>{
      const sx=(q.right-q.left)/c.width,sy=(q.bottom-q.top)/c.height;
      canvas={width:c.width,height:c.height,count,rect:q,alpha:{left:q.left+l*sx,top:q.top+t*sy,right:q.left+(r+1)*sx,bottom:q.top+(b+1)*sy},rgba:btoa(binary)}}
  }
- const range=document.createRange();range.selectNodeContents(label);
- const labelRects=p.side==='kinora'?[...range.getClientRects()].filter(r=>r.width&&r.height).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom})):[];
+ const visibleText=p.side==='kinora'&&p.kinoraSpecimen==='new'?e.querySelector('.kp-lab-stock-new-marquee-item:first-child > span:first-child'):label;
+ const range=document.createRange();range.selectNodeContents(visibleText);
+ const labelRects=p.side==='kinora'&&!(p.kinoraSpecimen==='new'&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&!matchMedia('(forced-colors: active)').matches)?[...range.getClientRects()].filter(r=>r.width&&r.height).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom})):[];
  const fallback=[...e.querySelectorAll('[data-glass-fallback]')].filter(visibleBox).map(x=>{const s=getComputedStyle(x),range=document.createRange();range.selectNodeContents(x);return {text:x.textContent.trim(),ariaHidden:x.getAttribute('aria-hidden'),marquee:!!x.querySelector('[data-glass-marquee]'),directText:x.childNodes.length===1&&x.firstChild.nodeType===Node.TEXT_NODE,textAlign:s.textAlign,color:s.color,rect:rect(x),textRects:[...range.getClientRects()].filter(r=>r.width&&r.height).map(r=>({left:r.left,top:r.top,right:r.right,bottom:r.bottom}))}});
+ const decorativeFlow=p.kinoraSpecimen==='new'?(()=>{const n=e.querySelector('.kp-lab-stock-new-marquee');return {running:n?.dataset.flowRunning==='true',visible:n?.dataset.flowVisible==='true',transform:n?getComputedStyle(n).transform:null}})():null;
  return {viewport:{width:innerWidth,height:innerHeight,doc:document.documentElement.scrollWidth,client:document.documentElement.clientWidth,body:document.body.scrollWidth},
  host:rect(e),stage:rect(p.stage),ancestorClips,
  stageStyle:{inline:p.stage.getAttribute('style'),background:stage.backgroundColor,texture:stage.backgroundImage},scroll:[scrollX,scrollY],
- label:p.text,visibleLabel:p.side==='kinora'&&visibleBox(label)&&labelRects.length>0,labelRects,noninteractive:!e.matches('button,a,input,[role=button]')&&e.tabIndex<0,
- ready:e.hasAttribute('data-glass-ready'),canvas,canvasPresent:!!c,fallbacks:fallback,
- typography:{color:p.side==='kinora'?textStyle.color:cs.color,font:cs.fontFamily,fontSize:cs.fontSize,weight:cs.fontWeight,lineHeight:cs.lineHeight,background:cs.backgroundColor,border:cs.borderTopColor,forcedAdjust:cs.forcedColorAdjust,labelForcedAdjust:textStyle.forcedColorAdjust},
+ label:p.text,visibleLabel:p.side==='kinora'&&(p.kinoraSpecimen==='new'?visibleBox(visibleText):visibleBox(label))&&(p.kinoraSpecimen==='new'&&!labelRects.length||labelRects.length>0),labelRects,noninteractive:!e.matches('button,a,input,[role=button]')&&e.tabIndex<0,
+ ready:e.hasAttribute('data-glass-ready'),canvas,canvasPresent:!!c,fallbacks:fallback,decorativeFlow,
+ typography:{color:p.side==='kinora'?getComputedStyle(visibleText).color:cs.color,font:cs.fontFamily,fontSize:cs.fontSize,weight:cs.fontWeight,lineHeight:cs.lineHeight,background:cs.backgroundColor,border:cs.borderTopColor,forcedAdjust:cs.forcedColorAdjust,labelForcedAdjust:getComputedStyle(visibleText).forcedColorAdjust},
  reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,forced:matchMedia('(forced-colors: active)').matches,
  actualHover:p.parent.matches(':hover')};
 }"""
@@ -232,11 +259,13 @@ def capture(page,out,row,side,state,owner,args,viewport,animated):
                             "viewportSha256":sha(full),"cropSha256":sha(detail)}
     return row["captures"][state]
 
-def compose(out,state):
+def compose(out,state,kinora_specimen="live"):
     with Image.open(out/f"official-{state}.png") as aa,Image.open(out/f"kinora-{state}.png") as bb:
         a=aa.convert("RGB");b=bb.convert("RGB");w=max(300,a.width,b.width);h=max(a.height,b.height)
         board=Image.new("RGB",(2*w+48,h+65),"#20242a");d=ImageDraw.Draw(board)
-        d.text((16,12),"Liquid Glass – New (flow)",fill="white");d.text((w+32,12),"Kinora – Live (status)",fill="white")
+        d.text((16,12),"Liquid Glass – New (flow)",fill="white")
+        label="New (decorative CSS study)" if kinora_specimen=="new" else "Live (status)"
+        d.text((w+32,12),f"Kinora – {label}",fill="white")
         board.paste(a,(16+(w-a.width)//2,40));board.paste(b,(w+32+(w-b.width)//2,40))
         board.save(out/f"{state}-side-by-side.png")
 
@@ -251,8 +280,9 @@ def forced_core_role(actual,backing,black,white,bounds,rects,palette):
                 dark,light=ims[2].getpixel((x,y)),ims[3].getpixel((x,y))
                 if all(w-b>=240 for b,w in zip(dark,light)):
                     count+=1
-                    assert max(abs(a-b) for a,b in zip(ims[0].getpixel((x,y)),palette["CanvasText"]))<=1
-                    assert max(abs(a-b) for a,b in zip(ims[1].getpixel((x,y)),palette["Canvas"]))<=1
+                    actual_ink=ims[0].getpixel((x,y));actual_backing=ims[1].getpixel((x,y))
+                    assert max(abs(a-b) for a,b in zip(actual_ink,palette["CanvasText"]))<=1, f"CanvasText mismatch at ({x},{y}): actual RGB {actual_ink}, expected RGB {palette['CanvasText']}"
+                    assert max(abs(a-b) for a,b in zip(actual_backing,palette["Canvas"]))<=1, f"Canvas backing mismatch at ({x},{y}): actual RGB {actual_backing}, expected RGB {palette['Canvas']}"
     assert count>0,"no exact system-colour glyph core"
     return {"corePixels":count,"actualSystemInk":"CanvasText","actualSystemBacking":"Canvas"}
 
@@ -292,14 +322,24 @@ def native_contrast(page,out,owner,args,cap,forced):
     f=out/"kinora-reduced-contrast-restored.png";page.screenshot(path=str(f),animations="allow");files["restored"]=f
     assert snap(owner,args)==before
     with Image.open(out/"kinora-reduced-viewport.png") as a,Image.open(files["backing"]) as b,Image.open(files["black"]) as c,Image.open(files["white"]) as d,Image.open(files["restored"]) as e:
+        restoration=restoration_diff(a,e,cap["bounds"])
+        cap["restorationDiff"]=restoration
         result=exact_core_witness(a,b,c,d,e,cap["bounds"],before["labelRects"])
-        assert a.convert("RGB").tobytes()==e.convert("RGB").tobytes(),"exact original viewport not restored"
+        assert restoration["fullViewportRestored"],"actual original viewport not restored exactly"
         role=forced_core_role(a,b,c,d,cap["bounds"],before["labelRects"],palette["rgb"]) if forced else None
         if forced:assert role["corePixels"]==result["corePixels"]
     assert result["below4_5"]==0,"actual native static status glyph contrast failed"
-    return {**result,"ink":ink,"diagnostics":{k:sha(v) for k,v in files.items()},"forcedPalette":palette,"forcedCoreRole":role}
+    return {**result,"restorationDiff":restoration,"ink":ink,"diagnostics":{k:sha(v) for k,v in files.items()},"forcedPalette":palette,"forcedCoreRole":role}
 
-def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
+def renderer_diagnostic(page,owner):
+    """Passive failure context; never promotes a fallback or changes the gate."""
+    return page.evaluate("""e=>{const c=e?.querySelector(':scope > canvas'),s=c?getComputedStyle(c):null,r=c?.getBoundingClientRect();
+      const fallback=[...e?.querySelectorAll('[data-glass-fallback]')||[]].map(n=>({visible:n.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true,contentVisibilityAuto:true})??false,display:getComputedStyle(n).display,visibility:getComputedStyle(n).visibility}));
+      return {at:performance.now(),ready:!!e?.hasAttribute('data-glass-ready'),fallback,canvas:c?{intrinsic:{width:c.width,height:c.height},css:{width:s.width,height:s.height},rect:r?{left:r.left,top:r.top,right:r.right,bottom:r.bottom}:null,dpr:devicePixelRatio||1,forced:matchMedia('(forced-colors: active)').matches}:null}}
+    """,owner)
+
+
+def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced,kinora_specimen="live"):
     row={"captures":{},"blocked":[],"expectedBlocked":[],"errors":[],"functional":False};report["cases"][side]=row;checkpoint()
     ctx=browser.new_context(viewport={"width":viewport[0],"height":viewport[1]},device_scale_factor=1,color_scheme=scheme,
         forced_colors="active" if forced else "none",reduced_motion="reduce" if forced else "no-preference",service_workers="block",locale="en-GB")
@@ -325,14 +365,25 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             assert label and parent and label.inner_text()=="New"
             assert owner.evaluate("e=>e.querySelectorAll('.sr-only').length===1&&e.querySelector(':scope > canvas').getAttribute('aria-hidden')==='true'")
         else:
+            source=kinora_source(kinora_specimen)
             theme="light" if scheme=="light" else "dim-charcoal"
             page.get_by_label("Lab theme").select_option(theme);page.get_by_label("Material tier").select_option("full")
             page.wait_for_function("v=>document.documentElement.dataset.prismAppearanceChoice===v",arg=theme)
-            stage=page.locator('[aria-labelledby="kp-lab-controls"]');stage_owner=one(stage)
-            owner=one(stage.locator(".ds-badge-live"));selector=".ds-badge-live"
-            label=owner.query_selector(".ds-badge-text");parent=owner.evaluate_handle("e=>e.parentElement").as_element()
-            assert label and parent and label.inner_text()=="Live"
+            if kinora_specimen=="new":
+                stage=page.locator('[data-sample="stock-glass-badge-new"]');stage_owner=one(stage)
+                owner=one(stage.locator('[data-stock-badge="new"]'));selector='[data-stock-badge="new"]'
+                label=owner.query_selector('.kp-lab-stock-new-marquee-item:first-child > span:first-child');parent=owner.evaluate_handle("e=>e.parentElement").as_element()
+                page.wait_for_function("e=>e.querySelector('[data-month-ready=\\\"true\\\"]')",arg=stage_owner)
+                assert label and parent and label.inner_text()=="New"
+            else:
+                stage=page.locator('[aria-labelledby="kp-lab-controls"]');stage_owner=one(stage)
+                owner=one(stage.locator(".ds-badge-live"));selector=".ds-badge-live"
+                label=owner.query_selector(".ds-badge-text");parent=owner.evaluate_handle("e=>e.parentElement").as_element()
+                assert label and parent and label.inner_text()=="Live"
         owner.scroll_into_view_if_needed();page.mouse.move(1,1)
+        if side=="kinora" and kinora_specimen=="new":
+            expected_flow="false" if forced else "true"
+            page.wait_for_function(f"e=>e.dataset.flowVisible==='true'&&e.dataset.flowRunning==='{expected_flow}'",arg=owner.query_selector('.kp-lab-stock-new-marquee'))
         row["theme"]=page.evaluate("""()=>({theme:document.documentElement.dataset.theme,choice:document.documentElement.dataset.prismAppearanceChoice,selected:localStorage.getItem('liquid-glass-theme'),forced:matchMedia('(forced-colors: active)').matches})""")
         assert row["theme"]["forced"]==forced
         if side=="official":assert row["theme"]["theme"]==row["theme"]["selected"]==scheme
@@ -340,11 +391,16 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
         canvas=owner.query_selector(":scope > canvas")
         if side=="official":assert canvas
         token=admit(page,[stage_owner,owner,label,parent]+([canvas] if canvas else []))
-        args={"side":side,"stage":stage_owner,"selector":selector,"label":label,"text":spec["label"],"parent":parent,"canvas":canvas,"owner":token}
+        args={"side":side,"kinoraSpecimen":kinora_specimen,"stage":stage_owner,"selector":selector,"label":label,"text":spec["label"] if side=="official" else kinora_source(kinora_specimen)["label"],"parent":parent,"canvas":canvas,"owner":token}
         if side=="official" and not forced:
-            page.wait_for_function("e=>e.hasAttribute('data-glass-ready')",arg=owner,timeout=12000)
+            try:
+                page.wait_for_function("e=>e.hasAttribute('data-glass-ready')",arg=owner,timeout=12000)
+            except Exception:
+                row["rendererTimeoutDiagnostic"]=renderer_diagnostic(page,owner)
+                checkpoint()
+                raise
         if not forced:
-            animated=side=="official"
+            animated=animated_bracket(side,"moving-a",kinora_specimen)
             a=capture(page,out,row,side,"moving-a",owner,args,viewport,animated);checkpoint()
             page.wait_for_timeout(350)
             b=capture(page,out,row,side,"moving-b",owner,args,viewport,animated);checkpoint()
@@ -352,9 +408,11 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             with Image.open(out/f"{side}-moving-a-viewport.png") as aa,Image.open(out/f"{side}-moving-b-viewport.png") as bb:
                 r=a["before"]["host"];box=[math.ceil(r["left"]+4),math.ceil(r["top"]+3),math.floor(r["right"]-4),math.floor(r["bottom"]-3)]
                 changed=pixel_change(aa,bb,box)
-            if animated:assert a["before"]["canvas"] and b["before"]["canvas"] and a["before"]["canvas"]["sha256"]!=b["before"]["canvas"]["sha256"] and changed>8,"actual flowing pixels did not change"
+            if side=="official":assert a["before"]["canvas"] and b["before"]["canvas"] and a["before"]["canvas"]["sha256"]!=b["before"]["canvas"]["sha256"] and changed>8,"actual flowing pixels did not change"
+            elif kinora_specimen=="new":assert changed>8,"actual decorative CSS badge pixels did not change"
             else:assert changed==0,"actual static native status changed unexpectedly"
-            row["motionWitness"]={"actualInteriorChangedPixels":changed,"classification":"actual animation vs static status, not a measured speed ratio"}
+            classification="CSS decorative flow was observed" if kinora_specimen=="new" else "actual flowing canvas vs static status; no measured speed ratio"
+            row["motionWitness"]={"actualInteriorChangedPixels":changed,"classification":classification}
             parent.evaluate("""e=>{e.__badgeHover=[];e.addEventListener('pointerenter',v=>e.__badgeHover.push({trusted:v.isTrusted,pointerType:v.pointerType,owner:v.currentTarget===e}),{passive:true})}""")
             b=parent.bounding_box();assert b
             x,y=b["x"]+b["width"]/2,b["y"]+b["height"]/2
@@ -398,16 +456,17 @@ def promote_verified(report,verify):
 def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
     viewport=(width,844 if width==390 else 900);forced=scheme=="forced";required=expected_files(forced)
     r=json.loads((root/"badge-comparison-report.json").read_text()) if candidate is None else candidate
+    specimen=r.get("kinoraSpecimen","live");kinora=kinora_source(specimen)
     assert (r["kinoraSha"],r["officialSha"],r["runId"],r["runAttempt"],r["scheme"],r["viewport"])==(commit,UPSTREAM,run_id,attempt,scheme,list(viewport))
     assert r["complete"] is r["passed"] is r["executionComplete"] is True and not r["failures"] and r["requiredFiles"]==required
     assert set(r["artifactSha256"])==set(required)=={p.name for p in root.glob("*.png")} and set(r["cases"])==set(SIDES)
     for side in SIDES:
         row=r["cases"][side];assert row["functional"] and not row["blocked"] and not row["errors"] and set(row["captures"])==set(states(forced))
         for state in states(forced):
-            cap=row["captures"][state];a,b=cap["before"],cap["after"];moving=side=="official" and state!="reduced"
+            cap=row["captures"][state];a,b=cap["before"],cap["after"];moving=animated_bracket(side,state,specimen)
             assert cap["animatedBracket"]==moving and (geometry(a)==geometry(b) if moving else a==b)
-            assert qualify_render(a,side,forced)==qualify_render(b,side,forced)==cap["renderMode"]
-            assert a["label"]==b["label"]==SOURCE[side]["label"]
+            assert qualify_render(a,side,forced,specimen)==qualify_render(b,side,forced,specimen)==cap["renderMode"]
+            assert a["label"]==b["label"]==(kinora["label"] if side=="kinora" else SOURCE[side]["label"])
             ab,bb=bounds(a,viewport,moving),bounds(b,viewport,moving);detail=[min(ab[0],bb[0]),min(ab[1],bb[1]),max(ab[2],bb[2]),max(ab[3],bb[3])]
             box=[0,0,*viewport] if state!="reduced" else detail
             assert cap["bounds"]==box and cap["detailBounds"]==detail
@@ -416,6 +475,11 @@ def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
             with Image.open(root/f) as full,Image.open(root/c) as crop:
                 full.load();crop.load();assert full.format==crop.format=="PNG" and full.size==viewport and crop.size==(box[2]-box[0],box[3]-box[1])
                 assert full.crop(box).convert("RGB").tobytes()==crop.convert("RGB").tobytes()
+        if side=="kinora" and "restorationDiff" in row["captures"]["reduced"]:
+            with Image.open(root/"kinora-reduced-viewport.png") as original,Image.open(root/"kinora-reduced-contrast-restored.png") as restored:
+                receipt=restoration_diff(original,restored,row["captures"]["reduced"]["bounds"])
+                assert row["captures"]["reduced"]["restorationDiff"]==receipt
+                assert receipt["fullViewportRestored"] and receipt["originalFullViewportWitness"]=="PASS"
         cap=row["captures"]["reduced"]
         assert cap["before"]["reduced"] and cap["before"]["forced"]==forced
         ink=row["contrast"]["ink"];source=cap["before"]["fallbacks"][0]["color"] if cap["renderMode"]=="official-actual-centered-dom-fallback" else cap["before"]["typography"]["color"]
@@ -425,7 +489,7 @@ def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
             with Image.open(root/"kinora-reduced-viewport.png") as a,Image.open(files[0]) as b,Image.open(files[1]) as c,Image.open(files[2]) as d,Image.open(files[3]) as e:
                 assert all(im.size==viewport and im.format=="PNG" for im in (a,b,c,d,e))
                 witness=exact_core_witness(a,b,c,d,e,cap["bounds"],cap["before"]["labelRects"])
-                assert a.convert("RGB").tobytes()==e.convert("RGB").tobytes()
+                assert a.convert("RGB").tobytes()==e.convert("RGB").tobytes(),"original full-viewport restoration witness failed"
                 if forced:
                     palette=row["contrast"]["forcedPalette"];roles={"Canvas","CanvasText","ButtonText"}
                     assert set(palette["rgb"])==set(palette["probe"])==set(palette["actual"])==roles
@@ -446,7 +510,8 @@ def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
             assert a["host"]==b["host"] and a["scroll"]==b["scroll"]
             p=a["host"];box=[math.ceil(p["left"]+4),math.ceil(p["top"]+3),math.floor(p["right"]-4),math.floor(p["bottom"]-3)]
             with Image.open(root/f"{side}-moving-a-viewport.png") as aa,Image.open(root/f"{side}-moving-b-viewport.png") as bb:changed=pixel_change(aa,bb,box)
-            assert row["motionWitness"]["actualInteriorChangedPixels"]==changed and (changed>8 if side=="official" else changed==0)
+            expected_motion=changed>8 if side=="official" or specimen=="new" else changed==0
+            assert row["motionWitness"]["actualInteriorChangedPixels"]==changed and expected_motion
             assert any(v["trusted"] and v["owner"] and v["pointerType"]=="mouse" for v in row["trustedHover"]) and row["captures"]["hover"]["before"]["actualHover"] is True
             if side=="official":assert a["canvas"] and b["canvas"] and a["canvas"]["sha256"]!=b["canvas"]["sha256"]
     for state in states(forced):
@@ -457,7 +522,7 @@ def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
     for name in required:assert sha(root/name)==r["artifactSha256"][name]
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--output");p.add_argument("--official-sha");p.add_argument("--kinora-sha",required=True);p.add_argument("--run-id",required=True);p.add_argument("--run-attempt",required=True);p.add_argument("--scheme",choices=("light","dark","forced"));p.add_argument("--width",type=int,choices=(390,1440));p.add_argument("--verify-aggregate");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--output");p.add_argument("--official-sha");p.add_argument("--kinora-sha",required=True);p.add_argument("--run-id",required=True);p.add_argument("--run-attempt",required=True);p.add_argument("--scheme",choices=("light","dark","forced"));p.add_argument("--width",type=int,choices=(390,1440));p.add_argument("--verify-aggregate");p.add_argument("--kinora-specimen",choices=("live","new"),default="live");a=p.parse_args()
     assert len(a.kinora_sha)==40 and all(c in "0123456789abcdef" for c in a.kinora_sha) and a.run_id.isdecimal() and a.run_attempt.isdecimal()
     group=lambda s,w:f"badge-comparison-{a.kinora_sha}-{s}-{w}-attempt-{a.run_attempt}"
     if a.verify_aggregate:
@@ -471,8 +536,9 @@ def main():
     assert a.output and a.official_sha==UPSTREAM and a.scheme and a.width
     clean(".",a.kinora_sha);clean(".comparison-reference",UPSTREAM)
     out=Path(a.output);out.mkdir(parents=True,exist_ok=False);viewport=(a.width,844 if a.width==390 else 900);forced=a.scheme=="forced";required=expected_files(forced)
-    report={"classification":"Genuine original decorative New flowing GlassBadge vs static Kinora Live status. Different semantics, no superiority claim. Official canvas contrast only conservative local raster sample.",
-            "sources":SOURCE,"kinoraSha":a.kinora_sha,"officialSha":UPSTREAM,"runId":a.run_id,"runAttempt":a.run_attempt,"scheme":a.scheme,"viewport":viewport,"requiredFiles":required,"cases":{},"failures":[],"executionComplete":False,"complete":False,"passed":False}
+    selected=kinora_source(a.kinora_specimen)
+    report={"classification":f"Genuine original decorative New flowing GlassBadge vs Kinora {selected['label']} ({selected['kind']}); different specimens are not claimed as equivalent optical glass or product status. Official canvas contrast remains a conservative local raster sample.",
+            "sources":{"official":SOURCE["official"],"kinora":selected},"kinoraSpecimen":a.kinora_specimen,"kinoraSha":a.kinora_sha,"officialSha":UPSTREAM,"runId":a.run_id,"runAttempt":a.run_attempt,"scheme":a.scheme,"viewport":viewport,"requiredFiles":required,"cases":{},"failures":[],"executionComplete":False,"complete":False,"passed":False}
     def checkpoint():
         target=out/"badge-comparison-report.json";tmp=target.with_suffix(".tmp");tmp.write_text(json.dumps(report,indent=2)+"\n");tmp.replace(target)
     checkpoint()
@@ -480,10 +546,10 @@ def main():
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000);report["browserVersion"]=browser.version
-            for side in SIDES:run_case(browser,out,report,checkpoint,side,viewport,"dark" if a.scheme=="dark" else "light",forced)
+            for side in SIDES:run_case(browser,out,report,checkpoint,side,viewport,"dark" if a.scheme=="dark" else "light",forced,a.kinora_specimen)
             browser.close()
         for state in states(forced):
-            if all(state in report["cases"][side]["captures"] for side in SIDES):compose(out,state)
+            if all(state in report["cases"][side]["captures"] for side in SIDES):compose(out,state,a.kinora_specimen)
             checkpoint()
         clean(".",a.kinora_sha);clean(".comparison-reference",UPSTREAM);report["executionComplete"]=True
         complete=all(row["functional"] and set(row["captures"])==set(states(forced)) for row in report["cases"].values()) and set(report["cases"])==set(SIDES) and set(required)=={p.name for p in out.glob("*.png")}

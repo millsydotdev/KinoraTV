@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { NotificationProvider, useNotifications } from '../Notifications'
 import { PrismButton } from './PrismControls'
+import { ToastNotificationGlyph } from './ToastNotificationGlyph'
 import { labCustomDefaults, resolveLabAppearance } from './labAppearance'
 import './components-parity-lab.css'
 
@@ -46,7 +47,7 @@ function ToastBasicControls({ initialIndex }: { initialIndex: number }) {
           </span>
         ))}
       </div>
-      <PrismButton size="large" icon="bell" onClick={notify}>Notify</PrismButton>
+      <PrismButton size="large" decoration={<ToastNotificationGlyph size={18} />} onClick={notify}>Notify</PrismButton>
     </section>
   </main>
 }

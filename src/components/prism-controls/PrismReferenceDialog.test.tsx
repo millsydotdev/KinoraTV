@@ -76,6 +76,35 @@ it('opens the pinned Rename Board fixture with its name field selected, cancels 
   } finally { dispose() }
 })
 
+it('wraps real Tab boundaries in the Rename Board modal without intercepting interior Tab or Escape', async () => {
+  const { host, root, dispose } = mount()
+  try {
+    await act(async () => root.render(<LabReferenceDialogStudy />))
+    const trigger = host.querySelector<HTMLButtonElement>('.kp-reference-dialog-trigger')!
+    await act(async () => trigger.click())
+    const dialog = host.querySelector<HTMLDialogElement>('dialog')!
+    const field = dialog.querySelector<HTMLInputElement>('input[name="name"]')!
+    const buttons = dialog.querySelectorAll<HTMLButtonElement>('button')
+    expect(buttons).toHaveLength(2)
+    const cancel = buttons[0]!
+    const save = buttons[1]!
+    const interior = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => cancel.dispatchEvent(interior))
+    expect(interior.defaultPrevented).toBe(false)
+
+    save.focus()
+    const forward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    await act(async () => save.dispatchEvent(forward))
+    expect(forward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(field)
+
+    const reverse = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    await act(async () => field.dispatchEvent(reverse))
+    expect(reverse.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(save)
+  } finally { dispose() }
+})
+
 it('keeps the Dialog study trigger on the first-party owned-scene glass path', async () => {
   const { host, root, dispose } = mount()
   const controller = new AbortController()

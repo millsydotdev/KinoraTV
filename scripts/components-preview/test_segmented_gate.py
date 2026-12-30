@@ -43,9 +43,28 @@ class SegmentedGateContractTests(unittest.TestCase):
 
     def test_basic_metric_uses_accessible_counter_value_and_separate_unit(self):
         self.assertIn("metric?.querySelector('.sr-only')?.textContent?.trim()", GATE.PROBE)
-        self.assertIn("metric?.firstChild?.textContent?.trim()", GATE.PROBE)
+        self.assertIn("metric?.querySelector('.kp-counter-sr')?.textContent?.trim()", GATE.PROBE)
+        self.assertIn("accessibleValue?.replace(/^Distance\\s+/,'')", GATE.PROBE)
         self.assertIn("content={metric:value&&unit?`${value} ${unit}`:null,value,unit", GATE.PROBE)
         self.assertNotIn("metric?.innerText", GATE.PROBE)
+
+    def test_failed_response_diagnostic_keeps_status_origin_path_and_drops_query(self):
+        record = GATE.failed_response_record(
+            422, "http://user:pass@127.0.0.1:4202/assets/font.woff2?token=secret#fragment"
+        )
+        self.assertEqual(record, {"status": 422, "origin": "http://127.0.0.1:4202", "path": "/assets/font.woff2"})
+        self.assertNotIn("secret", str(record))
+        self.assertNotIn("user", str(record))
+        self.assertIn("failed_response_record(response.status, response.url)", GATE_PATH.read_text())
+        self.assertTrue(GATE.page_has_errors({"pageErrors": [], "failedResponses": [record]}))
+        self.assertFalse(GATE.page_has_errors({"pageErrors": [], "failedResponses": []}))
+
+    def test_tabs_label_clip_trace_is_diagnostic_and_does_not_relax_admission(self):
+        source = (ROOT / "scripts/components-preview/segmented-tabs-comparison.py").read_text()
+        self.assertIn("clipTrace:clipTrace(text.parentElement,r)", source)
+        self.assertIn("const clipTrace=", source)
+        self.assertIn("label.get(\"clipped\") is False", (ROOT / "scripts/components-preview/segmented_tabs_geometry.py").read_text())
+        self.assertIn("item.get(\"clipped\") is not False", (ROOT / "scripts/components-preview/segmented_tabs_geometry.py").read_text())
 
     def test_exact_upstream_tooling_is_enforced(self):
         self.assertEqual(GATE.UPSTREAM_LOCK_SHA256, "51f170397f43fab52961677eb168f26cf3fc68092ba579f0965fce5e02689893")

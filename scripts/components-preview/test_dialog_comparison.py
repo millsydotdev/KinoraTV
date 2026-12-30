@@ -59,6 +59,15 @@ class DialogEvidenceMath(unittest.TestCase):
         self.assertFalse(m.overlap(a,b))
         self.assertTrue(m.overlap(a,{**b,"left":2,"top":2}))
 
+    def test_zero_area_canvas_is_only_admitted_with_explicit_hidden_receipt(self):
+        hidden={"width":300,"height":150,"rect":{"left":4,"top":8,"right":4,"bottom":8,"width":0,"height":0},
+                "styleVisible":True,"layoutBoxes":1,"display":"block","visibility":"visible","opacity":"1"}
+        self.assertIsNone(m.validate_hidden_canvases([hidden]))
+        painted={**hidden,"rect":{"left":4,"top":8,"right":24,"bottom":28,"width":20,"height":20}}
+        with self.assertRaisesRegex(AssertionError,"misclassified as hidden"):
+            m.validate_hidden_canvases([painted])
+        with self.assertRaises(AssertionError):m.finite_rect(hidden["rect"],True)
+
     def test_new_focus_not_disappearance_or_changed_backing(self):
         before=Image.new("RGB",(60,60),(240,240,240))
         after=before.copy()
@@ -92,11 +101,11 @@ class DialogEvidenceMath(unittest.TestCase):
                         field=rect(80,300,300,344);cancel=rect(80,400,170,444);commit=rect(200,400,300,444)
                         actions=[action(field,label=spec["field"],value=""),action(cancel),action(commit,focus)]
                         labels=[label(spec["title"],rect(80,210,200,230)),label(spec["description"],rect(80,245,250,265)),label("Cancel",rect(90,410,160,430)),label(spec["commit"],rect(210,410,290,430))]
-                        actual={"viewport":vp,"rect":panel,"actions":actions,"labels":labels,"modal":"true","labelledBy":"title","describedBy":"desc","ariaTitleIdCount":1,"ariaDescriptionIdCount":1,"focusInside":True,"scene":{"same":True},"canvas":[{"width":290,"height":300,"count":10,"rect":panel,"alpha":panel,"sha256":"a"*64}]}
+                        actual={"viewport":vp,"rect":panel,"actions":actions,"labels":labels,"modal":"true","labelledBy":"title","describedBy":"desc","ariaTitleIdCount":1,"ariaDescriptionIdCount":1,"focusInside":True,"scene":{"same":True},"canvas":[{"width":290,"height":300,"count":10,"rect":panel,"alpha":panel,"sha256":"a"*64}],"hiddenCanvases":[]}
                         if focus:
                             for x in range(230,270):im.putpixel((x,398),(0,0,0))
                     else:
-                        trigger=rect(80,300,300,344);actual={"viewport":vp,"rect":trigger,"actions":[action(trigger)],"labels":[label(spec["trigger"],rect(90,310,280,330))],"scene":{"same":True},"canvas":[]}
+                        trigger=rect(80,300,300,344);actual={"viewport":vp,"rect":trigger,"actions":[action(trigger)],"labels":[label(spec["trigger"],rect(90,310,280,330))],"scene":{"same":True},"canvas":[],"hiddenCanvases":[]}
                     im.save(full);im.save(crop)
                     row["captures"][state]={"bounds":[0,0,*viewport],"actual":actual,"canvasAlphaBeyondViewport":[],"viewportSha256":m.sha_file(full),"cropSha256":m.sha_file(crop)}
                 with Image.open(root/f"{side}-open-viewport.png") as before,Image.open(root/f"{side}-keyboard-focus-viewport.png") as after:

@@ -89,9 +89,8 @@ class ValueAdmissionFailure(AssertionError):
 
 
 def coherent_value(sample, expected, which, require_focus):
-    # Official source uses native step 1. A genuinely absent optional ARIA
-    # text is acceptable, but present text must describe the SAME value.
-    # Kinora comparison fixture uses step 5 and the same raw numeric value text.
+    # Both comparison fixtures use native step 1. A genuinely absent optional
+    # official ARIA text is acceptable, but present text must describe the same value.
     if which not in ("official", "kinora"):
         return False
     if (
@@ -102,7 +101,7 @@ def coherent_value(sample, expected, which, require_focus):
     ):
         return False
     expected = int(expected)
-    step = 1 if which == "official" else 5
+    step = 1
     if expected < 0 or expected > 100 or expected % step:
         return False
     value = str(expected)

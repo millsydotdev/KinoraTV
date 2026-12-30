@@ -30,6 +30,7 @@ import { LabOpticalScene } from './labOpticalScene'
 import { LabSwitchLens } from './labSwitchLens'
 import { PrismSettingSwitch } from './PrismSettingSwitch'
 import { LabStockSwitchFixture } from './LabStockSwitchFixture'
+import { LabStockNewBadgeFixture } from './LabStockNewBadgeFixture'
 import { useOpticalLayerSettings } from '../OpticalSearchLayer'
 import { OpticalSettingSwitchLens } from './OpticalSettingSwitchLens'
 import { LabMediaScene } from './labMediaScene'
@@ -242,6 +243,11 @@ function Lab() {
         {playPull && <p aria-label="Play activations">{playCount}</p>}
         <PrismCheckbox optical comparisonStudy={checkboxEvidence} label={checkboxEvidence ? 'Remember this device' : 'Match original language'} checked={languageMatched} onChange={event => setLanguageMatched(event.currentTarget.checked)} />
         <PrismInput aria-label="Find a language" placeholder="Find a language" />
+      </PrismCard>
+      <PrismCard data-sample="stock-new-badge-study">
+        <h2>Decorative badge study</h2>
+        <p>DEV comparison fixture for a decorative “New” badge. It does not represent live playback status.</p>
+        <LabStockNewBadgeFixture />
       </PrismCard>
       <LabAsyncActionStudy />
       <LabInputStudy />

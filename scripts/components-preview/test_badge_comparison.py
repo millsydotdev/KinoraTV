@@ -53,6 +53,24 @@ class BadgeEvidenceMath(unittest.TestCase):
         self.assertEqual(m.pixel_change(a,b,(0,0,10,10)),1)
         self.assertEqual(m.pixel_change(a,b,(0,0,3,3)),0)
 
+    def test_restore_diff_separates_exact_badge_crop_from_outside_changes(self):
+        original=Image.new("RGB",(20,20),(100,100,100));restored=original.copy()
+        restored.putpixel((4,5),(101,100,100))
+        restored.putpixel((15,16),(100,101,100))
+        result=m.restoration_diff(original,restored,(2,2,10,10))
+        self.assertEqual(result,{"fullChangedPixels":2,"fullDiffBounds":[4,5,15,16],
+                                 "badgeChangedPixels":1,"badgeDiffBounds":[4,5,4,5],
+                                 "outsideBadgeChangedPixels":1,"fullViewportRestored":False,
+                                 "badgeCropRestored":False,"originalFullViewportWitness":"FAIL"})
+        outside_only=original.copy();outside_only.putpixel((15,16),(101,100,100))
+        outside_result=m.restoration_diff(original,outside_only,(2,2,10,10))
+        self.assertFalse(outside_result["fullViewportRestored"])
+        self.assertTrue(outside_result["badgeCropRestored"])
+        self.assertEqual(outside_result["originalFullViewportWitness"],"FAIL")
+        source=Path(__file__).with_name("badge-comparison.py").read_text()
+        self.assertIn("exact_core_witness(a,b,c,d,e,cap[\"bounds\"]",source)
+        self.assertIn('"actual original viewport not restored exactly"',source)
+
     def test_moving_envelope_and_ancestor_clip(self):
         c={"width":60,"height":40,"count":100,"rect":{"left":-1,"top":10,"right":59,"bottom":50},"alpha":{"left":9,"top":18,"right":55,"bottom":45},"sha256":"a"*64}
         s={"viewport":{"width":390,"height":844,"doc":390,"client":390,"body":390},"host":{"left":10,"top":20,"right":50,"bottom":40},
@@ -90,3 +108,46 @@ class BadgeEvidenceMath(unittest.TestCase):
         with self.assertRaises(AssertionError):m.qualify_render({**native,"canvasPresent":True},"kinora",True)
         with self.assertRaises(AssertionError):m.qualify_render({**native,"visibleLabel":False},"kinora",True)
         with self.assertRaises(AssertionError):m.qualify_render({**native,"forced":False,"visibleLabel":False},"kinora",False)
+
+    def test_stock_new_is_separate_from_live_status(self):
+        stock=m.kinora_source("new")
+        self.assertEqual(stock["label"],"New")
+        self.assertIn("decorative",stock["kind"])
+        self.assertIn("not a production status",stock["kind"])
+        self.assertEqual(m.kinora_source("live")["label"],"Live")
+        self.assertTrue(m.animated_bracket("kinora","moving-a","new"))
+        self.assertFalse(m.animated_bracket("kinora","reduced","new"))
+        self.assertFalse(m.animated_bracket("kinora","moving-a","live"))
+        v={"forced":False,"reduced":False,"label":"New","host":{"left":10,"top":10,"right":74,"bottom":32},
+           "ready":False,"canvasPresent":False,"canvas":None,"fallbacks":[],"visibleLabel":True,
+           "decorativeFlow":{"running":True,"visible":True,"transform":"matrix(1, 0, 0, 1, -2, 0)"}}
+        self.assertEqual(m.qualify_render(v,"kinora",False,"new"),"kinora-native-decorative-css")
+        with self.assertRaises(AssertionError):m.qualify_render({**v,"canvasPresent":True},"kinora",False,"new")
+        reduced={**v,"forced":False,"reduced":True,"decorativeFlow":{"running":False,"visible":True,"transform":"none"}}
+        self.assertEqual(m.qualify_render(reduced,"kinora",False,"new"),"kinora-native-decorative-css")
+        self.assertIn("stock-glass-badge-new",m.SAMPLE)
+        root=Path(__file__).resolve().parents[2]
+        fixture=(root/"src/components/prism-controls/LabStockNewBadgeFixture.tsx").read_text()
+        css=(root/"src/components/prism-controls/lab-stock-new-badge.css").read_text()
+        lab=(root/"src/components/prism-controls/lab.tsx").read_text()
+        self.assertIn("Intl.DateTimeFormat('tr-TR', { month: 'long' })",fixture)
+        self.assertIn('inline-size: 4rem',css);self.assertIn('block-size: 1.375rem',css)
+        self.assertIn("background: #ea580c",css)
+        self.assertIn("prefers-reduced-motion: reduce",css)
+        self.assertIn("data-motion='reduce'",css)
+        self.assertIn("forced-colors: active",css)
+        self.assertIn("IntersectionObserver",fixture)
+        self.assertIn("pointerType === 'mouse'",fixture)
+        self.assertIn("delta * 1.6",fixture)
+        self.assertIn("hovered ? 3.5 : 1",fixture)
+        self.assertIn("prefers-reduced-motion: reduce",fixture)
+        self.assertIn("forced-colors: active",fixture)
+        self.assertIn("<PrismBadge tone=\"live\">Live</PrismBadge>",lab)
+
+    def test_renderer_diagnostics_are_passive_and_capture_forced_geometry(self):
+        diagnostic=m.renderer_diagnostic
+        self.assertTrue(callable(diagnostic))
+        self.assertIn("intrinsic",m.SAMPLE)
+        self.assertIn("css:{width:style.width,height:style.height}",m.SAMPLE)
+        self.assertIn("dpr,expected,forced",m.SAMPLE)
+        self.assertIn("CanvasText mismatch at",Path(__file__).with_name("badge-comparison.py").read_text())

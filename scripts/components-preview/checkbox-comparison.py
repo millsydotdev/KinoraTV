@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, TimeoutError
 from checkbox_evidence_contract import EXPECTED_LABEL, require_expected_checkbox_label
+from checkbox_capture_witness import capture_difference
 
 parser=argparse.ArgumentParser();parser.add_argument('--output',required=True);parser.add_argument('--official-sha',required=True);parser.add_argument('--kinora-sha',required=True);args=parser.parse_args()
 assert args.official_sha=='38ed8b9b2792e80cc6878230f395318a9c1d4d61'
@@ -147,13 +148,17 @@ def crop_actual(page,wrapper,name,press=None):
         # single current source frame settles; its post-witness must match.
         deadline=time.monotonic()+2.5
         stable=0
+        observations=0
+        last_difference={'identical':True,'kind':'identical','changedFields':[]}
         while stable<2:
             assert time.monotonic()<deadline, 'current optical frame did not settle before capture'
             page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
             current=read_bounds()
-            assert time.monotonic()<deadline, 'current optical frame settled after deadline'
+            last_difference=capture_difference(bounds,current)
+            observations+=1
+            assert time.monotonic()<deadline, f'current optical frame settled after deadline; observations={observations}; last-difference={last_difference}'
             assert current['opaqueSource'] and current['opaqueSource']['frameSha256'], 'actual optical source retired'
-            stable=stable+1 if current==bounds else 0
+            stable=stable+1 if last_difference['identical'] else 0
             bounds=current
     rect=bounds['wrapperRect']
     assert rect['width']>0 and rect['height']>0
@@ -169,7 +174,8 @@ def crop_actual(page,wrapper,name,press=None):
     # resting mask can support a held footprint or held radial probe.
     current=read_bounds()
     if bound_to_frame:
-        assert current==bounds, f'{state} optical frame or owner changed across actual screenshot'
+        difference=capture_difference(bounds,current)
+        assert difference['identical'], f'{state} optical frame or owner changed across actual screenshot; witness-difference={difference}'
     else:
         assert all(current[key]==bounds[key] for key in ('ownerState','wrapperRect','face','visualRect','textReceipt')), f'{state} native capture owner or geometry changed'
     with Image.open(full) as img:

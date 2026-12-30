@@ -28,10 +28,15 @@ KNOWN_BLOCKED = {
 SAMPLE = r"""e=>{
  const bounds=n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
  const visible=n=>{for(let p=n;p instanceof Element;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false}return true};
- const clipped=(n,rect=n.getBoundingClientRect())=>{for(let p=n;p instanceof Element;p=p.parentElement){const s=getComputedStyle(p),b=p.getBoundingClientRect(),left=b.left+p.clientLeft,top=b.top+p.clientTop;
-  if(s.clipPath&&s.clipPath!=='none'||s.maskImage&&s.maskImage!=='none'||s.clip&&s.clip!=='auto')return true;
-  const x=s.overflowX&&s.overflowX!=='visible',y=s.overflowY&&s.overflowY!=='visible';
-  if(x&&(rect.left<left-.5||rect.right>left+p.clientWidth+.5)||y&&(rect.top<top-.5||rect.bottom>top+p.clientHeight+.5))return true;
+ const clipTrace=(n,rect=n.getBoundingClientRect())=>{const trace=[];for(let p=n;p instanceof Element;p=p.parentElement){const s=getComputedStyle(p),b=p.getBoundingClientRect(),left=b.left+p.clientLeft,top=b.top+p.clientTop;
+  const x=s.overflowX&&s.overflowX!=='visible',y=s.overflowY&&s.overflowY!=='visible',clipPath=s.clipPath&&s.clipPath!=='none',mask=s.maskImage&&s.maskImage!=='none',clip=s.clip&&s.clip!=='auto';
+  const clipBox={left,top,right:left+p.clientWidth,bottom:top+p.clientHeight};
+  const outside={left:Math.max(0,clipBox.left-rect.left),right:Math.max(0,rect.right-clipBox.right),top:Math.max(0,clipBox.top-rect.top),bottom:Math.max(0,rect.bottom-clipBox.bottom)};
+  trace.push({tag:p.tagName.toLowerCase(),className:typeof p.className==='string'?p.className:'',clipPath:s.clipPath,maskImage:s.maskImage,clip:s.clip,overflowX:s.overflowX,overflowY:s.overflowY,clipBox,outside});
+ }return trace};
+ const clipped=(n,rect=n.getBoundingClientRect())=>{for(const item of clipTrace(n,rect)){
+  const x=item.overflowX&&item.overflowX!=='visible',y=item.overflowY&&item.overflowY!=='visible';
+  if(item.clipPath!=='none'||item.maskImage!=='none'||item.clip!=='auto'||x&&(item.outside.left>.5||item.outside.right>.5)||y&&(item.outside.top>.5||item.outside.bottom>.5))return true;
  }return false};
  const role=e.getAttribute('role')==='radiogroup'?'radio':'tab', attr=role==='radio'?'aria-checked':'aria-selected';
  const items=[...e.querySelectorAll(':scope > [role='+role+']')];
@@ -40,7 +45,7 @@ SAMPLE = r"""e=>{
   for(let text=walker.nextNode();text;text=walker.nextNode()){
    if(!text.textContent.trim()||!visible(text.parentElement))continue;
    const range=document.createRange();range.selectNodeContents(text);
-    for(const r of range.getClientRects())if(r.width>0&&r.height>0)result.push({left:r.left,top:r.top,right:r.right,bottom:r.bottom,clipped:clipped(text.parentElement,r)});
+    for(const r of range.getClientRects())if(r.width>0&&r.height>0)result.push({left:r.left,top:r.top,right:r.right,bottom:r.bottom,clipped:clipped(text.parentElement,r),clipTrace:clipTrace(text.parentElement,r)});
   }
   return result;
  };

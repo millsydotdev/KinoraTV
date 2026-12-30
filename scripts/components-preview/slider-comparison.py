@@ -107,6 +107,7 @@ class PinnedNativeRange:
         self.key='__kinoraSliderEvidence_'+secrets.token_hex(16)
         self.handle=handle
         self.page=page
+        self.which=which
         # The same bounded async bridge also covers the initial CDP session.
         self.session=context._sync(bounded_protocol(context._impl_obj.new_cdp_session(page=page._impl_obj),2500))
         # Transfer exact ElementHandles into the main-world once. The source
@@ -175,6 +176,87 @@ class PinnedNativeRange:
           return {samples};
         })()""".replace('SAMPLE',self.sample_expression()).replace('BUDGET',json.dumps(timeout))
         return protocol_batch(self.evaluate(expression,timeout,True),self.key)
+
+    def start_value_trace(self,timeout=500):
+        """Arm a passive, bounded trace on the exact current native owner."""
+        if self.which!='official':return {'started':False,'reason':'official-only'}
+        trace_key=self.key+'_arrow_trace'
+        expression="""(()=>{
+          const pinned=globalThis[PIN],traceKey=TRACE;
+          if(!pinned||!pinned.current())return {started:false,reason:pinned?.reason()??'pin-unavailable'};
+          const e=pinned.node,w=pinned.wrapper,doc=e.ownerDocument;
+          const clean=s=>String(s??'').replace(/\\s+/gu,' ').trim();
+          const label=[...w.querySelectorAll('label')].filter(n=>clean(n.textContent)==='Brightness');
+          const row=label.length===1?label[0].parentElement:null;
+          const counter=row&&row.children.length===2?row.children[1]:null;
+          const events=[];let observer=null,stopped=false;
+          const small=(v,n)=>v==null?null:String(v).slice(0,n);
+          const snapshot=()=>({
+            atMs:performance.now(),pinCurrent:pinned.current(),focused:doc.activeElement===e,
+            value:small(e.value,16),ariaNow:small(e.getAttribute('aria-valuenow'),16),
+            ariaText:small(e.getAttribute('aria-valuetext'),48),
+            counterText:counter?small(counter.textContent,32):null
+          });
+          const push=(kind,details={})=>{
+            if(events.length>=48){state.truncated=true;return}
+            events.push({kind,...details,...snapshot()});
+          };
+          const listeners=[];
+          for(const type of ['keydown','keyup','input','change']){
+            const listener=event=>{
+              if(event.target!==e)return;
+              push('event',{type,trusted:event.isTrusted===true,key:type==='keydown'||type==='keyup'?small(event.key,24):null});
+            };
+            e.addEventListener(type,listener,true);listeners.push([type,listener]);
+          }
+          observer=new MutationObserver(records=>{
+            for(const r of records){
+              if(r.target===e&&['aria-valuetext','aria-valuenow','value'].includes(r.attributeName))
+                push('mutation',{target:'native',attribute:r.attributeName,oldValue:small(r.oldValue,48)});
+              else if(counter&&(r.target===counter||counter.contains(r.target))&&(r.type==='characterData'||r.type==='childList'))
+                push('mutation',{target:'counter',attribute:r.type,oldValue:r.type==='characterData'?small(r.oldValue,32):null});
+            }
+          });
+          observer.observe(e,{attributes:true,attributeOldValue:true,attributeFilter:['aria-valuetext','aria-valuenow','value']});
+          if(counter)observer.observe(counter,{subtree:true,childList:true,characterData:true,characterDataOldValue:true});
+          const stop=()=>{if(stopped)return;stopped=true;observer.disconnect();for(const [type,listener] of listeners)e.removeEventListener(type,listener,true)};
+          const state={pinned,e,events,listeners,observer,snapshot,stop,truncated:false,counterFound:!!counter,autoStopped:false,timer:null};
+          state.start=snapshot();
+          Object.defineProperty(globalThis,traceKey,{value:state,configurable:true});
+          state.timer=setTimeout(()=>{state.autoStopped=true;stop();delete globalThis[traceKey]},2600);
+          return {started:true,counterFound:!!counter,initial:state.start,maxEntries:48};
+        })()""".replace('PIN',json.dumps(self.key)).replace('TRACE',json.dumps(trace_key))
+        try:
+            return protocol_sample(self.evaluate(expression,timeout,False))
+        except (ProtocolSampleTimeout,ProtocolSampleFailure) as exc:
+            return {'started':False,'failure':type(exc).__name__,'detail':str(exc)[:160]}
+
+    def finish_value_trace(self,timeout=500):
+        """Stop observers and return bounded diagnostic data, never admission."""
+        if self.which!='official':return {'captured':False,'reason':'official-only'}
+        trace_key=self.key+'_arrow_trace'
+        expression="""(()=>{
+          const key=TRACE,state=globalThis[key];
+          if(!state)return {captured:false,reason:'trace-unavailable'};
+          const {pinned,e,events,listeners,observer,snapshot}=state;
+          const pending=observer.takeRecords();
+          for(const r of pending){
+            if(r.target===e&&['aria-valuetext','aria-valuenow','value'].includes(r.attributeName)&&events.length<48)
+              events.push({kind:'mutation',target:'native',attribute:r.attributeName,oldValue:String(r.oldValue??'').slice(0,48),...snapshot()});
+            else if(state.counterFound&&(r.type==='characterData'||r.type==='childList')&&events.length<48)
+              events.push({kind:'mutation',target:'counter',attribute:r.type,oldValue:r.type==='characterData'?String(r.oldValue??'').slice(0,32):null,...snapshot()});
+            else if(events.length>=48)state.truncated=true;
+          }
+          clearTimeout(state.timer);state.stop();
+          const result={captured:true,ownerCurrent:pinned.current(),counterFound:state.counterFound,
+            initial:state.start,final:snapshot(),events,truncated:state.truncated,
+            autoStopped:state.autoStopped,maxEntries:48};
+          delete globalThis[key];return result;
+        })()""".replace('TRACE',json.dumps(trace_key))
+        try:
+            return protocol_sample(self.evaluate(expression,timeout,False))
+        except (ProtocolSampleTimeout,ProtocolSampleFailure) as exc:
+            return {'captured':False,'failure':type(exc).__name__,'detail':str(exc)[:160]}
 
 
 def value_of(control, timeout=2500, details=False):
@@ -480,10 +562,10 @@ def case(browser, scheme, forced, which):
             page.keyboard.press("Tab")
         if which == "kinora" and initial["value"] != 40:
             page.keyboard.press("Home")
-            for _ in range(8):
+            for _ in range(40):
                 page.keyboard.press("ArrowRight")
             wait_value(control,40,"align Kinora to matched 40",which=which,record=record,require_focus=True)
-            record["alignedBy"] = "native Home plus eight ArrowRight presses"
+            record["alignedBy"] = "native Home plus 40 ArrowRight presses"
         else:
             assert initial["value"] == 40, \
                 f"reference sample must start at 40; got {initial}"
@@ -494,13 +576,19 @@ def case(browser, scheme, forced, which):
         record["captures"]["value-40"] = capture(page,control,wrapper,track,name+"-value-40",optical=optical)
 
         # Prove native keyboard adjustments and end stops, then restore 40.
-        page.keyboard.press("ArrowRight")
-        record["afterArrowRight"] = wait_value(control,41 if which=="official" else 45,"ArrowRight",which=which,record=record,require_focus=True)
+        record["arrowRightTraceArm"] = control.start_value_trace()
+        try:
+            page.keyboard.press("ArrowRight")
+            record["afterArrowRight"] = wait_value(control,41,"ArrowRight",which=which,record=record,require_focus=True)
+        finally:
+            # This bounded trace only explains the real interaction. It is not
+            # consulted by wait_value and can never turn a failure into admission.
+            record["arrowRightDiagnostic"] = control.finish_value_trace()
         page.keyboard.press("End")
         record["afterEnd"] = wait_value(control,100,"End",which=which,record=record,require_focus=True)
         page.keyboard.press("Home")
         record["afterHome"] = wait_value(control,0,"Home",which=which,record=record,require_focus=True)
-        for _ in range(8 if which == "kinora" else 40):
+        for _ in range(40):
             page.keyboard.press("ArrowRight")
         record["restoredValue"] = wait_value(control,40,"restore matched value",which=which,record=record,require_focus=True)
         record["keyboardVerified"] = True

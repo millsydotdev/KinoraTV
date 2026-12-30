@@ -13,6 +13,7 @@ import json
 import subprocess
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from playwright.sync_api import sync_playwright
@@ -125,12 +126,12 @@ PROBE = r"""({side, variant}) => {
  if (variant==='basic') {
    const metric=root?.querySelector(side==='official'?'.text-6xl .tabular-nums, .text-6xl':'.segment-value');
    const caption=root?.querySelector(side==='official'?'.text-sm.text-neutral-600, [class~="dark:text-neutral-400"]':'.segment-caption');
-   // GlassCounter's visible reel is aria-hidden and may contain rolling digit
-   // columns. Read its real formatted value from the sr-only owner, then pair
-   // it with the visible unit. Kinora's static fixture keeps value and unit in
-   // separate DOM owners as well; raw innerText would count decorative reels.
-   const value=side==='official'?metric?.querySelector('.sr-only')?.textContent?.trim():metric?.firstChild?.textContent?.trim();
-   const unitNode=[...(metric?.children||[])].find(node=>node.tagName==='SPAN'&&!node.querySelector('.sr-only'));
+   // Both counters expose their formatted number through an accessible owner;
+   // their visible rolling digits are decorative. Pair that value with the
+   // separate unit instead of counting duplicated reel text.
+   const accessibleValue=side==='official'?metric?.querySelector('.sr-only')?.textContent?.trim():metric?.querySelector('.kp-counter-sr')?.textContent?.trim();
+   const value=side==='official'?accessibleValue:accessibleValue?.replace(/^Distance\s+/,'');
+   const unitNode=[...(metric?.children||[])].find(node=>node.tagName==='SPAN'&&!node.querySelector('.sr-only, .kp-counter-sr'));
    const unit=unitNode?.textContent?.trim();
    target=metric;
    content={metric:value&&unit?`${value} ${unit}`:null,value,unit,caption:caption?.innerText.trim()};
@@ -171,6 +172,27 @@ def git_head(path: Path) -> str:
 
 def close_rect(left, right, tolerance=0.5):
     return all(abs(left[key] - right[key]) < tolerance for key in ("x", "y", "width", "height"))
+
+
+def failed_response_record(status, url):
+    """Record failed HTTP location without credentials, query strings or fragments."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    origin = f"{scheme}://{host}" if scheme and host else f"{scheme}://"
+    if port is not None:
+        origin = f"{origin}:{port}"
+    return {"status": int(status), "origin": origin, "path": parts.path or "/"}
+
+
+def page_has_errors(sample):
+    return bool(sample.get("pageErrors") or sample.get("failedResponses"))
 
 
 def main():
@@ -230,8 +252,11 @@ def main():
                 for side, base in (("official", args.official_url), ("kinora", args.kinora_url)):
                     page = context.new_page()
                     page_errors = []
+                    failed_responses = []
                     page.on("pageerror", lambda error, errors=page_errors: errors.append(str(error)))
                     page.on("console", lambda msg, errors=page_errors: errors.append(f"console: {msg.text}") if msg.type == "error" else None)
+                    page.on("response", lambda response, failures=failed_responses: failures.append(
+                        failed_response_record(response.status, response.url)) if response.status >= 400 else None)
                     expected_url = f"{base}?{params}"
                     page.add_init_script(INIT_OBSERVER)
                     page.goto(expected_url, wait_until="networkidle", timeout=60000)
@@ -248,6 +273,7 @@ def main():
                     if sample.get("renderer", {}).get("navigation") != expected_url:
                         raise RuntimeError(f"instrumentation navigation identity mismatch for {side}")
                     sample["pageErrors"] = page_errors
+                    sample["failedResponses"] = failed_responses
                     report["pages"][side] = sample
                     pages[side] = page
                 left, right = report["pages"]["official"], report["pages"]["kinora"]
@@ -276,7 +302,7 @@ def main():
                     for a, b in zip(left["items"], right["items"]))
                 animation = all(not entry["animations"] or all(a["state"] != "running" for a in entry["animations"]) for entry in (left, right))
                 gl = left["webglReady"]
-                no_errors = not left["pageErrors"] and not right["pageErrors"]
+                no_errors = not page_has_errors(left) and not page_has_errors(right)
                 checks = {"viewportAndDpr": dims, "theme": left["theme"] == right["theme"] == args.theme,
                           "stageAndControlGeometry": geometry, "labels": item_labels, "selectedState": selected,
                           "iconGeometry": icon_geometry, "associatedContent": content and variant_content,

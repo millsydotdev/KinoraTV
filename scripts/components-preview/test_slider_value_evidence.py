@@ -28,7 +28,7 @@ class Clock:
 
 
 def sample(value, which="official", text=None):
-    step = "1" if which == "official" else "5"
+    step = "1"
     return {
         "pinCurrent": True, "pinToken": "fixture-native-pin",
         "native": True, "connected": True, "tag": "INPUT", "type": "range",
@@ -71,7 +71,10 @@ class SliderValueEvidence(unittest.TestCase):
         self.assertFalse(coherent_value(dict(sample(41), focused=False), 41, "official", True))
 
     def test_kinora_comparison_value_text_matches_reference_numeric_contract(self):
-        self.assertTrue(coherent_value(sample(45, "kinora", "45"), 45, "kinora", True))
+        current = sample(45, "kinora", "45")
+        self.assertTrue(coherent_value(current, 45, "kinora", True))
+        wrong_step = dict(current, step="5", stepRaw="5")
+        self.assertFalse(coherent_value(wrong_step, 45, "kinora", True))
         for stale in (None, "45%", "40", ""):
             self.assertFalse(coherent_value(sample(45, "kinora", stale), 45, "kinora", True))
 

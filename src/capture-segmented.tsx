@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { useState, type CSSProperties } from 'react'
+import { PrismCounter } from './components/prism-controls/PrismDisclosure'
 import './card-parity-benchmark.css'
 
 type Variant = 'basic' | 'icons' | 'vertical'
@@ -50,6 +51,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
   ]
   const [selected, setSelected] = useState(variant === 'icons' ? 'grid' : variant === 'vertical' ? 'select' : 'week')
   const [submitted, setSubmitted] = useState('')
+  const distance: Record<string, number> = { day: 8.4, week: 52.1, month: 214, year: 2480 }
   const caption = variant === 'vertical' ? hints[selected] : variant === 'icons' ? `${selected[0]!.toUpperCase()}${selected.slice(1)} layout` : `Distance this ${selected}`
   const title = variant === 'vertical' ? selected[0]!.toUpperCase() + selected.slice(1) : ''
 
@@ -77,7 +79,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
         {variant === 'icons' ? <div className={`segment-preview segment-preview--${selected}`} aria-hidden="true">
           {Array.from({ length: selected === 'list' ? 4 : selected === 'grid' ? 6 : 2 }, (_, i) => <span key={i} />)}
         </div> : <div className="segment-measure">
-          <p className="segment-value">{({ day: '8.4', week: '52.1', month: '214', year: '2480' } as Record<string, string>)[selected]}<span>km</span></p>
+          <p className="segment-value"><PrismCounter label="Distance" value={distance[selected]!} locales="en-US" /><span>km</span></p>
           {variant === 'basic' && <p className="segment-caption" aria-live="polite">{caption}</p>}
         </div>}
         <form onSubmit={event => {
@@ -108,6 +110,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       .segment-content{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center}
       .segment-measure{position:absolute;top:80px;left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap}
       .segment-value{margin:0;color:currentColor;font-size:60px;line-height:1.2;letter-spacing:-.025em;font-weight:600;font-variant-numeric:tabular-nums}
+      .segment-value .kp-counter-visible-label{display:none}
       .segment-value span{margin-left:6px;color:#a1a1aa;font-size:24px;line-height:1;font-weight:500;letter-spacing:0}
       .segment-preview{position:absolute;top:70px;width:288px;height:120px;display:grid;align-content:start;gap:8px}
       .segment-preview span{height:24px;border-radius:8px;background:rgb(0 0 0 / 10%)}
@@ -131,11 +134,11 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       .segment-stage--icons .segment-radio-group{top:222px}
       .segment-vertical-form{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:32px}
       .segment-radio-group--vertical{position:relative;inset:auto;left:auto;top:auto;transform:none;display:flex;flex-direction:column;align-items:stretch;gap:4px;border-radius:24px}
-      .segment-radio-group--vertical .segment-option{flex:0 0 40px;justify-content:flex-start;min-width:0;border-radius:18px}
+      .segment-radio-group--vertical .segment-option{flex:0 0 40px;justify-content:center;min-width:0;border-radius:18px}
       .segment-radio-group--vertical .segment-lens{width:calc(100% - 8px);height:40px;border-radius:18px;transform:translateY(calc(var(--segment-index) * 44px))}
       .segment-tool-panel{width:176px;padding:16px;border-radius:16px;background:rgb(0 0 0 / 4%)}
       html[data-segment-theme=dark] .segment-tool-panel{background:rgb(255 255 255 / 6%)}
-      .segment-tool-title{margin:0;color:#171717;font-size:14px;line-height:20px;font-weight:600}.segment-tool-hint{margin:4px 0 0;color:#737373;font-size:12px;line-height:18px}
+      .segment-tool-title{margin:0;color:#171717;font-size:14px;line-height:20px;font-weight:600}.segment-tool-hint{margin:4px 0 0;color:#737373;font-size:12px;line-height:1.625}
       html[data-segment-theme=dark] .segment-tool-title{color:#fff}html[data-segment-theme=dark] .segment-tool-hint{color:#a1a1aa}
       .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0}
       @media (prefers-reduced-transparency:reduce),(forced-colors:active){.segment-radio-group{backdrop-filter:none;-webkit-backdrop-filter:none;background:#262626}}
@@ -144,8 +147,6 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
       @media (forced-colors:active){.segment-option:has(input:checked){background:Highlight;color:HighlightText}.segment-option:focus-within{outline-color:Highlight}}
       [dir=rtl] .segment-radio-group:not(.segment-radio-group--vertical){direction:rtl}
       [dir=rtl] .segment-radio-group:not(.segment-radio-group--vertical) .segment-lens{left:auto;right:4px;transform:translateX(calc(var(--segment-index) * (-100% - 4px)))}
-      @media (max-width:820px){.segment-stage{left:16px;top:406.53125px;width:calc(100vw - 32px)}.segment-vertical-form{gap:16px}.segment-tool-panel{width:156px}}
-      @media (max-width:480px){.segment-stage{top:406.53125px;height:340px}.segment-radio-group:not(.segment-radio-group--vertical){max-width:calc(100vw - 20px)}}
       [dir=rtl] .segment-option{direction:rtl}
     `}</style>
   </main>

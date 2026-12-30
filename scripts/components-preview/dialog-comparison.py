@@ -119,8 +119,17 @@ SNAPSHOT=r"""(e,p)=>{
  }
  const actualCanvases=[...e.querySelectorAll('canvas')];
  if(p.canvases&&(actualCanvases.length!==p.canvases.length||actualCanvases.some((c,i)=>c!==p.canvases[i])))throw Error('exact canvas occurrence retired');
- const canvases=actualCanvases.filter(visible),canvas=[];
- for(const c of canvases){
+ const canvas=[],hiddenCanvases=[];
+ // Preserve every canvas occurrence above, but require paint bounds only for
+ // a canvas with visible style and positive CSS layout area. A zero-area
+ // canvas cannot paint into the viewport and is retained as an explicit
+ // hidden receipt instead of being silently dropped or admitted as visible.
+ for(const c of actualCanvases){
+   const q=box(c),style=getComputedStyle(c),styleVisible=visible(c),layoutBoxes=c.getClientRects().length;
+   if(!styleVisible||!layoutBoxes||q.width<=0||q.height<=0){
+     hiddenCanvases.push({width:c.width,height:c.height,rect:q,styleVisible,layoutBoxes,display:style.display,visibility:style.visibility,opacity:style.opacity});
+     continue;
+   }
    if(c.width*c.height>2000000||!c.width||!c.height)throw Error('unqualified canvas size');
    const ctx=c.getContext('2d');if(!ctx)throw Error('actual visible canvas not readable');
    const bytes=ctx.getImageData(0,0,c.width,c.height).data;let count=0,l=c.width,t=c.height,r=-1,b=-1;
@@ -129,7 +138,7 @@ SNAPSHOT=r"""(e,p)=>{
    const q=box(c),sx=q.width/c.width,sy=q.height/c.height;
    canvas.push({width:c.width,height:c.height,rect:q,count,alpha:count?{left:q.left+l*sx,top:q.top+t*sy,right:q.left+(r+1)*sx,bottom:q.top+(b+1)*sy}:null,rgba:btoa(binary)});
  }
- return {viewport:vp,scene,rect:r,labels,actions:p.actions.map(check),focusInside:e.contains(focus),focused:focus===p.trigger?"trigger":focus?.getAttribute('aria-label')??focus?.textContent?.trim().slice(0,80),modal:e.getAttribute('aria-modal'),labelledBy:titleId,describedBy:descId,ariaTitleIdCount:titles.length,ariaDescriptionIdCount:descs.length,background:style.backgroundColor,opacity:style.opacity,filter:style.backdropFilter,shadow:style.boxShadow,canvas,transform:style.transform};
+ return {viewport:vp,scene,rect:r,labels,actions:p.actions.map(check),focusInside:e.contains(focus),focused:focus===p.trigger?"trigger":focus?.getAttribute('aria-label')??focus?.textContent?.trim().slice(0,80),modal:e.getAttribute('aria-modal'),labelledBy:titleId,describedBy:descId,ariaTitleIdCount:titles.length,ariaDescriptionIdCount:descs.length,background:style.backgroundColor,opacity:style.opacity,filter:style.backdropFilter,shadow:style.boxShadow,canvas,hiddenCanvases,transform:style.transform};
 }"""
 
 def snapshot(owner,args):
@@ -155,10 +164,25 @@ def finite_rect(r,dimensions=False):
         assert abs(r["width"]-(r["right"]-r["left"]))<=.01 and abs(r["height"]-(r["bottom"]-r["top"]))<=.01
     return r
 
+def validate_hidden_canvases(canvases):
+    assert isinstance(canvases,list)
+    for c in canvases:
+        assert type(c["width"]) is int and type(c["height"]) is int and c["width"]>0 and c["height"]>0 and c["width"]*c["height"]<=2_000_000
+        r=c["rect"]
+        axes=("left","top","right","bottom")
+        assert all(type(r[k]) in (int,float) and math.isfinite(r[k]) for k in axes)
+        assert r["right"]>=r["left"] and r["bottom"]>=r["top"]
+        assert type(r["width"]) in (int,float) and type(r["height"]) in (int,float)
+        assert r["width"]>=0 and r["height"]>=0
+        assert abs(r["width"]-(r["right"]-r["left"]))<=.01 and abs(r["height"]-(r["bottom"]-r["top"]))<=.01
+        assert type(c["layoutBoxes"]) is int and c["layoutBoxes"]>=0 and type(c["styleVisible"]) is bool
+        assert not (c["styleVisible"] and c["layoutBoxes"]>0 and r["width"]>0 and r["height"]>0),"painted-area canvas was misclassified as hidden"
+
 
 def validate(s,viewport,opened,official,forced):
     w,h=viewport;screen={"left":0,"top":0,"right":w,"bottom":h}
     vp=s["viewport"]
+    validate_hidden_canvases(s["hiddenCanvases"])
     assert vp["width"]==w and vp["height"]==h and vp["docWidth"]==vp["clientWidth"] and vp["bodyWidth"]<=vp["clientWidth"]<=w,vp
     r=finite_rect(s["rect"],True);assert contained(r,screen)
     spec=SOURCE["official" if official else "kinora"]

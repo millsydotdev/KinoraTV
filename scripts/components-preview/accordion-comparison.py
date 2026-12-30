@@ -250,8 +250,59 @@ def stable(page,root,args):
         page.wait_for_timeout(100)
     raise AssertionError("actual accordion ownership/layout/raster did not settle")
 
+def retain_diagnostic_screenshot(page,out,row,side,state):
+    path=out/f"diagnostic-{side}-{state}-viewport.png"
+    entry={"file":path.name,"captured":False}
+    try:
+        page.screenshot(path=str(path),animations="allow",timeout=5000)
+        entry.update({"captured":True,"bytes":path.stat().st_size,"sha256":sha(path)})
+    except Exception as exc:
+        entry["failure"]=type(exc).__name__
+    row.setdefault("diagnosticCaptures",[]).append(entry)
+    return entry
+
+def geometry_diagnostic(sample):
+    return {
+        "viewport":sample.get("viewport"),"root":sample.get("root"),"stage":sample.get("stage"),
+        "cards":[{"key":c.get("contractKey"),"expanded":c.get("expanded"),"disabled":c.get("disabled"),
+            "rect":c.get("rect"),"clips":c.get("clips"),"headerRect":c.get("headerRect"),
+            "headerVisible":c.get("headerVisible"),"panel":None if not c.get("panel") else {
+                "rect":c["panel"].get("rect"),"clips":c["panel"].get("clips"),"visible":c["panel"].get("visible"),
+                "textRects":c["panel"].get("textRects"),"images":[{"rect":im.get("rect"),"clips":im.get("clips"),"visible":im.get("visible")} for im in c["panel"].get("images",[])]}}
+            for c in sample.get("cards",[])],
+        "controls":[{"label":c.get("label"),"rect":c.get("rect"),"clips":c.get("clips"),"visible":True} for c in sample.get("controls",[])]
+    }
+
+def readiness_diagnostic(page,nodes):
+    return page.evaluate("""nodes=>nodes.map((e,index)=>({index,connected:e.isConnected,ready:e.hasAttribute('data-glass-ready'),
+      canvases:[...e.querySelectorAll(':scope > canvas')].map(c=>{const r=c.getBoundingClientRect(),s=getComputedStyle(c);return {connected:c.isConnected,width:c.width,height:c.height,rect:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},display:s.display,visibility:s.visibility,opacity:s.opacity}}),
+      fallbackVisible:[...e.querySelectorAll(':scope > [data-glass-fallback]')].filter(n=>n.isConnected&&n.getClientRects().length&&getComputedStyle(n).visibility==='visible'&&getComputedStyle(n).display!=='none').length}))""",nodes)
+
+def panel_identity_diagnostic(root,args):
+    return root.evaluate("""(root,p)=>p.headers.map((h,index)=>{
+      const id=h.getAttribute('aria-controls'),matches=[...document.querySelectorAll('[id]')].filter(n=>n.id===id);
+      return {index,label:h.textContent.trim().slice(0,48),expanded:h.getAttribute('aria-expanded'),controlsId:id,
+        matches:matches.slice(0,8).map(n=>({tag:n.tagName,id:n.id,role:n.getAttribute('role'),ariaHidden:n.getAttribute('aria-hidden'),
+          hidden:n.hidden,visible:!!n.getClientRects().length,inStage:p.stage.contains(n),inRoot:root.contains(n),
+          ancestors:(()=>{const a=[];for(let e=n.parentElement;e&&a.length<5;e=e.parentElement)a.push({tag:e.tagName,id:e.id||null,role:e.getAttribute('role'),className:String(e.className||'').slice(0,80)});return a})()})),
+        totalMatches:matches.length};
+    })""",args)
+
 def capture(page,out,row,side,state,root,args,viewport,expected,forced,scheme):
-    before=stable(page,root,args);bounds=validate(before,side,viewport,expected,forced,scheme)
+    try:
+        before=stable(page,root,args)
+    except Exception as exc:
+        if side=="official" and "actual current panel identity ambiguous" in str(exc):
+            try:row["panelIdentityDiagnostic"]={"state":state,"panels":panel_identity_diagnostic(root,args)}
+            except Exception as diagnostic_exc:row["panelIdentityDiagnostic"]={"state":state,"failure":type(diagnostic_exc).__name__}
+            retain_diagnostic_screenshot(page,out,row,side,state)
+        raise
+    try:
+        bounds=validate(before,side,viewport,expected,forced,scheme)
+    except AssertionError as exc:
+        row["validationDiagnostic"]={"state":state,"failure":str(exc)[:240],"actual":geometry_diagnostic(before)}
+        retain_diagnostic_screenshot(page,out,row,side,state)
+        raise
     full=out/f"{side}-{state}-viewport.png";detail=out/f"{side}-{state}.png"
     page.screenshot(path=str(full),animations="allow")
     after=snapshot(root,args);assert after==before,"actual current accordion changed during screenshot"
@@ -327,7 +378,12 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
         headers=[c.query_selector(spec["header"]) for c in cards];assert all(headers)
         canvases=[c.query_selector(":scope > canvas") for c in cards]
         if side=="official" and not forced:
-            page.wait_for_function("cards=>cards.every(c=>c.hasAttribute('data-glass-ready'))",arg=cards,timeout=12000)
+            try:
+                page.wait_for_function("cards=>cards.every(c=>c.hasAttribute('data-glass-ready'))",arg=cards,timeout=12000)
+            except Exception as exc:
+                row["rendererReadinessDiagnostic"]={"state":"closed","failure":type(exc).__name__,"cards":readiness_diagnostic(page,cards)}
+                retain_diagnostic_screenshot(page,out,row,side,"closed-renderer-readiness");checkpoint()
+                raise
         output=stage_owner.query_selector('output[aria-label="Selected media accordion item"]') if side=="kinora" else None
         owner=admit(page,[stage_owner,root,*cards,*headers,*[c for c in canvases if c],*([output] if output else []),*[n for n in (themeSelect,tierSelect,treatment) if n]])
         common={"side":side,"stage":stage_owner,"rootSelector":spec["root"],"cardSelector":spec["card"],"headerSelector":spec["header"],"labels":spec["labels"],"keys":spec["keys"],"controlLabels":spec["controls"],"cards":cards,"headers":headers,"canvases":canvases,"output":output,"owner":owner,"themeSelect":themeSelect,"tierSelect":tierSelect,"treatment":treatment}
@@ -343,7 +399,13 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             panel.wait_for_element_state("visible",timeout=12000)
             controls=[one(stage.get_by_role("button",name=name,exact=True)) for name in spec["controls"]]
             controlCanvases=[c.query_selector(":scope > canvas") for c in controls]
-            if side=="official" and not forced:page.wait_for_function("nodes=>nodes.every(e=>e.hasAttribute('data-glass-ready'))",arg=controls,timeout=12000)
+            if side=="official" and not forced:
+                try:
+                    page.wait_for_function("nodes=>nodes.every(e=>e.hasAttribute('data-glass-ready'))",arg=controls,timeout=12000)
+                except Exception as exc:
+                    row["rendererReadinessDiagnostic"]={"state":"open-controls","failure":type(exc).__name__,"controls":readiness_diagnostic(page,controls)}
+                    retain_diagnostic_screenshot(page,out,row,side,"open-controls-renderer-readiness");checkpoint()
+                    raise
             if side=="kinora" and index in (0,1):page.wait_for_function("e=>{let i=e.querySelector('img');return i&&i.complete&&i.naturalWidth>0}",arg=panel,timeout=12000)
             images=panel.query_selector_all("img")
             token=admit(page,[panel,*images,*controls,*[c for c in controlCanvases if c]])

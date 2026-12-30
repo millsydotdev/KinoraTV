@@ -1,0 +1,96 @@
+.kp-lab-stock-new-card {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: min(20rem, 100%);
+  min-block-size: 7.75rem;
+  padding: 1.5rem;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 15%, transparent);
+  border-radius: 1.75rem;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.kp-lab-stock-new-month {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.kp-lab-stock-new-copy {
+  margin: .5rem 0 0;
+  color: var(--text-secondary);
+  font-size: .875rem;
+  line-height: 1.625;
+}
+
+.kp-lab-stock-new-badge {
+  position: absolute;
+  inset-block-start: -.625rem;
+  inset-inline-end: -.625rem;
+  display: inline-flex;
+  box-sizing: border-box;
+  inline-size: 4rem;
+  block-size: 1.375rem;
+  align-items: center;
+  overflow: hidden;
+  border: 0;
+  border-radius: 9999px;
+  background: #ea580c;
+  color: #fff;
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.kp-lab-stock-new-marquee {
+  display: flex;
+  inline-size: max-content;
+  flex: none;
+  align-items: center;
+  transform: translateX(0);
+}
+
+.kp-lab-stock-new-marquee-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .375rem;
+  padding-inline: .375rem;
+}
+
+.kp-lab-stock-new-separator {
+  inline-size: .25rem;
+  block-size: .25rem;
+  flex: none;
+  background: currentcolor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-lab-stock-new-marquee { inline-size: 100%; justify-content: center; }
+  .kp-lab-stock-new-marquee-item { display: none; }
+  .kp-lab-stock-new-marquee-item:first-child { display: inline-flex; }
+  .kp-lab-stock-new-separator { display: none; }
+}
+
+:root[data-motion='reduce'] .kp-lab-stock-new-marquee {
+  inline-size: 100%;
+  justify-content: center;
+}
+:root[data-motion='reduce'] .kp-lab-stock-new-marquee-item { display: none; }
+:root[data-motion='reduce'] .kp-lab-stock-new-marquee-item:first-child { display: inline-flex; }
+:root[data-motion='reduce'] .kp-lab-stock-new-separator { display: none; }
+
+@media (forced-colors: active) {
+  .kp-lab-stock-new-badge {
+    border: 1px solid ButtonText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .kp-lab-stock-new-marquee { inline-size: 100%; justify-content: center; }
+  .kp-lab-stock-new-marquee-item { display: none; }
+  .kp-lab-stock-new-marquee-item:first-child { display: inline-flex; }
+  .kp-lab-stock-new-separator { display: none; }
+}
