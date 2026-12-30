@@ -107,6 +107,15 @@ test('Appearance Theme witness opens the source-backed native disclosure before 
   assert.ok(clickAt >= 0 && nativeOpenAt > clickAt, 'the actual summary click must open native details before asserting it open')
 })
 
+test('Movies Sort witness chooses a different option and waits for both DOM and URL state', () => {
+  const chooseAt = browserOperatorSource.indexOf('sortOptions.find(option=>option.value!==before)')
+  const selectAt = browserOperatorSource.indexOf('await sort.selectOption(nextSortOption.value)')
+  const settleAt = browserOperatorSource.indexOf("const urlSort=new URL(location.href).searchParams.get('sort')??'title'")
+  const verifyDomAt = browserOperatorSource.indexOf('assert.equal(after,nextSortOption.value')
+  const verifyUrlAt = browserOperatorSource.indexOf('assert.equal(urlAfter,nextSortOption.value')
+  assert.ok(chooseAt >= 0 && selectAt > chooseAt && settleAt > selectAt && verifyDomAt > settleAt && verifyUrlAt > verifyDomAt, 'Sort must choose a non-current value, select it, wait for matching DOM and URL state, then assert both')
+})
+
 test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {
   const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
   const inventory = buildProductionInventory()

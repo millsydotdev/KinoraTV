@@ -147,7 +147,16 @@ try {
   }
 
   const key = async (name, code, virtualKeyCode, modifiers = 0) => {
-    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode, modifiers }, session)
+    const isEnter = name === 'Enter'
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: isEnter ? 'keyDown' : 'rawKeyDown',
+      key: name,
+      code,
+      windowsVirtualKeyCode: virtualKeyCode,
+      nativeVirtualKeyCode: virtualKeyCode,
+      modifiers,
+      ...(isEnter ? { text: '\r', unmodifiedText: '\r' } : {}),
+    }, session)
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: virtualKeyCode, nativeVirtualKeyCode: virtualKeyCode, modifiers }, session)
     await delay(90)
   }

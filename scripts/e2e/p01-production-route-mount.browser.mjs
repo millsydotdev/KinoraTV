@@ -115,7 +115,20 @@ try{
  await page.goto(new URL('/movies',origin).href,{waitUntil:'domcontentloaded'})
  const sort=page.locator('select[aria-label="Sort"]');await sort.waitFor({state:'visible'});const sortOptions=await sort.locator('option').evaluateAll(nodes=>nodes.map(n=>({value:n.value,label:n.textContent.trim()})))
  assert.ok(sortOptions.length>1,'Movies Sort must expose its real options')
- const before=await sort.inputValue();await sort.selectOption(sortOptions[1].value);const after=await sort.inputValue();assert.notEqual(after,before)
+ const before=await sort.inputValue()
+ const nextSortOption=sortOptions.find(option=>option.value!==before)
+ assert.ok(nextSortOption,'Movies Sort must expose an option different from the current value')
+ await sort.selectOption(nextSortOption.value)
+ await page.waitForFunction(expected=>{
+  const control=document.querySelector('select[aria-label="Sort"]')
+  const urlSort=new URL(location.href).searchParams.get('sort')??'title'
+  return control instanceof HTMLSelectElement&&control.value===expected&&urlSort===expected
+ },nextSortOption.value)
+ const after=await sort.inputValue()
+ const urlAfter=await page.evaluate(()=>new URL(location.href).searchParams.get('sort')??'title')
+ assert.equal(after,nextSortOption.value,'Movies Sort must settle on the exact selected option')
+ assert.equal(urlAfter,nextSortOption.value,'Movies Sort must commit the selected option to URL state')
+ assert.notEqual(after,before)
  await page.goto(new URL('/',origin).href,{waitUntil:'domcontentloaded'})
  const open=page.getByRole('button',{name:'Open Live & Library panel',exact:true});await open.waitFor({state:'visible'});await open.click()
  const hub=page.getByRole('dialog',{name:'Live TV and Library',exact:true});await hub.waitFor({state:'visible'})
@@ -131,7 +144,7 @@ try{
  const noStream=page.getByText('Nothing to play here',{exact:true});await noStream.waitFor({state:'visible'})
  const back=page.getByRole('link',{name:'Back to Home',exact:true});await back.waitFor({state:'visible'})
  assert.deepEqual(pageErrors,[],'unexpected uncaught browser page errors')
- const report={schema:plan.schema,commit:actual,origin:origin.origin,fixturePolicy:'disposable authored demo profile; empty library; external network blocked',staticRouteEntryCount:plan.route_count,devOnlyRoutesSkipped:inventory.routeCounts.development,excludedRoutePatterns:report226?specialistRoutes:[],excludedRouteCount:report226?specialistRoutes.length:0,runtimeRouteCount:results.length,settingsStateCount:settingsSectionResults.length,settingsSectionResults,results,actions:{moviesSort:{before,after,selector:'select[aria-label="Sort"]'},homeHub:{open:'button[aria-label="Open Live & Library panel"]',dialog:'[role=dialog][aria-label="Live TV and Library"]',closed:true},commandPalette:{open:'Control+k',dialog:'[role=dialog][aria-label="Command Palette"]',close:'Escape'},shortcuts:{open:'?',dialog:'dialog[open] title Controls & Shortcuts',close:'Escape'},noItemPlayback:{ref:'movie:__route-witness-unknown__',status:'Nothing to play here',backAction:'link[aria-label="Back to Home"]'}},pageErrors,native:'not exercised by browser witness',physicalDevices:'not exercised by browser witness'}
+ const report={schema:plan.schema,commit:actual,origin:origin.origin,fixturePolicy:'disposable authored demo profile; empty library; external network blocked',staticRouteEntryCount:plan.route_count,devOnlyRoutesSkipped:inventory.routeCounts.development,excludedRoutePatterns:report226?specialistRoutes:[],excludedRouteCount:report226?specialistRoutes.length:0,runtimeRouteCount:results.length,settingsStateCount:settingsSectionResults.length,settingsSectionResults,results,actions:{moviesSort:{before,after,selected:nextSortOption.value,urlAfter,selector:'select[aria-label="Sort"]'},homeHub:{open:'button[aria-label="Open Live & Library panel"]',dialog:'[role=dialog][aria-label="Live TV and Library"]',closed:true},commandPalette:{open:'Control+k',dialog:'[role=dialog][aria-label="Command Palette"]',close:'Escape'},shortcuts:{open:'?',dialog:'dialog[open] title Controls & Shortcuts',close:'Escape'},noItemPlayback:{ref:'movie:__route-witness-unknown__',status:'Nothing to play here',backAction:'link[aria-label="Back to Home"]'}},pageErrors,native:'not exercised by browser witness',physicalDevices:'not exercised by browser witness'}
  assert.equal(results.length,routeRecords.length,'all selected non-development route declarations must be visited exactly once')
  assert.equal(settingsSectionResults.length,plan.settings_state_cases.length,'all authored nested Settings mount cases must be observed')
  const output=process.env.KINORA_E2E_RESULT
