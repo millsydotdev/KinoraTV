@@ -10,11 +10,12 @@ import { loadAllBookProgress } from '../lib/bookParser'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { fetchFeedXml, loadCachedArtwork, startDownload, cachedFiles } = vi.hoisted(() => ({
+const { fetchFeedXml, loadCachedArtwork, startDownload, cachedFiles, cacheBookFile } = vi.hoisted(() => ({
   fetchFeedXml: vi.fn(),
   loadCachedArtwork: vi.fn(),
   startDownload: vi.fn(),
   cachedFiles: new Map<string, File>(),
+  cacheBookFile: vi.fn(),
 }))
 
 vi.mock('../lib/native', async (importOriginal) => {
@@ -35,10 +36,7 @@ vi.mock('../state/bookshelf', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../state/bookshelf')>()
   return {
     ...actual,
-    cacheBookFile: vi.fn(async (id: string, file: File, profileId = 'default') => {
-      cachedFiles.set(`${profileId}:${id}`, file)
-      return true
-    }),
+    cacheBookFile,
     loadCachedBookFile: vi.fn(async (id: string, profileId = 'default') => cachedFiles.get(`${profileId}:${id}`) ?? null),
   }
 })
@@ -131,6 +129,10 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     })
     loadCachedArtwork.mockReset().mockResolvedValue(null)
     startDownload.mockReset().mockResolvedValue(null)
+    cacheBookFile.mockReset().mockImplementation(async (id: string, file: File, profileId = 'default') => {
+      cachedFiles.set(`${profileId}:${id}`, file)
+      return true
+    })
 
     // HTMLDialogElement.showModal/close polyfill for happy-dom if missing
     if (!HTMLDialogElement.prototype.showModal) {
@@ -263,6 +265,12 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     )
     await act(async () => {
       voyageCard?.querySelector<HTMLButtonElement>('.opds-acq-btn')?.click()
+      // The click starts an async acquisition whose callback returns before
+      // BooksScreen finishes caching the file and opening the Reader. Await
+      // that actual cache operation inside act so its React updates settle
+      // before the test advances the chapter.
+      await vi.waitFor(() => expect(cacheBookFile).toHaveBeenCalledTimes(1))
+      await cacheBookFile.mock.results[0]?.value
     })
     await vi.waitFor(() => expect(host.textContent).toContain('The harbour lights faded behind the stern'))
     await vi.waitFor(() => expect(host.textContent).toContain('Opened "Northern Voyage Log"'))

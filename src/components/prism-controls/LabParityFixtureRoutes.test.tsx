@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { readFileSync } from 'node:fs'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { LabParityFixtureRoutes } from './LabParityFixtureRoutes'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -22,6 +22,9 @@ afterEach(() => {
   for (const attr of Array.from(document.documentElement.attributes)) if (!previousRootAttributes.has(attr.name)) document.documentElement.removeAttribute(attr.name)
   for (const [name, value] of previousRootAttributes) document.documentElement.setAttribute(name, value)
   window.history.replaceState(null, '', '/')
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 it('mounts the real Rename Board Dialog route with its stock title, editable value and actions', async () => {
@@ -105,6 +108,44 @@ it('mounts a stable visible Toast Types capture state on the bottom/end stack', 
   expect(host.querySelector('[data-parity-route="toast-types"]')).toBeTruthy()
   expect(host.querySelector('.ds-toast-stack')?.getAttribute('data-toast-placement')).toBe('bottom-end')
   expect(host.querySelector('.ds-toast')?.textContent).toContain('Changes saved')
+})
+
+it('mounts the pinned Toast Basic demo and cycles its exact notices at the top/end slot', async () => {
+  const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
+  const nativeNotification = vi.fn()
+  Object.defineProperty(nativeNotification, 'permission', { value: 'granted' })
+  vi.stubGlobal('Notification', nativeNotification)
+  const host = mount('family=toast&specimen=glass-toast-basic')
+  const route = host.querySelector<HTMLElement>('[data-parity-specimen="glass-toast-basic"]')!
+  expect(route.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(host.querySelectorAll('.kp-toast-basic-grid > .kp-toast-basic-cell')).toHaveLength(91)
+  expect(host.querySelector('.ds-toast-stack')?.getAttribute('data-toast-placement')).toBe('top-end')
+  const notify = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Notify')!
+  expect(notify.querySelector('svg')).toBeTruthy()
+  expect(storageWrite).not.toHaveBeenCalledWith('kinora.notifications.v1', expect.anything())
+  const expected = [
+    ['Event created', 'Friday, June 12 at 10:00', 'Undo'],
+    ['Message sent', 'To the whole design team', 'Undo'],
+    ['Hollis joined the board', 'They can edit the launch plan', 'Open'],
+    ['Invoice sent', 'Inès Moreau · $240.00', 'View'],
+  ]
+  for (const [index, [title, description, action]] of expected.entries()) {
+    await act(async () => notify.click())
+    const toast = [...host.querySelectorAll<HTMLElement>('.ds-toast')].at(-1)!
+    expect(route.dataset.toastStockIndex).toBe(String(index))
+    expect(toast.querySelector('.ds-toast-title')?.textContent).toBe(title)
+    expect(toast.querySelector('.ds-toast-msg')?.textContent).toBe(description)
+    const actionButton = toast.querySelector<HTMLButtonElement>('.ds-toast-action-btn')!
+    expect(actionButton.textContent?.trim()).toBe(action)
+    // The pinned demo has a label-only action. The first-party host dismisses
+    // on action, but it must not run the product's real Undo behavior.
+    if (index === 0) {
+      await act(async () => actionButton.click())
+      expect([...host.querySelectorAll('.ds-toast')].some(item => item.querySelector('.ds-toast-title')?.textContent === title)).toBe(false)
+    }
+  }
+  expect(storageWrite).not.toHaveBeenCalledWith('kinora.notifications.v1', expect.anything())
+  expect(nativeNotification).not.toHaveBeenCalled()
 })
 
 it('mounts both pinned Carousel demo routes with default page 2 and a real next page state', async () => {

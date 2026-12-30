@@ -40,6 +40,20 @@
 .kp-select-parity-route {box-sizing:border-box;min-block-size:100vh;padding:0 24px;display:grid;align-content:start;justify-items:stretch}
 @font-face {font-family:SelectParityGeist;src:url('/parity-fonts/geist-latin-variable.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
 
+/* Pinned Toast Basic demo surface. Keep this specimen isolated from the real
+   bottom-slot product notification and the separate Toast Types route. */
+.kp-toast-basic-route {box-sizing:border-box;min-block-size:100vh;padding:16px;display:grid;place-items:center}
+.kp-toast-basic-stage {position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;inline-size:100%;max-inline-size:36rem;block-size:22rem}
+.kp-toast-basic-grid {position:absolute;inset-block-start:50%;inset-inline-start:50%;z-index:-1;display:grid;grid-template-columns:repeat(13,40px);inline-size:max-content;transform:translate(-50%,-50%);pointer-events:none}
+.kp-toast-basic-cell {position:relative;inline-size:40px;block-size:40px}
+.kp-toast-basic-grid-top {position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:rgb(255 255 255 / .1)}
+.kp-toast-basic-grid-left {position:absolute;inset-block:0;inset-inline-start:0;inline-size:1px;background:rgb(255 255 255 / .1)}
+@media(max-width:559px) {
+  .kp-toast-basic-grid {grid-template-columns:repeat(13,min(40px,calc(7.6923vw - 2.46px)))}
+  .kp-toast-basic-cell {inline-size:min(40px,calc(7.6923vw - 2.46px));block-size:min(40px,calc(7.6923vw - 2.46px))}
+}
+:root[data-theme='light'] .kp-toast-basic-grid-top,:root[data-theme='light'] .kp-toast-basic-grid-left {background:rgb(0 0 0 / .1)}
+
 /* Narrow stock-comparison fixtures; these rules never change shared product controls. */
 .kp-parity-checkbox-fixture {display:flex;flex-direction:column;align-items:flex-start;gap:16px;inline-size:max-content;max-inline-size:100%;margin:0 auto}
 .kp-parity-range-slider-fixture {box-sizing:border-box;display:flex;align-items:center;justify-content:center;inline-size:100%;max-inline-size:36rem;min-block-size:18rem;margin-inline:auto;padding-inline:0}

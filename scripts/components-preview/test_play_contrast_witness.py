@@ -1,6 +1,7 @@
 import unittest
 from PIL import Image
 from play_contrast_witness import parse_rgb, contrast, exact_core_witness, validate_browser_color_receipt
+from play_hit_geometry import assert_native_press_geometry
 
 class TestContrastWitness(unittest.TestCase):
     def test_css_rgb(self):
@@ -30,4 +31,30 @@ class TestContrastWitness(unittest.TestCase):
         self.assertEqual(out['worstUnrounded'],1)
         broken=a.copy();broken.putpixel((0,0),(90,)*3)
         with self.assertRaises(AssertionError): exact_core_witness(a,broken,d,l,a,(0,0,5,5),[r])
+
+class TestNativePlayPressGeometry(unittest.TestCase):
+    def setUp(self):
+        self.stock_rest={"rect":{"width":138.703125,"height":64},"active":False}
+        self.stock_held={"rect":{"width":149.799377,"height":69.12},"active":True}
+        self.rest={"rect":{"width":138,"height":64},"layout":{"left":20,"top":30,"width":138,"height":64},"active":False}
+        self.held={"rect":{"width":149.04,"height":69.12},"layout":{"left":20,"top":30,"width":138,"height":64},"active":True}
+
+    def test_fixed_layout_and_pinned_108_percent_press_scale(self):
+        assert_native_press_geometry(self.rest,self.held,self.stock_rest,self.stock_held)
+
+    def test_rejects_native_layout_move(self):
+        moved={**self.held,"layout":{**self.held["layout"],"left":21}}
+        with self.assertRaisesRegex(AssertionError,'layout left changed'):
+            assert_native_press_geometry(self.rest,moved,self.stock_rest,self.stock_held)
+
+    def test_rejects_native_layout_resize(self):
+        resized={**self.held,"layout":{**self.held["layout"],"width":139}}
+        with self.assertRaisesRegex(AssertionError,'layout width changed'):
+            assert_native_press_geometry(self.rest,resized,self.stock_rest,self.stock_held)
+
+    def test_rejects_wrong_transformed_press_scale(self):
+        wrong={**self.held,"rect":{"width":143.52,"height":66.56}}
+        with self.assertRaisesRegex(AssertionError,'pinned stock delta 11.096px'):
+            assert_native_press_geometry(self.rest,wrong,self.stock_rest,self.stock_held)
+
 if __name__=='__main__':unittest.main()

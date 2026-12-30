@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
 from play_contrast_witness import exact_core_witness, browser_color_receipt, browser_color_selftest
+from play_hit_geometry import assert_native_press_geometry
 from playwright.sync_api import sync_playwright
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
@@ -86,7 +87,8 @@ SAMPLE = r"""(e,p)=>{
  const result={ready:e.hasAttribute('data-glass-ready'),host:e.hasAttribute('data-glass-host'),
   pulling:e.getAttribute('data-lab-pulling'),pullX:e.style.getPropertyValue('--kp-lab-pull-x'),
   pullY:e.style.getPropertyValue('--kp-lab-pull-y'),translate:s.translate,scale:s.scale,
-  transform:s.transform,rect:rect(r),background:s.backgroundColor,border:s.borderColor,
+  transform:s.transform,rect:rect(r),layout:{left:e.offsetLeft,top:e.offsetTop,width:e.offsetWidth,height:e.offsetHeight},
+  background:s.backgroundColor,border:s.borderColor,
   color:s.color,outline:s.outlineStyle,outlineWidth:s.outlineWidth,outlineOffset:s.outlineOffset,outlineColor:s.outlineColor,
   focus:e===document.activeElement&&e.matches(':focus-visible'),active:e.matches(':active'),
   canvasPresent:!!c,canvasVisible:!!c&&visible(c),paint:null};
@@ -425,7 +427,8 @@ def run_case(browser,side):
             if side=="kinora":
                 rest=original["captures"]["original-rest"]["frame"]
                 def span(frame,first,last):return frame["paint"]["alpha"][last]-frame["paint"]["alpha"][first]
-                assert all(abs(held["rect"][axis]-rest["rect"][axis])<=.5 for axis in ("width","height")),"original native hit geometry changed"
+                stock=report["cases"]["official"]["originalScene"]["captures"]
+                assert_native_press_geometry(rest,held,stock["original-rest"]["frame"],stock["original-held"]["frame"])
                 assert span(held,"left","right")>span(hover,"left","right")+2 and span(held,"top","bottom")>span(hover,"top","bottom")+1,"original fixed optical lift missing"
             page.mouse.up()
             up=events_since(control,start,"pointerup");click=events_since(control,start,"click")

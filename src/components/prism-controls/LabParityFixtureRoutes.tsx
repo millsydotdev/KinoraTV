@@ -7,6 +7,7 @@ import { LabCheckboxParityFixture, type CheckboxParityState } from './LabCheckbo
 import { LabRangeSliderParityFixture } from './LabRangeSliderParityFixture'
 import { PrismCarouselComparison } from './PrismCarouselComparison'
 import { ToastTypesParityFixture, type ToastCaptureState } from './ToastTypesParityFixture'
+import { ToastBasicParityFixture } from './ToastBasicParityFixture'
 import { labCustomDefaults, resolveLabAppearance } from './labAppearance'
 
 const toastStates = new Set<ToastCaptureState>(['success', 'info', 'warning', 'error'])
@@ -97,6 +98,9 @@ export function LabParityFixtureRoutes() {
     return <LabSelectParityRoute initialValue={initialValue} />
   }
   if (family === 'toast') {
+    if (params.get('specimen') === 'glass-toast-basic') {
+      return <ToastBasicParityFixture initialIndex={Number(params.get('state') ?? 0)} />
+    }
     const state = params.get('state') as ToastCaptureState | null
     return <main data-parity-family="toast" data-parity-route="toast-types">
       <ToastTypesParityFixture initialToast={state && toastStates.has(state) ? state : undefined} />

@@ -376,12 +376,32 @@ def main():
             # Focus the actual native input with real Tab travel, not DOM focus.
             if side=="kinora":
                 tier=appearance_actor["tier"]
+                # Preserve an observational receipt for every genuine browser
+                # Tab edge. This does not set focus or change the tab sequence.
+                def focus_owner():
+                    return page.evaluate("""()=>{const e=document.activeElement;if(!e)return null;
+                      const r=e.getBoundingClientRect();return {tag:e.tagName.toLowerCase(),id:e.id||null,
+                        role:e.getAttribute('role'),name:e.getAttribute('aria-label'),text:(e.innerText||e.value||'').trim().slice(0,80),
+                        type:e.getAttribute('type'),connected:e.isConnected,rect:{x:r.x,y:r.y,width:r.width,height:r.height}}}""")
+                page.evaluate("""()=>{window.__inputNativeTabEvents=[];const owner=e=>({tag:e?.tagName?.toLowerCase()||null,id:e?.id||null,
+                  role:e?.getAttribute?.('role')||null,name:e?.getAttribute?.('aria-label')||null,text:(e?.innerText||e?.value||'').trim().slice(0,80)});
+                  for(const type of ['keydown','keyup'])document.addEventListener(type,e=>{if(e.key==='Tab'&&window.__inputNativeTabEvents.length<32)
+                    window.__inputNativeTabEvents.push({type,key:e.key,shift:e.shiftKey,trusted:e.isTrusted,target:owner(e.target),active:owner(document.activeElement)})},true)}""")
+                record["nativeTabTrace"]=[{"step":"before-tier-search","owner":focus_owner()}]
                 for _ in range(2):
                     if tier.evaluate("e=>document.activeElement===e"):break
                     page.keyboard.press("Tab")
+                    record["nativeTabTrace"].append({"step":"after-tier-search-tab","owner":focus_owner()})
+                    record["nativeTabEvents"]=page.evaluate("()=>window.__inputNativeTabEvents")
+                    checkpoint()
                 assert tier.evaluate("e=>e.isConnected&&document.activeElement===e"),"Tab did not reach exact selected Material tier"
                 appearance_now()
+                record["nativeTabTrace"].append({"step":"before-tier-to-email","owner":focus_owner()})
                 page.keyboard.press("Tab")
+                record["nativeTabTrace"].append({"step":"after-tier-to-email-tab","owner":focus_owner(),
+                  "emailIsActive":page.evaluate("e=>document.activeElement===e",arg=node)})
+                record["nativeTabEvents"]=page.evaluate("()=>window.__inputNativeTabEvents")
+                checkpoint()
                 assert page.evaluate("e=>document.activeElement===e",arg=node),"Expected Material tier → Email"
                 entry=read()
                 assert entry["focusVisible"] and entry["scroll"]==empty["scroll"] and same_rect(entry["form"],empty["form"],.01),entry

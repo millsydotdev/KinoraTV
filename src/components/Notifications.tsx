@@ -150,15 +150,18 @@ function useNotificationAnnouncements() {
 
 /** An explicit paint slot can replace the default decoration. The queue
  * retains ownership of timing, focus recovery, announcements and actions. */
-export function NotificationProvider({ children, toastDecoration, toastOptics, toastPlacement }: {
+export function NotificationProvider({ children, toastDecoration, toastOptics, toastPlacement, persistHistory = true }: {
   children: ReactNode
   toastDecoration?: ReactNode
   /** Exact authorized stage publication and Appearance role for optional toast glass. */
   toastOptics?: PrismSceneOptions
   /** Placement used by a pinned reference fixture. App notices keep their shared bottom slot. */
   toastPlacement?: 'top-end' | 'bottom-end'
+  /** Opt out of product notification history for isolated DEV comparison fixtures. */
+  persistHistory?: boolean
 }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
+    if (!persistHistory) return []
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
       if (saved) {
@@ -223,12 +226,13 @@ export function NotificationProvider({ children, toastDecoration, toastOptics, t
 
   // Sync notifications to storage
   useEffect(() => {
+    if (!persistHistory) return
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(notifications.slice(0, 50)))
     } catch {
       // Ignore storage errors
     }
-  }, [notifications])
+  }, [notifications, persistHistory])
 
   const dismissToast = useCallback((id: string) => {
     const entry = timers.current.get(id)
