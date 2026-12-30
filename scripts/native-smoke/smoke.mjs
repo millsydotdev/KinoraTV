@@ -962,10 +962,10 @@ try {
         if(window.__091AdmissionRetirements.length<8)window.__091AdmissionRetirements.push(receipt)
       }};return true`)
     // This URL source is eligible for normal background refresh. In a fresh profile, no prior refresh timestamp means the product's scheduler uses its 5-second minimum delay. Keep this bounded sleep/night fixture focused on the selected decoder by choosing the real “Manual only” preference before adding the URL source; no source or stream state is injected, and all HLS/audio assertions remain live.
-    await go('/settings')
+    await go('/settings/sources')
     const refreshScheduleSelector='select[aria-label="Automatic refresh schedule"]'
     assert.ok(await until(`!!document.querySelector(${JSON.stringify(refreshScheduleSelector)})`,15000),'Automatic refresh setting missing')
-    await clickStableNative(refreshScheduleSelector,'091-manual-refresh-schedule',{route:'/settings'})
+    await clickStableNative(refreshScheduleSelector,'091-manual-refresh-schedule',{route:'/settings/sources'})
     await pressKey('\uE010') // End: Manual only is the final option.
     await pressKey('\uE007') // Enter the selected preference.
     assert.equal(await until(`document.querySelector(${JSON.stringify(refreshScheduleSelector)})?.value==='manual'`,5000),true,
