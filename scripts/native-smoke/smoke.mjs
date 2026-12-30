@@ -961,6 +961,23 @@ try {
       window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__={onLiveAdmissionRetired(receipt){
         if(window.__091AdmissionRetirements.length<8)window.__091AdmissionRetirements.push(receipt)
       }};return true`)
+    // This URL source is eligible for normal background refresh. In a fresh profile, no prior refresh timestamp means the product's scheduler uses its 5-second minimum delay. Keep this bounded sleep/night fixture focused on the selected decoder by choosing the real “Manual only” preference before adding the URL source; no source or stream state is injected, and all HLS/audio assertions remain live.
+    await go('/settings')
+    const refreshScheduleSelector='select[aria-label="Automatic refresh schedule"]'
+    assert.ok(await until(`!!document.querySelector(${JSON.stringify(refreshScheduleSelector)})`,15000),'Automatic refresh setting missing')
+    await clickStableNative(refreshScheduleSelector,'091-manual-refresh-schedule',{route:'/settings'})
+    await pressKey('\uE010') // End: Manual only is the final option.
+    await pressKey('\uE007') // Enter the selected preference.
+    assert.equal(await until(`document.querySelector(${JSON.stringify(refreshScheduleSelector)})?.value==='manual'`,5000),true,
+      'Bounded sleep/night fixture must disable scheduled URL refresh through the Settings control')
+    const refreshPreferenceReceipt=await until(`(()=>{const store=window.__kinora_store,profile=store?.activeProfile?.id;if(typeof profile!=='string')return null;
+      const key=profile==='default'?'kinora.prefs.v2':'kinora.prefs.v2.'+profile;let saved;
+      try{saved=JSON.parse(localStorage.getItem(key)??'null')}catch{return null}
+      const control=document.querySelector(${JSON.stringify(refreshScheduleSelector)})?.value;
+      return {controlMatches:control==='manual',storeMatches:store.prefs?.refreshSchedule==='manual',persistedMatches:saved?.refreshSchedule==='manual'}})()`,5000)
+    assert.deepEqual(refreshPreferenceReceipt,{controlMatches:true,storeMatches:true,persistedMatches:true},
+      'Manual refresh must be visible in the control, active store and exact profile preference storage')
+    note('091 fixture refresh schedule',JSON.stringify(refreshPreferenceReceipt))
     const formatUrl=S1+'/formats.m3u'
     assert.match(await addUrl(formatUrl,'091 Formats')??'',/Playlist read: 7 channels/)
     assert.ok(await until(`location.pathname==='/sources'`,15000),'Formats preview never received durable Add Source acknowledgement')
