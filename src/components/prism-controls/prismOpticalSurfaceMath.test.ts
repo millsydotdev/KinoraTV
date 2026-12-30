@@ -741,3 +741,19 @@ it('requires real horizontal source support for a narrow frosted notification', 
     expect(coversOpticalBounds(full,plan!)).toBe(true)
   }
 })
+
+it('keeps the focused input lens directional without an overexposed crest or second lower band',()=>{
+  const stock=resolveOpticalSettings({material:'hybrid',edgeFamily:'input',profile:'neutral-input-dark',tint:[52,57,65],tintAmount:.7426,frost:3.5})
+  const {render,source}=fixture(stock)
+  for(let i=0;i<source.data.length;i+=4)source.data.set([18,19,21,255],i)
+  const face=render(30)!
+  const at=(x:number,y:number)=>pixel(face,x,y)[0]!
+  const center=at(40,30)
+  const side=Math.max(at(78,30),at(77,30))-center
+  expect(side).toBeGreaterThan(60)
+  expect(side).toBeLessThan(69)
+  expect(at(40,58)-center).toBeGreaterThan(10)
+  expect(at(40,58)-center).toBeLessThan(16)
+  expect(at(40,55)).toBeLessThan(at(40,58))
+  expect(at(1,30)).toBeLessThan(at(78,30))
+})

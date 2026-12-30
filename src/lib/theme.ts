@@ -211,6 +211,11 @@ const rgbTriplet = (hex: string) => rgb(hex).map((v) => Math.round(v * 255)).joi
 const mixOklch = (a: string, b: string, amount: number) => {
   const x = toOklch(a), y = toOklch(b)
   const t = clamp(amount)
+  // Preserve exact endpoints. For near-neutral colours, the hue chosen for
+  // interpolation may come from the other operand; letting that hue leak at
+  // t=0 recolours ostensibly disabled roles such as a zero-tint Menu.
+  if (t === 0) return a
+  if (t === 1) return b
   const h0 = x.c < 0.02 ? y.h : x.h
   const h1 = y.c < 0.02 ? x.h : y.h
   const hueDelta = ((h1 - h0 + 540) % 360) - 180

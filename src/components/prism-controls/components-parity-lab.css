@@ -1,0 +1,63 @@
+.kp-component-parity-lab {
+  box-sizing:border-box;min-block-size:100vh;padding:24px clamp(16px,4vw,48px) 40px;
+  color:var(--text-primary);background:var(--bg);
+}
+.kp-component-parity-heading {max-inline-size:36rem;margin:0 auto 16px}
+.kp-component-parity-heading p {margin:0 0 4px;color:var(--text-secondary);font-size:.8125rem}
+.kp-component-parity-heading h1 {margin:0;font-size:1.375rem}
+.kp-component-parity-settings {display:flex;justify-content:center;align-items:end;gap:12px;max-inline-size:36rem;margin:0 auto}
+.kp-component-parity-settings label {display:grid;gap:4px;font-size:.8125rem;color:var(--text-secondary)}
+.kp-component-parity-settings select,.kp-component-parity-settings button {
+  box-sizing:border-box;min-block-size:44px;padding:8px 12px;border:1px solid var(--line-strong);
+  border-radius:12px;background:var(--surface-elevated);color:var(--text-primary);font:inherit;
+}
+.kp-component-parity-settings button {cursor:pointer}
+.kp-component-parity-slider,.kp-component-parity-segmented,.kp-component-parity-counter {
+  display:flex;align-items:center;justify-content:center;min-block-size:30rem;max-inline-size:36rem;margin-inline:auto;
+}
+.kp-component-parity-slider {padding-inline:24px}
+.kp-component-parity-counter {flex-direction:column;gap:18px;font-size:1.25rem}
+@media(forced-colors:none) {
+  .kp-component-parity-lab[data-family='segmented'] .kp-segmented-choice:focus-visible {outline-color:#3291FF}
+}
+@media(max-width:480px) {
+  .kp-component-parity-settings {justify-content:flex-start;flex-wrap:wrap}
+  .kp-component-parity-slider,.kp-component-parity-segmented,.kp-component-parity-counter {min-block-size:22rem}
+}
+/* The pinned RangeSlider demo is w-full max-w-sm (24rem); its stock fill is the kit blue. */
+.kp-component-parity-lab[data-family='slider'] .kp-slider {inline-size:min(100%,24rem)}
+.kp-component-parity-lab[data-family='slider'] .kp-stock-slider {--kp-range-fill:#3291FF}
+
+.kp-component-parity-tabbar {display:grid;place-items:center;min-block-size:30rem;max-inline-size:36rem;margin-inline:auto}
+@media(max-width:480px) {.kp-component-parity-tabbar {min-block-size:22rem}}
+
+.kp-parity-select-delivery {display:grid;place-items:center;inline-size:100%;min-block-size:24rem}
+.kp-select-parity-route {--font:SelectParityGeist,Arial,sans-serif;--font-body:var(--font);--font-heading:var(--font);font-family:var(--font)}
+.kp-select-parity-route .ds-reference-select {font-family:var(--font)}
+.kp-parity-select-stage {position:relative;isolation:isolate;display:grid;place-items:center;inline-size:100%;block-size:28.75rem;max-inline-size:36rem;margin-inline:auto}
+.kp-parity-select-backdrop {position:absolute;inset:0;display:block;inline-size:100%;block-size:100%;pointer-events:none;z-index:0}
+.kp-parity-select-stage > .ds-reference-select {position:relative;z-index:1;translate:0 -38px}
+.kp-select-parity-route {box-sizing:border-box;min-block-size:100vh;padding:0 24px;display:grid;align-content:start;justify-items:stretch}
+@font-face {font-family:SelectParityGeist;src:url('/parity-fonts/geist-latin-variable.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+
+/* Narrow stock-comparison fixtures; these rules never change shared product controls. */
+.kp-parity-checkbox-fixture {display:flex;flex-direction:column;align-items:flex-start;gap:16px;inline-size:max-content;max-inline-size:100%;margin:0 auto}
+.kp-parity-range-slider-fixture {box-sizing:border-box;display:flex;align-items:center;justify-content:center;inline-size:100%;max-inline-size:36rem;min-block-size:18rem;margin-inline:auto;padding-inline:0}
+.kp-parity-range-slider-fixture .kp-slider {inline-size:min(100%,24rem)}
+.kp-parity-button-props {box-sizing:border-box;display:flex;align-items:center;gap:24px;inline-size:100%;max-inline-size:36rem;margin:0 auto}
+.kp-parity-button-props-label {flex:0 0 5rem;font-family:'Geist Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12px;line-height:16px;color:#a3a3a3}
+.kp-parity-button-props-actions {display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:10px}
+.kp-parity-button-props .kp-button.ds-btn-large {box-sizing:border-box;block-size:48px;min-block-size:48px;min-inline-size:0;padding-inline:24px;gap:8px;border-radius:999px;font-size:15px;font-weight:600}
+.kp-parity-button-props .kp-button.ds-btn-secondary[data-parity-button='clear'] {border-color:rgb(255 255 255 / .15);background:rgb(255 255 255 / .1);color:#fff;box-shadow:0 1px 2px rgb(0 0 0 / .05);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.kp-parity-button-props .kp-button:disabled,.kp-parity-button-props .kp-button[aria-disabled='true'] {opacity:.4}
+.kp-parity-button-props .kp-button:focus-visible {outline:2px solid #3291ff;outline-offset:2px}
+[data-parity-family='button'][data-parity-specimen='glass-button-props'] .kp-parity-button-props .kp-button:focus-visible {outline:2px solid #3291ff;outline-offset:2px}
+@media (forced-colors:active) {
+  [data-parity-family='button'][data-parity-specimen='glass-button-props'] .kp-parity-button-props .kp-button:focus-visible {outline-color:Highlight}
+}
+[data-parity-family='button'][data-parity-theme='light'] .kp-parity-button-props-label {color:#525252}
+[data-parity-family='button'][data-parity-theme='light'] .kp-parity-button-props .kp-button.ds-btn-secondary[data-parity-button='clear'] {border-color:rgb(0 0 0 / .1);background:rgb(255 255 255 / .6);color:#171717}
+@media(max-width:639px) {
+  .kp-parity-button-props {align-items:flex-start;flex-direction:column;gap:12px}
+  .kp-parity-button-props-actions {inline-size:100%}
+}

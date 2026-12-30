@@ -1,0 +1,170 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { readFileSync } from 'node:fs'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, expect, it } from 'vitest'
+import { LabParityFixtureRoutes } from './LabParityFixtureRoutes'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const mounted: Array<{ host: HTMLElement; root: Root }> = []
+const previousRootAttributes = new Map(Array.from(document.documentElement.attributes, item => [item.name, item.value]))
+function mount(search: string) {
+  window.history.replaceState(null, '', `/prism-controls-lab.html?study=component-parity&${search}`)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  mounted.push({ host, root })
+  act(() => root.render(<LabParityFixtureRoutes />))
+  return host
+}
+afterEach(() => {
+  for (const { host, root } of mounted.splice(0)) { act(() => root.unmount()); host.remove() }
+  for (const attr of Array.from(document.documentElement.attributes)) if (!previousRootAttributes.has(attr.name)) document.documentElement.removeAttribute(attr.name)
+  for (const [name, value] of previousRootAttributes) document.documentElement.setAttribute(name, value)
+  window.history.replaceState(null, '', '/')
+})
+
+it('mounts the real Rename Board Dialog route with its stock title, editable value and actions', async () => {
+  const host = mount('family=dialog')
+  const trigger = host.querySelector<HTMLButtonElement>('.kp-reference-dialog-trigger')!
+  expect(host.querySelector('[data-parity-route="rename-board"]')).toBeTruthy()
+  await act(async () => trigger.click())
+  const dialog = host.querySelector<HTMLDialogElement>('dialog')!
+  expect(dialog.open).toBe(true)
+  expect(dialog.querySelector('h2')?.textContent).toBe('Rename Board')
+  expect(dialog.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe('Spring launch')
+  expect([...dialog.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['Cancel', 'Save'])
+})
+
+it('mounts the real neutral Popover route open with the pinned prompt and three choices', () => {
+  const host = mount('family=popover&state=open')
+  const popover = host.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(popover.querySelector('h2')?.textContent).toBe('Remind me')
+  expect([...popover.querySelectorAll('.kp-popover-action')].map(item => item.textContent?.trim())).toEqual([
+    'In an hour', 'Tonight at 8', 'Tomorrow morning',
+  ])
+  expect(host.querySelector('[data-popover-parity-study] canvas')).toBeTruthy()
+})
+
+it('mounts the Select route with its visible source canvas and pinned Delivery options', async () => {
+  const host = mount('family=select')
+  expect(host.querySelector('[data-parity-family="select"] [data-select-parity-study] canvas')).toBeTruthy()
+  const css = readFileSync('src/components/prism-controls/components-parity-lab.css', 'utf8')
+  expect(css).toContain("font-family:SelectParityGeist")
+  expect(css).toContain("url('/parity-fonts/geist-latin-variable.woff2')")
+  const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!
+  expect(document.documentElement.dataset.prismAppearanceChoice).toBe('kinora-default')
+  await act(async () => trigger.click())
+  expect([...host.querySelectorAll('[role="option"]')].map(option => option.textContent?.trim())).toEqual([
+    'Standard', 'Express', 'Same day', 'Pickup (closed today)',
+  ])
+})
+
+it('mounts checked and unchecked native Checkbox states from the exact route', () => {
+  const checked = mount('family=checkbox&state=checked')
+  const checkedRoute = checked.querySelector<HTMLElement>('[data-parity-family="checkbox"]')!
+  const remember = checked.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect(checkedRoute.dataset.paritySpecimen).toBe('checkbox')
+  expect(checkedRoute.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(checkedRoute.dataset.parityState).toBe('checked')
+  expect(remember.checked).toBe(true)
+  expect(remember.disabled).toBe(false)
+  expect(remember.labels?.[0]?.textContent).toContain('Remember this device')
+
+  const unchecked = mount('family=checkbox&state=unchecked')
+  expect(unchecked.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false)
+  expect([...unchecked.querySelectorAll('label')].some(label => label.textContent?.trim() === 'Circle')).toBe(true)
+})
+
+it('mounts the source value and range geometry for the Slider route', () => {
+  const host = mount('family=slider&state=40')
+  const route = host.querySelector<HTMLElement>('[data-parity-family="slider"]')!
+  const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+  expect(route.dataset.paritySpecimen).toBe('range-slider-basic')
+  expect(route.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(route.dataset.parityState).toBe('40')
+  expect(slider.value).toBe('40')
+  expect(slider.min).toBe('0')
+  expect(slider.max).toBe('100')
+  expect(slider.step).toBe('1')
+  expect([...host.querySelectorAll('label')].some(label => label.textContent?.includes('Brightness'))).toBe(true)
+})
+
+it('keeps the requested Select value settled and visible before opening the menu', () => {
+  const host = mount('family=select&state=express')
+  const route = host.querySelector<HTMLElement>('[data-parity-family="select"]')!
+  const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!
+  expect(route.dataset.parityState).toBe('express')
+  expect(host.querySelector('[data-parity-selected-value="express"]')).toBeTruthy()
+  expect(trigger.textContent).toContain('Express')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('mounts a stable visible Toast Types capture state on the bottom/end stack', () => {
+  const host = mount('family=toast&state=success')
+  expect(host.querySelector('[data-parity-route="toast-types"]')).toBeTruthy()
+  expect(host.querySelector('.ds-toast-stack')?.getAttribute('data-toast-placement')).toBe('bottom-end')
+  expect(host.querySelector('.ds-toast')?.textContent).toContain('Changes saved')
+})
+
+it('mounts both pinned Carousel demo routes with default page 2 and a real next page state', async () => {
+  const horizontal = mount('family=carousel&orientation=horizontal&state=default')
+  const horizontalRoute = horizontal.querySelector<HTMLElement>('[data-parity-family="carousel"]')!
+  expect(horizontalRoute.dataset.paritySpecimen).toBe('glass-carousel-basic')
+  expect(horizontalRoute.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(horizontal.querySelector('[data-reference-stage]')?.getAttribute('data-stock-fixture')).toBe('horizontal')
+  expect(horizontal.querySelector('[aria-roledescription="slide"]')?.getAttribute('aria-label')).toBe('2 of 7')
+  expect(horizontal.querySelector('[aria-label="Carousel controls"] .kp-carousel-arrow')).toBeNull()
+  const third = horizontal.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Slide 3"]')!
+  await act(async () => third.click())
+  expect(horizontal.querySelector('[aria-roledescription="slide"]')?.getAttribute('aria-label')).toBe('3 of 7')
+  expect(horizontal.querySelector('[role="tab"][aria-label="Slide 3"]')?.getAttribute('aria-selected')).toBe('true')
+
+  const verticalDefault = mount('family=carousel&orientation=vertical&state=default')
+  expect(verticalDefault.querySelector('[aria-roledescription="slide"]')?.getAttribute('aria-label')).toBe('2 of 7')
+  const nextArrow = verticalDefault.querySelector<HTMLButtonElement>('[aria-label="Slide navigation"] [aria-label="Next slide"]')!
+  await act(async () => nextArrow.click())
+  expect(verticalDefault.querySelector('[aria-roledescription="slide"]')?.getAttribute('aria-label')).toBe('3 of 7')
+
+  const vertical = mount('family=carousel&orientation=vertical&state=next')
+  const verticalRoute = vertical.querySelector<HTMLElement>('[data-parity-family="carousel"]')!
+  expect(verticalRoute.dataset.paritySpecimen).toBe('glass-carousel-vertical')
+  expect(verticalRoute.dataset.parityState).toBe('next')
+  expect(vertical.querySelector('[data-reference-stage]')?.getAttribute('data-orientation')).toBe('vertical')
+  expect(vertical.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical')
+  expect(vertical.querySelector('[aria-roledescription="slide"]')?.getAttribute('aria-label')).toBe('3 of 7')
+  expect(vertical.querySelector('[aria-label="Slide navigation"] [aria-label="Next slide"]')).toBeTruthy()
+})
+
+it('mounts the two pinned Card exports through the DEV route with source and license provenance', () => {
+  const basic = mount('family=card')
+  const basicMain = basic.querySelector<HTMLElement>('[data-card-parity-benchmark]')!
+  expect(basicMain.dataset.paritySpecimen).toBe('glass-card-basic')
+  expect(basicMain.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(basicMain.dataset.parityArtSource).toBe('pinned-mit-demo-source')
+  expect(basic.querySelectorAll('[data-card-role]')).toHaveLength(2)
+
+  const widgets = mount('family=card&specimen=glass-card-widgets')
+  const widgetMain = widgets.querySelector<HTMLElement>('[data-card-parity-benchmark]')!
+  expect(widgetMain.dataset.paritySpecimen).toBe('glass-card-widgets')
+  expect(widgetMain.dataset.parityArtSource).toBe('pinned-mit-demo-source')
+  expect([...widgets.querySelectorAll('[data-card-role]')].map(node => node.getAttribute('data-card-role')))
+    .toEqual(['activity', 'batteries', 'now-playing'])
+  expect([...widgets.querySelectorAll('[data-card-widget-icon]')].map(icon => icon.getAttribute('data-card-widget-icon')))
+    .toEqual(['flame', 'smartphone', 'headphones', 'smartwatch'])
+  expect(readFileSync('THIRD_PARTY_NOTICES.md', 'utf8')).toContain('Card comparison specimen glyphs')
+  expect(readFileSync('src/vendor/liquid-glass-source/LICENSE.upstream', 'utf8')).toContain('MIT License')
+})
+
+it('keeps the Select comparison stage and owned canvas responsive instead of shrink-wrapping the fixture', () => {
+  const host = mount('family=select')
+  expect(host.querySelector('.kp-parity-select-stage')).toBeTruthy()
+  const css = readFileSync('src/components/prism-controls/components-parity-lab.css', 'utf8')
+  expect(css).toMatch(/\.kp-select-parity-route\s*\{[^}]*justify-items:\s*stretch/s)
+  expect(css).toMatch(/\.kp-parity-select-delivery\s*\{[^}]*inline-size:\s*100%/s)
+  expect(css).toMatch(/\.kp-parity-select-stage\s*\{[^}]*inline-size:\s*100%;[^}]*max-inline-size:\s*36rem/s)
+  expect(css).toMatch(/\.kp-parity-select-backdrop\s*\{[^}]*inline-size:\s*100%;[^}]*block-size:\s*100%/s)
+  // Select collision placement is independently measured in the browser; this
+  // route-size repair intentionally leaves the existing 12px trigger gap alone.
+  expect(readFileSync('src/components/design-system/DropdownSelectReference.css', 'utf8')).toMatch(/top:\s*calc\(100% \+ 12px\)/)
+})

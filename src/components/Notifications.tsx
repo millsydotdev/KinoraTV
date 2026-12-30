@@ -25,6 +25,8 @@ export interface AppNotification {
   action?: {
     label: string
     run: () => void
+    /** Keep the toast mounted when an action updates its current lifecycle. */
+    keepToast?: boolean
   }
 }
 
@@ -43,6 +45,18 @@ interface NotificationContextType {
       inAppOnly?: boolean
       toastStyle?: ToastStyle
       dedupeKey?: string
+    },
+  ) => void
+  updateByKey: (
+    dedupeKey: string,
+    title: string,
+    message: string,
+    options?: {
+      level?: NotificationLevel
+      category?: NotificationCategory
+      action?: { label: string; run: () => void; keepToast?: boolean }
+      duration?: number
+      toastStyle?: ToastStyle
     },
   ) => void
   markRead: (id: string) => void
@@ -136,11 +150,13 @@ function useNotificationAnnouncements() {
 
 /** An explicit paint slot can replace the default decoration. The queue
  * retains ownership of timing, focus recovery, announcements and actions. */
-export function NotificationProvider({ children, toastDecoration, toastOptics }: {
+export function NotificationProvider({ children, toastDecoration, toastOptics, toastPlacement }: {
   children: ReactNode
   toastDecoration?: ReactNode
   /** Exact authorized stage publication and Appearance role for optional toast glass. */
   toastOptics?: PrismSceneOptions
+  /** Placement used by a pinned reference fixture. App notices keep their shared bottom slot. */
+  toastPlacement?: 'top-end' | 'bottom-end'
 }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     try {
@@ -252,7 +268,7 @@ export function NotificationProvider({ children, toastDecoration, toastOptics }:
       options?: {
         level?: NotificationLevel
         category?: NotificationCategory
-        action?: { label: string; run: () => void }
+        action?: { label: string; run: () => void; keepToast?: boolean }
         duration?: number
         silent?: boolean
         inAppOnly?: boolean
@@ -331,6 +347,54 @@ export function NotificationProvider({ children, toastDecoration, toastOptics }:
     [enqueue, scheduleDismiss],
   )
 
+  const updateByKey = useCallback((
+    dedupeKey: string,
+    title: string,
+    message: string,
+    options?: {
+      level?: NotificationLevel
+      category?: NotificationCategory
+      action?: { label: string; run: () => void; keepToast?: boolean }
+      duration?: number
+      toastStyle?: ToastStyle
+    },
+  ) => {
+    const key = dedupeKey.trim()
+    if (!key) return
+    const currentToast = toastsRef.current.find((item) => item.dedupeKey === key)
+    if (!currentToast) {
+      push(title, message, { ...options, dedupeKey: key, inAppOnly: true })
+      return
+    }
+
+    const updated: AppNotification = {
+      ...currentToast,
+      title,
+      message,
+      level: options?.level ?? currentToast.level,
+      category: options?.category ?? currentToast.category,
+      action: options?.action,
+      toastStyle: options?.toastStyle ?? currentToast.toastStyle,
+      timestamp: Date.now(),
+      read: false,
+    }
+    setNotifications((prev) => {
+      const next = [updated, ...prev.filter((item) => item.dedupeKey !== key).slice(0, 49)]
+      notificationsRef.current = next
+      return next
+    })
+    setToasts((prev) => {
+      const next = prev.map((item) => item.dedupeKey === key ? updated : item)
+      toastsRef.current = next
+      return next
+    })
+    consumedActions.current.delete(currentToast.id)
+    enqueue(updated.title, updated.message, updated.level)
+    if (options?.duration !== undefined && timers.current.has(currentToast.id)) {
+      scheduleDismiss(currentToast.id, options.duration)
+    }
+  }, [enqueue, push, scheduleDismiss])
+
   const runAction = useCallback((id: string) => {
     const notification =
       notificationsRef.current.find((n) => n.id === id) ??
@@ -342,7 +406,7 @@ export function NotificationProvider({ children, toastDecoration, toastOptics }:
       notificationsRef.current = next
       return next
     })
-    dismissToast(id)
+    if (!notification.action.keepToast) dismissToast(id)
     notification.action.run()
   }, [dismissToast])
 
@@ -396,6 +460,7 @@ export function NotificationProvider({ children, toastDecoration, toastOptics }:
         notifications,
         unreadCount,
         push,
+        updateByKey,
         markRead,
         markAllRead,
         clear,
@@ -413,7 +478,7 @@ export function NotificationProvider({ children, toastDecoration, toastOptics }:
       <div ref={politeRef} className="ds-notification-announcer" data-notification-announcer="polite" aria-live="polite" aria-atomic="true" aria-relevant="additions text" />
       <div ref={assertiveRef} className="ds-notification-announcer" data-notification-announcer="assertive" aria-live="assertive" aria-atomic="true" aria-relevant="additions text" />
 
-      <div ref={stackRef} className="ds-toast-stack">
+      <div ref={stackRef} className="ds-toast-stack" data-toast-placement={toastPlacement}>
         <div className="toasts">
           {toasts.filter((t) => t.toastStyle === 'legacy').map((t) => (
             <div
@@ -519,6 +584,7 @@ const defaultNotificationContext: NotificationContextType = {
   notifications: [],
   unreadCount: 0,
   push: () => {},
+  updateByKey: () => {},
   markRead: () => {},
   markAllRead: () => {},
   clear: () => {},

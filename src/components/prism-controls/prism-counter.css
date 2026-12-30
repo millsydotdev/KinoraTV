@@ -1,0 +1,8 @@
+.kp-counter {display:inline-flex;align-items:baseline;white-space:pre;font-variant-numeric:tabular-nums}
+.kp-counter-visual {display:inline-flex;align-items:baseline;white-space:pre;font-variant-numeric:tabular-nums}
+.kp-counter-digit {position:relative;display:inline-block;inline-size:.62em;block-size:1.2em;overflow:hidden;vertical-align:baseline}
+.kp-counter-wheel {position:absolute;inset:0;display:flex;flex-direction:column;align-items:stretch;line-height:1.2em;will-change:transform;transform-origin:center center}
+.kp-counter-wheel>span {display:block;flex:0 0 1.2em;block-size:1.2em;text-align:center}
+.kp-counter-wheel-up {animation-name:kp-counter-wheel-up}
+.kp-counter-wheel-down {animation-name:kp-counter-wheel-down}
+.kp-counter-sr {position:absolute!important;inline-size:1px!important;block-size:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}

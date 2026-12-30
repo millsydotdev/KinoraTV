@@ -2,7 +2,7 @@
 import { act, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useOwnedPopoverScene } from './PrismPopoverOwnedScene'
+import { SELECT_OWNED_SCENE, useOwnedPopoverScene, type OwnedComparisonSceneConfig } from './PrismPopoverOwnedScene'
 import type { PrismOpticalScene } from './PrismOpticalSurface'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -99,19 +99,19 @@ beforeEach(()=>{observers=new Set();vi.stubGlobal('ResizeObserver',FixtureResize
 afterEach(()=>vi.unstubAllGlobals())
 const tick=async()=>{await act(async()=>{await new Promise(resolve=>requestAnimationFrame(resolve))})}
 
-function mount(configure?:(context:PixelContext)=>void){
+function mount(configure?:(context:PixelContext)=>void,config?:OwnedComparisonSceneConfig){
   const shell=document.createElement('div');document.body.append(shell);const root=createRoot(shell)
   let current:PrismOpticalScene|null=null,context:PixelContext|null=null
   let source:HTMLCanvasElement|null=null,owner:HTMLElement|null=null
   let left=10,top=20,width=108,height=108
   const rect=()=>new DOMRect(left,top,width,height)
   function Probe({light}:{light:boolean}){
-    const refs=useOwnedPopoverScene(light)
+    const refs=useOwnedPopoverScene(light,config)
     useLayoutEffect(()=>{current=refs.scene},[refs.scene])
     return <main ref={node=>{
       refs.owner.current=node
       if(node){owner=node;Object.defineProperty(node,'getBoundingClientRect',{value:rect,configurable:true})}
-    }} data-popover-parity-study=""><canvas ref={node=>{
+    }} {...{[config?.ownerAttribute??'data-popover-parity-study']:''}}><canvas ref={node=>{
       refs.canvas.current=node
       if(node){
         source=node;Object.defineProperty(node,'getBoundingClientRect',{value:rect,configurable:true})
@@ -127,6 +127,18 @@ function mount(configure?:(context:PixelContext)=>void){
     cleanup:()=>{act(()=>root.unmount());shell.remove()}}
 }
 describe('mounted actual owned scene publication with explicit framebuffer fault injection',()=>{
+  it('publishes the pinned Select stage through the visible exact-owner canvas path',async()=>{
+    const f=mount(undefined,SELECT_OWNED_SCENE)
+    try{
+      await tick()
+      const scene=f.scene()!
+      expect(scene).not.toBeNull()
+      expect(scene.source).toBe(f.source())
+      expect(scene.isCurrent()).toBe(true)
+      expect(f.owner().hasAttribute('data-select-parity-study')).toBe(true)
+      expect(SELECT_OWNED_SCENE).toMatchObject({darkBackground:'#121315',lightBackground:'#ececee',gridStep:40,columns:13,rows:7,verticalOffset:-24})
+    }finally{f.cleanup()}
+  })
   it.each([
     ['uncleared',(c:PixelContext)=>{c.dirtyOnResize=true;c.noClear=true}],
     ['unpainted',(c:PixelContext)=>{c.noFill=true}],

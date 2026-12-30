@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import postcss, { type AtRule, type Rule } from 'postcss'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PrismCarouselComparison } from './PrismCarouselComparison'
 import { createCarouselBend } from './CarouselBendCanvas'
+import { createCarouselController } from '@ui-sdk/react/carousel'
 
 let root: Root, host: HTMLDivElement
 const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('aria-label')
@@ -17,6 +20,73 @@ afterEach(async () => {
   try { await act(async()=>root.unmount()); host.remove() } finally { vi.useRealTimers(); vi.restoreAllMocks() }
 })
 describe('Lab authored carousel real native control state', () => {
+  it('exposes vertical orientation and uses Up/Down for the roving slide tabs', async () => {
+    await act(async () => root.render(<PrismCarouselComparison orientation="vertical" />))
+    const stage = host.querySelector<HTMLElement>('.kp-carousel-reference-stage')!
+    expect(stage.dataset.orientation).toBe('vertical')
+    expect(host.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical')
+    const tab = button('Slide 3')
+    await act(async () => {
+      tab.focus()
+      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    })
+    expect(selected()).toBe('Slide 4')
+    expect(document.activeElement).toBe(button('Slide 4'))
+    const panel = host.querySelector<HTMLElement>('[role="tabpanel"]')!
+    const size = vi.spyOn(panel, 'clientHeight', 'get').mockReturnValue(300)
+    const wheel = new WheelEvent('wheel', { deltaY: 55, deltaX: 0, bubbles: true, cancelable: true })
+    await act(async () => { panel.dispatchEvent(wheel) })
+    expect(wheel.defaultPrevented).toBe(true)
+    expect(selected()).toBe('Slide 5')
+    const fire = (type:string, y:number) => panel.dispatchEvent(new PointerEvent(type, {
+      pointerId: 91, pointerType:'touch', isPrimary:true, button:0, clientX:100, clientY:y, bubbles:true, cancelable:true,
+    }))
+    await act(async () => { fire('pointerdown', 220); fire('pointermove', 150); fire('pointerup', 150) })
+    expect(selected()).toBe('Slide 6')
+    size.mockRestore()
+  })
+
+  it('attaches the SDK carousel controller and reflects imperative page changes', async () => {
+    const controller = createCarouselController()
+    const changed = vi.fn()
+    const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth')
+    const originalOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+      const viewport = this.dataset.slot === 'carousel-viewport'
+      const index = this.dataset.slot === 'carousel-item'
+        ? Array.from(this.parentElement?.children ?? []).indexOf(this) : -1
+      return { x: index < 0 ? 0 : index * 120, y: 0, left: index < 0 ? 0 : index * 120, top: 0,
+        right: index < 0 ? (viewport ? 120 : 0) : (index + 1) * 120, bottom: 120,
+        width: index < 0 ? (viewport ? 120 : 0) : 120, height: 120, toJSON: () => ({}) } as DOMRect
+    })
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable:true, get() { return this.dataset.slot === 'carousel-viewport' ? 120 : 0 } })
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable:true, get() { return this.dataset.slot === 'carousel-viewport' ? 840 : 0 } })
+    Object.defineProperty(HTMLElement.prototype, 'offsetLeft', { configurable:true, get() {
+      return this.dataset.slot === 'carousel-item' ? Array.from(this.parentElement?.children ?? []).indexOf(this) * 120 : 0
+    } })
+    try {
+      await act(async () => root.render(<PrismCarouselComparison controller={controller} onPageChange={changed} />))
+      expect(controller.getPageCount()).toBe(7)
+      await act(async () => { controller.setPage(5) })
+      expect(selected()).toBe('Slide 5')
+      expect(changed).toHaveBeenLastCalledWith(5)
+      expect(controller.getPage()).toBe(5)
+      await act(async () => root.render(<PrismCarouselComparison page={2} controller={controller} onPageChange={changed} />))
+      await act(async () => { controller.setPage(6) })
+      expect(changed).toHaveBeenLastCalledWith(6)
+      expect(selected()).toBe('Slide 2')
+    } finally {
+      rect.mockRestore()
+      if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+      if (originalScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', originalScrollWidth)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth')
+      if (originalOffsetLeft) Object.defineProperty(HTMLElement.prototype, 'offsetLeft', originalOffsetLeft)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetLeft')
+    }
+  })
+
   it('starts at official index three stopped, pauses while hidden, and native selection stops rotation', async () => {
     let visibility: DocumentVisibilityState='visible'
     vi.spyOn(document,'visibilityState','get').mockImplementation(()=>visibility)
@@ -269,6 +339,100 @@ it('registers the local scene behind the whole stage and keeps compact page numb
   expect(selected()).toBe('Slide 3')
   await act(async()=>button('Slide 2').click())
   expect(selected()).toBe('Slide 2')
+})
+
+it('provides a separate horizontal stock fixture on page two with only play and indicators', async () => {
+  await act(async () => root.render(<PrismCarouselComparison key="stock-horizontal" stockFixture="horizontal" />))
+  expect(selected()).toBe('Slide 2')
+  expect(button('Start slide rotation')).not.toBeNull()
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull()
+  expect(button('Previous slide')).toBeNull()
+  expect(button('Next slide')).toBeNull()
+  const playOwner = button('Start slide rotation').closest('.kp-carousel-control-material')
+  const pageOwner = host.querySelector('[role="tablist"]')?.closest('.kp-carousel-control-material')
+  expect(playOwner).not.toBeNull()
+  expect(pageOwner).toBe(playOwner)
+  expect(host.querySelectorAll('.kp-carousel-control-material')).toHaveLength(1)
+})
+
+it('provides the vertical stock fixture on page two with up/down controls and constrained sizing', async () => {
+  await act(async () => root.render(<PrismCarouselComparison key="stock-vertical" stockFixture="vertical" orientation="vertical" />))
+  expect(selected()).toBe('Slide 2')
+  expect(host.querySelector('.kp-carousel-reference-stage')?.getAttribute('data-orientation')).toBe('vertical')
+  expect(button('Previous slide')?.dataset.axisDirection).toBe('up')
+  expect(button('Next slide')?.dataset.axisDirection).toBe('down')
+  const playback = host.querySelector<HTMLElement>('[aria-label="Carousel playback and pages"]')
+  const navigation = host.querySelector<HTMLElement>('[aria-label="Slide navigation"]')
+  expect(playback?.contains(button('Start slide rotation'))).toBe(true)
+  expect(playback?.contains(host.querySelector('[role="tablist"]'))).toBe(true)
+  expect(navigation?.contains(button('Previous slide'))).toBe(true)
+  expect(navigation?.contains(button('Next slide'))).toBe(true)
+  expect(playback?.closest('.kp-carousel-control-material')).not.toBe(navigation?.closest('.kp-carousel-control-material'))
+  expect(Array.from(host.querySelectorAll('.kp-carousel-stock-vertical-group'))).toEqual([playback, navigation])
+  await act(async () => button('Previous slide').click())
+  expect(selected()).toBe('Slide 1')
+  await act(async () => button('Next slide').click())
+  expect(selected()).toBe('Slide 2')
+  const css = readFileSync('src/components/prism-controls/prism-carousel-comparison.css', 'utf8')
+  const style = document.createElement('style')
+  style.textContent = css
+  document.head.append(style)
+  try {
+    const stage = host.querySelector<HTMLElement>('.kp-carousel-reference-stage')!
+    const current = host.querySelector<HTMLElement>('.kp-carousel-current')!
+    expect(getComputedStyle(stage).containerType).toBe('size')
+    expect(getComputedStyle(stage).maxInlineSize).toBe('24.5rem')
+    expect(getComputedStyle(current).blockSize).toContain('60cqh')
+    expect(getComputedStyle(current).blockSize).toContain('100cqw - 52px')
+  } finally {
+    style.remove()
+  }
+  const parsed = postcss.parse(css)
+  const selectors = '.kp-carousel-stock-vertical-arrows .kp-carousel-arrow'
+  const parsedRules: Rule[] = []
+  const parsedAtRules: AtRule[] = []
+  parsed.walkRules(rule => { parsedRules.push(rule) })
+  parsed.walkAtRules(rule => { parsedAtRules.push(rule) })
+  const baseRule = parsedRules.find(rule => rule.selector === selectors)
+  expect(baseRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])).toEqual([
+    ['inline-size', '48px'], ['block-size', '48px'], ['min-inline-size', '48px'], ['min-block-size', '48px'], ['padding', '0'],
+  ])
+  const responsive = parsedAtRules.find(rule => rule.name === 'container' && rule.params === '(max-height: 420px) or (max-width: 340px)')
+  const responsiveRules: Rule[] = []
+  responsive?.walkRules(rule => { responsiveRules.push(rule) })
+  const responsiveRule = responsiveRules.find(rule => rule.selector === selectors)
+  expect(responsiveRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])).toEqual([
+    ['inline-size', '32px'], ['block-size', '32px'], ['min-inline-size', '32px'], ['min-block-size', '32px'],
+  ])
+  const smallIconRule = responsiveRules.find(rule => rule.selector === `${selectors} svg`)
+  expect(smallIconRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])).toEqual([
+    ['inline-size', '14px'], ['block-size', '14px'],
+  ])
+  const layoutRules = new Map<string, Record<string, string>>()
+  parsed.walkRules(rule => {
+    const declarations = Object.fromEntries(rule.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]))
+    if (rule.selector.includes("[data-stock-fixture='vertical']")) layoutRules.set(rule.selector, declarations)
+  })
+  const baseStageRule = parsedRules.find(rule => rule.selector === '.kp-carousel-reference-stage')
+  expect(Object.fromEntries(baseStageRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]) ?? [])).toMatchObject({ 'box-sizing':'border-box', padding:'1rem 0' })
+  const verticalStageRule = parsedRules.find(rule => rule.selector === ".kp-carousel-reference-stage[data-stock-fixture='vertical']")
+  expect(Object.fromEntries(verticalStageRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value]) ?? [])).toMatchObject({ display:'grid', 'block-size':'32rem', 'min-block-size':'32rem', 'padding-block':'0', gap:'1rem', 'grid-template-columns':'min-content minmax(0,1fr) min-content' })
+  expect(layoutRules.get(".kp-carousel-reference-stage[data-stock-fixture='vertical'] .kp-carousel-stock-vertical-controls")).toMatchObject({ display:'contents' })
+  expect(layoutRules.get(".kp-carousel-reference-stage[data-stock-fixture='vertical'] .kp-carousel-stock-vertical-playback")).toMatchObject({ 'grid-column':'1', 'grid-row':'1' })
+  expect(layoutRules.get(".kp-carousel-reference-stage[data-stock-fixture='vertical'] .kp-carousel-current")).toMatchObject({ 'grid-column':'2', 'grid-row':'1' })
+  expect(layoutRules.get(".kp-carousel-reference-stage[data-stock-fixture='vertical'] .kp-carousel-stock-vertical-arrows")).toMatchObject({ 'grid-column':'3', 'grid-row':'1' })
+  const baseIconRule = parsedRules.find(rule => rule.selector === `${selectors} svg`)
+  expect(baseIconRule?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])).toEqual([
+    ['inline-size', '18px'], ['block-size', '18px'],
+  ])
+  const narrow = parsedAtRules.find(rule => rule.name === 'media' && rule.params === '(max-width: 480px)')
+  const narrowRules: Rule[] = []
+  narrow?.walkRules(rule => { narrowRules.push(rule) })
+  const narrowStage = narrowRules.find(rule => rule.selector === ".kp-carousel-reference-stage[data-stock-fixture='vertical']")
+  expect(narrowStage?.nodes.filter(node => node.type === 'decl').map(node => [node.prop, node.value])).toEqual([
+    ['min-block-size', '32rem'], ['padding-block', '0'],
+  ])
+  expect(css).not.toMatch(/\.kp-carousel-stock-horizontal-controls[^\{]*\{[^}]*32px/s)
 })
 
 it('keeps the compact play lens inside one native toggle through native activation and custom material replacement',async()=>{
@@ -613,5 +777,65 @@ describe('compact rotation symbol lifetime',()=>{
     } finally {
       await act(async()=>{ if(previous===undefined)delete html.dataset.motion;else html.dataset.motion=previous;await Promise.resolve() })
     }
+  })
+})
+
+describe('carousel page contract', () => {
+  it('uses the one-based defaultPage and reports an uncontrolled next-page request', async () => {
+    const onPageChange = vi.fn()
+    await act(async () => root.render(<PrismCarouselComparison key="default-five" defaultPage={5} onPageChange={onPageChange} />))
+    expect(selected()).toBe('Slide 5')
+    await act(async () => button('Next slide').click())
+    expect(selected()).toBe('Slide 6')
+    expect(onPageChange).toHaveBeenCalledWith(6)
+  })
+
+  it('keeps a controlled page until the owner updates it', async () => {
+    const onPageChange = vi.fn()
+    await act(async () => root.render(<PrismCarouselComparison page={2} onPageChange={onPageChange} />))
+    expect(selected()).toBe('Slide 2')
+    await act(async () => button('Next slide').click())
+    expect(onPageChange).toHaveBeenCalledWith(3)
+    expect(selected()).toBe('Slide 2')
+    await act(async () => root.render(<PrismCarouselComparison page={3} onPageChange={onPageChange} />))
+    expect(selected()).toBe('Slide 3')
+  })
+
+  it('reports autoplay as a controlled page request without changing the owner value', async () => {
+    const onPageChange = vi.fn()
+    await act(async () => root.render(<PrismCarouselComparison page={2} onPageChange={onPageChange} />))
+    await act(async () => button('Start slide rotation').click())
+    await act(async () => { vi.advanceTimersByTime(3000) })
+    expect(onPageChange).toHaveBeenCalledWith(3)
+    expect(selected()).toBe('Slide 2')
+  })
+
+  it('keeps previous and next at the ends unless loop is enabled', async () => {
+    const onPageChange = vi.fn()
+    await act(async () => root.render(<PrismCarouselComparison key="first-page" page={1} onPageChange={onPageChange} />))
+    await act(async () => button('Previous slide').click())
+    expect(selected()).toBe('Slide 1')
+    expect(onPageChange).not.toHaveBeenCalled()
+    await act(async () => root.render(<PrismCarouselComparison key="last-page" page={7} onPageChange={onPageChange} />))
+    await act(async () => button('Next slide').click())
+    expect(selected()).toBe('Slide 7')
+    expect(onPageChange).not.toHaveBeenCalled()
+  })
+
+  it('wraps manual navigation when loop is enabled', async () => {
+    await act(async () => root.render(<PrismCarouselComparison key="loop-last" defaultPage={7} loop />))
+    await act(async () => button('Next slide').click())
+    expect(selected()).toBe('Slide 1')
+    await act(async () => button('Previous slide').click())
+    expect(selected()).toBe('Slide 7')
+  })
+
+  it('keeps autoplay rotation wrapping at the end even when manual loop is disabled', async () => {
+    const onPageChange = vi.fn()
+    await act(async () => root.render(<PrismCarouselComparison key="autoplay-last" page={7} onPageChange={onPageChange} />))
+    await act(async () => button('Start slide rotation').click())
+    await act(async () => { vi.advanceTimersByTime(3000) })
+    expect(onPageChange).toHaveBeenCalledWith(1)
+    expect(selected()).toBe('Slide 7')
   })
 })

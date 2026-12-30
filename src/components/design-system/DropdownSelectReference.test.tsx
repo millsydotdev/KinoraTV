@@ -4,6 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { DropdownSelect } from './DropdownSelect'
 
+async function finishSelectExit(menu: HTMLElement) {
+  await act(async () => {
+    const end = new Event('transitionend', { bubbles: true })
+    Object.defineProperty(end, 'propertyName', { value: 'opacity' })
+    menu.dispatchEvent(end)
+  })
+}
+
 it('retains the single native semantic owner, labelled reference face and option keyboard ownership with decorative children', async () => {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -34,10 +42,14 @@ it('retains the single native semantic owner, labelled reference face and option
     expect(document.getElementById(trigger.getAttribute('aria-activedescendant')!)?.textContent).toBe('Stereo')
     await key('Enter')
     expect(onChange).toHaveBeenCalledExactlyOnceWith('stereo')
+    const selectedExit = host.querySelector<HTMLElement>('[role="listbox"]')!
+    expect(selectedExit.dataset.endingStyle).toBe('')
+    await finishSelectExit(selectedExit)
     expect(host.querySelector('[role="listbox"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
     await key('ArrowDown')
     await key('Escape')
+    await finishSelectExit(host.querySelector<HTMLElement>('[role="listbox"]')!)
     expect(host.querySelector('[role="listbox"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
   } finally { await act(async () => root.unmount()); host.remove() }
@@ -197,7 +209,12 @@ it('retires ordinary-close focus ownership and handles an all-disabled replaceme
  try{
   await render();const trigger=host.querySelector<HTMLButtonElement>('[role="combobox"]')!;trigger.focus()
   await act(async()=>trigger.click());expect(document.activeElement?.getAttribute('role')).toBe('option')
-  trigger.focus();await act(async()=>trigger.click());expect(host.querySelector('[role="listbox"]')).toBeNull()
+  trigger.focus();await act(async()=>trigger.click())
+  const closing=host.querySelector<HTMLElement>('[role="listbox"]')!
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(closing.dataset.endingStyle).toBe('')
+  await act(async()=>{const end=new Event('transitionend',{bubbles:true});Object.defineProperty(end,'propertyName',{value:'opacity'});closing.dispatchEvent(end)})
+  expect(host.querySelector('[role="listbox"]')).toBeNull()
   trigger.blur();options=[];await render();expect(document.activeElement).toBe(document.body)
   options=[{value:'c',label:'Current'}];await render();trigger.focus();await act(async()=>trigger.click())
   expect(document.activeElement?.textContent).toContain('Current')
@@ -207,6 +224,45 @@ it('retires ordinary-close focus ownership and handles an all-disabled replaceme
   await act(async()=>menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})))
   expect(host.querySelector('[role="listbox"]')).toBe(menu)
  }finally{await act(async()=>root.unmount());host.remove()}
+})
+
+it('keeps the closing Select surface mounted but inert until its exit transition ends', async () => {
+  const host=document.createElement('div');document.body.append(host)
+  const outside=document.createElement('button');outside.textContent='Outside';document.body.append(outside)
+  const root=createRoot(host)
+  try {
+    await act(async()=>root.render(<DropdownSelect reference={{label:'Delivery'}} options={[{value:'a',label:'Standard'}]} value="" onChange={()=>{}}/>))
+    const trigger=host.querySelector<HTMLButtonElement>('[role="combobox"]')!
+    trigger.focus();await act(async()=>trigger.click())
+    const menu=host.querySelector<HTMLElement>('[role="listbox"]')!
+    expect(menu.dataset.endingStyle).toBeUndefined()
+    await act(async()=>menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(menu.isConnected).toBe(true)
+    expect(menu.getAttribute('aria-hidden')).toBe('true')
+    expect(menu.hasAttribute('inert')).toBe(true)
+    expect(menu.dataset.endingStyle).toBe('')
+    await act(async()=>trigger.click())
+    expect(menu.dataset.endingStyle).toBeUndefined()
+    await act(async()=>{const end=new Event('transitionend',{bubbles:true});Object.defineProperty(end,'propertyName',{value:'opacity'});menu.dispatchEvent(end)})
+    expect(menu.isConnected).toBe(true)
+
+    await act(async()=>menu.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+    expect(menu.dataset.endingStyle).toBe('')
+    await finishSelectExit(menu)
+    expect(menu.isConnected).toBe(false)
+
+    await act(async()=>trigger.click())
+    const reopened=host.querySelector<HTMLElement>('[role="listbox"]')!
+    outside.focus()
+    await act(async()=>outside.dispatchEvent(new MouseEvent('mousedown',{bubbles:true})))
+    expect(document.activeElement).toBe(outside)
+    expect(reopened.getAttribute('aria-hidden')).toBe('true')
+    expect(reopened.dataset.endingStyle).toBe('')
+    await act(async()=>{const end=new Event('transitionend',{bubbles:true});Object.defineProperty(end,'propertyName',{value:'opacity'});reopened.dispatchEvent(end)})
+    expect(reopened.isConnected).toBe(false)
+  } finally {await act(async()=>root.unmount());host.remove();outside.remove()}
 })
 
 it('exposes the enabled active option on the pointer-focused listbox and clears it for all-disabled options',async()=>{

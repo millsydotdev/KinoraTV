@@ -63,6 +63,7 @@ export function DropdownSelect({
   const referenceFace = !!reference
   const [requestedOpen, setOpen] = useState(false)
   const open = requestedOpen && !disabled && options.length > 0
+  const [menuPresent, setMenuPresent] = useState(false)
   // A touch-open list has an accessible current option, but the finger
   // has not pointed at a row yet. Track presentation independently.
   const [touchOpened, setTouchOpened] = useState(false)
@@ -72,6 +73,7 @@ export function DropdownSelect({
   useLayoutEffect(() => {
     if (!open && requestedOpen) {
       setOpen(false)
+      setMenuPresent(false)
       // Emptying a live list removes its focused option. Keep focus with the
       // still-enabled combobox; don't steal it from a real external target.
       if (referenceFace && options.length === 0 && !disabled && menuOwnedFocus.current) {
@@ -91,6 +93,15 @@ export function DropdownSelect({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+
+  function closeMenu(restoreFocus = false) {
+    setOpen(false)
+    if (!referenceFace || document.documentElement.dataset.motion === 'reduce' ||
+        (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      setMenuPresent(false)
+    }
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true })
+  }
 
   const selectedIndex = useMemo(
     () => options.findIndex((opt) => opt.value === value),
@@ -115,7 +126,7 @@ export function DropdownSelect({
       const rect = triggerRef.current?.getBoundingClientRect()
       if (!rect) return
       if (useTopLayer && (rect.bottom <= 0 || rect.top >= window.innerHeight)) {
-        setOpen(false)
+        closeMenu()
         return
       }
       const gap = referenceFace ? 12 : 6
@@ -202,7 +213,7 @@ export function DropdownSelect({
     if (!open) return
     const onPointerDown = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) {
-        setOpen(false)
+        closeMenu()
       }
     }
     const onGlobalKey = (e: globalThis.KeyboardEvent) => {
@@ -211,8 +222,7 @@ export function DropdownSelect({
         if (top && menuRef.current && top !== menuRef.current) return
         e.preventDefault()
         e.stopPropagation()
-        setOpen(false)
-        triggerRef.current?.focus({ preventScroll: true })
+        closeMenu(true)
       }
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -229,14 +239,14 @@ export function DropdownSelect({
     const firstEnabled = options.findIndex((option) => !option.disabled)
     setActiveIndex(selected && !selected.disabled ? selectedIndex : firstEnabled)
     setOpen(true)
+    setMenuPresent(true)
   }
 
   const commitIndex = (idx: number) => {
     const opt = options[idx]
     if (!open || !opt || opt.disabled) return
     onChange(opt.value)
-    setOpen(false)
-    triggerRef.current?.focus({ preventScroll: true })
+    closeMenu(true)
   }
 
   const moveActive = (delta: number) => {
@@ -289,13 +299,12 @@ export function DropdownSelect({
     } else if (e.key === 'Escape' && open) {
       e.preventDefault()
       e.stopPropagation()
-      setOpen(false)
-      triggerRef.current?.focus({ preventScroll: true })
+      closeMenu(true)
     } else if (e.key === 'Tab' && open) {
       // Let native Tab/Shift+Tab continue from the persistent trigger
       // rather than the option that is about to leave the top layer.
       if (referenceFace) triggerRef.current?.focus({ preventScroll:true })
-      setOpen(false)
+      closeMenu()
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const ch = e.key.toLowerCase()
       const start = open && activeIndex >= 0 ? activeIndex + 1 : 0
@@ -304,7 +313,7 @@ export function DropdownSelect({
         const opt = options[idx]
         if (opt && !opt.disabled && opt.label.toLowerCase().startsWith(ch)) {
           e.preventDefault()
-          if (!open) setOpen(true)
+          if (!open) { setOpen(true); setMenuPresent(true) }
           setActiveIndex(idx)
           break
         }
@@ -332,7 +341,7 @@ export function DropdownSelect({
         disabled={disabled}
         className="ds-dropdown-trigger"
         onClick={event => {
-          if (open) setOpen(false)
+          if (open) closeMenu()
           else {
             // Use this activation, never a pending pointerdown that might
             // have ended in pointercancel or an unrelated keyboard click.
@@ -349,13 +358,16 @@ export function DropdownSelect({
         {reference ? <svg className="ds-dropdown-caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg> : <Icon name="down" size={14} className="ds-dropdown-caret" aria-hidden="true" />}
       </button>
 
-      {open && (
+      {menuPresent && (
         <div
           ref={menuRef}
           id={listboxId}
           role="listbox"
           data-touch-open={(referenceFace && touchOpened) || undefined}
-          aria-activedescendant={referenceFace && activeIndex >= 0 && options[activeIndex] && !options[activeIndex]?.disabled ? `${listboxId}-opt-${activeIndex}` : undefined}
+          aria-hidden={referenceFace && !open ? true : undefined}
+          inert={referenceFace && !open ? true : undefined}
+          data-ending-style={referenceFace && !open ? '' : undefined}
+          aria-activedescendant={open && referenceFace && activeIndex >= 0 && options[activeIndex] && !options[activeIndex]?.disabled ? `${listboxId}-opt-${activeIndex}` : undefined}
           tabIndex={referenceFace ? -1 : undefined}
           onKeyDown={referenceFace ? onKeyDown : undefined}
           onFocusCapture={referenceFace ? () => { menuOwnedFocus.current = true } : undefined}
@@ -380,6 +392,9 @@ export function DropdownSelect({
           className={`ds-dropdown-menu material-surface${referenceFace ? ' ds-reference-select-menu' : ''} is-align-${align}${openAbove ? ' is-open-above' : ''}${useTopLayer ? ' is-top-layer' : ''}`}
           style={useTopLayer ? floatingStyle : undefined}
           data-material-surface="menu"
+          onTransitionEnd={referenceFace ? event => {
+            if (event.target === event.currentTarget && event.propertyName === 'opacity' && !open) setMenuPresent(false)
+          } : undefined}
         >
           {reference?.menuDecoration && <span aria-hidden="true" className="ds-reference-select-decoration">{reference.menuDecoration}</span>}
           {(() => {

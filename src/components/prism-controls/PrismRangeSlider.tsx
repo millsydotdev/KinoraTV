@@ -7,11 +7,13 @@ import './prism-range-slider.css'
 const trackSizes={sm:8,md:12,lg:18,xl:26} as const
 type RangeSize=keyof typeof trackSizes
 export interface PrismSliderProps {
-  label:string;value:number;min:number;max:number;step?:number;valueText?:string;disabled?:boolean
+  label?:string;value?:number;min?:number;max?:number;step?:number;valueText?:string;showValue?:boolean;disabled?:boolean;name?:string
   /** Stable semantic occurrence identity. Changing it retires an in-flight pointer grab. */
   occurrenceAuthority?:unknown
   startIcon?:IconName;endIcon?:IconName;size?:RangeSize
-  onValueChange:(value:number)=>void
+  onValueChange?:(value:number)=>void
+  /** Pinned Glass RangeSlider callback. If both callback names are supplied, `onChange` takes precedence. */
+  onChange?:(value:number)=>void
 }
 const bound=(v:number)=>Math.max(0,Math.min(1,Number.isFinite(v)?v:0))
 const approach=(from:number,to:number,elapsed:number,rate:number)=>{
@@ -231,12 +233,14 @@ function RangeOpticalPlane({fraction,pressed,track,thumb,retire}: {retire:()=>vo
   </span>
 }
 
-export function PrismRangeSlider({label,value,min,max,step=1,valueText,disabled,occurrenceAuthority,startIcon,endIcon,size='md',onValueChange}:PrismSliderProps){
+export function PrismRangeSlider({label='Volume',value,min=0,max=100,step=1,valueText,showValue=true,disabled,name,occurrenceAuthority,startIcon,endIcon,size='md',onValueChange,onChange}:PrismSliderProps){
+  const [uncontrolledValue,setUncontrolledValue]=useState(value??50)
+  const currentValue=value??uncontrolledValue
   const id=useId(),[pressed,setPressed]=useState(false)
   const thumb=useRef<PaintedThumb|null>(null),grab=useRef<Grab|null>(null)
   const pressedPointerId=useRef<number|null>(null),pressedKeys=useRef(new Set<string>())
   const valid=Number.isFinite(min)&&Number.isFinite(max)&&min<max&&Number.isFinite(step)&&step>0
-  const bounded=valid?Math.max(min,Math.min(max,Number.isFinite(value)?value:min)):0
+  const bounded=valid?Math.max(min,Math.min(max,Number.isFinite(currentValue)?currentValue:min)):0
   const stepCount=valid?Math.floor((max-min)/step+1e-9):0
   const snapped=valid?Math.max(min,Math.min(min+stepCount*step,min+Math.round((bounded-min)/step)*step)):0
   const fraction=valid?(snapped-min)/(max-min):0
@@ -250,8 +254,13 @@ export function PrismRangeSlider({label,value,min,max,step=1,valueText,disabled,
     if(drag?.field.hasPointerCapture(drag.id))drag.field.releasePointerCapture(drag.id)
   },[])
   const retire=useCallback(()=>{if(grab.current)clear()},[clear])
-  const committed=useRef(onValueChange)
-  useLayoutEffect(()=>{committed.current=onValueChange},[onValueChange])
+  const commitValue=useCallback((next:number)=>{
+    if(value===undefined)setUncontrolledValue(next)
+    ;(onChange??onValueChange)?.(next)
+  },[value,onChange,onValueChange])
+  const committed=useRef(commitValue)
+  useLayoutEffect(()=>{committed.current=commitValue},[commitValue])
+  useLayoutEffect(()=>{if(value!==undefined)setUncontrolledValue(value)},[value])
   const authority=useRef(occurrenceAuthority)
   useLayoutEffect(()=>{
     if(Object.is(authority.current,occurrenceAuthority))return
@@ -331,19 +340,19 @@ export function PrismRangeSlider({label,value,min,max,step=1,valueText,disabled,
     '--kp-range-hit-h':Math.max(44,g.restHeight+8)+'px'} as CSSProperties
   return <div className="kp-slider kp-stock-slider" data-range-size={size} style={style}>
     <div className="kp-slider-heading"><label htmlFor={id}>{label}</label>
-      <span aria-hidden="true">{valid?valueText??snapped:'Unavailable'}</span></div>
+      {showValue&&<span aria-hidden="true">{valid?valueText??snapped:'Unavailable'}</span>}</div>
     <div className={startIcon||endIcon?'kp-slider-range-row':undefined}>
       {startIcon&&<Icon name={startIcon} size={Math.max(14,g.track+4)} className="kp-slider-extent-icon" aria-hidden="true"/>}
       <div className="kp-slider-control" data-pressed={pressed||undefined} data-disabled={!valid||disabled||undefined}>
         {valid&&!disabled&&<RangeOpticalPlane retire={retire} thumb={thumb} fraction={fraction} pressed={pressed} track={g.track}/>}
-        <input id={id} type="range" min={valid?min:0} max={valid?max:1} step={valid?step:1} value={snapped}
+        <input id={id} type="range" name={name} min={valid?min:0} max={valid?max:1} step={valid?step:1} value={snapped}
           aria-valuetext={valid?valueText:undefined} disabled={!valid||disabled}
           onPointerDown={beginPointer} onPointerMove={movePointer}
           onPointerUp={releasePointer} onPointerCancel={releasePointer}
           onLostPointerCapture={releasePointer} onKeyDown={pressKey} onKeyUp={releaseKey}
           onBlur={clear} onChange={event=>{
             const next=event.currentTarget.valueAsNumber
-            if(valid&&!disabled&&!event.currentTarget.disabled&&Number.isFinite(next)&&next>=min&&next<=max)onValueChange(next)
+            if(valid&&!disabled&&!event.currentTarget.disabled&&Number.isFinite(next)&&next>=min&&next<=max)committed.current(next)
           }}/>
       </div>
       {endIcon&&<Icon name={endIcon} size={Math.max(14,g.track+4)} className="kp-slider-extent-icon" aria-hidden="true"/>}

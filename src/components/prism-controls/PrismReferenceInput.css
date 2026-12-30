@@ -174,14 +174,27 @@
   }
 }
 
-/* Keep the focus indicator and its perceptual lightness, without tinting
-   the glass rim. Only an admitted stock body may opt in. A custom focus
-   alias, the Clear target and the ordinary fallback keep their own ink. */
+/* Keep the native keyboard cue inside the glass. A narrow lower return
+   carries the contrast, leaving the directional shoulder to the lens.
+   Custom focus ink, Clear and the fallback keep their own indicators. */
 @supports (outline-color: oklch(from currentColor l 0 h)) {
   @media (forced-colors:none) and (prefers-contrast:no-preference) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) {
+    /* Only the default, painted study maps its native selection to the
+       glass selection role. Custom focus ink and policy fallback stay native. */
+    .kp-reference-input-shell[data-reference-neutral-focus="true"]:has([data-reference-face="body"] > .kp-reference-input-canvas[data-optical-ready])
+    .ds-input:focus::selection {
+      background-color:color-mix(in srgb,var(--role-input-glass-selection, #3291ff) 25%,transparent);
+      color:inherit;
+    }
     .kp-reference-input-shell[data-reference-neutral-focus="true"]:has(.ds-input:focus-visible)
     [data-reference-face="body"]:has(> .kp-reference-input-canvas[data-optical-ready]) {
-      outline-color:oklch(from var(--kp-ref-input-focus) l 0 h);
+      --kp-focus-light:oklch(from var(--kp-ref-input-focus) l 0 h);
+      outline-color:color-mix(in srgb,var(--kp-focus-light) 32%,transparent);
+    }
+    .kp-reference-input-shell[data-reference-neutral-focus="true"]:has(.ds-input:focus-visible)
+    [data-reference-face="body"]:has(> .kp-reference-input-canvas[data-optical-ready])::before {
+      content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
+      box-shadow:inset 0 -1px 1px var(--kp-focus-light);
     }
   }
 }

@@ -48,6 +48,14 @@
 .kp-reference-dialog-heading h2 { margin: 0; font-size: calc(17px * var(--type-scale-heading, 1)); line-height: calc(22px * var(--type-scale-heading, 1)); font-weight: calc(var(--type-weight-heading, 650) - 50); overflow-wrap: anywhere; }
 .kp-reference-dialog-heading p { margin: 0; font-size: calc(15px * var(--type-scale-supporting, 1)); line-height: calc(20px * var(--type-scale-supporting, 1)); color: color-mix(in srgb, currentColor 70%, transparent); overflow-wrap: anywhere; }
 .kp-reference-dialog-body { min-inline-size: 0; min-block-size: 0; overflow: auto; overflow-wrap: anywhere; }
+.kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-body input[name='name'] {
+  box-sizing: border-box; inline-size: 100%; min-block-size: 48px; padding-inline: 20px;
+  border: 0; border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit; font: inherit; outline: none;
+}
+.kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-body input[name='name']:focus-visible {
+  outline: 2px solid var(--focus-color, var(--focus, Highlight)); outline-offset: 2px;
+}
 .kp-reference-dialog-actions {
   display: flex; flex-wrap: wrap-reverse; gap: 10px;
   margin: 10px -8px 0;
@@ -71,6 +79,7 @@
 .kp-reference-dialog-cancel:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
 .kp-reference-dialog-apply { background: var(--role-primary-action, ButtonFace); color: var(--role-primary-action-ink, ButtonText) !important; }
 .kp-reference-dialog-apply:hover:not(:disabled) { background: var(--role-primary-action-hover, var(--role-primary-action, ButtonFace)); color: var(--role-primary-action-hover-ink, var(--role-primary-action-ink, ButtonText)) !important; }
+.kp-reference-dialog-apply-error { margin: 8px 0 0; color: var(--role-danger-ink, var(--role-text, CanvasText)); font-size: .875em; }
 .kp-reference-dialog-actions button:focus-visible { outline: 2px solid var(--focus-color, var(--focus, Highlight)); outline-offset: 2px; }
 .kp-reference-dialog-actions button:disabled { cursor: not-allowed; opacity: .4; }
 .kp-reference-dialog[data-reference-dialog-motion='enabled'][open] { animation: kp-reference-dialog-enter calc(var(--motion-panel, 260ms) * 2.3077) cubic-bezier(.2,.84,.28,1.04) both; }
@@ -94,6 +103,7 @@
 @media (forced-colors: active), (prefers-contrast: more) {
   .kp-reference-dialog { background: Canvas !important; color: CanvasText; border-color: CanvasText; box-shadow: none; }
   .kp-reference-dialog-heading p { color: CanvasText; }
+  .kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-body input[name='name'] { background: Field; color: FieldText; border: 1px solid FieldText; }
   .kp-reference-dialog-cancel { background: ButtonFace; color: ButtonText; border: 1px solid ButtonText !important; }
   .kp-reference-dialog-apply { background: Highlight !important; color: HighlightText !important; border: 1px solid Highlight !important; }
   .kp-reference-dialog-actions button:focus-visible { outline-color: Highlight; }
@@ -113,14 +123,15 @@
 @media (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) and (forced-colors:none) and (prefers-contrast:no-preference) {
   :root[data-theme='dark'][data-material-style='optical'][data-transparency='full'][data-material-accessibility-fallback='inactive'][data-material-capability='backdrop']
   .kp-reference-dialog[data-reference-study='true'][data-reference-dialog-optics='scene-requested']:has(> .kp-reference-dialog-optical[data-optical-ready]) {
-    /* The modal scrim darkens the page behind the top layer. Recover the
-       undimmed diffuse input once, before applying the role's own tint. */
-    --kp-dialog-diffuse: brightness(calc(1 / .70)) var(--kp-dialog-filter);
+    /* Recover the scene behind the scrim at the modal, before the canvas
+       tints it. Expand diffuse highlights around a dark neutral point.
+       A second backdrop on the input would hide the real source. */
+    --kp-dialog-diffuse: brightness(calc(1 / .70)) var(--kp-dialog-filter) brightness(2) contrast(1.15);
     -webkit-backdrop-filter:var(--kp-dialog-diffuse);
     backdrop-filter:var(--kp-dialog-diffuse);
   }
   .kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-body input::selection {
-    background:color-mix(in srgb,var(--focus-color,Highlight) 25%,transparent);
+    background-color:color-mix(in srgb,var(--focus-color,var(--focus,Highlight)) 25%,transparent);
     color:inherit;
   }
 }
@@ -139,4 +150,40 @@
 }
 @media (forced-colors: active) {
   .kp-reference-dialog-study .kp-reference-dialog-trigger { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+}
+
+/* A text field on the admitted modal gets light from the real surface
+   behind it. The soft inner keyline is independent of text selection.
+   Other controls and accessibility modes retain their ordinary outline. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) and (prefers-reduced-motion:no-preference) and (prefers-reduced-transparency:no-preference) {
+  :root[data-mode='desktop'][data-material-style='optical'][data-material-accessibility-fallback='inactive'][data-transparency='full']
+  .kp-reference-dialog[data-reference-study='true'][data-reference-dialog-optics='scene-requested']:has(> .kp-reference-dialog-optical[data-optical-ready])
+  .kp-reference-dialog-body input:is(:not([type]),[type='text']):focus-visible:not(:disabled,[aria-invalid='true']) {
+    --kp-dialog-focus-light:color-mix(in srgb,currentColor 56%,transparent);
+    outline: 1px solid color-mix(in srgb,currentColor 32%,transparent);
+    outline-offset: -2px;
+    box-shadow: inset 0 -1px 1px var(--kp-dialog-focus-light);
+  }
+}
+
+/* The normalized solid action modulates its own pigment on hover. Keep
+   the foreground paired with that pigment, even for pointer-down. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) and (prefers-reduced-transparency:no-preference) {
+  :root[data-theme='dark'][data-transparency='full'][data-material-accessibility-fallback='inactive']
+  .kp-reference-dialog[data-reference-study='true'][data-reference-dialog-optics='scene-requested']:has(> .kp-reference-dialog-optical[data-optical-ready])
+  .kp-reference-dialog-apply:enabled:hover {
+    background-color:var(--role-dialog-action-hover,var(--role-primary-action,ButtonFace));
+    color:var(--role-dialog-action-hover-ink,var(--role-primary-action-ink,ButtonText)) !important;
+    filter:brightness(var(--role-dialog-action-hover-gain,1.1));
+  }
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  :root:is([data-motion='full'],[data-motion='refined'])
+  .kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-actions button:enabled {
+    transition-property:background-color,scale;
+  }
+  :root:is([data-motion='full'],[data-motion='refined'])
+  .kp-reference-dialog[data-reference-study='true'] .kp-reference-dialog-actions button:enabled:active {
+    scale:var(--role-dialog-action-pressed-scale,.97);
+  }
 }

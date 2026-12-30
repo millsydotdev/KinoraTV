@@ -531,6 +531,12 @@
   padding-block: .65rem;
   white-space: normal;
   overflow-wrap: anywhere;
+  border-color: rgb(0 0 0 / .1);
+  background: rgb(255 255 255 / .6);
+  color: #171717;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   &:enabled:active { transform: none; }
   .ds-btn-label { min-inline-size: 0; }
   .kp-lab-playback-stack { min-inline-size: 0; inset: auto; gap: .5em; }
@@ -541,6 +547,14 @@
     outline-offset: var(--focus-offset, 2px);
   }
 }
+:root[data-theme="dark"] .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play] {
+  border-color: rgb(255 255 255 / .15);
+  background: rgb(255 255 255 / .1);
+  color: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+}
+:root[data-theme="dark"] .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play][data-glass-tone="light"] { color: #171717; }
+:root[data-theme="light"] .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play][data-glass-tone="dark"] { color: #fff; }
 /* Remove the previous opaque CSS lens only after the real source engine draws. */
 .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play][data-glass-ready] {
   transition: none;
@@ -556,6 +570,12 @@
   }
 }
 @media (forced-colors: active) {
+  .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play] {
+    background: ButtonFace !important;
+    color: ButtonText !important;
+    border-color: ButtonText !important;
+    &:focus-visible { outline-color: Highlight; }
+  }
   .kp-lab-optical-stage[data-sample="play"] > .kp-button[data-lab-source-play][data-glass-ready] {
     background: ButtonFace !important;
     color: ButtonText;

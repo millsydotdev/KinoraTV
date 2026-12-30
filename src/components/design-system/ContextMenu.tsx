@@ -56,10 +56,53 @@ export interface ContextMenuItem {
   shortcut?: string
   destructive?: boolean
   disabled?: boolean
+  /** A selectable checkbox row. Uncontrolled state starts at defaultChecked. */
+  checked?: boolean
+  defaultChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
   run?: () => void
   /** The action owns a follow-on surface and will close this menu through its state. */
   closeOnSelect?: boolean
-  children?: (ContextMenuItem | 'separator')[]
+  children?: ContextMenuEntry[]
+}
+
+export interface ContextMenuRadioOption {
+  id: string
+  label: string
+  value: string
+  disabled?: boolean
+  /** Radio choices stay open by default, as in the pinned menu contract. */
+  closeOnSelect?: boolean
+}
+
+export interface ContextMenuRadioGroup {
+  type: 'radio-group'
+  id: string
+  name?: string
+  label: string
+  value?: string | null
+  defaultValue?: string | null
+  onValueChange?: (value: string) => void
+  items: ContextMenuRadioOption[]
+}
+
+export type ContextMenuEntry = ContextMenuItem | ContextMenuRadioGroup | 'separator'
+
+function isRadioGroup(item: ContextMenuEntry): item is ContextMenuRadioGroup {
+  return item !== 'separator' && 'type' in item && item.type === 'radio-group'
+}
+
+function initialRadioValues(items: ContextMenuEntry[]): Record<string, string | null> {
+  const values: Record<string, string | null> = {}
+  for (const item of items) {
+    if (item === 'separator') continue
+    if (isRadioGroup(item)) {
+      if (item.value === undefined) values[item.id] = item.defaultValue ?? null
+    } else if (item.children) {
+      Object.assign(values, initialRadioValues(item.children))
+    }
+  }
+  return values
 }
 
 export function ContextMenu({
@@ -82,7 +125,7 @@ export function ContextMenu({
   open: boolean
   x: number
   y: number
-  items: (ContextMenuItem | 'separator')[]
+  items: ContextMenuEntry[]
   onClose: () => void
   header?: ReactNode
   portalContainer?: HTMLElement | null
@@ -97,6 +140,42 @@ export function ContextMenu({
 }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [rootPanel,setRootPanel]=useState<HTMLDivElement|null>(null)
+  const [uncontrolledChecks, setUncontrolledChecks] = useState<Record<string, boolean>>({})
+  const [uncontrolledRadioValues, setUncontrolledRadioValues] = useState<Record<string, string | null>>(() => initialRadioValues(items))
+  const renderRadioGroup = (item: ContextMenuRadioGroup) => {
+    const hasLocalValue = Object.prototype.hasOwnProperty.call(uncontrolledRadioValues, item.id)
+    const selectedValue = item.value !== undefined ? item.value
+      : hasLocalValue ? uncontrolledRadioValues[item.id] ?? null : item.defaultValue ?? null
+    return (
+      <div className="ds-context-radio-group" role="group" aria-label={item.label}
+        data-radio-group-id={item.id} data-radio-group-name={item.name ?? item.id}>
+        {item.items.map(option => {
+          const checked = selectedValue === option.value
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={checked}
+              aria-disabled={option.disabled || undefined}
+              data-radio-item-id={option.id}
+              data-radio-group-id={item.id}
+              className="ds-context-item ds-context-radio-item"
+              onClick={() => {
+                if (option.disabled || selectedValue === option.value) return
+                if (item.value === undefined) setUncontrolledRadioValues(previous => ({ ...previous, [item.id]: option.value }))
+                item.onValueChange?.(option.value)
+                if (option.closeOnSelect === true) onClose()
+              }}
+            >
+              <span className={`ds-context-radio-dot${checked ? ' is-checked' : ''}`} aria-hidden="true" />
+              <span className="ds-context-label">{option.label}</span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   const assignRootPanel=useCallback((node:HTMLDivElement|null)=>{menuRef.current=node;setRootPanel(node);panelElementRef?.(node)},[panelElementRef])
   const submenuRef = useRef<HTMLDivElement>(null)
   const [submenuPanel,setSubmenuPanel]=useState<HTMLDivElement|null>(null)
@@ -121,7 +200,7 @@ export function ContextMenu({
   const [position, setPosition] = useState({ x, y })
   const [anchorViewport,setAnchorViewport]=useState<{width:number;height:number}|null>(null)
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
-  const activeSubmenuItem=openSubmenuId?items.find((item):item is ContextMenuItem=>item!=='separator'&&item.id===openSubmenuId&&!item.disabled&&Boolean(item.children?.length)):undefined
+  const activeSubmenuItem=openSubmenuId?items.find((item):item is ContextMenuItem=>item!=='separator'&&!isRadioGroup(item)&&item.id===openSubmenuId&&!item.disabled&&Boolean(item.children?.length)):undefined
   const activeSubmenuId=activeSubmenuItem?.id??null
   const previousCompact=useRef(compactMedia)
   const [submenuPos, setSubmenuPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
@@ -160,7 +239,7 @@ export function ContextMenu({
       // Do not pull a newly focused exterior control into the root.
       if(previous?.scope==='submenu'&&previous.parentId===openSubmenuId&&menu&&
         (current===document.body||current===null||!current.isConnected||previous.panel.contains(current))){
-        const fallback=menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+        const fallback=menu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])')
         fallback?.focus({preventScroll:true})
       }
     }
@@ -227,7 +306,7 @@ export function ContextMenu({
     menu.addEventListener('scroll',positionSubmenu)
     if (focusSubmenuOnOpenRef.current) {
       focusSubmenuOnOpenRef.current = false
-      focusSubmenuItem(submenu,submenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
+      focusSubmenuItem(submenu,submenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])'))
     }
     return ()=>{observing=false;observer?.disconnect();menu.removeEventListener('scroll',positionSubmenu)}
   }, [open,activeSubmenuId,activeSubmenuItem,rootPanel,submenuPanel,position.x,position.y,compactMedia,submenuViewport])
@@ -248,7 +327,7 @@ export function ContextMenu({
     // from its actual current native children, never use the retired node.
     const priorId=retiredChild?previous.node.getAttribute('data-submenu-item-id'):null
     const replacement=priorId?submenuPanel.querySelector<HTMLElement>(`[data-submenu-item-id="${CSS.escape(priorId)}"]:not([disabled])`):null
-    focusSubmenuItem(submenuPanel,replacement??submenuPanel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
+    focusSubmenuItem(submenuPanel,replacement??submenuPanel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])'))
   },[open,activeSubmenuId,activeSubmenuItem,rootPanel,submenuPanel,compactMedia])
   // Geometry can move after measurement. Preserve exact focused child (if
   // still in this submenu) and reveal it in the new scrollable bounds.
@@ -281,7 +360,7 @@ export function ContextMenu({
     }
     document.addEventListener('focusin',focusIn)
     document.addEventListener('focusout',focusOut)
-    menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true })
+    menu?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])')?.focus({ preventScroll: true })
     noteFocus(document.activeElement)
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node
@@ -315,12 +394,12 @@ export function ContextMenu({
       if (e.key === 'ArrowRight' && !inSubmenu) {
         const currentEl = document.activeElement as HTMLElement | null
         const id = currentEl?.getAttribute('data-menu-item-id')
-        const entry = itemsRef.current.find((it): it is ContextMenuItem => it !== 'separator' && it.id === id)
+        const entry = itemsRef.current.find((it): it is ContextMenuItem => it !== 'separator' && !isRadioGroup(it) && it.id === id)
         if (entry?.children?.length) {
           e.preventDefault()
           e.stopPropagation()
           if (openSubmenuIdRef.current === entry.id && activeSubmenu) {
-            focusSubmenuItem(activeSubmenu,activeSubmenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
+            focusSubmenuItem(activeSubmenu,activeSubmenu.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])'))
             return
           }
           focusSubmenuOnOpenRef.current = true
@@ -337,7 +416,7 @@ export function ContextMenu({
 
       const scope = inSubmenu && activeSubmenu ? activeSubmenu : activeRoot
       if (typeahead.handle(e, scope, inSubmenu ? openSubmenuIdRef.current : null, inSubmenu ? item=>focusSubmenuItem(scope,item) : undefined)) return
-      const menuItems = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')]
+      const menuItems = [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])')]
       if (menuItems.length === 0) return
       const current = menuItems.indexOf(document.activeElement as HTMLElement)
       let next: number
@@ -408,13 +487,19 @@ export function ContextMenu({
             if (item === 'separator') {
               return <div key={`sep-${idx}`} className="ds-context-sep" role="separator" />
             }
+            if (isRadioGroup(item)) {
+              return <div key={item.id}>{renderRadioGroup(item)}</div>
+            }
             const hasChildren = Boolean(item.children && item.children.length > 0)
+            const isCheckbox = item.checked !== undefined || item.defaultChecked !== undefined || item.onCheckedChange !== undefined
+            const checked = item.checked ?? uncontrolledChecks[item.id] ?? item.defaultChecked ?? false
             const isSubOpen = hasChildren && activeSubmenuId === item.id
             return (
               <button
                 key={item.id}
                 type="button"
-                role="menuitem"
+                role={isCheckbox ? 'menuitemcheckbox' : 'menuitem'}
+                aria-checked={isCheckbox ? checked : undefined}
                 data-menu-item-id={item.id}
                 aria-haspopup={hasChildren ? 'menu' : undefined}
                 aria-expanded={hasChildren ? isSubOpen : undefined}
@@ -426,10 +511,18 @@ export function ContextMenu({
                   else if (openSubmenuId) setOpenSubmenuId(null)
                 }}
                 onClick={() => {
+                  if (isCheckbox) {
+                    const next = !checked
+                    if (item.checked === undefined) setUncontrolledChecks(previous => ({ ...previous, [item.id]: next }))
+                    item.onCheckedChange?.(next)
+                    item.run?.()
+                    if (item.closeOnSelect === true) onClose()
+                    return
+                  }
                   if (hasChildren) {
                     if (mediaCard && openSubmenuIdRef.current === item.id) {
                       const panel=submenuRef.current
-                      if(panel)focusSubmenuItem(panel,panel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back)'))
+                      if(panel)focusSubmenuItem(panel,panel.querySelector<HTMLElement>('[role="menuitem"]:not([disabled]):not(.ds-context-back), [role="menuitemcheckbox"]:not([disabled]), [role="menuitemradio"]:not([disabled])'))
                     } else if (mediaCard) focusSubmenuOnOpenRef.current = true
                     setOpenSubmenuId(item.id)
                     return
@@ -441,6 +534,7 @@ export function ContextMenu({
                 {item.icon && <Icon name={item.icon} size={16} className="ds-context-icon" />}
                 <span className="ds-context-label">{item.label}</span>
                 {item.shortcut && <span className="ds-context-shortcut">{item.shortcut}</span>}
+                {isCheckbox && <span className="ds-context-check" aria-hidden="true">{checked ? '✓' : ''}</span>}
                 {hasChildren && <Icon name="chevronRight" size={14} className="ds-context-chevron" />}
               </button>
             )
@@ -471,15 +565,27 @@ export function ContextMenu({
               if (sub === 'separator') {
                 return <div key={`sub-sep-${idx}`} className="ds-context-sep" role="separator" />
               }
+              if (isRadioGroup(sub)) return <div key={sub.id}>{renderRadioGroup(sub)}</div>
               return (
                 <button
                   key={sub.id}
                   type="button"
-                  role="menuitem"
+                  role={sub.checked !== undefined || sub.defaultChecked !== undefined || sub.onCheckedChange !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+                  aria-checked={sub.checked !== undefined || sub.defaultChecked !== undefined || sub.onCheckedChange !== undefined
+                    ? sub.checked ?? uncontrolledChecks[sub.id] ?? sub.defaultChecked ?? false : undefined}
                   data-submenu-item-id={sub.id}
                   disabled={sub.disabled}
                   className={`ds-context-item ${sub.destructive ? 'is-destructive' : ''}`}
                   onClick={() => {
+                    if (sub.checked !== undefined || sub.defaultChecked !== undefined || sub.onCheckedChange !== undefined) {
+                      const current = sub.checked ?? uncontrolledChecks[sub.id] ?? sub.defaultChecked ?? false
+                      const next = !current
+                      if (sub.checked === undefined) setUncontrolledChecks(previous => ({ ...previous, [sub.id]: next }))
+                      sub.onCheckedChange?.(next)
+                      sub.run?.()
+                      if (sub.closeOnSelect === true) onClose()
+                      return
+                    }
                     sub.run?.()
                     if (sub.closeOnSelect !== false) onClose()
                   }}
@@ -487,6 +593,8 @@ export function ContextMenu({
                   {sub.icon && <Icon name={sub.icon} size={15} className="ds-context-icon" />}
                   <span className="ds-context-label">{sub.label}</span>
                   {sub.shortcut && <span className="ds-context-shortcut">{sub.shortcut}</span>}
+                  {(sub.checked !== undefined || sub.defaultChecked !== undefined || sub.onCheckedChange !== undefined) &&
+                    <span className="ds-context-check" aria-hidden="true">{(sub.checked ?? uncontrolledChecks[sub.id] ?? sub.defaultChecked ?? false) ? '✓' : ''}</span>}
                 </button>
               )
             })}

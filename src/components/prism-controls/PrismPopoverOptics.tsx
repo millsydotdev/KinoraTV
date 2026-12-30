@@ -34,6 +34,16 @@ const commonFacePaletteKeys=['--material-tint-color','--edge-highlight','--ambie
 // The comparison adapter already used this blue accent for the reference
 // specimen. It is not a product palette or an override of Appearance.
 export const POPOVER_REFERENCE_BENCHMARK_ACCENT='#3291ff'
+/** Pinned dark Popover demos use a neutral smoked surface. Keep their own
+ * menu/dialog material roles neutral while the blue action/focus roles remain
+ * available to the fixture. This palette is comparison-only. */
+export function popoverReferenceAppearance(light=false):AppearanceInput {
+  return {theme:light?'light':'dark',accent:'custom',customAccent:POPOVER_REFERENCE_BENCHMARK_ACCENT,
+    appearance:{...defaultAppearance,accentDistribution:'custom',accentIntensity:1,
+      secondaryAccentMode:'custom',secondaryAccent:light?'#171717':'#ffffff',
+      environmentTint:light?'#ffffff':'#000000',
+      roleOverrides:{...defaultAppearance.roleOverrides,menus:0,dialogs:0,glassTint:0,primaryActions:1,focus:1}}}
+}
 const stockSpatialAppearance={...defaultAppearance,accentIntensity:.62,secondaryAccentMode:'custom' as const,
   secondaryAccent:SPATIAL_ENVIRONMENTS[0].secondary,environmentTint:SPATIAL_ENVIRONMENTS[0].tint}
 const stockPaletteInputs:AppearanceInput[]=[
@@ -50,6 +60,7 @@ for(const input of [referenceDim,referenceLight]){
   stockPaletteInputs.push({...input,accent:'custom',customAccent:POPOVER_REFERENCE_BENCHMARK_ACCENT,
     appearance:{...input.appearance,roleOverrides:{primaryActions:1,focus:1}}})
 }
+stockPaletteInputs.push(popoverReferenceAppearance(false),popoverReferenceAppearance(true))
 const stockPalettes=stockPaletteInputs.map(input=>resolveAppearance(input))
 
 export const popoverOpticalMaterial=(surface:SurfaceRole):OpticalMaterial=>surface==='content'?'hybrid':'frosted'

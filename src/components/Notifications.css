@@ -31,8 +31,39 @@
   transition: bottom 180ms var(--ease);
 }
 
+/* The pinned GlassToaster defaults to top/end with a 16px edge inset. Keep
+   that placement confined to its first-party Components Lab fixture. */
+.ds-toast-stack[data-toast-placement='top-end'] {
+  top: calc(16px + var(--safe-top, 0px));
+  right: calc(16px + var(--safe-right, 0px));
+  bottom: auto;
+  left: auto;
+  transform: none;
+  align-items: flex-end;
+  max-width: calc(100vw - 32px - var(--safe-left, 0px) - var(--safe-right, 0px));
+  transition: none;
+}
+
+.ds-toast-stack[data-toast-placement='top-end'] :is(.toasts, .ds-toast-container) {
+  align-items: flex-end;
+}
+
+/* Bottom/end placement is scoped to the pinned Toast Types parity fixture. */
+.ds-toast-stack[data-toast-placement='bottom-end'] {
+  bottom: calc(var(--keyboard-inset, 0px) + env(safe-area-inset-bottom, 0px) + 16px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  left: auto;
+  transform: none;
+  align-items: flex-end;
+  max-width: calc(100vw - 32px - var(--safe-left, 0px) - var(--safe-right, 0px));
+}
+
+.ds-toast-stack[data-toast-placement='bottom-end'] :is(.toasts, .ds-toast-container) {
+  align-items: flex-end;
+}
+
 /* The expanded player's transport sits above the dock in a different layout. */
-:root:has(.audio-now-playing-overlay) .ds-toast-stack {
+:root:has(.audio-now-playing-overlay) .ds-toast-stack:not([data-toast-placement='top-end']) {
   top: calc(104px + var(--safe-top, 0px));
   bottom: auto;
   left: auto;

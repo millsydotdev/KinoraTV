@@ -5,7 +5,12 @@ const FLICK_DISTANCE_PX = 12
 const FLICK_VELOCITY_PX_PER_MS = 0.65
 
 /** Physical arrow-key movement through a horizontally laid out tablist. */
-export function carouselTabDelta(key: string, direction: CarouselDirection): -1 | 0 | 1 {
+export function carouselTabDelta(key: string, direction: CarouselDirection, orientation: 'horizontal' | 'vertical' = 'horizontal'): -1 | 0 | 1 {
+  if (orientation === 'vertical') {
+    if (key === 'ArrowDown') return 1
+    if (key === 'ArrowUp') return -1
+    return 0
+  }
   if (key === 'ArrowRight') return direction === 'rtl' ? -1 : 1
   if (key === 'ArrowLeft') return direction === 'rtl' ? 1 : -1
   return 0

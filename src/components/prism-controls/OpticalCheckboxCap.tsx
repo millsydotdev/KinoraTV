@@ -115,6 +115,20 @@ function paletteFor(owner:HTMLElement):Palette|null{
   return well&&fill&&ink&&edge&&surface?{well,fill,ink,edge,surface}:null
 }
 
+/** Keep the isolated stock comparison on the pinned GlassCheckbox optical
+ * baseline. The ordinary Kinora finish still uses its role-derived tuning. */
+export function checkboxCapOptics(comparisonStudy:boolean,on:boolean,blur:number){
+  const cap=comparisonStudy?1.13:CAP
+  const scaled=scaleOptics(sliderOptics,(DESIGN_BOX*cap*SWELL)/120)
+  const radiusInDesignUnits=(radius/box)*DESIGN_BOX
+  if(comparisonStudy)return {...scaled,restRefraction:scaled.refraction*.55,cornerRadius:radiusInDesignUnits*cap*SWELL}
+  return {...scaled,rimIntensity:scaled.rimIntensity*(on ? .81 : .93),dispersion:scaled.dispersion*.67,
+    causticStrength:scaled.causticStrength*(on ? .62 : .74),restRefraction:scaled.refraction*REST_BEND,
+    cornerRadius:radiusInDesignUnits*cap*SWELL,frostBlur:Math.min(blur/unit,8),
+    innerShading:scaled.innerShading*(on?1.06:1.08),topReflection:scaled.topReflection*(on?1.12:1.03),
+    shadowOpacity:scaled.shadowOpacity*(on ? .76 : .72)}
+}
+
 /** Resolve from the connected owner, including a same-mounted comparison
  * opt-in change. Observer is also used by the focused computed-style test. */
 export function observeCheckboxPalette(owner:HTMLElement,onPalette:(next:Palette|null)=>void){
@@ -133,16 +147,10 @@ export function OpticalCheckboxCap({checked,mixed,held,tint,blur,comparisonStudy
   const [palette,setPalette]=useState<Palette|null>(null)
   const press=useRef<Spring>({x:held?1:0,v:0})
   const key=JSON.stringify([palette,checked,mixed,held,tint,blur,comparisonStudy])
-  const cap= comparisonStudy ? 1.13 : CAP
   const dimensions=comparisonStudy?checkboxComparisonCapDimensions:checkboxCapDimensions
-  const scale=(DESIGN_BOX*cap*SWELL)/120
-  const scaled=scaleOptics(sliderOptics,scale)
-  const radiusInDesignUnits=(radius/box)*DESIGN_BOX
   const on=checked||mixed
-  const optics={...scaled,rimIntensity:scaled.rimIntensity*(on ? (comparisonStudy ? .68 : .81) : .93),dispersion:scaled.dispersion*.67,causticStrength:scaled.causticStrength*(on ? (comparisonStudy ? .52 : .62) : .74),
-    restRefraction:scaled.refraction*REST_BEND,cornerRadius:radiusInDesignUnits*cap*SWELL,frostBlur:Math.min(blur/unit,8),
-    innerShading:scaled.innerShading*(on ? 1.06 : 1.08),topReflection:scaled.topReflection*(on ? 1.12 : 1.03),
-    shadowOpacity:scaled.shadowOpacity*(on ? .76 : .72)}
+  const optics=checkboxCapOptics(comparisonStudy,on,blur)
+  const radiusInDesignUnits=(radius/box)*DESIGN_BOX
   const glass=useGlassCanvas({width,height,unit,cursorLight:true,
     step(dt,reduced){
       if(reduced){press.current={x:held?1:0,v:0};return false}

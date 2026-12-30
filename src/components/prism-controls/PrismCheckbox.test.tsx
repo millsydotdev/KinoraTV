@@ -1,12 +1,21 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { readFileSync } from 'node:fs'
 import { test,expect,vi } from 'vitest'
 import { PrismCheckbox } from './PrismCheckbox'
-import { checkboxBoundaryInk,checkboxSatinBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish,checkboxComparisonCapDimensions,observeCheckboxPalette } from './OpticalCheckboxCap'
+import { checkboxBoundaryInk,checkboxSatinBoundaryInk,checkboxCapDimensions,checkboxCapFieldGeometry,checkboxCapFinish,checkboxComparisonCapDimensions,checkboxCapOptics,observeCheckboxPalette } from './OpticalCheckboxCap'
 import { contrast } from '../../lib/theme'
 import { pressedLens,stepSpring,refractedSampleSurface } from '../vendor/liquid-glass-slider/physics'
+import { scaleOptics } from '../vendor/liquid-glass-slider/draw'
+import { sliderOptics } from '../vendor/liquid-glass-slider/physics'
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
+
+test('stock md checkbox face uses the pinned 22px box inside its 44px associated label target',()=>{
+  const css=readFileSync('src/components/prism-controls/PrismCheckbox.css','utf8')
+  expect(css).toMatch(/\.kp-checkbox \.ds-checkbox-label\{[^}]*min-block-size:44px/)
+  expect(css).toMatch(/\.kp-checkbox \.ds-checkbox-box\{[^}]*inline-size:22px;block-size:22px/)
+})
 
 test('native label and forms own checked, mixed, disabled and uncontrolled state; no fabricated optical readiness',()=>{
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
@@ -224,6 +233,39 @@ test('reference study is explicit, retains one native label and only changes com
     expect(host.querySelector('.kp-checkbox')?.hasAttribute('data-checkbox-comparison')).toBe(false)
     expect(host.querySelector('input')?.labels?.length).toBe(1)
   }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('comparison checkbox preserves pinned GlassCheckbox optical baseline for checked and unchecked states',()=>{
+  const cap=1.13,swell=1.24,box=22,radius=box*.3
+  const baseline=scaleOptics(sliderOptics,(100*cap*swell)/120)
+  for(const on of [false,true]){
+    const actual=checkboxCapOptics(true,on,10)
+    for(const field of ['rimIntensity','dispersion','causticStrength','frostBlur','innerShading','topReflection','shadowOpacity'] as const){
+      expect(actual[field],`${field} (checked=${on})`).toBe(baseline[field])
+    }
+    expect(actual.restRefraction).toBe(baseline.refraction*.55)
+    expect(actual.cornerRadius).toBe((radius/box)*100*cap*swell)
+  }
+})
+
+test('ordinary checkbox retains its role-derived finish independently of comparison optics',()=>{
+  const actual=checkboxCapOptics(false,true,10)
+  const baseline=scaleOptics(sliderOptics,(100*1.2*1.24)/120)
+  expect(actual.rimIntensity).toBe(baseline.rimIntensity*.81)
+  expect(actual.dispersion).toBe(baseline.dispersion*.67)
+  expect(actual.causticStrength).toBe(baseline.causticStrength*.62)
+  expect(actual.restRefraction).toBe(baseline.refraction*.64)
+  expect(actual.frostBlur).toBe(Math.min(10/(22/100),8))
+  expect(actual.innerShading).toBe(baseline.innerShading*1.06)
+  expect(actual.topReflection).toBe(baseline.topReflection*1.12)
+  expect(actual.shadowOpacity).toBe(baseline.shadowOpacity*.76)
+})
+
+test('reference comparison focus follows the pinned dark and light ring colors',()=>{
+  const style=readFileSync('src/components/prism-controls/PrismCheckbox.css','utf8')
+  expect(style).toMatch(/--kp-checkbox-reference-focus:\s*#3291ff/)
+  expect(style).toMatch(/--kp-checkbox-reference-focus:\s*#2788f5/)
+  expect(style).toMatch(/\.kp-checkbox\[data-checkbox-comparison="true"\] \.ds-checkbox-input:focus-visible \+ \.ds-checkbox-box\s*\{\s*outline-color:\s*var\(--kp-checkbox-reference-focus\)/)
 })
 
 test('same connected checkbox owner resolves actual comparison palette and returns to ordinary roles', async()=>{

@@ -115,6 +115,137 @@ describe('ContextMenu', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('supports checkbox menu items with checked semantics, retained open state and keyboard navigation', async () => {
+    const onCheckedChange = vi.fn()
+    const onClose = vi.fn()
+    const items = [
+      { id: 'captions', label: 'Captions', defaultChecked: false, onCheckedChange },
+      { id: 'copy', label: 'Copy link', run: vi.fn() },
+    ]
+    await act(async () => root.render(<ContextMenu open x={20} y={20} items={items} onClose={onClose} />))
+    const checkbox = document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')!
+    expect(checkbox.getAttribute('aria-checked')).toBe('false')
+    expect(document.activeElement).toBe(checkbox)
+
+    await act(async () => checkbox.click())
+    expect(checkbox.getAttribute('aria-checked')).toBe('true')
+    expect(onCheckedChange).toHaveBeenCalledWith(true)
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true })))
+    expect(document.activeElement?.getAttribute('data-menu-item-id')).toBe('copy')
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(document.activeElement).toBe(checkbox)
+  })
+
+  it('keeps nested checkbox selection in its submenu until explicitly dismissed', async () => {
+    const onCheckedChange = vi.fn()
+    const onClose = vi.fn()
+    await act(async () => root.render(<ContextMenu open x={20} y={20} items={[{
+      id: 'settings', label: 'Settings', children: [{ id: 'captions', label: 'Captions', defaultChecked: false, onCheckedChange }],
+    }]} onClose={onClose} />))
+    const parent = document.querySelector<HTMLButtonElement>('[data-menu-item-id="settings"]')!
+    await act(async () => parent.click())
+    const checkbox = document.querySelector<HTMLButtonElement>('.ds-context-submenu [role="menuitemcheckbox"]')!
+    await act(async () => checkbox.click())
+    expect(checkbox.getAttribute('aria-checked')).toBe('true')
+    expect(onCheckedChange).toHaveBeenCalledWith(true)
+    expect(document.querySelector('.ds-context-submenu')).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('supports controlled radio groups, typeahead, disabled choices and default stay-open selection', async () => {
+    const onValueChange = vi.fn()
+    const onClose = vi.fn()
+    const group = (value: string) => ({
+      type: 'radio-group' as const,
+      id: 'sort',
+      label: 'Sort by',
+      value,
+      onValueChange,
+      items: [
+        { id: 'sort-name', label: 'Name', value: 'name' },
+        { id: 'sort-date', label: 'Date modified', value: 'date' },
+        { id: 'sort-word', label: 'Word', value: 'word', disabled: true },
+        { id: 'sort-markdown', label: 'Markdown', value: 'markdown' },
+      ],
+    })
+    const render = (value: string) => root.render(<ContextMenu open x={20} y={20} items={[group(value)]} onClose={onClose} />)
+    await act(async () => render('name'))
+    const radio = (id: string) => document.querySelector<HTMLButtonElement>(`[data-radio-item-id="${id}"]`)!
+    expect(radio('sort-name').getAttribute('role')).toBe('menuitemradio')
+    expect(radio('sort-name').getAttribute('aria-checked')).toBe('true')
+    expect(radio('sort-date').getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => radio('sort-date').click())
+    expect(onValueChange).toHaveBeenCalledWith('date')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(radio('sort-name').getAttribute('aria-checked')).toBe('true')
+    await act(async () => render('date'))
+    expect(radio('sort-date').getAttribute('aria-checked')).toBe('true')
+
+    const date = radio('sort-date')
+    date.focus()
+    await act(async () => date.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true, cancelable: true })))
+    expect(document.activeElement).toBe(radio('sort-markdown'))
+    await act(async () => radio('sort-markdown').click())
+    expect(onValueChange).toHaveBeenLastCalledWith('markdown')
+    expect(onClose).not.toHaveBeenCalled()
+
+    const markdown = radio('sort-markdown')
+    await act(async () => markdown.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })))
+    expect(document.activeElement).toBe(radio('sort-word'))
+    await act(async () => radio('sort-word').click())
+    expect(onValueChange).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('keeps an uncontrolled radio group selection after its defaultValue changes', async () => {
+    const onValueChange = vi.fn()
+    const makeGroup = (defaultValue: string) => ({ type: 'radio-group' as const, id: 'density', label: 'Density', defaultValue,
+      onValueChange, items: [{ id: 'compact', label: 'Compact', value: 'compact' }, { id: 'comfortable', label: 'Comfortable', value: 'comfortable' }] })
+    const render = (defaultValue: string) => root.render(<ContextMenu open x={20} y={20} items={[makeGroup(defaultValue)]} onClose={vi.fn()} />)
+    await act(async () => render('compact'))
+    const compact = () => document.querySelector<HTMLButtonElement>('[data-radio-item-id="compact"]')!
+    const comfortable = () => document.querySelector<HTMLButtonElement>('[data-radio-item-id="comfortable"]')!
+    expect(compact().getAttribute('aria-checked')).toBe('true')
+    await act(async () => render('comfortable'))
+    expect(compact().getAttribute('aria-checked')).toBe('true')
+    await act(async () => comfortable().click())
+    expect(onValueChange).toHaveBeenCalledWith('comfortable')
+    await act(async () => render('compact'))
+    expect(comfortable().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('supports an uncontrolled radio group inside a submenu', async () => {
+    const onValueChange = vi.fn()
+    await act(async () => root.render(<ContextMenu open x={20} y={20} onClose={vi.fn()} items={[{
+      id: 'sort-menu', label: 'Sort options', children: [{ type: 'radio-group', id: 'sort-submenu', label: 'Sort by',
+        defaultValue: 'name', onValueChange, items: [
+          { id: 'submenu-name', label: 'Name', value: 'name' },
+          { id: 'submenu-date', label: 'Date', value: 'date' },
+        ] }, 'separator', { id: 'other', label: 'Other action' }],
+    }]} />))
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-menu-item-id="sort-menu"]')!.click())
+    const date = document.querySelector<HTMLButtonElement>('[data-radio-item-id="submenu-date"]')!
+    expect(document.querySelector('[aria-label="Sort options submenu"]')).not.toBeNull()
+    await act(async () => date.click())
+    expect(onValueChange).toHaveBeenCalledWith('date')
+    expect(document.querySelector('[aria-label="Sort options submenu"]')).not.toBeNull()
+  })
+
+  it('allows a radio item to explicitly close its menu on selection', async () => {
+    const onClose = vi.fn()
+    const onValueChange = vi.fn()
+    await act(async () => root.render(<ContextMenu open x={20} y={20} onClose={onClose} items={[{
+      type: 'radio-group', id: 'format', label: 'Format', defaultValue: 'pdf', onValueChange,
+      items: [{ id: 'pdf', label: 'PDF', value: 'pdf' }, { id: 'docx', label: 'Word', value: 'docx', closeOnSelect: true }],
+    }]} />))
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-radio-item-id="docx"]')!.click())
+    expect(onValueChange).toHaveBeenCalledWith('docx')
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('keeps a pointer-opened submenu visible after selecting its parent', async () => {
     const items = [{
       id: 'collections',

@@ -6,7 +6,9 @@ import '../../styles/global.css'
 import '../../styles/presentation.css'
 import { PrismBadge, PrismButton, PrismButtonGroup, PrismCard, PrismCheckbox, PrismInput, PrismSwitch } from './PrismControls'
 import { PrismSelect, PrismSlider, PrismTabs } from './PrismSelection'
-import { PrismAccordion, PrismCounter, PrismProgress } from './PrismDisclosure'
+import { PrismCounter, PrismProgress } from './PrismDisclosure'
+import { LabAccordionTiles } from './LabAccordionTiles'
+import { PrismSegmentedControl } from './PrismSegmentedControl'
 import { PrismSlideToConfirmStudy } from './PrismSlideToConfirm'
 import { DateTimeReelStudy } from './DateTimeReelStudy'
 import { PrismCarouselComparison } from './PrismCarouselComparison'
@@ -33,7 +35,7 @@ import { LabMediaScene } from './labMediaScene'
 import { PrismFloatingTabBar, PrismFloatingTabBarPanel } from './PrismFloatingTabBar'
 import { Icon } from '../Icon'
 import './lab.css'
-import { LabParityBenchmark } from './LabParityBenchmark'
+import { LabParityFixtureRoutes } from './LabParityFixtureRoutes'
 
 function Lab() {
   const inputStudy=new URLSearchParams(window.location.search).get('study')==='input'
@@ -86,9 +88,11 @@ function Lab() {
   const [languageMatched, setLanguageMatched] = useState(checkboxEvidence)
   const [opacity, setOpacity] = useState(70)
   const sliderEvidence = new URLSearchParams(window.location.search).get('slider-evidence') === '1'
+  const [brightness, setBrightness] = useState(40)
   const [language, setLanguage] = useState('original')
   const [panel, setPanel] = useState('picture')
   const [programmeRange, setProgrammeRange] = useState('week')
+  const [distanceRange, setDistanceRange] = useState<'day'|'week'|'month'|'year'>('week')
   const [programmeRangeDirection, setProgrammeRangeDirection] = useState<'ltr' | 'rtl'>('ltr')
   const [floatingDirection, setFloatingDirection] = useState<'ltr' | 'rtl'>('ltr')
   const [floatingTab, setFloatingTab] = useState<'home' | 'library' | 'search' | 'settings'>('home')
@@ -242,7 +246,7 @@ function Lab() {
       <PrismCard>
         <h2>Selection controls</h2>
         <PrismTabs label="Playback preferences" selected={panel} onSelectionChange={setPanel} tabs={[
-          { key: 'picture', label: 'Picture', panel: <PrismSlider label={sliderEvidence ? 'Brightness' : 'Subtitle opacity'} value={opacity} min={0} max={100} step={5} valueText={sliderEvidence ? String(opacity) : `${opacity}%`} startIcon={sliderEvidence ? 'moon' : undefined} endIcon={sliderEvidence ? 'sun' : undefined} onValueChange={setOpacity} /> },
+          { key: 'picture', label: 'Picture', panel: <PrismSlider label={sliderEvidence ? 'Brightness' : 'Subtitle opacity'} value={sliderEvidence ? brightness : opacity} min={0} max={100} step={sliderEvidence ? 1 : 5} valueText={sliderEvidence ? String(brightness) : `${opacity}%`} startIcon={sliderEvidence ? 'moon' : undefined} endIcon={sliderEvidence ? 'sun' : undefined} onValueChange={sliderEvidence ? setBrightness : setOpacity} /> },
           { key: 'unavailable', label: 'Remote only', disabled: true, panel: null },
           { key: 'language', label: 'Language', panel: <PrismSelect label="Preferred audio" value={language}
             onChange={event => setLanguage(event.currentTarget.value)}
@@ -256,6 +260,16 @@ function Lab() {
           <PrismTabs label="Programme range" selected={programmeRange} onSelectionChange={setProgrammeRange}
             tabs={['day', 'week', 'month', 'year'].map(key => ({ key, label: key[0]!.toUpperCase() + key.slice(1), panel: <p>Programme range: {key}</p> }))} />
         </div>
+      </PrismCard>
+      <PrismCard data-sample="segmented-radio-control">
+        <h2>Distance by range</h2>
+        <p><PrismCounter label={`Distance this ${distanceRange}`} value={{day:8.4,week:52.1,month:214,year:2480}[distanceRange]}
+          locales="en-US" format={{maximumFractionDigits:1}}/> <span aria-hidden="true">km</span></p>
+        <PrismSegmentedControl label="Range" selected={distanceRange} onSelectionChange={setDistanceRange} size="lg" responsive
+          options={[
+            {value:'day',label:'Day'}, {value:'week',label:'Week'},
+            {value:'month',label:'Month'}, {value:'year',label:'Year'},
+          ]}/>
       </PrismCard>
       <PrismSlideToConfirmStudy />
       <DateTimeReelStudy />
@@ -276,7 +290,7 @@ function Lab() {
           <PrismPopover triggerIcon="bell" triggerLabel={reminderChoice??'Remind me'} title="Remind me" description="We will send one notification, then leave you alone." actions={[
             {id:'hour',label:'In an hour',icon:'clock',onSelect:()=>setReminderChoice('In an hour')},
             {id:'tonight',label:'Tonight at 8',icon:'moon',onSelect:()=>setReminderChoice('Tonight at 8')},
-            {id:'tomorrow',label:'Tomorrow morning',icon:'sun',onSelect:()=>setReminderChoice('Tomorrow morning')},
+            {id:'tomorrow',label:'Tomorrow morning',icon:'sunrise',onSelect:()=>setReminderChoice('Tomorrow morning')},
           ]} />
         </div>
         <output aria-label="Local reminder selection">{reminderChoice??'Not selected'}</output>
@@ -286,6 +300,8 @@ function Lab() {
       <MediaAccordionStudy />
       <GroupedActionsStudy />
       <PrismCarouselComparison />
+      <PrismCarouselComparison stockFixture="horizontal" />
+      <PrismCarouselComparison stockFixture="vertical" orientation="vertical" />
       <PrismCard aria-labelledby="kp-lab-role-swatches" data-sample="role-swatches">
         <h2 id="kp-lab-role-swatches">Appearance role swatches</h2>
         <PrismButton variant="primary" onClick={() => setAction('Role action selected')}>Sample primary action</PrismButton>
@@ -295,10 +311,7 @@ function Lab() {
       </PrismCard>
       <PrismCard>
         <h2>Disclosure and progress controls</h2>
-        <PrismAccordion groupName="kinora-lab-disclosure" label="Device details" items={[
-          {key:'audio',label:'Audio',panel:'Original language when available.'},
-          {key:'display',label:'Display',panel:'Current theme is a lab setting only.'},
-        ]} />
+        <LabAccordionTiles />
         <PrismCounter label="Subtitle opacity" formattedValue={`${opacity}%`} />
         <PrismProgress label="Subtitle opacity preview" percent={opacity} />
       </PrismCard>
@@ -308,5 +321,5 @@ function Lab() {
 
 const root = document.getElementById('controls-lab')
 if (import.meta.env.DEV && root) {
-  createRoot(root).render(new URLSearchParams(window.location.search).get('study') === 'component-parity' ? <LabParityBenchmark /> : <Lab />)
+  createRoot(root).render(new URLSearchParams(window.location.search).get('study') === 'component-parity' ? <LabParityFixtureRoutes /> : <Lab />)
 }

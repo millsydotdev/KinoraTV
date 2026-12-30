@@ -377,12 +377,12 @@ describe('Design System Primitives', () => {
           </Modal>,
         )
       })
-      const dialog = host.querySelector('[role="dialog"]')!
+      const dialog = document.body.querySelector('[role="dialog"]')!
       expect(dialog).not.toBeNull()
-      expect(host.querySelector('.ds-modal-title')?.textContent).toBe('Confirm Action')
-      expect(host.querySelector('.ds-modal-body')?.textContent).toContain('Dialog body content')
+      expect(document.body.querySelector('.ds-modal-title')?.textContent).toBe('Confirm Action')
+      expect(document.body.querySelector('.ds-modal-body')?.textContent).toContain('Dialog body content')
 
-      const closeBtn = host.querySelector('.ds-modal-close-btn') as HTMLButtonElement
+      const closeBtn = document.body.querySelector('.ds-modal-close-btn') as HTMLButtonElement
       expect(closeBtn).not.toBeNull()
       closeBtn.click()
       expect(handleClose).toHaveBeenCalledTimes(1)
@@ -397,6 +397,41 @@ describe('Design System Primitives', () => {
         )
       })
       expect(host.querySelector('[role="dialog"]')).toBeNull()
+    })
+
+    it('places the scrim outside transformed, filtered, clipped, and nested cards', async () => {
+      const close = vi.fn()
+      const render = (isOpen: boolean) => act(async () => {
+        root.render(
+          <div style={{ overflow: 'auto', maxHeight: 120 }}>
+            <Card data-testid="outer-card" style={{ transform: 'translateZ(0)', filter: 'saturate(1)', overflow: 'hidden' }}>
+              <Card data-testid="inner-card" style={{ transform: 'translateY(1px)', overflow: 'hidden' }}>
+                <button type="button" id="modal-opener">Open</button>
+                <Modal isOpen={isOpen} onClose={close} title="Nested dialog"><button type="button">Inside</button></Modal>
+              </Card>
+            </Card>
+          </div>,
+        )
+      })
+      await render(false)
+      const opener = host.querySelector<HTMLButtonElement>('#modal-opener')!
+      opener.focus()
+      await render(true)
+      const backdrop = document.body.querySelector<HTMLElement>('.ds-modal-backdrop')!
+      expect(backdrop).not.toBeNull()
+      expect(backdrop.parentElement).toBe(document.body)
+      expect(host.querySelectorAll('.ds-modal-backdrop')).toHaveLength(0)
+      expect(document.body.querySelector('[role="dialog"]')?.getAttribute('aria-modal')).toBe('true')
+      expect(document.activeElement).toBe(document.body.querySelector('.ds-modal-close-btn'))
+      const last = document.body.querySelector<HTMLButtonElement>('.ds-modal-body button')!
+      last.focus()
+      last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+      expect(document.activeElement).toBe(document.body.querySelector('.ds-modal-close-btn'))
+      document.body.querySelector('[role="dialog"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(close).toHaveBeenCalledTimes(1)
+      await render(false)
+      expect(document.body.querySelector('.ds-modal-backdrop')).toBeNull()
+      expect(document.activeElement).toBe(opener)
     })
   })
 

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { PrismReferenceDialog, referenceDialogPolicy, referenceDialogTintAmount, type ReferenceDialogPolicyInput } from './PrismReferenceDialog'
 import { LabReferenceDialogStudy } from './LabReferenceDialogStudy'
+import type { PrismOpticalScene } from './PrismOpticalSurface'
 import { readFileSync } from 'node:fs'
 const css = readFileSync('src/components/prism-controls/PrismReferenceDialog.css', 'utf8')
 
@@ -40,7 +41,7 @@ function mount() {
   return { host, root, dispose: () => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks() } }
 }
 
-it('opens one actual native dialog, names it, selects harmless initial focus, cancels and restores', async () => {
+it('opens the pinned Rename Board fixture with its name field selected, cancels and restores', async () => {
   const { host, root, dispose } = mount()
   try {
     await act(async () => root.render(<LabReferenceDialogStudy />))
@@ -50,11 +51,15 @@ it('opens one actual native dialog, names it, selects harmless initial focus, ca
     const dialog = host.querySelector<HTMLDialogElement>('dialog')!
     expect(dialog.open).toBe(true)
     expect(dialog.getAttribute('aria-modal')).toBe('true')
-    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Playback preferences')
-    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toBe('Adjust audio and subtitles.')
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Rename Board')
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toBe('Everyone on the team will see the new name.')
+    const name = dialog.querySelector<HTMLInputElement>('input[name="name"]')!
+    expect(name.value).toBe('Spring launch')
+    expect(document.activeElement).toBe(name)
+    expect(name.selectionStart).toBe(0)
+    expect(name.selectionEnd).toBe(name.value.length)
     const buttons = dialog.querySelectorAll<HTMLButtonElement>('button')
-    expect(Array.from(buttons, button => button.textContent)).toEqual(['Cancel', 'Apply'])
-    expect(document.activeElement).toBe(buttons[0])
+    expect(Array.from(buttons, button => button.textContent)).toEqual(['Cancel', 'Save'])
     expect(dialog.querySelector('canvas')).toBeNull()
     expect(dialog.dataset.referenceDialogMaterial).toBe('solid-fallback')
     const escape = new Event('cancel', { cancelable: true })
@@ -71,6 +76,24 @@ it('opens one actual native dialog, names it, selects harmless initial focus, ca
   } finally { dispose() }
 })
 
+it('keeps the Dialog study trigger on the first-party owned-scene glass path', async () => {
+  const { host, root, dispose } = mount()
+  const controller = new AbortController()
+  const source = document.createElement('canvas')
+  const scene: PrismOpticalScene = {
+    source, bounds: { left: 0, top: 0, width: 640, height: 480 }, revision: 'dialog-trigger',
+    signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+  }
+  try {
+    await act(async () => root.render(<LabReferenceDialogStudy scene={scene} />))
+    const trigger = host.querySelector<HTMLButtonElement>('.kp-reference-dialog-trigger')!
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger.classList.contains('kp-scene-host')).toBe(true)
+    expect(trigger.querySelector('.kp-scene-face')).not.toBeNull()
+    expect(host.querySelectorAll('button')).toHaveLength(1)
+  } finally { controller.abort(); dispose() }
+})
+
 it('uses native alert semantics, rejects synthetic backdrop, never applies through Cancel or an old close event', async () => {
   const { host, root, dispose } = mount()
   const onApply = vi.fn(), onDismiss = vi.fn()
@@ -84,6 +107,7 @@ it('uses native alert semantics, rejects synthetic backdrop, never applies throu
     await act(async () => root.render(<Fixture />))
     const dialog = host.querySelector<HTMLDialogElement>('dialog')!
     expect(dialog.getAttribute('role')).toBe('alertdialog')
+    expect(document.activeElement).toBe(dialog.querySelector('.kp-reference-dialog-cancel'))
     expect(dialog.querySelector<HTMLButtonElement>('.kp-reference-dialog-apply')?.disabled).toBe(true)
     await act(async () => {
       dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, isPrimary: true, button: 0 }))
@@ -99,6 +123,57 @@ it('uses native alert semantics, rejects synthetic backdrop, never applies throu
     await act(async () => dialog.dispatchEvent(new Event('close')))
     expect(dialog.open).toBe(true)
     expect(onDismiss).toHaveBeenCalledTimes(1)
+  } finally { dispose() }
+})
+
+it('keeps Apply pending until an async action settles, then closes with the apply result', async () => {
+  const { host, root, dispose } = mount()
+  let settle!: (value: void) => void
+  const action = vi.fn(() => new Promise<void>(resolve => { settle = resolve }))
+  const onDismiss = vi.fn()
+  function Fixture() {
+    const [open, setOpen] = useState(true)
+    return <><output>{open ? 'open' : 'closed'}</output><PrismReferenceDialog open={open} title="Save changes"
+      onDismiss={reason => { onDismiss(reason); setOpen(false) }} onApply={action}>Body</PrismReferenceDialog></>
+  }
+  try {
+    await act(async () => root.render(<Fixture />))
+    const dialog = host.querySelector<HTMLDialogElement>('dialog')!
+    const apply = dialog.querySelector<HTMLButtonElement>('.kp-reference-dialog-apply')!
+    await act(async () => apply.click())
+    expect(action).toHaveBeenCalledOnce()
+    expect(dialog.open).toBe(true)
+    expect(apply.disabled).toBe(true)
+    expect(apply.getAttribute('aria-busy')).toBe('true')
+    await act(async () => { settle(); await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(onDismiss).toHaveBeenCalledExactlyOnceWith('apply')
+    expect(host.querySelector('output')?.textContent).toBe('closed')
+  } finally { dispose() }
+})
+
+it('keeps a failed async Apply open, reports the failure, and allows a retry', async () => {
+  const { host, root, dispose } = mount()
+  const action = vi.fn().mockRejectedValueOnce(new Error('save failed')).mockResolvedValueOnce(undefined)
+  const onDismiss = vi.fn()
+  function Fixture() {
+    const [open, setOpen] = useState(true)
+    return <><output>{open ? 'open' : 'closed'}</output><PrismReferenceDialog open={open} title="Save changes"
+      onDismiss={reason => { onDismiss(reason); setOpen(false) }} onApply={action}>Body</PrismReferenceDialog></>
+  }
+  try {
+    await act(async () => root.render(<Fixture />))
+    const dialog = host.querySelector<HTMLDialogElement>('dialog')!
+    const apply = dialog.querySelector<HTMLButtonElement>('.kp-reference-dialog-apply')!
+    await act(async () => apply.click())
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(dialog.open).toBe(true)
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not apply. Try again.')
+    expect(apply.disabled).toBe(false)
+    await act(async () => apply.click())
+    await act(async () => { await Promise.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(action).toHaveBeenCalledTimes(2)
+    expect(onDismiss).toHaveBeenCalledExactlyOnceWith('apply')
+    expect(host.querySelector('output')?.textContent).toBe('closed')
   } finally { dispose() }
 })
 

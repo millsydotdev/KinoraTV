@@ -1,16 +1,26 @@
-import {useLayoutEffect, useId, useRef, useState, type CSSProperties} from 'react'
+import {useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties} from 'react'
+import {DateInput, type DateMatchers} from '@ui-sdk/react/date-input'
+import {TimeInput} from '@ui-sdk/react/time-input'
 import {softMotionBoundary, stepNativeSpring, type NativeSpring} from './prismNativeMotion'
 import './PrismDateTimeReel.css'
 
 /** Gregorian local civil time. Never convert to an instant or infer a time zone. */
 type Props = {
-  value: string | null
-  onChange: (iso: string | null) => void
-  initial: string
+  mode?: 'datetime'|'date'|'time'
+  value?: string | null
+  defaultValue?: string | null
+  onChange?: (iso: string | null) => void
+  initial?: string
   locale: string
   label: string
   disabled?: boolean
+  readOnly?: boolean
+  required?: boolean
   name?: string
+  form?: string
+  hourCycle?: 12|24
+  unavailable?: DateMatchers
+  controller?: PrismDateTimeReelController
   /** Explicit identity for a reusable picker editing successive records. */
   occurrence?: string|number
   /** Embedded required-value picker with form chrome supplied by its host. */
@@ -18,6 +28,22 @@ type Props = {
   minuteStep?: 1|5|10|15|30
   min?: string
   max?: string
+}
+export interface PrismDateTimeReelController {
+  getValue(): string|null
+  getMode?(): 'datetime'|'date'|'time'
+  setValue(value: string|null): boolean
+  subscribe?(listener:()=>void):()=>void
+}
+export function createPrismDateTimeReelController(initialValue:string|null=null,mode:'datetime'|'date'|'time'='datetime'):PrismDateTimeReelController {
+  let value=initialValue!==null&&parseModeValue(initialValue,mode)?initialValue:null
+  const listeners=new Set<()=>void>()
+  return {
+    getValue:()=>value,
+    getMode:()=>mode,
+    setValue(next){if(next!==null&&!parseModeValue(next,mode))return false;if(value===next)return true;value=next;for(const listener of listeners)listener();return true},
+    subscribe(listener){listeners.add(listener);return()=>listeners.delete(listener)},
+  }
 }
 type Part = 'month'|'day'|'year'|'hour'|'minute'|'dayPeriod'
 // Wheel geometry follows the pinned reference's visible drum proportions,
@@ -41,12 +67,35 @@ export function parseDateTimeValue(s:string){
   if(year<1900||year>2100||month<1||month>12||day<1||day>daysInMonth(year,month)||hour>23||minute>59)return null
   return {year,month,day,hour,minute}
 }
+function parseModeValue(s:string,mode:'datetime'|'date'|'time'){
+  if(mode==='date')return /^\d{4}-\d\d-\d\d$/.test(s)?parseDateTimeValue(s+'T00:00'):null
+  if(mode==='time')return /^\d\d:\d\d$/.test(s)?parseDateTimeValue('2000-01-01T'+s):null
+  return parseDateTimeValue(s)
+}
+function nowForMode(mode:'datetime'|'date'|'time',step:number){
+  const d=new Date();d.setMinutes(Math.round(d.getMinutes()/step)*step,0,0)
+  const date=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
+  const time=pad(d.getHours())+':'+pad(d.getMinutes())
+  return mode==='date'?date:mode==='time'?time:date+'T'+time
+}
+function unavailableDate(date:string,matchers:DateMatchers|undefined):boolean{
+  if(!matchers)return false
+  if(Array.isArray(matchers))return matchers.some(m=>unavailableDate(date,m))
+  if(typeof matchers==='function')return matchers(date)
+  if(typeof matchers==='string')return date===matchers
+  if('from'in matchers&&'to'in matchers)return date>=matchers.from&&date<=matchers.to
+  if('before'in matchers)return date<matchers.before
+  if('after'in matchers)return date>matchers.after
+  if(!('weekday'in matchers))return false
+  const [y,m,d]=date.split('-').map(Number) as [number,number,number]
+  return matchers.weekday.includes(new Date(Date.UTC(y,m-1,d)).getUTCDay())
+}
 const fallbackFields:Record<Part,string>={year:'Year',month:'Month',day:'Day',hour:'Hour',minute:'Minute',dayPeriod:'AM or PM'}
 type ColumnProps={
   lease:string, record:string, part:Part, label:string, low:number, high:number, step:number, current:number,
-  show:(n:number)=>string, select:(n:number)=>void, disabled:boolean, rtl:boolean
+  show:(n:number)=>string, select:(n:number)=>void, disabled:boolean, readOnly:boolean, rtl:boolean
 }
-function Column({record,lease,part,label,low,high,step,current,show,select,disabled,rtl}:ColumnProps){
+function Column({record,lease,part,label,low,high,step,current,show,select,disabled,readOnly,rtl}:ColumnProps){
   const node=useRef<HTMLDivElement>(null)
   const indexOf=(n:number)=>Math.max(0,Math.min((high-low)/step,Math.round((n-low)/step)))
   const cyclic=part!=='year'&&part!=='dayPeriod'
@@ -138,7 +187,7 @@ function Column({record,lease,part,label,low,high,step,current,show,select,disab
   },[lease,record])
   useLayoutEffect(()=>{
     const el=node.current
-    if(!el||disabled)return
+      if(!el||disabled||readOnly)return
     const w=wheelState.current
     function wheel(e:WheelEvent){
       if(e.ctrlKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
@@ -152,13 +201,13 @@ function Column({record,lease,part,label,low,high,step,current,show,select,disab
     }
     el.addEventListener('wheel',wheel,{passive:false})
     return ()=>el.removeEventListener('wheel',wheel)
-  },[disabled,low,high,step,current,select])
+  },[disabled,readOnly,low,high,step,current,select])
   return <div ref={node} role="spinbutton" className="kr-column" data-field={part}
-    tabIndex={disabled?-1:0} aria-disabled={disabled} aria-label={label}
+    tabIndex={disabled?-1:0} aria-disabled={disabled||undefined} aria-readonly={readOnly||undefined} aria-label={label}
     aria-valuenow={current} aria-valuemin={low} aria-valuemax={high} aria-valuetext={show(current)}
     onBlur={()=>{typed.current.digits='';retire(node.current)}}
     onKeyDown={e=>{
-      if(disabled||e.altKey||e.ctrlKey||e.metaKey)return
+      if(disabled||readOnly||e.altKey||e.ctrlKey||e.metaKey)return
       const key=e.key
       if(drag.current||motionFrame.current)retire(node.current)
       if(key==='ArrowRight'||key==='ArrowLeft'){
@@ -195,6 +244,7 @@ function Column({record,lease,part,label,low,high,step,current,show,select,disab
       const id=generation.current
       e.currentTarget.focus({preventScroll:true})
       if(generation.current!==id||!e.currentTarget.isConnected)return
+      if(readOnly)return
       e.currentTarget.setPointerCapture(e.pointerId)
       e.currentTarget.dataset.dragging='true'
       drag.current={id:e.pointerId,y:e.clientY,lastY:e.clientY,lastAt:e.timeStamp,velocity:0}
@@ -213,7 +263,7 @@ function Column({record,lease,part,label,low,high,step,current,show,select,disab
     onLostPointerCapture={e=>{if(drag.current?.id===e.pointerId)retire(e.currentTarget)}}
     onPointerUp={e=>{
       const start=drag.current
-      if(disabled||!start||start.id!==e.pointerId)return
+      if(disabled||readOnly||!start||start.id!==e.pointerId)return
       const id=generation.current
       release(e.currentTarget)
       if(id!==generation.current)return
@@ -263,34 +313,127 @@ function Column({record,lease,part,label,low,high,step,current,show,select,disab
     })}
   </div>
 }
-export function DateTimeReel({variant='field',occurrence,value,onChange,initial,locale,label,disabled=false,name,minuteStep=1,min='1900-01-01T00:00',max='2100-12-31T23:59'}:Props){
+type SdkDateController=NonNullable<ComponentProps<typeof DateInput>['controller']>
+type SdkTimeController=NonNullable<ComponentProps<typeof TimeInput>['controller']>
+const SDK_CONTROLLER_ATTACH=Symbol.for('ui-sdk.controller.attach')
+function isSdkController(controller:PrismDateTimeReelController|undefined){
+  return !!controller&&typeof (controller as unknown as Record<PropertyKey,unknown>)[SDK_CONTROLLER_ATTACH]==='function'
+}
+function ControllerBridge({controller,mode,onValueChange}:{controller:PrismDateTimeReelController;mode:'datetime'|'date'|'time';onValueChange:(value:string|null)=>void}){
+  return <div hidden aria-hidden="true" data-date-reel-controller-bridge>
+    {mode==='time'
+      ? <TimeInput controller={controller as unknown as SdkTimeController} onValueChange={onValueChange}/>
+      : <DateInput controller={controller as unknown as SdkDateController} granularity={mode==='date'?'day':'minute'} onValueChange={onValueChange}/>}
+  </div>
+}
+const noSubscribe=()=>()=>{}
+const noValue=()=>null
+export function DateTimeReel({variant='field',occurrence,mode='datetime',value,defaultValue,onChange,initial,locale,label,disabled=false,readOnly=false,required=false,name,form,hourCycle,unavailable,controller,minuteStep=1,min,max}:Props){
   const [boundaryMessage,setBoundaryMessage]=useState('')
   const id=useId()
   const de=locale.toLowerCase().startsWith('de')
   const root=useRef<HTMLElement>(null)
   const restore=useRef(false)
+  const [,setControllerRevision]=useState(0)
+  const implicitDefault=useRef<{mode:'datetime'|'date'|'time';value:string|null}|null>(null)
+  if(!implicitDefault.current||implicitDefault.current.mode!==mode)
+    implicitDefault.current={mode,value:nowForMode(mode,minuteStep)}
+  const defaultForMode=defaultValue!==undefined?defaultValue:initial??implicitDefault.current.value
+  const [internalValue,setInternalValue]=useState<string|null>(defaultForMode)
+  const previousMode=useRef(mode)
   useLayoutEffect(()=>{
-    if(restore.current&&value&&!disabled&&document.activeElement===document.body)
+    if(previousMode.current===mode)return
+    previousMode.current=mode
+    if(value===undefined&&!controller)setInternalValue(defaultForMode)
+  },[mode,value,controller,defaultForMode])
+  const controllerBinding=useRef<{controller:PrismDateTimeReelController|undefined;mode:'datetime'|'date'|'time';mismatch:boolean}>({controller,mode,mismatch:false})
+  if(controllerBinding.current.controller!==controller)controllerBinding.current={controller,mode,mismatch:false}
+  else if(controller&&controllerBinding.current.mode!==mode){controllerBinding.current.mode=mode;controllerBinding.current.mismatch=true}
+  const controllerValue=useSyncExternalStore(
+    controller?.subscribe?.bind(controller)??noSubscribe,
+    controller?.getValue.bind(controller)??noValue,
+    controller?.getValue.bind(controller)??noValue,
+  )
+  const sdkController=isSdkController(controller)
+  const controllerMode=controller?.getMode?.()
+  const controllerModeMismatch=!!controllerMode&&controllerMode!==mode||controllerBinding.current.mismatch
+  const currentValue=value!==undefined?value:controller?controllerValue:internalValue
+  const minValue=min??(mode==='date'?'1900-01-01':mode==='time'?'00:00':'1900-01-01T00:00')
+  const maxValue=max??(mode==='date'?'2100-12-31':mode==='time'?'23:59':'2100-12-31T23:59')
+  function commit(next:string|null){
+    if(disabled||readOnly)return
+    if(controller){
+      if(controllerModeMismatch||!controller.setValue(next))return
+      if(!controller.subscribe&&!sdkController)setControllerRevision(revision=>revision+1)
+    }
+    if(value===undefined&&!controller)setInternalValue(next)
+    if(!sdkController)onChange?.(next)
+  }
+  useEffect(()=>{
+    if(value===undefined&&controller&&!controllerModeMismatch&&controller.getValue()===null&&defaultForMode!==null){
+      controller.setValue(defaultForMode)
+      if(!controller.subscribe&&!sdkController)setControllerRevision(revision=>revision+1)
+    }
+  },[value,controller,controllerModeMismatch,defaultForMode,sdkController])
+  useEffect(()=>{
+    const target=form?document.getElementById(form):root.current?.closest('form')
+    if(!target)return
+    const reset=()=>{
+      if(value!==undefined)return
+      if(controller){if(!controllerModeMismatch){controller.setValue(defaultForMode);if(!controller.subscribe&&!sdkController)setControllerRevision(revision=>revision+1)}}
+      else setInternalValue(defaultForMode)
+      if(!controllerModeMismatch&&!sdkController)onChange?.(defaultForMode)
+    }
+    target.addEventListener('reset',reset)
+    return()=>target.removeEventListener('reset',reset)
+  },[form,value,controller,controllerModeMismatch,defaultForMode,onChange,sdkController])
+  useLayoutEffect(()=>{
+    if(restore.current&&currentValue&&!disabled&&document.activeElement===document.body)
       root.current?.querySelector<HTMLElement>('[role=spinbutton]')?.focus({preventScroll:true})
     restore.current=false
-  },[value,disabled])
-  const currentValue=value??initial
-  const lower=parseDateTimeValue(min)
-  const validBounds=!!lower&&!!parseDateTimeValue(max)&&min<=max&&[1,5,10,15,30].includes(minuteStep)
+  },[currentValue,disabled])
+  const lower=parseModeValue(minValue,mode)
+  const validBounds=!!lower&&!!parseModeValue(maxValue,mode)&&minValue<=maxValue&&[1,5,10,15,30].includes(minuteStep)
   const minuteOffset=lower&&validBounds?lower.minute%minuteStep:0
-  const d=parseDateTimeValue(currentValue)
-  if(!d||!validBounds||currentValue<min||currentValue>max||d.minute%minuteStep!==minuteOffset)return <section className="kr-reel" role="group" aria-labelledby={id}>
+  const d=currentValue?parseModeValue(currentValue,mode):null
+  const unavailableCurrent=!!d&&mode!=='time'&&unavailableDate(pad(d.year)+'-'+pad(d.month)+'-'+pad(d.day),unavailable)
+  const invalidCurrent=!!currentValue&&(!d||!validBounds||currentValue<minValue||currentValue>maxValue||d.minute%minuteStep!==minuteOffset||unavailableCurrent)
+  useEffect(()=>{
+    if(!required)return
+    const target=form?document.getElementById(form):root.current?.closest('form')
+    if(!target)return
+    const submit=(event:Event)=>{
+      if(currentValue&&!invalidCurrent)return
+      event.preventDefault()
+      setBoundaryMessage(de?'Bitte einen Wert auswählen':'A value is required')
+      root.current?.querySelector<HTMLElement>('[role=spinbutton],.kr-empty,button')?.focus({preventScroll:true})
+    }
+    target.addEventListener('submit',submit)
+    return()=>target.removeEventListener('submit',submit)
+  },[form,required,currentValue,invalidCurrent,de])
+  const controllerBridge=sdkController&&controller?<ControllerBridge controller={controller} mode={mode} onValueChange={next=>{setControllerRevision(revision=>revision+1);onChange?.(next)}}/>:null
+  if(controllerModeMismatch)return <section className="kr-reel" role="group" aria-labelledby={id} aria-invalid="true">
     <strong id={id}>{label}</strong>
-    <p role="alert">{de?'Ungültiges Datum oder ungültige Uhrzeit':'Invalid date or time'}</p>
-    {value&&<button type="button" disabled={disabled} onClick={()=>onChange(null)}>{de?'Löschen':'Clear'}</button>}
+    <p role="alert">{`Date reel controller is for ${controllerMode} mode. Create a new controller for ${mode} mode.`}</p>
   </section>
-  const {year,month,day,hour,minute}=d
+  if(invalidCurrent&&!unavailableCurrent)return <section className="kr-reel" role="group" aria-labelledby={id} aria-required={required||undefined} aria-readonly={readOnly||undefined} aria-invalid="true">
+    {controllerBridge}
+    <strong id={id}>{label}</strong>
+    <p role="alert">{unavailableCurrent?(de?'Datum nicht verfügbar':'Unavailable date'):(de?'Ungültiges Datum oder ungültige Uhrzeit':'Invalid date or time')}</p>
+    {!readOnly&&<button type="button" disabled={disabled} onClick={()=>commit(null)}>{de?'Löschen':'Clear'}</button>}
+  </section>
+  const {year,month,day,hour,minute}=d??{year:2000,month:1,day:1,hour:0,minute:0}
   const wall=new Date(Date.UTC(year,month-1,day,hour,minute))
   const format=(options:Intl.DateTimeFormatOptions)=>new Intl.DateTimeFormat(locale,{calendar:'gregory',timeZone:'UTC',...options})
-  const formatter=format({year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+  const dateOptions:Intl.DateTimeFormatOptions=mode==='time'?{}:{year:'numeric',month:'short',day:'numeric'}
+  const timeOptions:Intl.DateTimeFormatOptions=mode==='date'?{}:{hour:'numeric',minute:'2-digit'}
+  const formatter=format({...dateOptions,...timeOptions,...(hourCycle?{hourCycle:hourCycle===12?'h12':'h23'}:{})})
   const cycle=formatter.resolvedOptions().hourCycle
   const twelve=cycle==='h12'||cycle==='h11'
-  const order=formatter.formatToParts(wall).filter(p=>Object.hasOwn(fallbackFields,p.type)).map(p=>p.type as Part)
+  const dateParts=['year','month','day']
+  const timeParts=['hour','minute','dayPeriod']
+  const shownParts=mode==='date'?dateParts:mode==='time'?timeParts:[...dateParts,...timeParts]
+  const order=formatter.formatToParts(wall).filter(p=>shownParts.includes(p.type)&&Object.hasOwn(fallbackFields,p.type)).map(p=>p.type as Part)
   const displayNames=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(locale,{type:'dateTimeField'}):null
   const labels=Object.fromEntries((Object.keys(fallbackFields) as Part[]).map(part=>[
     part,displayNames?.of(part)??fallbackFields[part],
@@ -306,16 +449,18 @@ export function DateTimeReel({variant='field',occurrence,value,onChange,initial,
     minute:[minuteOffset,minuteOffset+Math.floor((59-minuteOffset)/minuteStep)*minuteStep,minuteStep,minute],dayPeriod:[0,1,1,period]
   }
   function change(part:Part,n:number){
-    if(disabled||!Number.isInteger(n))return
+    if(disabled||readOnly||!Number.isInteger(n))return
     const next={year,month,day,hour,minute}
     if(part==='dayPeriod')next.hour=hour%12+12*n
     else if(part==='hour')next.hour=twelve?n%12+12*period:n%24
     else next[part]=n
     next.day=Math.min(next.day,daysInMonth(next.year,next.month))
-    const iso=next.year+'-'+pad(next.month)+'-'+pad(next.day)+'T'+pad(next.hour)+':'+pad(next.minute)
-    if(iso<min||iso>max){setBoundaryMessage(de?'Außerhalb des zulässigen Zeitraums':'Outside the allowed date range');return}
+    const dateValue=next.year+'-'+pad(next.month)+'-'+pad(next.day)
+    const timeValue=pad(next.hour)+':'+pad(next.minute)
+    const iso=mode==='date'?dateValue:mode==='time'?timeValue:dateValue+'T'+timeValue
+    if(iso<minValue||iso>maxValue||mode!=='time'&&unavailableDate(dateValue,unavailable)){setBoundaryMessage(mode!=='time'&&unavailableDate(dateValue,unavailable)?(de?'Datum nicht verfügbar':'Unavailable date'):(de?'Außerhalb des zulässigen Zeitraums':'Outside the allowed date range'));return}
     setBoundaryMessage('')
-    if(value!==iso)onChange(iso)
+    if(currentValue!==iso)commit(iso)
   }
   function column(part:Part){
     const [low,high,step,current]=limits[part]
@@ -324,23 +469,24 @@ export function DateTimeReel({variant='field',occurrence,value,onChange,initial,
       if(part==='dayPeriod')return formatter.formatToParts(new Date(Date.UTC(year,month-1,day,n*12))).find(p=>p.type==='dayPeriod')!.value
       return new Intl.NumberFormat(locale,{minimumIntegerDigits:part==='minute'||part==='hour'&&!twelve?2:1,useGrouping:false}).format(n)
     }
-    const lease=JSON.stringify([occurrence,name,locale,variant,min,max,minuteStep,disabled])
-    return <Column key={part} record={currentValue} lease={lease} {...{part,low,high,step,current,disabled,show,rtl}} label={labels[part]} select={n=>change(part,n)}/>
+    const lease=JSON.stringify([occurrence,name,form,locale,variant,minValue,maxValue,minuteStep,disabled,readOnly,mode])
+    return <Column key={part} record={currentValue??''} lease={lease} {...{part,low,high,step,current,disabled,readOnly,show,rtl}} label={labels[part]} select={n=>change(part,n)}/>
   }
-  const date=order.filter(k=>['year','month','day'].includes(k))
-  const time=order.filter(k=>!date.includes(k))
-  return <section ref={root} className="kr-reel" data-variant={variant} role="group" aria-labelledby={id} lang={locale} dir={rtl?'rtl':'ltr'} data-disabled={disabled}>
+  const date=order.filter(k=>dateParts.includes(k))
+  const time=order.filter(k=>timeParts.includes(k))
+  return <section ref={root} className="kr-reel" data-variant={variant} role="group" aria-labelledby={id} aria-required={required||undefined} aria-readonly={readOnly||undefined} aria-invalid={invalidCurrent||required&&!currentValue||undefined} lang={locale} dir={rtl?'rtl':'ltr'} data-disabled={disabled}>
+    {controllerBridge}
     <div className="kr-head"><strong id={id}>{label}</strong></div>
-    <input type="hidden" name={name} value={value??''} disabled={disabled}/>
-    {value?<div className="kr-wheels">
-        <div className="kr-track">{date.map(column)}</div>
-        <div className="kr-track">{time.map(column)}</div>
-      </div>:<button className="kr-empty" type="button" disabled={disabled} onClick={()=>{restore.current=true;onChange(initial)}}>
-        {de?'Datum wählen':'Select date'} · {formatter.format(wall)}
+    <input type="hidden" name={name} form={form} value={currentValue??''} disabled={disabled}/>
+    {currentValue?<div className="kr-wheels">
+        {date.length>0&&<div className="kr-track">{date.map(column)}</div>}
+        {time.length>0&&<div className="kr-track">{time.map(column)}</div>}
+      </div>:<button className="kr-empty" type="button" disabled={disabled||readOnly} onClick={()=>{restore.current=true;commit(defaultForMode)}}>
+        {de?(mode==='time'?'Uhrzeit wählen':'Datum wählen'):(mode==='time'?'Select time':'Select date')} · {formatter.format(wall)}
       </button>}
-    <p className="kr-boundary" role="status">{boundaryMessage}</p>
-    {variant!=='inline'&&<div className="kr-foot"><output>{value?formatter.format(wall):de?'Keine Auswahl':'No date selected'}</output>
-      <button type="button" disabled={disabled||!value} onClick={()=>{if(value)onChange(null)}}>{de?'Löschen':'Clear'}</button>
+    <p className="kr-boundary" role="status">{unavailableCurrent?(de?'Datum nicht verfügbar':'Unavailable date'):boundaryMessage}</p>
+    {variant!=='inline'&&<div className="kr-foot"><output>{currentValue?formatter.format(wall):de?'Keine Auswahl':'No date selected'}</output>
+      {!readOnly&&<button type="button" disabled={disabled||!currentValue} onClick={()=>{if(currentValue)commit(null)}}>{de?'Löschen':'Clear'}</button>}
     </div>}
   </section>
 }

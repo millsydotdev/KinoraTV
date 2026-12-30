@@ -294,7 +294,7 @@ export function PrismAnchoredMenu({label,items,optical=false,disabled=false,icon
     return()=>trigger?.removeAttribute('data-kp-menu-trigger-covered')
   },[trigger,expanded,exactScene])
   return <>
-    <button ref={setTrigger} type="button" className="kp-anchored-menu-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={expanded}
+    <button ref={setTrigger} type="button" className="kp-anchored-menu-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={expanded} data-menu-align={align}
       aria-controls={expanded?id:undefined} disabled={disabled} data-menu-trigger-icon={Boolean(icon)||iconOnly||undefined} data-menu-trigger-icon-only={iconOnly||undefined}
       onClick={event=>{if(!expanded)event.currentTarget.focus({preventScroll:true});setOpen(!expanded)}}>
       {!expanded&&role&&exactScene&&<PrismOpticalSurface scene={exactScene} radius={24} {...anchoredMenuOptics(role,null)} onReadyChange={triggerReady}/>}

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect,test,vi } from 'vitest'
@@ -7,6 +8,12 @@ import { PrismRangeSlider, rangeOccurrenceCurrent, rangePaintedWitness, rangeWit
 import { opticalRangeCenter,rangeGrabValue,rangeGrabStart,rangeCenter,rangeGeometry,rangeLensRay,readRangeOptics,sampleRangeRaster,shadeRangeLensPixel } from './prismRangeSliderMaterial'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
+test('stock comparison fixture uses the pinned max-w-sm rail and kit blue without changing Appearance tokens',()=>{
+  const css=readFileSync('src/components/prism-controls/components-parity-lab.css','utf8')
+  expect(css).toContain(".kp-component-parity-lab[data-family='slider'] .kp-slider {inline-size:min(100%,24rem)}")
+  expect(css).toContain(".kp-component-parity-lab[data-family='slider'] .kp-stock-slider {--kp-range-fill:#3291FF}")
+})
+
 test('stock md painted track and cap match the specified geometry while native centers honor RTL and actual endpoints',()=>{
   const g=rangeGeometry(12)
   expect(g).toMatchObject({track:12,restWidth:49.5,restHeight:25.5,heldWidth:91.875,heldHeight:45,planeHeight:112.5})
@@ -18,6 +25,31 @@ test('stock md painted track and cap match the specified geometry while native c
   expect(rangeCenter(448,g.restWidth,.4,true)).toBeCloseTo(263.85,8)
   expect(rangeGeometry(8).restHeight).toBe(17)
   expect(rangeGeometry(26).restHeight).toBe(55.25)
+})
+test('visible focus ring follows the source-sized track while native range stays a 44px keyboard target',()=>{
+  const css=readFileSync('src/components/prism-controls/prism-range-slider.css','utf8')
+  const shared=readFileSync('src/components/prism-controls/prism-controls.css','utf8')
+  expect(css).toMatch(/\.kp-stock-slider \.kp-slider-control:has\(input\[type='range'\]:focus-visible\)\s*\{[^}]*outline:2px solid var\(--focus-color,var\(--focus\)\);outline-offset:4px;border-radius:999px/)
+  expect(css).toMatch(/\.kp-stock-slider \.kp-slider-control input\[type='range'\]:focus-visible\s*\{[^}]*outline:none/)
+  expect(shared).toContain(':is(.kp-select select,.kp-slider:not(.kp-stock-slider) input,.kp-tabs button,.kp-tabs [role=\'tabpanel\']):focus-visible')
+  expect(css).toMatch(/@media\s*\(forced-colors:active\)[\s\S]*?\.kp-slider-control:has\(input\[type='range'\]:focus-visible\)\s*\{[^}]*outline-color:Highlight/)
+  expect(css).toMatch(/input\[type='range'\][\s\S]*?min-block-size:44px/)
+  // Keep the pinned heading and rail at their original positions while the
+  // bottom reservation protects the centered 44px target from the next row.
+  expect(css).toContain('block-size:var(--kp-range-area)')
+  expect(css).not.toContain('padding-block-start:max(0px,calc((var(--kp-range-hit-h) - var(--kp-range-area)) / 2))')
+  expect(css).toContain('padding-block-end:max(0px,calc((var(--kp-range-hit-h) - var(--kp-range-area)) / 2))')
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<PrismRangeSlider label="Brightness" value={40} min={0} max={100} step={1}/>))
+    const owner=host.querySelector<HTMLElement>('.kp-stock-slider')!
+    const input=host.querySelector<HTMLInputElement>('input[type="range"]')!
+    expect(owner.style.getPropertyValue('--kp-range-area')).toBe('33.5px')
+    expect(owner.style.getPropertyValue('--kp-range-hit-h')).toBe('44px')
+    act(()=>input.focus())
+    expect(document.activeElement).toBe(input)
+    expect(input.disabled).toBe(false)
+  }finally{act(()=>root.unmount());host.remove()}
 })
 test('the actual local rail pixel sampler preserves transparent edges and independently refracts the held cap',()=>{
   const raster={width:2,height:1,data:new Uint8ClampedArray([255,0,0,255,0,0,255,255])}
@@ -96,6 +128,19 @@ test('real native range owns label/value/keyboard and keeps fallback on a layout
   }finally{act(()=>root.unmount());host.remove()}
 })
 
+test('range slider submits its native numeric value under the optional form name',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<form>
+      <PrismRangeSlider label="Brightness" name="brightness" value={40} min={0} max={100} onValueChange={()=>{}}/>
+    </form>))
+    const form=host.querySelector('form')!
+    const input=host.querySelector<HTMLInputElement>('input[type=range]')!
+    expect(input.name).toBe('brightness')
+    expect(new FormData(form).get('brightness')).toBe('40')
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
 test('same-owner rerenders use the latest value callback when no occurrence authority is supplied',()=>{
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
   const first=vi.fn(),latest=vi.fn()
@@ -111,6 +156,31 @@ test('same-owner rerenders use the latest value callback when no occurrence auth
     expect(first).not.toHaveBeenCalled()
     expect(latest).toHaveBeenCalledExactlyOnceWith(55)
     expect(rangeOccurrenceCurrent({present:false,token:undefined},undefined)).toBe(true)
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('stock defaults and uncontrolled updates match the pinned RangeSlider contract',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const changed=vi.fn()
+  try{
+    act(()=>root.render(<PrismRangeSlider onValueChange={changed}/>))
+    const input=host.querySelector<HTMLInputElement>('input[type=range]')!
+    expect(input.getAttribute('aria-label') ?? host.querySelector('label')?.textContent).toBe('Volume')
+    expect(input.min).toBe('0');expect(input.max).toBe('100');expect(input.step).toBe('1');expect(input.value).toBe('50')
+    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    setter!.call(input,'73')
+    act(()=>input.dispatchEvent(new Event('input',{bubbles:true})))
+    expect(changed).toHaveBeenCalledExactlyOnceWith(73)
+    expect(input.value).toBe('73')
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('showValue false hides only the visible number while the native range value remains available',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<PrismRangeSlider showValue={false}/>))
+    expect(host.querySelector('.kp-slider-heading span')).toBeNull()
+    expect(host.querySelector<HTMLInputElement>('input[type=range]')?.value).toBe('50')
   }finally{act(()=>root.unmount());host.remove()}
 })
 

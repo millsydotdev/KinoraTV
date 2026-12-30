@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,6 +27,11 @@ function Harness({ dir = 'ltr', onChange }: { dir?: 'ltr' | 'rtl'; onChange?: (v
 }
 
 describe('PrismFloatingTabBar', () => {
+  it('matches the pinned disabled-tab opacity', () => {
+    const css = readFileSync('src/components/prism-controls/PrismFloatingTabBar.css', 'utf8')
+    expect(css).toMatch(/\.kp-floating-tabbar \[role="tab"\]:disabled,[\s\S]*?\[aria-disabled="true"\] \{ opacity: \.4; cursor: default; \}/)
+  })
+
   let host: HTMLDivElement
   let root: Root
 
@@ -60,6 +66,93 @@ describe('PrismFloatingTabBar', () => {
     act(() => tabs[1]?.click())
     expect(library?.getAttribute('aria-selected')).toBe('false')
     expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Library')
+  })
+
+  it('marks pointer-directed focus until keyboard input restores the keyboard ring',()=>{
+    act(()=>root.render(<Harness/>))
+    const list=host.querySelector<HTMLDivElement>('[role="tablist"]')!
+    const tab=host.querySelector<HTMLButtonElement>('[role="tab"]')!
+    const pointer=new Event('pointerdown',{bubbles:true,cancelable:true})
+    Object.defineProperties(pointer,{button:{value:0},isPrimary:{value:true},pointerId:{value:91},clientX:{value:20},clientY:{value:20}})
+    act(()=>tab.dispatchEvent(pointer))
+    expect(list.getAttribute('data-pointer-pointed')).toBe('')
+    const css=readFileSync('src/components/prism-controls/PrismFloatingTabBar.css','utf8')
+    expect(css).toContain('.kp-floating-tabbar-list[data-pointer-pointed] [role="tab"]:focus-visible {outline:0}')
+    act(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true})))
+    expect(list.hasAttribute('data-pointer-pointed')).toBe(false)
+  })
+
+  it('moves a lifted lens with a pointer drag, selects the release tab and suppresses the stale click', () => {
+    act(() => root.render(<Harness />))
+    const list=host.querySelector<HTMLDivElement>('[role="tablist"]')!
+    const bar=host.querySelector<HTMLDivElement>('.kp-floating-tabbar')!
+    const tabs=[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    const rect=(left:number,width:number,height=62)=>({left,right:left+width,top:0,bottom:height,width,height,x:left,y:0,toJSON:()=>({})}) as DOMRect
+    vi.spyOn(list,'getBoundingClientRect').mockReturnValue(rect(0,360))
+    vi.spyOn(tabs[0]!,'getBoundingClientRect').mockReturnValue(rect(8,86))
+    vi.spyOn(tabs[1]!,'getBoundingClientRect').mockReturnValue(rect(94,86))
+    vi.spyOn(tabs[2]!,'getBoundingClientRect').mockReturnValue(rect(180,86))
+    vi.spyOn(tabs[3]!,'getBoundingClientRect').mockReturnValue(rect(266,86))
+    Object.defineProperty(list,'clientHeight',{configurable:true,value:62})
+    const pointer=(type:string,x:number,y=31)=>{
+      const event=new Event(type,{bubbles:true,cancelable:true})
+      Object.defineProperties(event,{button:{value:0},isPrimary:{value:true},pointerId:{value:7},clientX:{value:x},clientY:{value:y}})
+      return event
+    }
+    act(()=>tabs[1]!.dispatchEvent(pointer('pointerdown',137)))
+    expect(list.dataset.pointerLens).toBe('')
+    expect(host.querySelector<HTMLElement>('.kp-tabbar-pointer-lens')?.style.width).toBe('110px')
+    expect(bar.style.transform).toContain('scale(')
+    act(()=>window.dispatchEvent(pointer('pointermove',223)))
+    act(()=>window.dispatchEvent(pointer('pointerup',223)))
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Search')
+    expect(list.hasAttribute('data-pointer-lens')).toBe(true)
+    expect(host.querySelector('.kp-tabbar-pointer-lens')?.hasAttribute('data-settling')).toBe(true)
+    const staleClick=new Event('click',{bubbles:true,cancelable:true})
+    Object.defineProperty(staleClick,'detail',{value:1})
+    act(()=>tabs[1]!.dispatchEvent(staleClick))
+    expect(staleClick.defaultPrevented).toBe(true)
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Search')
+  })
+
+  it('falls back to native tab activation for Appearance reduced motion',()=>{
+    const previous=document.documentElement.getAttribute('data-motion')
+    document.documentElement.setAttribute('data-motion','reduce')
+    try{
+      act(()=>root.render(<Harness/>))
+      const tabs=[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      const event=new Event('pointerdown',{bubbles:true,cancelable:true})
+      Object.defineProperties(event,{button:{value:0},isPrimary:{value:true},pointerId:{value:3},clientX:{value:80},clientY:{value:30}})
+      act(()=>tabs[1]!.dispatchEvent(event))
+      expect(host.querySelector<HTMLSpanElement>('.kp-tabbar-pointer-lens')?.hidden).toBe(true)
+      act(()=>tabs[1]!.click())
+      expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Library')
+    }finally{
+      if(previous===null)document.documentElement.removeAttribute('data-motion')
+      else document.documentElement.setAttribute('data-motion',previous)
+    }
+  })
+
+  it('cancels a captured drag without selecting its hovered tab',()=>{
+    const onChange=vi.fn()
+    act(()=>root.render(<Harness onChange={onChange}/>))
+    const list=host.querySelector<HTMLDivElement>('[role="tablist"]')!
+    const tabs=[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    const rect=(left:number,width:number)=>({left,right:left+width,top:0,bottom:62,width,height:62,x:left,y:0,toJSON:()=>({})}) as DOMRect
+    vi.spyOn(list,'getBoundingClientRect').mockReturnValue(rect(0,360))
+    tabs.forEach((tab,index)=>vi.spyOn(tab,'getBoundingClientRect').mockReturnValue(rect(8+index*86,86)))
+    Object.defineProperty(list,'clientHeight',{configurable:true,value:62})
+    const pointer=(type:string,x:number)=>{
+      const event=new Event(type,{bubbles:true,cancelable:true})
+      Object.defineProperties(event,{button:{value:0},isPrimary:{value:true},pointerId:{value:11},clientX:{value:x},clientY:{value:31}})
+      return event
+    }
+    act(()=>tabs[1]!.dispatchEvent(pointer('pointerdown',137)))
+    act(()=>window.dispatchEvent(pointer('pointermove',223)))
+    act(()=>window.dispatchEvent(pointer('pointercancel',223)))
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Home')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(list.hasAttribute('data-pointer-pressed')).toBe(false)
   })
 
   it('uses automatic arrow-key activation and does not select the disabled item', () => {

@@ -6,6 +6,7 @@
 .kp-reference-checkbox[data-reference-shape="circle"] {--kp-ref-radius:50%}
 .kp-reference-checkbox[data-reference-study="true"] {
   font-family:Geist,ui-sans-serif,system-ui,sans-serif;
+  --kp-ref-check-focus:#3291ff;
   --kp-ref-check-well:rgba(0,0,0,.055);--kp-ref-check-label:#171717;--kp-ref-check-desc:#737373;
 }
 :root:not([data-theme='light']) .kp-reference-checkbox[data-reference-study="true"] {
@@ -68,6 +69,9 @@
 .kp-reference-checkbox .ds-checkbox-box[data-reference-cap-ready] > .kp-checkbox-native-mark {visibility:hidden}
 .kp-reference-checkbox .ds-checkbox-input:focus-visible + .ds-checkbox-box {
   outline:2px solid var(--focus-color,var(--focus));outline-offset:2px;
+}
+.kp-reference-checkbox[data-reference-study="true"] .ds-checkbox-input:focus-visible + .ds-checkbox-box {
+  outline-color:var(--kp-ref-check-focus);
 }
 .kp-reference-checkbox.is-disabled {opacity:1}
 .kp-reference-checkbox.is-disabled .ds-checkbox-box {opacity:.4}

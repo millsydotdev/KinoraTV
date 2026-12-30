@@ -3,16 +3,17 @@ import { PrismOpticalSurface, type PrismOpticalScene } from './PrismOpticalSurfa
 import type { OpticalColor } from './prismOpticalSurfaceMath'
 import './PrismReferenceDialog.css'
 
-export type ReferenceDialogDismissal = 'cancel' | 'escape' | 'backdrop' | 'native'
+export type ReferenceDialogDismissal = 'cancel' | 'escape' | 'backdrop' | 'native' | 'apply'
 export type ReferenceDialogProps = {
   open: boolean
   title: ReactNode
   description?: ReactNode
   children?: ReactNode
   onDismiss: (reason: ReferenceDialogDismissal) => void
-  onApply: () => void
+  onApply: () => void | Promise<unknown>
   cancelLabel?: string
   applyLabel?: string
+  applyErrorLabel?: string
   applyDisabled?: boolean
   alert?: boolean
   dismissOnBackdrop?: boolean
@@ -101,6 +102,7 @@ function restoreFocus(dialog: HTMLDialogElement, previous: HTMLElement | null) {
  */
 export function PrismReferenceDialog({
   open, title, description, children, onDismiss, onApply, cancelLabel = 'Cancel', applyLabel = 'Apply',
+  applyErrorLabel = 'Could not apply. Try again.',
   applyDisabled = false, alert = false, dismissOnBackdrop = !alert, referenceStudy = false, scene, onUnavailable,
 }: ReferenceDialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -108,6 +110,9 @@ export function PrismReferenceDialog({
   const titleId = useId(), descriptionId = useId()
   const latest = useRef({ open, onDismiss, onUnavailable })
   const [policy, setPolicy] = useState(noPolicy)
+  const [applyPending, setApplyPending] = useState(false)
+  const [applyError, setApplyError] = useState(false)
+  const applyAttempt = useRef(0)
   const currentPolicy = useRef(noPolicy)
   const roleOwner = useRef<AbortController | null>(null)
   const [registration, setRegistration] = useState<{ scene: PrismOpticalScene; tint: OpticalColor; light: 'dark'|'light'; strength: number; radius: number; role: typeof noPolicy } | null>(null)
@@ -116,6 +121,12 @@ export function PrismReferenceDialog({
   const clearPress = () => { press.current = null; if (expiry.current !== undefined) clearTimeout(expiry.current); expiry.current = undefined }
 
   useLayoutEffect(() => { latest.current = { open, onDismiss, onUnavailable } })
+  useLayoutEffect(() => {
+    if (open) return
+    applyAttempt.current += 1
+    setApplyPending(false)
+    setApplyError(false)
+  }, [open])
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog || !open || typeof matchMedia !== 'function' || typeof MutationObserver !== 'function') {
@@ -165,15 +176,19 @@ export function PrismReferenceDialog({
       if (!dialog.open) dialog.showModal()
       opened = dialog.open
       if (!opened) throw new Error('Native modal did not open')
-      // Always start on the harmless action. Native modal owns Tab containment.
-      cancel.current?.focus({ preventScroll: true })
+      // The pinned Rename Board specimen places focus in its editable name
+      // field; ordinary reference dialogs retain the harmless Cancel default.
+      // Native modal still owns Tab containment in both cases.
+      const initial = referenceStudy ? dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]') : null
+      ;(initial ?? cancel.current)?.focus({ preventScroll: true })
+      if (initial instanceof HTMLInputElement) initial.select()
     } catch { latest.current.onUnavailable?.() }
     return () => {
       clearPress()
       if (opened && dialog.open) dialog.close()
       if (opened) restoreFocus(dialog, previous)
     }
-  }, [open])
+  }, [open, referenceStudy])
 
   useLayoutEffect(() => {
     const dialog = ref.current
@@ -259,9 +274,28 @@ export function PrismReferenceDialog({
         {description && <p id={descriptionId}>{description}</p>}
       </header>
       {children != null && <div className="kp-reference-dialog-body">{children}</div>}
+      {applyError && <p role="alert" className="kp-reference-dialog-apply-error">{applyErrorLabel}</p>}
       <footer className="kp-reference-dialog-actions">
         <button ref={cancel} type="button" className="kp-reference-dialog-cancel" onClick={() => { if (ref.current?.open && latest.current.open) latest.current.onDismiss('cancel') }}>{cancelLabel}</button>
-        <button type="button" className="kp-reference-dialog-apply" disabled={applyDisabled} onClick={() => { if (ref.current?.open && latest.current.open && !applyDisabled) onApply() }}>{applyLabel}</button>
+        <button type="button" className="kp-reference-dialog-apply" disabled={applyDisabled || applyPending}
+          aria-busy={applyPending || undefined} onClick={() => {
+            if (!ref.current?.open || !latest.current.open || applyDisabled || applyPending) return
+            setApplyError(false)
+            let result: void | Promise<unknown>
+            try { result = onApply() } catch { setApplyError(true); return }
+            if (!result || typeof result.then !== 'function') return
+            const attempt = ++applyAttempt.current
+            setApplyPending(true)
+            Promise.resolve(result).then(() => {
+              if (applyAttempt.current !== attempt || !latest.current.open || !ref.current?.open) return
+              setApplyPending(false)
+              latest.current.onDismiss('apply')
+            }, () => {
+              if (applyAttempt.current !== attempt || !latest.current.open || !ref.current?.open) return
+              setApplyPending(false)
+              setApplyError(true)
+            })
+          }}>{applyLabel}</button>
       </footer>
     </>}
   </dialog>

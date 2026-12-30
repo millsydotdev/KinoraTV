@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from '../Icon'
 import './design-system.css'
 
@@ -73,9 +74,9 @@ export function Modal({
     }
   }
 
-  if (!isOpen) return null
+  if (!isOpen || typeof document === 'undefined') return null
 
-  return (
+  return createPortal((
     <div className="ds-modal-backdrop" onClick={onClose} role="presentation">
       <div
         ref={modalRef}
@@ -119,5 +120,5 @@ export function Modal({
         {footer && <div className="ds-modal-footer">{footer}</div>}
       </div>
     </div>
-  )
+  ), document.body)
 }

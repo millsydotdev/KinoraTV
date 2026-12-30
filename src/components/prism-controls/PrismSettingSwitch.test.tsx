@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test, vi } from 'vitest'
-import { PrismSettingSwitch } from './PrismSettingSwitch'
+import { PrismSettingSwitch, retainSettingSwitchTrail, settingSwitchDragSettlesOn, settingSwitchFlickTarget } from './PrismSettingSwitch'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT=true
 
 test('has distinct accessible name and description, native controlled action and form ownership',()=>{
@@ -44,6 +44,35 @@ test('size and appearance adapter exposes real upstream proportions, not a readi
     expect(host.querySelector('[data-label-side]')?.getAttribute('data-label-side')).toBe('left')
     expect(host.querySelector('[data-glass-ready]')).toBeNull()
   } finally {act(()=>root.unmount());host.remove()}
+})
+
+test('switch flick follows the pinned 0.11px/ms threshold and 80ms trail with a 160ms release window',()=>{
+  const start=[{x:0,t:1000}]
+  expect(settingSwitchFlickTarget(start,10.99,1100)).toBeNull()
+  expect(settingSwitchFlickTarget(start,11,1100)).toBe(true)
+  expect(settingSwitchFlickTarget(start,-11,1100)).toBe(false)
+  expect(settingSwitchFlickTarget(start,17.6,1160)).toBe(true)
+  expect(settingSwitchFlickTarget(start,17.71,1161)).toBeNull()
+  expect(settingSwitchFlickTarget(start,20,1161)).toBeNull()
+  expect(settingSwitchFlickTarget([{x:4,t:20},{x:8,t:20}],8,20)).toBeNull()
+  expect(settingSwitchFlickTarget([{x:0,t:NaN}],10,100)).toBeNull()
+})
+
+test('switch flick retains every recent physical sample and keeps two samples while aging the trail',()=>{
+  let samples=[{x:0,t:0}]
+  for(let i=1;i<=12;i++)samples=retainSettingSwitchTrail(samples,{x:i,t:i*5})
+  expect(samples).toHaveLength(13)
+  expect(samples[0]).toEqual({x:0,t:0})
+  samples=retainSettingSwitchTrail(samples,{x:20,t:100})
+  expect(samples.map(sample=>sample.t)).toEqual([20,25,30,35,40,45,50,55,60,100])
+  expect(retainSettingSwitchTrail([{x:1,t:0}],{x:2,t:81})).toEqual([{x:1,t:0},{x:2,t:81}])
+})
+
+test('switch drag settles from the last move position with the pinned strict midpoint',()=>{
+  expect(settingSwitchDragSettlesOn(.5)).toBe(false)
+  expect(settingSwitchDragSettlesOn(.500001)).toBe(true)
+  expect(settingSwitchDragSettlesOn(1)).toBe(true)
+  expect(settingSwitchDragSettlesOn(Number.NaN)).toBe(false)
 })
 
 test('disabled settings retain their native checked state, never admit a lens or form write, and cannot activate',()=>{

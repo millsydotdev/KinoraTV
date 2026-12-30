@@ -66,6 +66,140 @@ test('single-layer search stays compact and Escape closes without losing the nat
   }finally{act(()=>root.unmount());host.remove()}
 })
 
+test('async actions keep the selected query pending until resolve, then clear it',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let resolve!:()=>void
+  const action=new Promise<void>(done=>{resolve=done})
+  const choose=vi.fn(()=>action)
+  try{
+    act(()=>root.render(<PrismLayeredSearch label="Media search" layers={[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]}]} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    expect(choose).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('Night')
+    expect(option.getAttribute('aria-busy')).toBe('true')
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    expect(choose).toHaveBeenCalledTimes(1)
+    await act(async()=>{resolve();await action})
+    expect(input.value).toBe('')
+    expect(host.querySelector('[role=alert]')).toBeNull()
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('rejected async search action keeps the query and exposes a retryable error',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let reject!: (reason?:unknown)=>void
+  const action=new Promise<void>((_,fail)=>{reject=fail})
+  const handled=action.catch(()=>undefined)
+  const choose=vi.fn(()=>action)
+  try{
+    act(()=>root.render(<PrismLayeredSearch label="Media search" layers={[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]}]} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    await act(async()=>{reject(new Error('temporary'));await handled})
+    expect(input.value).toBe('Night')
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('[role=alert]')?.textContent).toMatch(/try again/i)
+    await act(async()=>{host.querySelector('[role=option]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    expect(choose).toHaveBeenCalledTimes(2)
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('pending async action keeps the combobox focused and read-only while blocking edits and duplicate actions',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let resolve!:()=>void
+  const action=new Promise<void>(done=>{resolve=done})
+  const choose=vi.fn(()=>action)
+  try{
+    act(()=>root.render(<PrismLayeredSearch label="Media search" layers={[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]}]} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    input.focus()
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    expect(input.disabled).toBe(false)
+    expect(input.readOnly).toBe(true)
+    expect(document.activeElement).toBe(input)
+    await act(async()=>{setter?.call(input,'Different');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    expect(input.value).toBe('Night')
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    expect(choose).toHaveBeenCalledTimes(1)
+    await act(async()=>{resolve();await action})
+    expect(input.value).toBe('')
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('late async rejection does not reopen results or steal focus after the user closes them',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host),outside=document.createElement('button')
+  document.body.append(outside)
+  let reject!:(reason?:unknown)=>void
+  const action=new Promise<void>((_,fail)=>{reject=fail})
+  const handled=action.catch(()=>undefined),choose=vi.fn(()=>action)
+  try{
+    act(()=>root.render(<PrismLayeredSearch label="Media search" layers={[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]}]} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    act(()=>{outside.focus();outside.dispatchEvent(new MouseEvent('pointerdown',{bubbles:true}))})
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    await act(async()=>{reject(new Error('temporary'));await handled})
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    expect(document.activeElement).toBe(outside)
+    expect(input.value).toBe('Night')
+  }finally{act(()=>root.unmount());host.remove();outside.remove()}
+})
+
+test('pending actions block prefix completion and keep Tab available for normal focus movement',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let resolve!:()=>void
+  const action=new Promise<void>(done=>{resolve=done}),choose=vi.fn(()=>action)
+  try{
+    act(()=>root.render(<PrismLayeredSearch completePrefix label="Media search" layers={[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]}]} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    const tab=new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true})
+    act(()=>input.dispatchEvent(tab))
+    expect(tab.defaultPrevented).toBe(false)
+    expect(input.value).toBe('Night')
+    const right=new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true})
+    act(()=>input.dispatchEvent(right))
+    expect(right.defaultPrevented).toBe(true)
+    expect(input.value).toBe('Night')
+    await act(async()=>{resolve();await action})
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('pending action disables scope changes until the selected action settles',async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  let resolve!:()=>void
+  const action=new Promise<void>(done=>{resolve=done}),choose=vi.fn(()=>action)
+  const layers:PrismSearchLayer[]=[{id:'titles',label:'Titles',icon:'library',items:[{id:'night',label:'Night Train'}]},
+    {id:'albums',label:'Albums',icon:'book',items:[{id:'night-album',label:'Night Train'}]}]
+  try{
+    act(()=>root.render(<PrismLayeredSearch label="Media search" layers={layers} onAction={choose}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!,setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set
+    await act(async()=>{setter?.call(input,'Night');input.dispatchEvent(new Event('input',{bubbles:true}))})
+    const titleChip=Array.from(host.querySelectorAll<HTMLButtonElement>('.kp-search-layer-chips button')).find(button=>button.textContent?.includes('Titles'))!
+    await act(async()=>{titleChip.click()})
+    const option=host.querySelector('[role=option]')!
+    await act(async()=>{option.dispatchEvent(new MouseEvent('click',{bubbles:true}))})
+    const scopeClear=host.querySelector<HTMLButtonElement>('.kp-search-scope')!
+    expect(scopeClear.disabled).toBe(true)
+    await act(async()=>{scopeClear.click()})
+    expect(host.querySelector('.kp-search-scope')?.textContent).toContain('Titles')
+    expect(choose).toHaveBeenCalledTimes(1)
+    await act(async()=>{resolve();await action})
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
 test('opted-in prefix completion accepts with Right and clears with Escape while retaining focus',async()=>{
  const host=document.body.appendChild(document.createElement('div')),root=createRoot(host),choose=vi.fn()
  try{

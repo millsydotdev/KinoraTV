@@ -102,6 +102,12 @@ it('keeps actual 22px native target while independently swelling the cap over fi
   expect(a.centerX).toBeCloseTo(19.8);expect(a.centerX).toBe(b.centerX);expect(a.centerY).toBe(b.centerY);expect(a.box).toBe(22)
   expect(style).not.toMatch(/scale\(1\.08\s+1\.15\)/)
 })
+it('uses the pinned reference ring pigment only for reference-study keyboard focus',()=>{
+  const style=readFileSync('src/components/prism-controls/PrismReferenceCheckbox.css','utf8')
+  expect(style).toContain('--kp-ref-check-focus:#3291ff')
+  expect(style).not.toContain('--kp-ref-check-focus:#2788f5')
+  expect(style).toMatch(/\.kp-reference-checkbox\[data-reference-study="true"\] \.ds-checkbox-input:focus-visible \+ \.ds-checkbox-box\s*\{\s*outline-color:var\(--kp-ref-check-focus\)/)
+})
 it('keeps the native mark until an actual sampled cap receipt is present, with forced native fallback',()=>{
   const style=readFileSync('src/components/prism-controls/PrismReferenceCheckbox.css','utf8')
   expect(style).toContain('.ds-checkbox-box[data-reference-cap-ready] > .kp-checkbox-native-mark {visibility:hidden}')

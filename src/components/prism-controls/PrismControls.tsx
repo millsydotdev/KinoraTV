@@ -36,8 +36,8 @@ export const PrismCard = forwardRef<HTMLDivElement, CardProps & { optical?: Pris
     decoration={useScene && optical ? <PrismSceneDecoration options={optical} defaultRadius={28} defaultMaterial="frosted" family="card" /> : decoration}
     className={`kp-card ${useScene ? 'kp-scene-host kp-scene-card' : ''} ${className}`} />
 })
-export const PrismInput = forwardRef<HTMLInputElement, InputProps>(function PrismInput({ className = '', ...props }, ref) {
-  return <Input {...props} ref={ref} className={`kp-control kp-input ${className}`} />
+export const PrismInput = forwardRef<HTMLInputElement, InputProps>(function PrismInput({ className = '', clearable = true, ...props }, ref) {
+  return <Input {...props} clearable={clearable} ref={ref} className={`kp-control kp-input ${className}`} />
 })
 export { PrismCheckbox } from './PrismCheckbox'
 

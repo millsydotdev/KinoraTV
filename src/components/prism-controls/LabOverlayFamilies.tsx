@@ -37,16 +37,24 @@ function DropdownActionsStudy(){
   </PrismCard>
 }
 
-function MenuStudy(){
+export function MenuStudy(){
   const [result,setResult]=useState('No action')
-  return <PrismCard data-sample="menu" className="kp-lab-menu-study"><h2>Menu with nested actions</h2>
-    {/* This is actual painted, local backdrop, bounded independently of the
-        scrolling Lab. The real panel may only use its optics when it fits. */}
+  const select=(label:string)=>()=>setResult(`${label} selected`)
+  return <PrismCard data-sample="menu" className="kp-lab-menu-study"><h2>Menu</h2>
+    {/* Direct first-party counterpart to the pinned Menu lab specimen. */}
     <div className="kp-lab-menu-backdrop" data-kp-menu-backdrop="">
-      <PrismAnchoredMenu label="Open sample menu" optical
-        items={[{id:'open',label:'Open sample action',icon:'play',run:()=>setResult('Opened')},
-          {id:'more',label:'More options',children:[{id:'nested',label:'Nested sample action',icon:'settings',run:()=>setResult('Nested selected')}]},
-          'separator',{id:'disabled',label:'Unavailable action',disabled:true}]}/>
+      <PrismAnchoredMenu label="More" icon="more" iconOnly optical align="center" items={[
+        {id:'save',label:'Save to library',icon:'heart',run:select('Save to library')},
+        {id:'share',label:'Share',icon:'share',run:select('Share')},
+        {id:'download',label:'Download',icon:'download',run:select('Download')},
+        {id:'move',label:'Move to',icon:'folderMove',children:[
+          {id:'favourites',label:'Favourites',run:select('Favourites')},
+          {id:'archive',label:'Archive',run:select('Archive')},
+          {id:'new-folder',label:'New folder…',run:select('New folder')},
+        ]},
+        'separator',
+        {id:'delete',label:'Delete',icon:'trash',destructive:true,run:select('Delete')},
+      ]}/>
     </div>
     <output role="status">{result}</output>
   </PrismCard>
@@ -112,6 +120,6 @@ function ToastStudy(){
 export function LabOverlayFamilies({optical}:{optical?:PrismSceneOptions}={}){
   return <section aria-label="Overlay component families">
     <DropdownStudy/><DropdownActionsStudy/><MenuStudy/><DialogStudy/><LayeredSearchStudy optical={optical}/><SearchStudy/>
-    <NotificationProvider toastDecoration={<PrismMaterialFace optical={optical} surface="notification"/>}><ToastStudy/></NotificationProvider>
+    <NotificationProvider toastPlacement="top-end" toastDecoration={<PrismMaterialFace optical={optical} surface="notification"/>}><ToastStudy/></NotificationProvider>
   </section>
 }

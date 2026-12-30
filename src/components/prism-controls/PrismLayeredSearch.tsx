@@ -9,7 +9,7 @@ type StaticLayer={id:string;label:string;icon:IconName;items:readonly PrismSearc
 type AsyncLayer={id:string;label:string;icon:IconName;items?:never;search:(query:string,signal:AbortSignal)=>Promise<readonly PrismSearchItem[]>}
 export type PrismSearchLayer=StaticLayer|AsyncLayer
 type Row={key:string;layer:PrismSearchLayer;item:PrismSearchItem;score:number}
-interface Props { completePrefix?:boolean;optical?:PrismSceneOptions;label:string;placeholder?:string;layers:readonly PrismSearchLayer[];onAction:(item:PrismSearchItem,layer:PrismSearchLayer)=>void;limit?:number }
+interface Props { completePrefix?:boolean;optical?:PrismSceneOptions;label:string;placeholder?:string;layers:readonly PrismSearchLayer[];onAction:(item:PrismSearchItem,layer:PrismSearchLayer)=>void|Promise<void>;actionErrorLabel?:string;limit?:number }
 const fold=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase().trim()
 export function prismSearchRank(item:PrismSearchItem,query:string):number{
   const term=fold(query),label=fold(item.label)
@@ -34,11 +34,11 @@ type AsyncReceipt={layers:readonly PrismSearchLayer[];key:string;pending:readonl
 
 /** Standalone grouped search: the native text input owns editing, and actual
  * caller-provided local/async layers own results. No backend or fake controls. */
-export function PrismLayeredSearch({completePrefix=false,optical,label,placeholder='Search',layers,onAction,limit=5}:Props){
+export function PrismLayeredSearch({completePrefix=false,optical,label,placeholder='Search',layers,onAction,actionErrorLabel="That action couldn't be completed. Try again.",limit=5}:Props){
   const suffix=useId(),stageId='kp-layered-search-'+suffix.replace(/[^a-zA-Z0-9_-]/g,'')
-  const root=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),generation=useRef(0)
+  const root=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),generation=useRef(0),actionAttempt=useRef(0)
   const [query,setQuery]=useState(''),[scope,setScope]=useState<string|null>(null),[open,setOpen]=useState(false),[activeKey,setActiveKey]=useState<string|null>(null)
-  const [asyncReceipt,setAsyncReceipt]=useState<AsyncReceipt|null>(null)
+  const [asyncReceipt,setAsyncReceipt]=useState<AsyncReceipt|null>(null),[actionPending,setActionPending]=useState(false),[actionError,setActionError]=useState('')
   const allLayers=useMemo(()=>{
     const ids=new Set<string>()
     return layers.filter(layer=>{if(!layer.id||ids.has(layer.id))return false;ids.add(layer.id);return true})
@@ -68,6 +68,7 @@ export function PrismLayeredSearch({completePrefix=false,optical,label,placehold
     document.addEventListener('pointerdown',outside)
     return()=>document.removeEventListener('pointerdown',outside)
   },[])
+  useEffect(()=>()=>{actionAttempt.current++},[])
   const currentAsync=asyncReceipt?.key===requestKey&&asyncReceipt.layers===layers?asyncReceipt:null
   const max=Number.isFinite(limit)?Math.max(1,Math.min(20,Math.floor(limit))):5
   const rows=term?visibleLayers.flatMap(layer=>uniqueRows(layer,layer.items??(currentAsync&&Object.hasOwn(currentAsync.rows,layer.id)?currentAsync.rows[layer.id]:[])??[],query,!!layer.search).slice(0,max)):[]
@@ -82,13 +83,32 @@ export function PrismLayeredSearch({completePrefix=false,optical,label,placehold
     active.item.label.length>query.length&&fold(active.item.label.slice(0,query.length))===term&&query===query.trim()
       ? active.item.label.slice(query.length):''
   const choose=(row:Row)=>{
-    if(row.item.disabled)return
-    setOpen(false);setQuery('');setScope(null);setActiveKey(null);input.current?.focus({preventScroll:true})
-    onAction(row.item,row.layer)
+    if(row.item.disabled||actionPending)return
+    setActionError('')
+    const attempt=++actionAttempt.current
+    const finish=()=>{
+      if(actionAttempt.current!==attempt)return
+      setActionPending(false);setActionError('');setOpen(false);setQuery('');setScope(null);setActiveKey(null)
+      input.current?.focus({preventScroll:true})
+    }
+    const fail=()=>{
+      if(actionAttempt.current!==attempt)return
+      setActionPending(false);setActionError(actionErrorLabel);setActiveKey(row.key)
+    }
+    try{
+      const result=onAction(row.item,row.layer)
+      if(result&&typeof result.then==='function'){
+        setActionPending(true);setActiveKey(row.key)
+        void Promise.resolve(result).then(finish,fail)
+        return
+      }
+      finish()
+    }catch{fail()}
   }
-  const switchScope=(next:string|null)=>{setScope(next);setActiveKey(null);setOpen(true);input.current?.focus({preventScroll:true})}
+  const switchScope=(next:string|null)=>{if(actionPending)return;setScope(next);setActiveKey(null);setOpen(true);input.current?.focus({preventScroll:true})}
   const move=(event:KeyboardEvent<HTMLInputElement>)=>{
     if(event.nativeEvent.isComposing)return
+    if(actionPending&&event.key!=='Escape'){if(event.key!=='Tab')event.preventDefault();return}
     if(event.key==='Escape'){
       if(open||completePrefix&&query){
         event.preventDefault();event.stopPropagation();setOpen(false);setActiveKey(null)
@@ -117,23 +137,24 @@ export function PrismLayeredSearch({completePrefix=false,optical,label,placehold
       <PrismMaterialFace optical={optical} surface="search"/>
       <div className="kp-layered-search-inputrow" data-glass-skip>
         <Icon name="search" size={18}/><label htmlFor={stageId+'-input'} className="sr-only">{label}</label>
-        {scope&&<button type="button" className="kp-search-scope" onClick={()=>switchScope(null)} aria-label={'Clear layer '+layers.find(layer=>layer.id===scope)?.label}><span>{layers.find(layer=>layer.id===scope)?.label}</span><Icon name="close" size={14}/></button>}
+        {scope&&<button type="button" className="kp-search-scope" disabled={actionPending} onClick={()=>switchScope(null)} aria-label={'Clear layer '+layers.find(layer=>layer.id===scope)?.label}><span>{layers.find(layer=>layer.id===scope)?.label}</span><Icon name="close" size={14}/></button>}
         <div className="kp-search-edit">
-        <input onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} ref={input} id={stageId+'-input'} type="search" value={query} placeholder={placeholder} role="combobox" autoComplete="off" spellCheck={false}
+        <input onCompositionStart={()=>{if(!actionPending)setComposing(true)}} onCompositionEnd={()=>{if(!actionPending)setComposing(false)}} ref={input} id={stageId+'-input'} type="search" value={query} placeholder={placeholder} role="combobox" autoComplete="off" spellCheck={false} readOnly={actionPending}
           aria-expanded={expanded} aria-autocomplete="list" aria-controls={expanded?stageId+'-results':undefined}
           aria-activedescendant={expanded&&active?stageId+'-option-'+rows.indexOf(active):undefined}
-          onChange={event=>{setQuery(event.currentTarget.value);setActiveKey(null);setOpen(true)}} onFocus={()=>setOpen(true)} onKeyDown={move}/>
+          onChange={event=>{if(actionPending)return;setQuery(event.currentTarget.value);setActiveKey(null);setOpen(true)}} onFocus={()=>setOpen(true)} onKeyDown={move}/>
         {suggestion&&<span className="kp-search-suggestion" aria-hidden="true"><span>{query}</span><b>{suggestion}</b>{!scope&&active&&<small> - {active.layer.label}</small>}</span>}
         </div>
-        {suggestion&&active&&!scope?<button type="button" className="kp-search-clear" aria-label={'Search in '+active.layer.label} onClick={()=>switchScope(active.layer.id)}><Icon name={active.layer.icon} size={18}/></button>:query&&<button className="kp-search-clear" type="button" aria-label="Clear search query" onClick={()=>{setQuery('');setScope(null);setActiveKey(null);input.current?.focus()}}><Icon name="close" size={18}/></button>}
+        {suggestion&&active&&!scope?<button type="button" className="kp-search-clear" aria-label={'Search in '+active.layer.label} disabled={actionPending} onClick={()=>switchScope(active.layer.id)}><Icon name={active.layer.icon} size={18}/></button>:query&&<button className="kp-search-clear" type="button" aria-label="Clear search query" disabled={actionPending} onClick={()=>{setQuery('');setScope(null);setActiveKey(null);input.current?.focus()}}><Icon name="close" size={18}/></button>}
       </div>
       {expanded&&(multipleResultLayers||scope!==null)&&<div className="kp-search-layer-chips" data-glass-skip role="group" aria-label="Search layers">
-        {(scope===null?matchingLayers:visibleLayers).map(layer=><button type="button" key={layer.id} aria-pressed={scope===layer.id} onClick={()=>switchScope(scope===layer.id?null:layer.id)}><Icon name={layer.icon} size={16}/><span>{layer.label}</span></button>)}
+        {(scope===null?matchingLayers:visibleLayers).map(layer=><button type="button" key={layer.id} disabled={actionPending} aria-pressed={scope===layer.id} onClick={()=>switchScope(scope===layer.id?null:layer.id)}><Icon name={layer.icon} size={16}/><span>{layer.label}</span></button>)}
       </div>}
-      {expanded&&<div className="kp-layered-search-response" data-glass-skip>
-        <p className="sr-only" role="status">{pendingCount?`Searching ${pendingCount} layer(s). `:''}{rows.length?`${rows.length} result(s)`:pendingCount?'Waiting for results':'No results'}{currentAsync?.errors.length?'. A layer could not answer.':''}</p>
+      {expanded&&<div className="kp-layered-search-response" data-glass-skip aria-busy={actionPending||undefined}>
+        <p className="sr-only" role="status">{actionPending?'Running selected action. ':pendingCount?`Searching ${pendingCount} layer(s). `:''}{rows.length?`${rows.length} result(s)`:pendingCount?'Waiting for results':'No results'}{currentAsync?.errors.length?'. A layer could not answer.':''}</p>
+        {actionError&&<p role="alert" className="kp-search-action-error">{actionError}</p>}
         <ul id={stageId+'-results'} role="listbox" aria-label={label+' results'}>
-          {visibleLayers.map(layer=>{const group=rows.filter(row=>row.layer.id===layer.id);return group.length>0&&<li role="presentation" key={layer.id}>{multipleResultLayers&&<div className="kp-search-group-label">{layer.label}</div>}<ul role="group" aria-label={layer.label}>{group.map(row=><li id={stageId+'-option-'+rows.indexOf(row)} key={row.key} role="option" aria-selected={row.key===active?.key} aria-disabled={row.item.disabled||undefined} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(row)} className="kp-search-option">
+          {visibleLayers.map(layer=>{const group=rows.filter(row=>row.layer.id===layer.id);return group.length>0&&<li role="presentation" key={layer.id}>{multipleResultLayers&&<div className="kp-search-group-label">{layer.label}</div>}<ul role="group" aria-label={layer.label}>{group.map(row=><li id={stageId+'-option-'+rows.indexOf(row)} key={row.key} role="option" aria-selected={row.key===active?.key} aria-disabled={row.item.disabled||actionPending||undefined} aria-busy={actionPending&&row.key===activeKey||undefined} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(row)} className="kp-search-option">
             <Icon name={row.item.icon??row.layer.icon} size={18}/><span><strong>{row.item.label}</strong>{row.item.description&&<small>{row.item.description}</small>}</span>{!scope&&<small className="kp-search-option-layer">{row.layer.label}</small>}
           </li>)}</ul></li>})}
         </ul>

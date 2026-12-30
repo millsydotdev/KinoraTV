@@ -7,7 +7,8 @@
   --kp-range-cap:var(--slider-cap-surface,var(--setting-switch-track-off-ink,var(--text-primary)));
   --kp-range-cap-edge:var(--slider-cap-edge,color-mix(in srgb,var(--kp-range-cap) 86%,var(--surface-3)));
   display:grid;gap:8px;min-inline-size:0;
-  padding-block-start:max(0px,calc((var(--kp-range-hit-h) - var(--kp-range-area)) / 2));
+  /* Keep the pinned heading/rail positions while reserving the native target's
+     lower overflow so it cannot overlap the next control in a tight stack. */
   padding-block-end:max(0px,calc((var(--kp-range-hit-h) - var(--kp-range-area)) / 2));
   font-family:var(--font,system-ui,sans-serif);
 }
@@ -22,6 +23,10 @@
   min-block-size:0;block-size:var(--kp-range-area);
   position:relative;isolation:isolate;overflow:visible;
 }
+.kp-stock-slider .kp-slider-control:has(input[type='range']:focus-visible) {
+  outline:2px solid var(--focus-color,var(--focus));outline-offset:4px;border-radius:999px;
+}
+.kp-stock-slider .kp-slider-control input[type='range']:focus-visible {outline:none;}
 .kp-stock-slider .kp-slider-control input[type='range'] {
   --kp-slider-track:linear-gradient(var(--kp-slider-dir,to right),var(--kp-range-fill) 0 var(--kp-slider-fill),var(--kp-range-rail) var(--kp-slider-fill) 100%);
   position:absolute;z-index:2;inset-inline:0;inset-block-start:50%;inset-block-end:auto;
@@ -32,9 +37,6 @@
 }
 .kp-stock-slider .kp-slider-control input[type='range']:dir(rtl) {--kp-slider-dir:to left;}
 .kp-stock-slider .kp-slider-control input[type='range']:active {cursor:grabbing;}
-.kp-stock-slider .kp-slider-control input[type='range']:focus-visible {
-  outline:2px solid var(--focus-color,var(--focus));outline-offset:4px;border-radius:999px;
-}
 .kp-stock-slider .kp-slider-control input[type='range']::-webkit-slider-runnable-track {
   block-size:var(--kp-range-track-h);border:0;border-radius:999px;background:var(--kp-slider-track);
 }
@@ -73,6 +75,7 @@
 }
 @media(forced-colors:active) {
   .kp-stock-slider .kp-range-plane {display:none;}
+  .kp-stock-slider .kp-slider-control:has(input[type='range']:focus-visible) {outline-color:Highlight;}
   .kp-stock-slider .kp-slider-control input[type='range'] {appearance:auto;-webkit-appearance:auto;accent-color:auto;}
   .kp-stock-slider .kp-slider-control input[type='range']::-webkit-slider-runnable-track {all:revert;}
   .kp-stock-slider .kp-slider-control input[type='range']::-webkit-slider-thumb {all:revert;}

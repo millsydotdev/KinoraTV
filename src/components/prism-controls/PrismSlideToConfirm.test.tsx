@@ -169,3 +169,71 @@ test('same owner retains a gesture and replacement cannot inherit drag or confir
   expect(b).toHaveBeenCalledTimes(1)
  }finally{act(()=>root.unmount());host.remove()}
 })
+
+test('Promise confirmation stays pending, announces success, and returns to an accessible error state on rejection', async()=>{
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ let resolveFirst!:()=>void, resolveSecond!:()=>void
+ const first=new Promise<void>(resolve=>{resolveFirst=resolve})
+ const second=new Promise<void>(resolve=>{resolveSecond=resolve})
+ const onConfirm=vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+ const onConfirmError=vi.fn()
+ const render=()=>act(()=>root.render(<PrismSlideToConfirm
+  hintId="help" label="Send" confirmLabel="Confirm" slideLabel="Slide to send" releaseLabel="Release"
+  pendingLabel="Sending" successLabel="Sent" errorLabel="Could not send" onConfirm={onConfirm} onConfirmError={onConfirmError}/>))
+ const keyboardActivate=(button:HTMLButtonElement)=>act(()=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:0})))
+ try{
+  render()
+  const button=host.querySelector('button')!
+  keyboardActivate(button);keyboardActivate(button)
+  expect(onConfirm).toHaveBeenCalledTimes(1)
+  expect(button.getAttribute('aria-busy')).toBe('true')
+  expect(host.querySelector('[role=status]')?.textContent).toBe('Sending')
+  keyboardActivate(button)
+  expect(onConfirm).toHaveBeenCalledTimes(1)
+  await act(async()=>{resolveFirst();await first})
+  expect(button.getAttribute('aria-busy')).toBeNull()
+  expect(host.querySelector('[role=status]')?.textContent).toBe('Sent')
+  expect(button.getAttribute('aria-label')).toBe('Sent')
+  expect((host.querySelector('.kitTrack') as HTMLElement|null)?.dataset.outcome).toBe('success')
+ }finally{act(()=>root.unmount());host.remove()}
+
+ const errorHost=document.createElement('div');document.body.append(errorHost)
+ const errorRoot=createRoot(errorHost)
+ const retry=vi.fn().mockReturnValueOnce(Promise.reject(new Error('offline'))).mockReturnValueOnce(second)
+ const failed=vi.fn()
+ try{
+  act(()=>errorRoot.render(<PrismSlideToConfirm
+   hintId="help" label="Send" confirmLabel="Confirm" slideLabel="Slide to send" releaseLabel="Release"
+   pendingLabel="Sending" successLabel="Sent" errorLabel="Could not send" onConfirm={retry} onConfirmError={failed}/>))
+  const button=errorHost.querySelector('button')!
+  keyboardActivate(button);keyboardActivate(button)
+  await act(async()=>{await Promise.resolve();await Promise.resolve()})
+  expect(button.getAttribute('aria-busy')).toBeNull()
+  expect(button.getAttribute('aria-label')).toBe('Could not send')
+  expect(errorHost.querySelector('[role=status]')?.textContent).toBe('Could not send')
+  expect(failed).toHaveBeenCalledTimes(1)
+  keyboardActivate(button);keyboardActivate(button)
+  expect(retry).toHaveBeenCalledTimes(2)
+  expect(button.getAttribute('aria-busy')).toBe('true')
+  await act(async()=>{resolveSecond();await second})
+  expect(errorHost.querySelector('[role=status]')?.textContent).toBe('Sent')
+ }finally{act(()=>errorRoot.unmount());errorHost.remove()}
+})
+
+test('settlement after unmount is ignored without an unhandled rejection', async()=>{
+ const host=document.createElement('div');document.body.append(host)
+ const root=createRoot(host)
+ let reject!: (error:Error)=>void
+ const pending=new Promise<void>((_resolve,rejectPromise)=>{reject=rejectPromise})
+ const onConfirmError=vi.fn()
+ act(()=>root.render(<PrismSlideToConfirm hintId="help" label="Send" confirmLabel="Confirm" slideLabel="Slide" releaseLabel="Release" onConfirm={()=>pending} onConfirmError={onConfirmError}/>))
+ const button=host.querySelector('button')!
+ act(()=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:0})))
+ act(()=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:0})))
+ expect(button.getAttribute('aria-busy')).toBe('true')
+ act(()=>root.unmount())
+ await act(async()=>{reject(new Error('late'));await pending.catch(()=>undefined)})
+ expect(onConfirmError).not.toHaveBeenCalled()
+ host.remove()
+})

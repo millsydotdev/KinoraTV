@@ -21,10 +21,29 @@ const contextOkay=(context:CanvasRenderingContext2D)=>{
 
 type PixelWitness={x:number;y:number;rgba:readonly number[]}
 type FrameWitness={base:PixelWitness;grid:PixelWitness;width:number;height:number;bytes:Uint8ClampedArray}
+export type OwnedComparisonSceneConfig={
+  ownerAttribute:string
+  darkBackground:string;lightBackground:string
+  darkGrid:string;lightGrid:string
+  gridStep:number
+  pattern?:'uniform'|'select-cells'
+  columns?:number;rows?:number;verticalOffset?:number
+}
+const POPOVER_OWNED_SCENE:OwnedComparisonSceneConfig={ownerAttribute:'data-popover-parity-study',
+  darkBackground:'#25282e',lightBackground:'#e7e9ed',darkGrid:'#343941',lightGrid:'#c5c9d0',gridStep:36}
+/** Pinned glass-select-basic stage: bg-stage with its 13×7, 40px faded grid. */
+export const SELECT_OWNED_SCENE:OwnedComparisonSceneConfig={ownerAttribute:'data-select-parity-study',
+  darkBackground:'#121315',lightBackground:'#ececee',darkGrid:'#2a2b2c',lightGrid:'#d4d4d6',gridStep:40,
+  // Keep the reference grid at the h-96 demo's original 14px-below-center
+  // position while the owned source canvas extends far enough to include the
+  // open menu's full reflection/filter support. The +4px stage extension adds
+  // 2px on each side; offset -24 keeps every grid stroke at its prior position.
+  pattern:'select-cells',columns:13,rows:7,verticalOffset:-24}
+const hexRgb=(hex:string):[number,number,number]=>[1,3,5].map(index=>parseInt(hex.slice(index,index+2),16)) as [number,number,number]
 
 /** Only the actual owned comparison canvas is painted; no arbitrary DOM,
  * screenshots, network assets or synthetic substitute for missing pixels. */
-function paintBackdrop(context:CanvasRenderingContext2D,bounds:OpticalBounds,width:number,height:number,light:boolean):FrameWitness|null{
+function paintBackdrop(context:CanvasRenderingContext2D,bounds:OpticalBounds,width:number,height:number,light:boolean,config:OwnedComparisonSceneConfig):FrameWitness|null{
   if(!contextOkay(context))return null
   context.setTransform(1,0,0,1,0,0)
   context.clearRect(0,0,width,height)
@@ -32,15 +51,31 @@ function paintBackdrop(context:CanvasRenderingContext2D,bounds:OpticalBounds,wid
   if(cleared.width!==width||cleared.height!==height||cleared.data.length!==width*height*4||!contextOkay(context))return null
   for(let at=3;at<cleared.data.length;at+=4)if(cleared.data[at]!==0)return null
 
-  const base=light?[231,233,237]:[37,40,46]
-  const grid=light?[197,201,208]:[52,57,65]
+  const background=light?config.lightBackground:config.darkBackground
+  const gridColor=light?config.lightGrid:config.darkGrid
+  const base=hexRgb(background),grid=hexRgb(gridColor)
   context.setTransform(width/bounds.width,0,0,height/bounds.height,0,0)
   context.globalAlpha=1;context.globalCompositeOperation='source-over'
-  context.fillStyle=light?'#e7e9ed':'#25282e';context.fillRect(0,0,bounds.width,bounds.height)
-  context.strokeStyle=light?'#c5c9d0':'#343941';context.lineWidth=1;context.beginPath()
-  for(let x=.5;x<bounds.width;x+=36){context.moveTo(x,0);context.lineTo(x,bounds.height)}
-  for(let y=.5;y<bounds.height;y+=36){context.moveTo(0,y);context.lineTo(bounds.width,y)}
-  context.stroke()
+  context.fillStyle=background;context.fillRect(0,0,bounds.width,bounds.height)
+  context.strokeStyle=gridColor;context.lineWidth=1
+  if(config.pattern==='select-cells'){
+    const columns=config.columns??13,rows=config.rows??7,step=config.gridStep
+    const startX=(bounds.width-columns*step)/2,startY=(bounds.height-rows*step)/2+(config.verticalOffset??0)
+    for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){
+      const distance=Math.hypot((column-(columns-1)/2)/(columns/2),(row-(rows-1)/2)/(rows/2))
+      const fade=Math.min(1,Math.max(0,(1-distance)/.45))
+      if(fade<=0)continue
+      const x=startX+column*step,y=startY+row*step
+      context.globalAlpha=fade;context.beginPath();context.moveTo(x+.5,y+.5);context.lineTo(x+step,y+.5)
+      context.moveTo(x+.5,y+.5);context.lineTo(x+.5,y+step);context.stroke()
+    }
+    context.globalAlpha=1
+  }else{
+    context.beginPath()
+    for(let x=.5;x<bounds.width;x+=config.gridStep){context.moveTo(x,0);context.lineTo(x,bounds.height)}
+    for(let y=.5;y<bounds.height;y+=config.gridStep){context.moveTo(0,y);context.lineTo(bounds.width,y)}
+    context.stroke()
+  }
   if(!contextOkay(context))return null
   const frame=context.getImageData(0,0,width,height)
   if(frame.width!==width||frame.height!==height||frame.data.length!==width*height*4||!contextOkay(context))return null
@@ -48,8 +83,15 @@ function paintBackdrop(context:CanvasRenderingContext2D,bounds:OpticalBounds,wid
   const sx=width/bounds.width,sy=height/bounds.height
   const nearGrid=(x:number,y:number)=>{
     const dx=(x+.5)/sx-.5,dy=(y+.5)/sy-.5
-    return Math.abs(dx-36*Math.round(dx/36))<=.5+.5/sx+.01||
-      Math.abs(dy-36*Math.round(dy/36))<=.5+.5/sy+.01
+    if(config.pattern==='select-cells'){
+      const columns=config.columns??13,rows=config.rows??7,step=config.gridStep
+      const startX=(bounds.width-columns*step)/2,startY=(bounds.height-rows*step)/2+(config.verticalOffset??0)
+      const onX=Math.abs((dx-startX)-step*Math.round((dx-startX)/step))<=.5+.5/sx+.01
+      const onY=Math.abs((dy-startY)-step*Math.round((dy-startY)/step))<=.5+.5/sy+.01
+      return onX||onY
+    }
+    return Math.abs(dx-config.gridStep*Math.round(dx/config.gridStep))<=.5+.5/sx+.01||
+      Math.abs(dy-config.gridStep*Math.round(dy/config.gridStep))<=.5+.5/sy+.01
   }
   for(let at=0;at<frame.data.length;at+=4){
     if(frame.data[at+3]!==255)return null
@@ -168,7 +210,7 @@ function visibleAncestry(source:HTMLCanvasElement){
  * The source canvas is a direct child of its exact mounted comparison owner.
  * It publishes only a verified frame and retires even a same-snapshot ABA
  * before a renderer may sample it. */
-export function useOwnedPopoverScene(light:boolean){
+export function useOwnedPopoverScene(light:boolean,config:OwnedComparisonSceneConfig=POPOVER_OWNED_SCENE){
   const owner=useRef<HTMLElement>(null),canvas=useRef<HTMLCanvasElement>(null)
   const lostSource=useRef<HTMLCanvasElement|null>(null),revision=useRef(0)
   const [scene,setScene]=useState<PrismOpticalScene|null>(null)
@@ -181,7 +223,7 @@ export function useOwnedPopoverScene(light:boolean){
     const getBounds=()=>boundsOf(source)
     const registered=()=>live&&canvas.current===source&&owner.current===host&&source.ownerDocument===doc&&
       source.isConnected&&host.isConnected&&source.parentElement===host&&doc.documentElement.contains(host)&&
-      host.hasAttribute('data-popover-parity-study')&&doc.visibilityState!=='hidden'&&visibleAncestry(source)
+      host.hasAttribute(config.ownerAttribute)&&doc.visibilityState!=='hidden'&&visibleAncestry(source)
     const retire=()=>{active?.abort();active=null;disposeFrame();disposeFrame=()=>{};if(live)setScene(null)}
     const healthy=(context:CanvasRenderingContext2D)=>{
       if(contextOkay(context))return true
@@ -217,7 +259,7 @@ export function useOwnedPopoverScene(light:boolean){
         const other=ownWrites.filter(record=>!(record.type==='attributes'&&record.target===source&&
           (record.attributeName==='width'||record.attributeName==='height')))
         if(relevant(other,chain,ancestry(source)))return
-        const frame=paintBackdrop(context,bounds,width,height,light)
+        const frame=paintBackdrop(context,bounds,width,height,light,config)
         if(!healthy(context)||!frame||lostSource.current===source||!registered()||source.width!==width||source.height!==height||
           !sameBounds(getBounds(),bounds)||!sameBounds(boundsOf(host),bounds)||relevant(observer.takeRecords(),chain,ancestry(source)))return
         const controller=new AbortController(),exactChain=chain
@@ -287,6 +329,6 @@ export function useOwnedPopoverScene(light:boolean){
       vv?.removeEventListener('resize',schedule);vv?.removeEventListener('scroll',schedule)
       doc.removeEventListener('visibilitychange',schedule)
     }
-  },[light])
+  },[light,config])
   return {owner,canvas,scene}
 }

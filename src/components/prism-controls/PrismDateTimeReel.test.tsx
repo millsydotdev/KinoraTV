@@ -28,6 +28,60 @@ test('validates Gregorian civil date/time values without timezone conversion',()
   expect(parseDateTimeValue('2101-01-01T00:00')).toBeNull()
 })
 
+test('uncontrolled form reset keeps the implicit default from this mode lifecycle',()=>{
+  vi.useFakeTimers()
+  const first = new Date(2026, 11, 25, 9, 1, 0, 0)
+  vi.setSystemTime(first)
+  const datePart = (date:Date) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
+  const form = document.body.appendChild(document.createElement('form'))
+  const root = createRoot(form)
+  const changed = vi.fn()
+  const render = (locale='en-US') => act(() => root.render(<DateTimeReel mode="datetime" value={undefined} onChange={changed}
+    locale={locale} label="Schedule" name="schedule-time" minuteStep={5}/>))
+  try {
+    render()
+    const original = `${datePart(first)}T09:00`
+    const field = () => form.querySelector<HTMLInputElement>('input[name="schedule-time"]')!
+    expect(field().value).toBe(original)
+    const minute = form.querySelector<HTMLElement>('[role=spinbutton][data-field=minute]')!
+    act(() => minute.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true})))
+    expect(field().value).toBe(`${datePart(first)}T09:05`)
+
+    vi.setSystemTime(new Date(first.getFullYear(), first.getMonth(), first.getDate(), 9, 12, 0, 0))
+    render('de-DE')
+    act(() => form.dispatchEvent(new Event('reset',{bubbles:true,cancelable:true})))
+    expect(changed).toHaveBeenLastCalledWith(original)
+    expect(field().value).toBe(original)
+  } finally {
+    act(() => root.unmount())
+    form.remove()
+    vi.useRealTimers()
+  }
+})
+
+test('an uncontrolled mode transition captures one new implicit default for the new mode',()=>{
+  vi.useFakeTimers()
+  const first = new Date(2026, 11, 25, 9, 1, 0, 0)
+  vi.setSystemTime(first)
+  const form = document.body.appendChild(document.createElement('form'))
+  const root = createRoot(form)
+  const render = (mode:'datetime'|'time') => act(() => root.render(<DateTimeReel mode={mode} value={undefined} onChange={()=>{}}
+    locale="en-US" label="Schedule" name="schedule-time" minuteStep={5}/>))
+  try {
+    render('datetime')
+    vi.setSystemTime(new Date(first.getFullYear(), first.getMonth(), first.getDate(), 11, 7, 0, 0))
+    render('time')
+    expect(form.querySelector<HTMLInputElement>('input[name="schedule-time"]')?.value).toBe('11:05')
+    vi.setSystemTime(new Date(first.getFullYear(), first.getMonth(), first.getDate(), 12, 22, 0, 0))
+    render('time')
+    expect(form.querySelector<HTMLInputElement>('input[name="schedule-time"]')?.value).toBe('11:05')
+  } finally {
+    act(() => root.unmount())
+    form.remove()
+    vi.useRealTimers()
+  }
+})
+
 test('keyboard edits preserve calendar validity and disabled reels do not commit',()=>{
   const host=document.createElement('div');document.body.append(host)
   const root=createRoot(host);const change=vi.fn()

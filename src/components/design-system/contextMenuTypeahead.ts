@@ -27,14 +27,14 @@ function logicalLabel(node: HTMLElement, scope: HTMLElement): string {
   // The actual rendered label excludes the separate shortcut hint, chevron
   // and icon. Do not search hidden content or a foreign nested item's label.
   const label = node.querySelector<HTMLElement>('.ds-context-label')
-  if (!label || label.closest('[role="menuitem"]') !== node || !visibleWithin(label, scope)) return ''
+  if (!label || label.closest('[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]') !== node || !visibleWithin(label, scope)) return ''
   return (label.textContent ?? '').trim().replace(/\s+/gu, ' ').normalize('NFKC').toLocaleLowerCase()
 }
 
 function candidatesIn(scope: HTMLElement): Candidate[] {
-  return [...scope.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  return [...scope.querySelectorAll<HTMLElement>('[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]')]
     .filter(item => item.closest('[role="menu"]') === scope &&
-      !item.matches('[disabled],:disabled,[aria-disabled="true"]') && visibleWithin(item, scope))
+      (item.getAttribute('role') === 'menuitemradio' || !item.matches('[disabled],:disabled,[aria-disabled="true"]')) && visibleWithin(item, scope))
     .map(element => ({ element, label: logicalLabel(element, scope) }))
     .filter(item => item.label.length > 0)
 }

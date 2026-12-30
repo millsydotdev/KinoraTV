@@ -1,0 +1,35 @@
+.kp-segmented-control {
+  position:relative;display:inline-flex;align-items:center;gap:4px;max-inline-size:100%;
+  padding:4px;border-radius:999px;box-sizing:border-box;
+  color:var(--text-primary,var(--text));
+  background:var(--segmented-track-surface,var(--surface-2));
+  box-shadow:inset 0 0 0 1px var(--segmented-edge,var(--line));
+}
+.kp-segmented-control[data-orientation='vertical'] {flex-direction:column;align-items:stretch;border-radius:20px}
+.kp-segmented-option {position:relative;display:inline-flex;min-inline-size:0}
+.kp-segmented-native {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.kp-segmented-choice {
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-inline-size:44px;border:0;border-radius:999px;padding-inline:12px;
+  color:var(--text-muted,var(--text-secondary));background:transparent;
+  font:inherit;font-weight:600;white-space:nowrap;cursor:pointer;
+  transition:color 200ms ease,background-color 200ms ease;
+}
+.kp-segmented-control[data-size='sm'] .kp-segmented-choice {min-block-size:28px;padding-inline:12px;font-size:12px;gap:6px}
+.kp-segmented-control[data-size='md'] .kp-segmented-choice {min-block-size:32px;padding-inline:14px;font-size:13px;gap:6px}
+.kp-segmented-control[data-size='lg'] .kp-segmented-choice {min-block-size:40px;padding-inline:16px;font-size:14px;gap:8px}
+.kp-segmented-control[data-orientation='vertical'] .kp-segmented-choice {inline-size:100%;justify-content:flex-start}
+.kp-segmented-choice[aria-checked='true'] {background:var(--segmented-lens-surface,var(--surface-elevated));color:var(--text-primary,var(--text))}
+.kp-segmented-choice:focus-visible {outline:var(--focus-width,2px) solid var(--focus-color,var(--focus));outline-offset:0;z-index:1}
+.kp-segmented-choice:disabled {opacity:.64;cursor:not-allowed}
+.kp-segmented-icon {display:grid;place-items:center;flex:none}
+.kp-segmented-label {min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:reduce) {.kp-segmented-choice {transition:none}}
+@media (max-width:359px) {
+  .kp-segmented-control[data-responsive][data-size='lg'] .kp-segmented-choice {min-block-size:28px;padding-inline:12px;font-size:12px;gap:6px}
+}
+@media (forced-colors:active) {
+  .kp-segmented-control {background:Canvas;box-shadow:inset 0 0 0 1px CanvasText}
+  .kp-segmented-choice[aria-checked='true'] {background:Highlight;color:HighlightText}
+  .kp-segmented-choice:focus-visible {outline-color:Highlight}
+}

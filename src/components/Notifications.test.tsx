@@ -49,6 +49,16 @@ async function renderProviders() {
 }
 
 describe('unified toast and notification provider', () => {
+  it('keeps the reference toast study at the pinned top end placement', async () => {
+    await act(async () => root.render(
+      <NotificationProvider toastPlacement="top-end">
+        <ToastProvider><Harness /></ToastProvider>
+      </NotificationProvider>,
+    ))
+
+    expect(host.querySelector('.ds-toast-stack')?.getAttribute('data-toast-placement')).toBe('top-end')
+  })
+
   it('stores a legacy toast once and delivers it only in the in-app live region', async () => {
     await renderProviders()
     await act(async () => host.querySelector<HTMLButtonElement>('#send-toast')!.click())

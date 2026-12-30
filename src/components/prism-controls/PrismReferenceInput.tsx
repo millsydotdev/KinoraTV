@@ -5,6 +5,8 @@ import { PrismOpticalSurface, type PrismOpticalScene } from './PrismOpticalSurfa
 import { useInputOpticalRole,type InputRoleLease } from './referenceInputMaterial'
 import './PrismReferenceInput.css'
 
+const INPUT_SHAKE_EASE = 'cubic-bezier(.42,0,1,1)'
+
 export const referenceInputSizes = {
   small: { height: 32, padding: 12, icon: 14, font: 13 },
   medium: { height: 40, padding: 16, icon: 16, font: 14 },
@@ -150,9 +152,10 @@ export const PrismReferenceInput = forwardRef<HTMLInputElement, PrismReferenceIn
     if (!field || (!repeated && !changed) || !policy.motion || typeof field.animate !== 'function') return
     const active: Animation[] = []
     active.push(field.animate([
-      { transform: 'translateX(0px)' }, { transform: 'translateX(-2px)' }, { transform: 'translateX(2px)' },
-      { transform: 'translateX(-2px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(0px)' },
-    ], { duration: 200, easing: 'ease-in' }))
+      { transform: 'translateX(0px)', easing: INPUT_SHAKE_EASE }, { transform: 'translateX(-2px)', easing: INPUT_SHAKE_EASE },
+      { transform: 'translateX(2px)', easing: INPUT_SHAKE_EASE }, { transform: 'translateX(-2px)', easing: INPUT_SHAKE_EASE },
+      { transform: 'translateX(2px)', easing: INPUT_SHAKE_EASE }, { transform: 'translateX(0px)', easing: INPUT_SHAKE_EASE },
+    ], { duration: 200 }))
     const pill = field.querySelector<HTMLElement>('.ds-field-error')
     // The native validation message remains visually readable while invalid.
     // A transient decorative presentation may leave; this semantic alert may not.

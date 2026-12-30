@@ -3,7 +3,7 @@ import type { ButtonProps } from '../design-system/Button'
 import type { GlassLayerProps } from '../../vendor/liquid-glass-source/glass-layer'
 import { useOpticalLayerSettings } from '../OpticalSearchLayer'
 import { PrismButton } from './PrismControls'
-import { playSourceOpticalFace,PLAY_SOURCE_OPTICS,PLAY_FIXED_PRESS_LIFT,PLAY_PRESS_FLASH } from './playSourceOpticalFace'
+import { playSourceLayerProps } from './playSourceOpticalFace'
 import './labPlaySourceButton.css'
 
 // Optical composition adapted from bilalgursen/liquid-glass, GlassButton (MIT),
@@ -18,29 +18,20 @@ const GlassLayer = lazy<ComponentType<GlassLayerProps>>(() =>
 /** Lab-only: native Button still owns every action, focus and disabled state. */
 export function LabPlaySourceButton({ sourceOptics, ...props }: ButtonProps & { sourceOptics: boolean }) {
   const glass = useOpticalLayerSettings('playbackControls')
-  const optical = sourceOptics && glass && !props.disabled && !props.loading
-  const face = glass ? playSourceOpticalFace(glass.tint, glass.blur) : null
+  // Match GlassButton's disabled state: keep its static material mounted and
+  // let GlassLayer's native disabled guard suppress hover/press interaction.
+  // Loading is a Kinora-only state with no pinned stock counterpart.
+  const optical = sourceOptics && glass !== null && !props.loading
   return (
     <PrismButton
       {...props}
       data-prism-role="playbackControls"
       data-lab-source-play={sourceOptics ? '' : undefined}
       data-glass-host={optical ? '' : undefined}
-      decoration={optical && face ? (
+      decoration={optical ? (
         <Suspense fallback={null}>
           <GlassLayer
-            material="clear"
-            surface="liquid"
-            backdrop=".kp-lab-optical-stage"
-            tint={face.tint}
-            blur={face.blur}
-            // Fixed native hit target; the actual lens expands and lights under
-            // a press. Existing Lab pull owns movement, not the optical layer.
-            swell={false}
-            fixedPressLift={PLAY_FIXED_PRESS_LIFT}
-            flash={PLAY_PRESS_FLASH}
-            optics={PLAY_SOURCE_OPTICS}
-            pull={false}
+            {...playSourceLayerProps('.kp-lab-optical-stage')}
             live={false}
           />
         </Suspense>

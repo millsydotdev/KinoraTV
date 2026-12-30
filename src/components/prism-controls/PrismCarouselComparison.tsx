@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type MouseEvent } from 'react'
 import { Icon } from '../Icon'
+import { Carousel, CarouselContent, CarouselItem, CarouselViewport, type CarouselController } from '@ui-sdk/react/carousel'
 import { PrismSceneDecoration, usePrismSceneRole, type PrismSceneOptions } from './PrismSceneDecoration'
 import type { PrismOpticalScene } from './PrismOpticalSurface'
 import { stepNativeSpring } from './prismNativeMotion'
@@ -49,16 +50,34 @@ function WatermelonScene({ index }: { index: number }) {
 }
 
 type ControlOptics = Pick<PrismSceneOptions,'material'|'profile'|'tint'|'tintAmount'|'frost'>
-export function PrismCarouselComparison({ compact=false, scene, controlOptics, paginationOptics }: {
+export function PrismCarouselComparison({ compact=false, stockFixture, scene, controlOptics, paginationOptics, page, defaultPage, onPageChange, loop=false, orientation='horizontal', controller }: {
+  /** The current slide, numbered from one. Supplying it makes selection controlled. */
+  page?: number
+  /** The initial slide, numbered from one, when `page` is not supplied. */
+  defaultPage?: number
+  /** Reports user or autoplay page requests, numbered from one. */
+  onPageChange?: (page: number) => void
+  /** Allows manual previous/next navigation to wrap at either end. */
+  loop?: boolean
+  /** Selects the main axis and matching arrow keys, as in the pinned carousel API. */
+  orientation?: 'horizontal' | 'vertical'
+  /** Optional controller created by @ui-sdk/react/carousel. */
+  controller?: CarouselController
   controlOptics?: ControlOptics
   paginationOptics?: ControlOptics
   compact?: boolean
+  /** Exact Lab-only control ownership variants for the pinned basic demos. */
+  stockFixture?: 'horizontal' | 'vertical'
   scene?: PrismOpticalScene
 } = {}) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const compactMode = compact || stockFixture === 'horizontal'
+  const initialPage = stockFixture ? 2 : compact ? 2 : 3
   // Keep the existing Lab controls and start slide. The compact specimen
   // uses the second page (the demo page numbers start at one).
-  const [selected, setSelected] = useState(compact ? 1 : 2)
+  const normalizePage = (value: number) => Math.min(BACKDROPS.length, Math.max(1, Number.isFinite(value) ? Math.trunc(value) : 1))
+  const [uncontrolledPage, setUncontrolledPage] = useState(() => normalizePage(defaultPage ?? initialPage))
+  const selected = normalizePage(page ?? uncontrolledPage) - 1
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce')
   const [rotationEnabled, setRotationEnabled] = useState(false)
   const [rotationChanged, setRotationChanged] = useState(false)
@@ -71,7 +90,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
   useLayoutEffect(() => {
     if (!rotationChanged) return
     const glyph = symbolRef.current
-    const owner = glyph?.closest('.kp-carousel-compact-play[data-disc-light]')
+    const owner = glyph?.closest('.kp-carousel-compact-play[data-disc-light], .kp-carousel-stock-horizontal-controls')
     const plane = owner?.querySelector('canvas[data-optical-ready]')
     const consume = () => {
       if (symbolRef.current !== glyph) return
@@ -110,7 +129,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
       glyph.removeEventListener('animationcancel',done)
       glyph.removeAttribute('data-arriving')
     }
-  }, [rotationEnabled, rotationChanged, reducedMotion, hidden, compact])
+  }, [rotationEnabled, rotationChanged, reducedMotion, hidden, compactMode])
   const [stageOwner, setStageOwner] = useState<HTMLDivElement | null>(null)
   const [sceneCanvas, setSceneCanvas] = useState<HTMLCanvasElement | null>(null)
   const [stageScene, setStageScene] = useState<PrismOpticalScene | null>(null)
@@ -118,6 +137,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
   const homeControls = usePrismSceneRole('homeControls', Boolean(backdrop))
   const rotationCurrent = useRef(false)
   const selectedCurrent = useRef(selected)
+  selectedCurrent.current = selected
   const pendingTabFocus = useRef<{ origin: HTMLButtonElement; next: number } | null>(null)
   const wheel = useRef({ distance: 0, lastAt: -Infinity, consumed: false })
   const suppressedOwners = useRef(new Map<string, number>())
@@ -126,7 +146,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
   const ignoredPrimary = useRef(new Map<string, number>())
   const lastPrimaryRelease = useRef<number|null>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const pointer = useRef<{ id: number; selectedAtStart: number; startX: number; startY: number; startAt: number; lastX: number; pitch: number; direction: CarouselDirection; measured: boolean; origin: number; takeup: number; samples: DragPoint[]; kind: string; horizontalDrag: boolean; verticalGesture: boolean } | null>(null)
+  const pointer = useRef<{ id: number; selectedAtStart: number; startX: number; startY: number; startAt: number; lastX: number; pitch: number; direction: CarouselDirection; orientation:'horizontal'|'vertical'; measured: boolean; origin: number; takeup: number; samples: DragPoint[]; kind: string; horizontalDrag: boolean; verticalGesture: boolean } | null>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const currentRef = useRef<HTMLDivElement>(null)
   const bendStartRef = useRef<HTMLCanvasElement>(null)
@@ -170,16 +190,22 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
       resetTrack()
     }
   }, [])
-  useLayoutEffect(() => resetTrack(), [compact])
+  useLayoutEffect(() => resetTrack(), [compactMode])
   const moveTo = (index: number, focusFrom?: HTMLButtonElement) => {
     resetTrack()
     rotate(false)
-    const next = ((index % BACKDROPS.length) + BACKDROPS.length) % BACKDROPS.length
+    const requested = Math.trunc(index)
+    const next = loop
+      ? ((requested % BACKDROPS.length) + BACKDROPS.length) % BACKDROPS.length
+      : Math.min(BACKDROPS.length-1,Math.max(0,requested))
     // This focus request belongs to the currently focused physical tab, not
     // to a future RAF. Even the same selected index cannot revive it.
     pendingTabFocus.current = focusFrom && next !== selectedCurrent.current ? { origin: focusFrom, next } : null
+    if (next === selectedCurrent.current) return
+    onPageChange?.(next + 1)
+    if (page !== undefined) return
     selectedCurrent.current = next
-    setSelected(next)
+    setUncontrolledPage(next + 1)
   }
   useLayoutEffect(() => {
     const request = pendingTabFocus.current
@@ -256,14 +282,17 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
       // cycles back to the same index before the first horizontal move.
       if (pointer.current) resetTrack()
       const next = (selectedCurrent.current + 1) % BACKDROPS.length
-      selectedCurrent.current = next
-      setSelected(next)
+      onPageChange?.(next + 1)
+      if (page === undefined) {
+        selectedCurrent.current = next
+        setUncontrolledPage(next + 1)
+      }
     }, delay)
     return () => {
       window.clearTimeout(timer)
       remaining.current = advanced ? 3000 : Math.max(0,delay - (performance.now()-start))
     }
-  }, [rotationEnabled, reducedMotion, hovered, hidden, selected])
+  }, [rotationEnabled, reducedMotion, hovered, hidden, selected, page, onPageChange])
   useEffect(() => () => {
     window.cancelAnimationFrame(springFrame.current)
     pendingTabFocus.current = null
@@ -378,8 +407,9 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     if (!panel) return
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey || !event.cancelable) return
-      const result = carouselWheelStep(wheel.current, event.deltaX, event.deltaY, event.deltaMode,
-        performance.now(), panel.clientWidth, carouselDirection(panel))
+      const vertical = orientation === 'vertical'
+      const result = carouselWheelStep(wheel.current, vertical ? event.deltaY : event.deltaX, vertical ? event.deltaX : event.deltaY, event.deltaMode,
+        performance.now(), vertical ? panel.clientHeight : panel.clientWidth, vertical ? 'ltr' : carouselDirection(panel))
       wheel.current = result.state
       if (!result.horizontal) return
       event.preventDefault()
@@ -387,7 +417,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     }
     panel.addEventListener('wheel', onWheel, { passive: false })
     return () => panel.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [orientation])
   const returnTrackToCenter = (x: number, velocity: number) => {
     window.cancelAnimationFrame(springFrame.current)
     const track = trackRef.current
@@ -420,14 +450,16 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     // difference, even when a new pointer interrupts a moving spring.
     const before = track?.querySelector('.kp-carousel-side-before')?.getBoundingClientRect()
     const after = track?.querySelector('.kp-carousel-side-after')?.getBoundingClientRect()
-    return before?.width && after?.width
-      ? Math.abs((after.left + after.right) - (before.left + before.right)) / 4 : 0
+    if (!before || !after) return 0
+    return orientation === 'vertical'
+      ? before.height && after.height ? Math.abs((after.top + after.bottom) - (before.top + before.bottom)) / 4 : 0
+      : before.width && after.width ? Math.abs((after.left + after.right) - (before.left + before.right)) / 4 : 0
   }
   // A coordinate belongs to the original layout. A new column width or
   // direction must never turn a held drag into navigation on release.
   const validDragSpace = (panel: HTMLElement, gesture: NonNullable<typeof pointer.current>) => {
     const now = measuredSpacing()
-    if (selectedCurrent.current !== gesture.selectedAtStart || carouselDirection(panel) !== gesture.direction ||
+    if (selectedCurrent.current !== gesture.selectedAtStart || carouselDirection(panel) !== gesture.direction || orientation !== gesture.orientation ||
         (gesture.measured ? !Number.isFinite(now) || Math.abs(now-gesture.pitch) > .25 : now > 0)) {
       resetTrack()
       return false
@@ -455,7 +487,8 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     springFrame.current = 0
     const track = trackRef.current
     const origin = parseFloat(track?.style.getPropertyValue('--kp-carousel-drag-offset') ?? '') || 0
-    const width = track?.querySelector<HTMLElement>('.kp-carousel-active-slide')?.offsetWidth ?? 0
+    const activeSlide = track?.querySelector<HTMLElement>('.kp-carousel-active-slide')
+    const width = orientation === 'vertical' ? activeSlide?.offsetHeight ?? 0 : activeSlide?.offsetWidth ?? 0
     const spacing = measuredSpacing()
     const measured = Number.isFinite(spacing) && spacing>0
     const pitch = measured ? spacing :
@@ -463,22 +496,22 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     const now = event.nativeEvent.timeStamp
     // Both full and compact strips use the same contact distance.
     // Legacy narrow projected thumbnails retain their direct mapping.
-    const takeup = measured && (compact || spacing > width) ? (kind==='mouse' ? 4 : 8) : 0
-    pointer.current = { id:event.pointerId, selectedAtStart:selectedCurrent.current, kind, pitch, direction:carouselDirection(event.currentTarget),
-      measured, origin, takeup, samples:[{at:now,x:event.clientX}],
-      startX: event.clientX, startY: event.clientY, startAt: now, lastX: event.clientX,
+    const takeup = measured && (compactMode || spacing > width) ? (kind==='mouse' ? 4 : 8) : 0
+    pointer.current = { id:event.pointerId, selectedAtStart:selectedCurrent.current, kind, pitch, direction:carouselDirection(event.currentTarget), orientation,
+      measured, origin, takeup, samples:[{at:now,x:orientation === 'vertical' ? event.clientY : event.clientX}],
+      startX: event.clientX, startY: event.clientY, startAt: now, lastX: orientation === 'vertical' ? event.clientY : event.clientX,
       horizontalDrag: false, verticalGesture: false }
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const gesture = pointer.current
     if (!gesture || gesture.id !== event.pointerId || !validDragSpace(event.currentTarget, gesture)) return
-    const dx = event.clientX - gesture.startX
-    const dy = event.clientY - gesture.startY
-    gesture.lastX = event.clientX
+    const dx = gesture.orientation === 'vertical' ? event.clientY - gesture.startY : event.clientX - gesture.startX
+    const dy = gesture.orientation === 'vertical' ? event.clientX - gesture.startX : event.clientY - gesture.startY
+    gesture.lastX = gesture.orientation === 'vertical' ? event.clientY : event.clientX
     const samples = event.nativeEvent.getCoalescedEvents?.()
     for (const point of samples?.length ? samples : [event.nativeEvent]) {
       if (point.timeStamp <= gesture.samples.at(-1)!.at) continue
-      gesture.samples.push({at:point.timeStamp,x:point.clientX})
+      gesture.samples.push({at:point.timeStamp,x:gesture.orientation === 'vertical' ? point.clientY : point.clientX})
       if (gesture.samples.length > 20) gesture.samples.shift()
     }
     const slop = gesture.takeup || 10
@@ -487,8 +520,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
       if (!gesture.horizontalDrag && typeof event.currentTarget.setPointerCapture === 'function') {
         try { event.currentTarget.setPointerCapture(event.pointerId) } catch { resetTrack(); return }
       }
-      // Native vertical touch scrolling is not carousel navigation.
-      // Stop autoplay only after the gesture commits to horizontal drag.
+      // Stop autoplay only after a primary-axis gesture commits.
       rotate(false)
       // Move the origin exactly once. Subsequent reversals follow the hand
       // immediately, without a second gap around the original press point.
@@ -517,21 +549,21 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     if (!gesture || gesture.id !== event.pointerId || !validDragSpace(event.currentTarget, gesture)) return
     pointer.current = null
     const canceled = event.type !== 'pointerup'
-    const endX = canceled ? gesture.lastX : event.clientX
-    const endY = canceled ? gesture.startY : event.clientY
-    const dx = endX - gesture.startX
-    const dy = endY - gesture.startY
+    const endX = canceled ? gesture.lastX : gesture.orientation === 'vertical' ? event.clientY : event.clientX
+    const endY = gesture.orientation === 'vertical' ? event.clientX - gesture.startX : canceled ? 0 : event.clientY - gesture.startY
+    const dx = endX - (gesture.orientation === 'vertical' ? gesture.startY : gesture.startX)
+    const dy = endY
     const direction = gesture.direction
     const limit = gesture.pitch || 120
     const travel = gesture.horizontalDrag ? Math.max(-limit, Math.min(limit, gesture.origin + dx)) : gesture.origin
     const speed = canceled || !gesture.horizontalDrag ? 0 : carouselReleaseSpeed(gesture.samples, event.nativeEvent.timeStamp)
     const delta = canceled || gesture.verticalGesture ? 0 : gesture.pitch
-      ? (gesture.horizontalDrag ? carouselDestination(travel, speed, gesture.pitch, direction) : 0)
-      : carouselSwipeDelta(dx, dy, dx / Math.max(1,event.nativeEvent.timeStamp-gesture.startAt), direction)
+      ? (gesture.horizontalDrag ? carouselDestination(travel, speed, gesture.pitch, gesture.orientation === 'vertical' ? 'ltr' : direction) : 0)
+      : carouselSwipeDelta(dx, dy, dx / Math.max(1,event.nativeEvent.timeStamp-gesture.startAt), gesture.orientation === 'vertical' ? 'ltr' : direction)
     if (gesture.horizontalDrag || gesture.verticalGesture || delta || canceled) suppressedOwners.current.set(pointerKind(event),event.pointerId)
     if (delta) moveTo(selectedCurrent.current + delta)
     // Rebase the new centre under the same physical point on handoff.
-    const offset = travel + delta * gesture.pitch * (direction === 'ltr' ? 1 : -1)
+    const offset = travel + delta * gesture.pitch * (gesture.orientation === 'vertical' || direction === 'ltr' ? 1 : -1)
     if (offset) trackRef.current?.style.setProperty('--kp-carousel-drag-offset', `${offset}px`)
     returnTrackToCenter(offset, offset ? speed * 1000 : 0)
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
@@ -561,11 +593,11 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     let next: number | undefined
     const direction = carouselDirection(event.currentTarget)
-    const delta = carouselTabDelta(event.key, direction)
+    const delta = carouselTabDelta(event.key, direction, orientation)
     // A roving tab may still own focus after autoplay changed the selected slide.
     const focusedIndex = tabRefs.current.findIndex(node => node === event.target)
     if (focusedIndex < 0) return
-    if (delta) next = (focusedIndex + delta + BACKDROPS.length) % BACKDROPS.length
+    if (delta) next = focusedIndex + delta
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = BACKDROPS.length - 1
     if (next === undefined) return
@@ -578,7 +610,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const delta = carouselTabDelta(event.key, carouselDirection(event.currentTarget))
+    const delta = carouselTabDelta(event.key, carouselDirection(event.currentTarget), orientation)
     const next = delta ? selectedCurrent.current + delta : event.key === 'Home' ? 0 :
       event.key === 'End' ? BACKDROPS.length - 1 : undefined
     if (next === undefined) return
@@ -587,7 +619,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     moveTo(next)
   }
   const neighborCopy = <span aria-hidden="true" className="kp-carousel-copy"><strong>Watermelon</strong><span>Not just a fruit</span></span>
-  const pageIndicators = <div id={tablistId} className="kp-carousel-tabs" data-playing={rotationEnabled||undefined} data-paused={(hovered||hidden)||undefined} role="tablist" aria-label="Hero slides" onKeyDown={onTabKeyDown}>
+  const pageIndicators = <div id={tablistId} className="kp-carousel-tabs" data-playing={rotationEnabled||undefined} data-paused={(hovered||hidden)||undefined} role="tablist" aria-orientation={orientation} aria-label="Hero slides" onKeyDown={onTabKeyDown}>
     {BACKDROPS.map((_, index) => <button key={index} ref={node => { tabRefs.current[index] = node }} id={`${uid}-tab-${index}`} type="button" role="tab" aria-label={`Slide ${index + 1}`} aria-selected={selected === index} aria-controls={panelId} tabIndex={selected === index ? 0 : -1} onClick={() => moveTo(index)}>{rotationEnabled && selected===index && <span aria-hidden="true" className="kp-carousel-progress"/>}</button>)}
   </div>
   // The rotating disc transmits the scene below it. It is a separate
@@ -600,7 +632,7 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
     aria-label={reducedMotion ? 'Slide rotation disabled for reduced motion' : rotationEnabled ? 'Pause slide rotation' : 'Start slide rotation'}
     title={reducedMotion ? 'Automatic rotation is off for reduced motion' : undefined}
     onClick={()=>{if(!reducedMotion&&!hidden)rotate(!rotationCurrent.current)}}>
-    {compact ? <span ref={symbolRef} key={rotationEnabled ? "pause" : "play"} className="kp-rotation-symbol" data-swapped={rotationChanged||undefined}>
+    {compactMode ? <span ref={symbolRef} key={rotationEnabled ? "pause" : "play"} className="kp-rotation-symbol" data-swapped={rotationChanged||undefined}>
       {rotationEnabled ?
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
         <rect x="4" y="4" width="6" height="16" rx="2.5" />
@@ -608,16 +640,23 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
       </svg> :
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
         {/* Three rounded turns around the play triangle's optical centre. */}
-        <path d="M5 12C5 4.1 5.7 2.6 12 6.1L16.2 8.5Q21.9 12 16.2 15.5L12 17.9C5.7 21.4 5 19.9 5 12Z" />
+        <path d="M18.8906 12.846C18.5371 14.189 16.8667 15.138 13.5257 17.0361C10.296 18.8709 8.6812 19.7884 7.37983 19.4196C6.8418 19.2671 6.35159 18.9776 5.95624 18.5787C5 17.6139 5 15.7426 5 12C5 8.2574 5 6.3861 5.95624 5.42132C6.35159 5.02245 6.8418 4.73288 7.37983 4.58042C8.6812 4.21165 10.296 5.12907 13.5257 6.96393C16.8667 8.86197 18.5371 9.811 18.8906 11.154C19.0365 11.7084 19.0365 12.2916 18.8906 12.846Z" />
       </svg>}
     </span> : <Icon name={rotationEnabled ? 'pause' : 'playOutline'} size={18} stroke={1.5} />}
   </button>
   return <section className="kp-lab-carousel-comparison" data-sample="carousel" aria-label="Kinora Home carousel comparison study">
-    {!compact && <header className="kp-carousel-study-heading">
+    {!compactMode && !stockFixture && <header className="kp-carousel-study-heading">
       <h2>Carousel · Kinora Home interaction</h2>
       <p>Same seven scenes and selected index as the reference. This Lab-only candidate starts stopped, with opt-in rotation, pointer and trackpad gestures, and native side preview controls. Additional Previous and Next buttons are Kinora-only; Home and Streaming are unchanged.</p>
     </header>}
-    <div id={stageId} ref={setStageOwner} className="kp-carousel-reference-stage" data-compact={compact || undefined} data-external-scene={scene ? "" : undefined} data-reference-stage="fine-grid" data-reduced-motion={reducedMotion || undefined}
+    {controller && <div className="kp-carousel-controller-bridge" aria-hidden="true" inert>
+      <Carousel controller={controller} page={selected + 1} orientation={orientation} loop={loop} onPageChange={(next, details) => {
+        if (details.reason === 'imperative') moveTo(next - 1)
+      }}>
+        <CarouselViewport><CarouselContent>{BACKDROPS.map((_, index) => <CarouselItem key={index} aria-label={`Slide ${index + 1}`} />)}</CarouselContent></CarouselViewport>
+      </Carousel>
+    </div>}
+    <div id={stageId} ref={setStageOwner} className="kp-carousel-reference-stage" data-orientation={orientation} data-compact={compactMode || undefined} data-stock-fixture={stockFixture} data-external-scene={scene ? "" : undefined} data-reference-stage="fine-grid" data-reduced-motion={reducedMotion || undefined}
       onMouseEnter={() => { hoveredCurrent.current = true; setHovered(true) }} onMouseLeave={() => { hoveredCurrent.current = false; setHovered(false) }}
       onFocusCapture={event => { if (!(event.target as Element).closest('.kp-carousel-rotation-toggle')) rotate(false) }}>
       {!scene && <canvas className="kp-carousel-background" ref={setSceneCanvas} aria-hidden="true" />}
@@ -634,7 +673,24 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
         <canvas ref={bendStartRef} className="kp-carousel-bend-plane" aria-hidden="true" hidden />
         <canvas ref={bendEndRef} className="kp-carousel-bend-plane" aria-hidden="true" hidden />
       </div>
-      {compact ? <div id={controlsId} className="kp-carousel-compact-controls" role="group" aria-label="Carousel controls">
+      {stockFixture === 'horizontal' ? <div id={controlsId} className="kp-carousel-control-material material-surface kp-scene-host kp-carousel-stock-horizontal-controls" data-material-surface="homeControls" data-scene-host={backdrop ? '' : undefined} role="group" aria-label="Carousel controls">
+        <PrismSceneDecoration options={{ scene: backdrop, role: 'homeControls', material: 'clear', edgeFamily: 'panel' } satisfies PrismSceneOptions} defaultRadius={999} defaultMaterial="clear" family="button" />
+        <div className="kp-carousel-stock-horizontal-controls-content">
+          <div className="kp-carousel-stock-play">{playControl}</div>
+          <div className="kp-carousel-stock-pagination">{pageIndicators}</div>
+        </div>
+      </div> : stockFixture === 'vertical' ? <div id={controlsId} className="kp-carousel-stock-vertical-controls" role="group" aria-label="Carousel controls">
+        <div className="kp-carousel-control-material material-surface kp-scene-host kp-carousel-stock-vertical-group kp-carousel-stock-vertical-playback" data-material-surface="homeControls" data-scene-host={backdrop ? '' : undefined} role="group" aria-label="Carousel playback and pages">
+          <PrismSceneDecoration options={{ scene: backdrop, role: 'homeControls', material: 'clear', edgeFamily: 'panel' } satisfies PrismSceneOptions} defaultRadius={999} defaultMaterial="clear" family="button" />
+          {playControl}
+          {pageIndicators}
+        </div>
+        <div className="kp-carousel-control-material material-surface kp-scene-host kp-carousel-stock-vertical-group kp-carousel-stock-vertical-arrows" data-material-surface="homeControls" data-scene-host={backdrop ? '' : undefined} role="group" aria-label="Slide navigation">
+          <PrismSceneDecoration options={{ scene: backdrop, role: 'homeControls', material: 'clear', edgeFamily: 'panel' } satisfies PrismSceneOptions} defaultRadius={999} defaultMaterial="clear" family="button" />
+          <button type="button" className="kp-carousel-arrow" data-axis-direction="up" aria-label="Previous slide" onClick={() => moveTo(selectedCurrent.current - 1)}><Icon name="up" size={18} /></button>
+          <button type="button" className="kp-carousel-arrow" data-axis-direction="down" aria-label="Next slide" onClick={() => moveTo(selectedCurrent.current + 1)}><Icon name="down" size={18} /></button>
+        </div>
+      </div> : compact ? <div id={controlsId} className="kp-carousel-compact-controls" role="group" aria-label="Carousel controls">
         <div className="kp-carousel-control-material kp-carousel-compact-play kp-scene-host" data-disc-light={controlOptics ? undefined : "scene"} data-material-surface="homeControls" data-scene-host={backdrop ? '' : undefined}>
           <PrismSceneDecoration options={{ scene: backdrop, role: 'homeControls', ...disc, edgeFamily: controlOptics ? 'panel' : 'button' } satisfies PrismSceneOptions} defaultRadius={999} defaultMaterial="clear" family="button" />
           {playControl}
@@ -647,9 +703,9 @@ export function PrismCarouselComparison({ compact=false, scene, controlOptics, p
         <PrismSceneDecoration options={{ scene: backdrop, role: 'homeControls', material: 'clear', edgeFamily: 'panel' } satisfies PrismSceneOptions} defaultRadius={999} defaultMaterial="clear" family="button" />
         <div className="kp-carousel-controls">
           <div className="kp-carousel-control-actions">
-            <button type="button" className="kp-carousel-arrow" aria-label="Previous slide" onClick={() => moveTo(selectedCurrent.current - 1)}><Icon name="left" size={18} className="kp-carousel-direction-icon" /></button>
+            <button type="button" className="kp-carousel-arrow" data-axis-direction={orientation === 'vertical' ? 'up' : undefined} aria-label="Previous slide" onClick={() => moveTo(selectedCurrent.current - 1)}><Icon name={orientation === 'vertical' ? 'up' : 'left'} size={18} className="kp-carousel-direction-icon" /></button>
             {playControl}
-            <button type="button" className="kp-carousel-arrow" aria-label="Next slide" onClick={() => moveTo(selectedCurrent.current + 1)}><Icon name="right" size={18} /></button>
+            <button type="button" className="kp-carousel-arrow" data-axis-direction={orientation === 'vertical' ? 'down' : undefined} aria-label="Next slide" onClick={() => moveTo(selectedCurrent.current + 1)}><Icon name={orientation === 'vertical' ? 'down' : 'right'} size={18} /></button>
           </div>
           {pageIndicators}
         </div>

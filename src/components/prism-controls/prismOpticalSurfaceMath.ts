@@ -225,7 +225,11 @@ function opticalLighting(depth: number, nx: number, ny: number, settings: Return
     // arc than the wide return from the opposite side of the field.
     const side = field && nx>0 ? nx**6 : (nx > 0 ? 1 : .39) * nx * nx
     const lower = Math.max(0, ny) ** 2
-    const glint = (side + lower * .23) * polished * (field ? 103 : 132)
+    // Preserve the narrow right crest, but distribute its return toward
+    // the upper arc rather than adding energy along the lower silhouette.
+    const glint = field
+      ? (side + lower * .19) * polished * 84 + 3 * Math.max(0, nx * -ny) * Math.exp(-depth / 5)
+      : (side + lower * .23) * polished * 132
     // Short diffuse return from the lower bevel, separate from the sharp crest.
     const recess = field ? 1.4 * lower * clamp(1 - depth / 14)
       : (-2 + 1.8 * ny) * clamp(1 - depth / 20)

@@ -7,6 +7,26 @@ import { PrismInput } from './PrismControls'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+test('stock PrismInput defaults to a clear action when a text value is present',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<PrismInput aria-label="Email" defaultValue="hello@example.test"/>))
+    const field=host.querySelector<HTMLInputElement>('input')!
+    const clear=host.querySelector<HTMLButtonElement>('button.ds-input-clear-target')!
+    expect(clear).toBeTruthy()
+    act(()=>clear.click())
+    expect(field.value).toBe('')
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
+test('PrismInput still honors an explicit clearable false override',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  try{
+    act(()=>root.render(<PrismInput aria-label="Email" defaultValue="hello@example.test" clearable={false}/>))
+    expect(host.querySelector('button.ds-input-clear-target')).toBeNull()
+  }finally{act(()=>root.unmount());host.remove()}
+})
+
 test('PrismInput forwards a localized Clear name without changing the field or the native Clear contract', () => {
   const host = document.createElement('div')
   document.body.append(host)

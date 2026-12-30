@@ -29,8 +29,28 @@ interface SettingSwitchProps {
   /** Optional independently admitted shared renderer; it alone may set glass readiness. */
   renderLens?: (state: SettingSwitchLensState) => ReactNode
 }
-type Gesture = { id: number; x: number; y: number; from: boolean; sign: number; travel: number; dragging: boolean; samples: {x: number; t: number}[] }
+type Gesture = { id: number; x: number; y: number; from: boolean; travel: number; dragging: boolean; position:number; samples: {x: number; t: number}[] }
 const clamp = (n: number) => Math.max(0, Math.min(1, n))
+const FLICK = { speed: .11, window: 80 } as const
+
+/** Apply the pinned Switch's flick threshold and time window to the retained
+ * movement trail. A null result means settle by the dragged position. */
+export function settingSwitchFlickTarget(samples: readonly {x:number;t:number}[], releaseX:number, releaseTime:number): boolean|null {
+  const first=samples[0]
+  if(!first||![first.x,first.t,releaseX,releaseTime].every(Number.isFinite))return null
+  const span=releaseTime-first.t
+  if(span<=0||span>FLICK.window*2)return null
+  const velocity=(releaseX-first.x)/span
+  return Math.abs(velocity)>=FLICK.speed?velocity>0:null
+}
+/** Keep all physical pointer samples from the pinned recent trail, with the
+ * same two-sample floor used while old samples age out. */
+export function retainSettingSwitchTrail(samples: readonly {x:number;t:number}[], next:{x:number;t:number}) {
+  const trail=[...samples,next]
+  while(trail.length>2&&next.t-trail[0]!.t>FLICK.window)trail.shift()
+  return trail
+}
+export function settingSwitchDragSettlesOn(position:number){return Number.isFinite(position)&&position>.5}
 
 /** Controlled setting presentation; existing compact PrismSwitch stays unchanged. */
 export function PrismSettingSwitch({checked, onCheckedChange, label, description, size = 'md', labelSide = 'right', disabled = false, name, renderLens}: SettingSwitchProps) {
@@ -62,45 +82,38 @@ export function PrismSettingSwitch({checked, onCheckedChange, label, description
   const pointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (disabled || !event.isPrimary || event.button !== 0 || gesture.current) return
     suppressPointerClick.current = false
-    gesture.current = {id:event.pointerId,x:event.clientX,y:event.clientY,from:checked,
-      sign:getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1,
-      travel,dragging:false,samples:[{x:0,t:event.timeStamp}]}
+    gesture.current = {id:event.pointerId,x:event.clientX-event.currentTarget.getBoundingClientRect().left,y:event.clientY,from:checked,
+      travel,dragging:false,position:Number(checked),samples:[{x:event.clientX-event.currentTarget.getBoundingClientRect().left,t:event.timeStamp}]}
     setPressed(true)
     // Capture only after horizontal intent; native vertical scrolling remains possible.
   }
   const pointerMove = (event: PointerEvent<HTMLButtonElement>) => {
     const g = gesture.current
     if (!g || g.id !== event.pointerId) return
-    const dx = (event.clientX-g.x)*g.sign, dy = event.clientY-g.y
+    const local=event.clientX-event.currentTarget.getBoundingClientRect().left
+    g.samples=retainSettingSwitchTrail(g.samples,{x:local,t:event.timeStamp})
+    const dx = local-g.x, dy = event.clientY-g.y
     if (!g.dragging) {
       if (Math.abs(dy) >= 6 && Math.abs(dy) > Math.abs(dx)) { clear(true); return }
-      if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy)) return
+      if (Math.abs(dx) < 3 || Math.abs(dx) <= Math.abs(dy)) return
       g.dragging = true
       event.currentTarget.setPointerCapture(event.pointerId)
     }
-    const previous = g.samples.at(-1)
-    if (previous && Math.abs(dx-previous.x) >= .5) {
-      // Retain real movement samples only; release cannot manufacture velocity.
-      const prior = g.samples.at(-2)
-      if (prior && Math.sign(dx-previous.x) !== Math.sign(previous.x-prior.x)) g.samples = [previous]
-      g.samples.push({x:dx,t:event.timeStamp})
-      g.samples = g.samples.filter(s => event.timeStamp-s.t <= 80).slice(-8)
-    }
-    setDragPosition(clamp(Number(g.from)+dx/g.travel))
+    g.position=clamp(Number(g.from)+dx/g.travel)
+    setDragPosition(g.position)
   }
   const pointerUp = (event: PointerEvent<HTMLButtonElement>) => {
     const g = gesture.current
     if (!g || g.id !== event.pointerId) return
-    const dx = (event.clientX-g.x)*g.sign
     if (!g.dragging) { clear(false); return } // ordinary press activates through native click
-    let next = clamp(Number(g.from)+dx/g.travel) >= .5
-    const end = g.samples.at(-1)
-    const start = end && g.samples.find(s => end.t-s.t >= 6 && end.t-s.t <= 80)
-    // Trusted pointer movement, short recent trail, no click or stale release replay.
-    if (event.isTrusted && end && start && event.timeStamp>=end.t && event.timeStamp-end.t<=55) {
-      const velocity = (end.x-start.x)/(end.t-start.t)
-      if (Math.abs(velocity)>=.15 && Math.abs(end.x-start.x)>=3 && Math.abs(dx)>=6
-        && Math.sign(velocity)*(dx-end.x)>=-.5) next=velocity>0
+    let next = settingSwitchDragSettlesOn(g.position)
+    // Use physical button-relative samples, as the pinned Switch does. The
+    // shared threshold/window helper only decides a fast release; cancellation
+    // and stale pointer ownership are checked above.
+    if(event.isTrusted){
+      const local=event.clientX-event.currentTarget.getBoundingClientRect().left
+      const flick=settingSwitchFlickTarget(g.samples,local,event.timeStamp)
+      if(flick!==null)next=flick
     }
     clear(true)
     if (!disabled && checked===g.from && next!==checked) onCheckedChange(next)

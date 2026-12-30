@@ -7,6 +7,9 @@ import { PrismReferenceInput, referenceInputSizes } from './PrismReferenceInput'
 import { defaultSpatialMaterial,resolveMaterial } from '../../lib/material'
 import { defaultAppearance,resolveAppearance,SPATIAL_ENVIRONMENTS } from '../../lib/theme'
 
+const inputPolicy = vi.hoisted(() => ({ motion: false }))
+vi.mock('./ReferenceControlBend', () => ({ useReferenceControlPolicy: () => ({ backdrop: false, motion: inputPolicy.motion }) }))
+
 function publishStockInputRole(owner:HTMLElement){
   const material=resolveMaterial({...defaultSpatialMaterial,values:{...defaultSpatialMaterial.values,tier:'full'},
     surfaces:{...defaultSpatialMaterial.surfaces,content:{tier:'full',blur:8}}})
@@ -60,6 +63,30 @@ it('keeps controlled readonly/error semantics and does not invent a Clear action
     expect(error.textContent).toBe('Check name')
     expect(host.querySelector('button.ds-input-clear-target')).toBeNull()
   } finally {await act(async()=>root.unmount());host.remove();(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=previous}
+})
+
+it('uses the pinned ease on each Input shake keyframe, preserving the 200ms timeline', async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const previousAct=(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT
+  ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
+  inputPolicy.motion=true
+  const animate=vi.spyOn(HTMLElement.prototype,'animate').mockImplementation(() => ({cancel:vi.fn()} as unknown as Animation))
+  try {
+    await act(async()=>root.render(<PrismReferenceInput aria-label="Email" optical={false}/>))
+    const input=host.querySelector<HTMLInputElement>('input')!
+    await act(async()=>input.dispatchEvent(new Event('invalid',{bubbles:true,cancelable:true})))
+    expect(animate).toHaveBeenCalled()
+    const [frames,timing]=animate.mock.calls[0]!
+    expect(frames).toEqual([
+      {transform:'translateX(0px)',easing:'cubic-bezier(.42,0,1,1)'},
+      {transform:'translateX(-2px)',easing:'cubic-bezier(.42,0,1,1)'},
+      {transform:'translateX(2px)',easing:'cubic-bezier(.42,0,1,1)'},
+      {transform:'translateX(-2px)',easing:'cubic-bezier(.42,0,1,1)'},
+      {transform:'translateX(2px)',easing:'cubic-bezier(.42,0,1,1)'},
+      {transform:'translateX(0px)',easing:'cubic-bezier(.42,0,1,1)'},
+    ])
+    expect(timing).toEqual({duration:200})
+  } finally { await act(async()=>root.unmount()); animate.mockRestore(); inputPolicy.motion=false; host.remove(); (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=previousAct }
 })
 
 it('measures the real middle Clear button without painting the password or end adornment',async()=>{

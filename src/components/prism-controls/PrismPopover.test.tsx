@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /// <reference types="node" />
-import { act, useLayoutEffect, useRef } from 'react'
+import { act, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test, vi } from 'vitest'
 import { createSettledPopoverGeometryLease, measureSettledPopover, placePrismPopover, popoverGeometryMutationRelevant, PrismPopover } from './PrismPopover'
@@ -23,6 +23,16 @@ test('placement clamps center and edge collisions, logical RTL and compact viewp
   expect(tiny.side).toBe('center');expect(tiny.maxWidth).toBe(66);expect(tiny.maxHeight).toBe(66)
 })
 
+test('stock Popover comparison palette keeps menu and dialog tint neutral while retaining blue focus',async()=>{
+  const {popoverReferenceAppearance}=await import('./PrismPopoverOptics')
+  for(const light of [false,true]){
+    const palette=resolveAppearance(popoverReferenceAppearance(light))
+    expect(palette.tokens['--surface-popover']).toBe(palette.tokens['--surface-2'])
+    expect(palette.tokens['--surface-modal']).toBe(palette.tokens['--surface-2'])
+    expect(palette.tokens['--accent']).toBe('#3291ff')
+  }
+})
+
 test('showCloseButton false omits only the visible control and preserves action dismissal', () => {
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
   const selected:string[]=[]
@@ -40,6 +50,168 @@ test('showCloseButton false omits only the visible control and preserves action 
   } finally {
     act(()=>root.unmount());host.remove()
     if(previous===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=previous
+  }
+})
+
+test('modal true exposes a modal dialog and makes page siblings inert', () => {
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const reduced=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce'
+  const priorOverflow=document.body.style.overflow;document.body.style.overflow='scroll'
+  try {
+    act(()=>root.render(<><PrismPopover triggerLabel="Open" title="Options" modal actions={[{id:'pick',label:'Pick'}]}/><button id="outside-modal">Outside</button></>))
+    const trigger=host.querySelector<HTMLButtonElement>('.kp-popover-trigger')!
+    act(()=>trigger.click())
+    const dialog=host.querySelector<HTMLDivElement>('[role=dialog]')!
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(dialog.inert).toBe(false)
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.activeElement).toBe(dialog.querySelector('.kp-popover-action'))
+    const outside=host.querySelector<HTMLButtonElement>('#outside-modal')!
+    expect(outside.inert).toBe(true)
+    act(()=>dialog.querySelector<HTMLButtonElement>('.kp-popover-close')!.click())
+    expect(outside.inert).toBe(false)
+    expect(document.body.style.overflow).toBe('scroll')
+  } finally {
+    act(()=>root.unmount());host.remove()
+    document.body.style.overflow=priorOverflow
+    if(reduced===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=reduced
+  }
+})
+
+test('trap-focus cycles Tab without making outside controls inert', () => {
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const reduced=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce'
+  try {
+    act(()=>root.render(<><PrismPopover triggerLabel="Open" title="Options" modal="trap-focus" actions={[{id:'pick',label:'Pick'}]}/><button id="outside-trap">Outside</button></>))
+    const trigger=host.querySelector<HTMLButtonElement>('.kp-popover-trigger')!, outside=host.querySelector<HTMLButtonElement>('#outside-trap')!
+    act(()=>trigger.click())
+    const dialog=host.querySelector<HTMLDivElement>('[role=dialog]')!
+    const close=dialog.querySelector<HTMLButtonElement>('.kp-popover-close')!, action=dialog.querySelector<HTMLButtonElement>('.kp-popover-action')!
+    expect(dialog.getAttribute('aria-modal')).toBe('false');expect(outside.inert).toBe(false)
+    act(()=>{action.focus();action.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}))})
+    expect(document.activeElement).toBe(close)
+    act(()=>{close.focus();close.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}))})
+    expect(document.activeElement).toBe(action)
+    act(()=>outside.focus())
+    expect(document.activeElement).toBe(close)
+  } finally {
+    act(()=>root.unmount());host.remove()
+    if(reduced===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=reduced
+  }
+})
+
+test('concurrent modal popovers share inert and scroll-lock ownership', () => {
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const reduced=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce'
+  const priorOverflow=document.body.style.overflow;document.body.style.overflow='scroll'
+  let first=true,second=true
+  const render=()=>act(()=>root.render(<><PrismPopover open={first} modal triggerLabel="First" title="First"/><PrismPopover open={second} modal triggerLabel="Second" title="Second"/><button id="outside-shared">Outside</button></>))
+  try {
+    render()
+    const dialogs=()=>host.querySelectorAll<HTMLDivElement>('[role=dialog]')
+    const outside=()=>host.querySelector<HTMLButtonElement>('#outside-shared')!
+    expect(dialogs()).toHaveLength(2)
+    expect([...dialogs()].every(dialog=>!dialog.inert)).toBe(true)
+    expect(outside().inert).toBe(true);expect(document.body.style.overflow).toBe('hidden')
+    const topClose=[...dialogs()][1]!.querySelector<HTMLButtonElement>('.kp-popover-close')!
+    act(()=>topClose.dispatchEvent(new PointerEvent('pointerdown',{pointerId:8,pointerType:'mouse',bubbles:true,composed:true,cancelable:true})))
+    expect(dialogs()).toHaveLength(2)
+    first=false;render()
+    expect(dialogs()).toHaveLength(1)
+    expect([...dialogs()][0]!.inert).toBe(false)
+    expect(outside().inert).toBe(true);expect(document.body.style.overflow).toBe('hidden')
+    second=false;render()
+    expect(outside().inert).toBe(false);expect(document.body.style.overflow).toBe('scroll')
+  } finally {
+    act(()=>root.unmount());host.remove();document.body.style.overflow=priorOverflow
+    if(reduced===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=reduced
+  }
+})
+
+test('stacked trap-focus popovers give pointer and focus ownership to the top dialog',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const reduced=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce'
+  let first=true,second=true
+  const render=()=>act(()=>root.render(<><PrismPopover open={first} modal="trap-focus" triggerLabel="First" title="First"/><PrismPopover open={second} modal="trap-focus" triggerLabel="Second" title="Second"/><button id="outside-trap-stack">Outside</button></>))
+  try{
+    render()
+    const dialogs=()=>host.querySelectorAll<HTMLDivElement>('[role=dialog]')
+    expect(dialogs()).toHaveLength(2)
+    expect([...dialogs()].every(dialog=>!dialog.inert)).toBe(true)
+    const top=[...dialogs()][1]!,topClose=top.querySelector<HTMLButtonElement>('.kp-popover-close')!,outside=host.querySelector<HTMLButtonElement>('#outside-trap-stack')!
+    act(()=>topClose.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,pointerType:'mouse',bubbles:true,composed:true,cancelable:true})))
+    expect(dialogs()).toHaveLength(2)
+    act(()=>outside.focus())
+    expect(document.activeElement).toBe(topClose)
+    expect(dialogs()).toHaveLength(2)
+    first=false;render()
+    expect(dialogs()).toHaveLength(1)
+  }finally{
+    act(()=>root.unmount());host.remove()
+    if(reduced===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=reduced
+  }
+})
+
+test('outside pointer dismisses only the top trap-focus scope and returns focus to the surviving scope',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const priorMotion=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce';vi.useFakeTimers()
+  function Fixture(){
+    const [first,setFirst]=useState(true),[second,setSecond]=useState(true)
+    return <><PrismPopover open={first} onOpenChange={setFirst} modal="trap-focus" triggerLabel="First" title="First"/>
+      <PrismPopover open={second} onOpenChange={setSecond} modal="trap-focus" triggerLabel="Second" title="Second"/>
+      <button id="outside-trap-pointer">Outside</button></>
+  }
+  try{
+    act(()=>root.render(<Fixture/>))
+    const dialogs=()=>[...host.querySelectorAll<HTMLDivElement>('[role=dialog]')]
+    const lower=()=>dialogs()[0]!
+    const outside=host.querySelector<HTMLButtonElement>('#outside-trap-pointer')!
+    const triggers=host.querySelectorAll<HTMLButtonElement>('.kp-popover-trigger')
+    expect(dialogs()).toHaveLength(2)
+    act(()=>outside.dispatchEvent(new PointerEvent('pointerdown',{pointerId:41,pointerType:'mouse',button:0,isPrimary:true,bubbles:true,composed:true,cancelable:true})))
+    expect(dialogs()).toHaveLength(1)
+    expect(triggers[0]!.getAttribute('aria-expanded')).toBe('true')
+    expect(triggers[1]!.getAttribute('aria-expanded')).toBe('false')
+    act(()=>outside.dispatchEvent(new PointerEvent('pointerup',{pointerId:41,pointerType:'mouse',button:0,isPrimary:true,bubbles:true,composed:true,cancelable:true})))
+    act(()=>outside.focus())
+    act(()=>vi.runOnlyPendingTimers())
+    expect(document.activeElement).toBe(lower().querySelector('.kp-popover-close'))
+  }finally{
+    act(()=>root.unmount());host.remove();vi.useRealTimers()
+    if(priorMotion===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=priorMotion
+  }
+})
+
+test('a top trap-focus popover scopes a lower modal without releasing its inert or scroll lock',()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
+  const reduced=document.documentElement.dataset.motion;document.documentElement.dataset.motion='reduce'
+  const priorOverflow=document.body.style.overflow;document.body.style.overflow='scroll'
+  let first=true,second=true
+  const render=()=>act(()=>root.render(<><PrismPopover open={first} modal triggerLabel="Modal" title="Modal"/><PrismPopover open={second} modal="trap-focus" triggerLabel="Trap" title="Trap"/><button id="outside-mixed">Outside</button></>))
+  try{
+    render()
+    const dialogs=()=>[...host.querySelectorAll<HTMLDivElement>('[role=dialog]')]
+    const outside=host.querySelector<HTMLButtonElement>('#outside-mixed')!
+    expect(dialogs()).toHaveLength(2)
+    expect(dialogs()[0]!.getAttribute('aria-modal')).toBe('true')
+    expect(dialogs()[1]!.getAttribute('aria-modal')).toBe('false')
+    expect(dialogs()[1]!.inert).toBe(false)
+    expect(outside.inert).toBe(true);expect(document.body.style.overflow).toBe('hidden')
+    const topClose=dialogs()[1]!.querySelector<HTMLButtonElement>('.kp-popover-close')!
+    const lowerClose=dialogs()[0]!.querySelector<HTMLButtonElement>('.kp-popover-close')!
+    act(()=>lowerClose.focus())
+    expect(document.activeElement).toBe(topClose)
+    second=false;render()
+    expect(dialogs()).toHaveLength(1)
+    expect(outside.inert).toBe(true);expect(document.body.style.overflow).toBe('hidden')
+    const remainingClose=dialogs()[0]!.querySelector<HTMLButtonElement>('.kp-popover-close')!
+    act(()=>remainingClose.focus())
+    expect(document.activeElement).toBe(remainingClose)
+    first=false;render()
+    expect(outside.inert).toBe(false);expect(document.body.style.overflow).toBe('scroll')
+  }finally{
+    act(()=>root.unmount());host.remove();document.body.style.overflow=priorOverflow
+    if(reduced===undefined)delete document.documentElement.dataset.motion;else document.documentElement.dataset.motion=reduced
   }
 })
 

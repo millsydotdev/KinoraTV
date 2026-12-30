@@ -1,0 +1,15 @@
+.kp-lab-accordion-stage > .kp-accordion {inline-size:100%;max-inline-size:28rem}
+.kp-lab-accordion-stage {
+  position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;
+  inline-size:100%;max-inline-size:36rem;block-size:30rem;margin-inline:auto;
+}
+.kp-lab-accordion-grid {
+  position:absolute;inset-inline-start:50%;inset-block-start:50%;z-index:-1;
+  display:grid;grid-template-columns:repeat(13,40px);inline-size:520px;
+  transform:translate(-50%,-50%);pointer-events:none;
+}
+.kp-lab-accordion-grid-cell {position:relative;inline-size:40px;block-size:40px}
+.kp-lab-accordion-grid-top {position:absolute;inset-inline:0;inset-block-start:0;block-size:1px;background:rgb(0 0 0 / .1)}
+.kp-lab-accordion-grid-left {position:absolute;inset-block:0;inset-inline-start:0;inline-size:1px;background:rgb(0 0 0 / .1)}
+:root:not([data-theme='light']) .kp-lab-accordion-grid-top,
+:root:not([data-theme='light']) .kp-lab-accordion-grid-left {background:rgb(255 255 255 / .1)}

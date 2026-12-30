@@ -8,6 +8,7 @@ type Rect = { left: number; top: number; width: number; height: number }
 type Side = 'top' | 'bottom'
 type Align = 'start' | 'center' | 'end'
 type Over = 'center' | 'edge'
+export type PrismPopoverModal = boolean | 'trap-focus'
 interface Placement { left: number; top: number; maxWidth: number; maxHeight: number; side: 'center' | Side; originX: number; originY: number; shadowBlurLimit: number; shadowOffsetLimit: number; startScaleX: number; startScaleY: number }
 const clamp = (value: number, lower: number, upper: number) => Math.round(Math.max(lower, Math.min(upper, value)))
 
@@ -54,11 +55,15 @@ interface PrismPopoverProps {
   children?: ReactNode
   over?: Over; side?: Side; align?: Align
   open?: boolean; defaultOpen?: boolean; onOpenChange?: (open: boolean) => void; disabled?: boolean
+  /** `true` makes the rest of the document inert; `trap-focus` keeps Tab inside while leaving the page usable. */
+  modal?: PrismPopoverModal
   /** Hide the visible Close button when the surrounding interaction already supplies dismissal (Escape/outside). */
   showCloseButton?: boolean
   /** Explicit first-party compact comparison. Ordinary Popovers retain their existing layout. */
   comparison?: PrismPopoverOpticalOptions & {
     closeActionId?: string
+    /** Some reference specimens dismiss after every selected action. */
+    dismissOnAction?: boolean
     /** Isolated comparison artwork, keyed to the same actions on either side. */
     actionGlyphs?: ReadonlyMap<string,ReactNode>
   }
@@ -122,6 +127,54 @@ function canReturnFocus(anchor: HTMLButtonElement): boolean {
   return true
 }
 const focusable = 'button:not(:disabled),a[href],input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])'
+type ModalBranch = { trigger: HTMLElement; panel: HTMLElement }
+const modalBranches = new WeakMap<Document, Set<ModalBranch>>()
+const modalInerted = new WeakMap<Document, Map<HTMLElement, boolean>>()
+const focusScopes = new WeakMap<Document, Set<ModalBranch>>()
+const bodyScrollLocks = new WeakMap<HTMLElement, { count: number; overflow: string }>()
+function syncModalInert(doc: Document) {
+  const branches = modalBranches.get(doc)
+  if (!branches?.size) return
+  const path = new Set<HTMLElement>()
+  const allowedBranches = new Set([...branches, ...(focusScopes.get(doc) ?? [])])
+  for (const { trigger, panel } of allowedBranches) {
+    for (const start of [trigger, panel]) for (let node: HTMLElement | null = start; node && node !== doc.body; node = node.parentElement) path.add(node)
+  }
+  const desired = new Set<HTMLElement>()
+  for (const ancestor of path) for (const sibling of Array.from(ancestor.parentElement?.children ?? [])) {
+    if (sibling instanceof HTMLElement && !path.has(sibling)) desired.add(sibling)
+  }
+  let current = modalInerted.get(doc)
+  if (!current) modalInerted.set(doc, current = new Map())
+  for (const [element, wasInert] of current) if (!desired.has(element)) { element.inert = wasInert; current.delete(element) }
+  for (const element of desired) if (!current.has(element)) { current.set(element, element.inert); element.inert = true }
+}
+function registerModalBranch(doc: Document, branch: ModalBranch) {
+  let branches = modalBranches.get(doc)
+  if (!branches) modalBranches.set(doc, branches = new Set())
+  branches.add(branch); syncModalInert(doc)
+  return () => {
+    branches?.delete(branch)
+    if (branches?.size) syncModalInert(doc)
+    else { modalBranches.delete(doc); const current = modalInerted.get(doc); if (current) { for (const [element, wasInert] of current) element.inert = wasInert; current.clear() }; modalInerted.delete(doc) }
+  }
+}
+function registerFocusScope(doc:Document,branch:ModalBranch){
+  let scopes=focusScopes.get(doc)
+  if(!scopes)focusScopes.set(doc,scopes=new Set())
+  scopes.add(branch);syncModalInert(doc)
+  return()=>{scopes?.delete(branch);if(!scopes?.size)focusScopes.delete(doc);syncModalInert(doc)}
+}
+function isTopFocusScope(doc:Document,panel:HTMLElement|null){
+  const scopes=focusScopes.get(doc)
+  return !scopes?.size||[...scopes][scopes.size-1]?.panel===panel
+}
+function acquireBodyScrollLock(body: HTMLElement) {
+  let lock = bodyScrollLocks.get(body)
+  if (lock) lock.count++
+  else { lock = { count: 1, overflow: body.style.overflow }; bodyScrollLocks.set(body, lock); body.style.overflow = 'hidden' }
+  return () => { if (!lock || --lock.count > 0) return; body.style.overflow = lock.overflow; bodyScrollLocks.delete(body) }
+}
 const visibleViewport = ():Rect => {
   const viewport = window.visualViewport
   return viewport ? {left:viewport.offsetLeft,top:viewport.offsetTop,width:viewport.width,height:viewport.height}
@@ -208,7 +261,7 @@ export function createSettledPopoverGeometryLease(node:HTMLDivElement,inner:HTML
 
 /** Nonmodal, local-only popover. Native manual top-layer where available; no dependency or global keyboard traps. */
 export function PrismPopover({ triggerLabel, triggerIcon, title, description, actions = [], children, over = 'center', side = 'bottom', align = 'center',
-  open, defaultOpen = false, onOpenChange, disabled = false, showCloseButton = true, comparison }: PrismPopoverProps) {
+  open, defaultOpen = false, onOpenChange, disabled = false, modal = false, showCloseButton = true, comparison }: PrismPopoverProps) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null)
   const [uncontrolled, setUncontrolled] = useState(defaultOpen)
@@ -221,11 +274,12 @@ export function PrismPopover({ triggerLabel, triggerIcon, title, description, ac
   const [geometryEpoch,setGeometryEpoch]=useState(0)
   const retireGeometry=useCallback(()=>{geometryOwner.current?.abort();geometryOwner.current=null;setSettled(null)},[])
   const compact = !!comparison
-  // Only a real enabled close-only action may replace the explicit Close.
+  // Side-effect actions normally keep a separate Close path. Some stock
+  // comparison specimens instead dismiss after every selected action.
   const hasCloseAlternative = !!comparison?.closeActionId &&
     actions.some(action => action.id === comparison.closeActionId && !action.disabled && !action.onSelect)
   const hasEnabledAction = actions.some(action => !action.disabled &&
-    (!compact || !action.onSelect && (!comparison?.closeActionId || action.id === comparison.closeActionId)))
+    (!compact || comparison?.dismissOnAction || !action.onSelect && (!comparison?.closeActionId || action.id === comparison.closeActionId)))
   // A suppressed compact trigger cannot provide the last visible dismissal
   // path. Keep an actual focusable Close control when no enabled row can close.
   const shouldShowCloseButton = showCloseButton || !hasEnabledAction
@@ -403,11 +457,34 @@ export function PrismPopover({ triggerLabel, triggerIcon, title, description, ac
     const first = available.find(element => !element.classList.contains('kp-popover-close')) ?? available[0] ?? panel.current
     first.focus({preventScroll:true})
   }, [expanded, placement])
+  useLayoutEffect(()=>{
+    if(!expanded||modal===false||!panel.current||!trigger.current)return
+    return registerFocusScope(document,{trigger:trigger.current,panel:panel.current})
+  },[expanded,modal])
   useLayoutEffect(() => {
     if (!expanded) return
     const owns = (target: EventTarget | null) => target instanceof Node && (trigger.current?.contains(target) || panel.current?.contains(target))
-    const outsidePointer = (event: PointerEvent) => { if (!event.composedPath().some(owns)) request(false, 'after-pointer', event) }
-    const outsideFocus = (event: FocusEvent) => { if (!owns(event.target)) request(false) }
+    const outsidePointer = (event: PointerEvent) => {
+      if (modal !== false && !isTopFocusScope(document, panel.current)) return
+      if (!event.composedPath().some(owns)) request(false, 'after-pointer', event)
+    }
+    const outsideFocus = (event: FocusEvent) => {
+      if (owns(event.target)) return
+      if (modal !== false) {
+        if (!isTopFocusScope(document, panel.current)) return
+        const available = [...(panel.current?.querySelectorAll<HTMLElement>(focusable) ?? [])].filter(element => !element.closest('[hidden],[inert],[aria-hidden=true]'))
+        ;(available[0] ?? panel.current)?.focus({preventScroll:true})
+      } else request(false)
+    }
+    const tab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || modal === false || !owns(event.target)) return
+      if (!isTopFocusScope(document, panel.current)) return
+      const available = [...(panel.current?.querySelectorAll<HTMLElement>(focusable) ?? [])].filter(element => !element.closest('[hidden],[inert],[aria-hidden=true]'))
+      if (!available.length) { event.preventDefault(); panel.current?.focus({preventScroll:true}); return }
+      const first = available[0]!, last = available[available.length - 1]!, active = document.activeElement
+      if (event.shiftKey && (active === first || !panel.current?.contains(active))) { event.preventDefault(); last.focus({preventScroll:true}) }
+      else if (!event.shiftKey && (active === last || !panel.current?.contains(active))) { event.preventDefault(); first.focus({preventScroll:true}) }
+    }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || !owns(event.target)) return
       event.preventDefault(); event.stopPropagation(); request(false, 'immediate')
@@ -415,8 +492,24 @@ export function PrismPopover({ triggerLabel, triggerIcon, title, description, ac
     document.addEventListener('pointerdown', outsidePointer, true)
     document.addEventListener('focusin', outsideFocus)
     document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown',outsidePointer,true); document.removeEventListener('focusin',outsideFocus); document.removeEventListener('keydown',escape) }
-  }, [expanded, request])
+    document.addEventListener('keydown', tab, true)
+    return () => { document.removeEventListener('pointerdown',outsidePointer,true); document.removeEventListener('focusin',outsideFocus); document.removeEventListener('keydown',escape); document.removeEventListener('keydown',tab,true) }
+  }, [expanded, modal, request])
+
+  // Make every branch outside the trigger/panel path inert while modal. The
+  // saved values are restored exactly, including pre-existing inert regions.
+  useLayoutEffect(() => {
+    if (!expanded || modal !== true || !trigger.current) return
+    const body = document.body, doc = document
+    const releaseScroll = acquireBodyScrollLock(body)
+    const sync = () => {
+      if (trigger.current && panel.current) syncModalInert(doc)
+    }
+    const releaseBranch = trigger.current && panel.current ? registerModalBranch(doc, {trigger:trigger.current,panel:panel.current}) : () => {}
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(sync) : null
+    observer?.observe(body, {childList:true, subtree:true})
+    return () => { observer?.disconnect(); releaseBranch(); releaseScroll() }
+  }, [expanded, modal])
 
   const style = placement ? { left: placement.left, top: placement.top, maxWidth: placement.maxWidth, maxHeight: placement.maxHeight,
     '--kp-popover-shadow-blur-limit': `${placement.shadowBlurLimit}px`, '--kp-popover-shadow-offset-limit': `${placement.shadowOffsetLimit}px`,
@@ -431,7 +524,7 @@ export function PrismPopover({ triggerLabel, triggerIcon, title, description, ac
       tabIndex={compact && expanded && !!placement ? -1 : undefined} aria-haspopup="dialog" aria-expanded={expanded}
       aria-controls={mounted ? id : undefined} onClick={() => request(!expanded, expanded ? 'immediate' : undefined)}>{triggerLabel}</PrismButton>
     {mounted && <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined}
-      tabIndex={-1} popover="manual" aria-modal={false} aria-hidden={!expanded || undefined} inert={!expanded || undefined}
+      tabIndex={-1} popover="manual" aria-modal={modal === true ? true : false} aria-hidden={!expanded || undefined} inert={!expanded || undefined}
       className="kp-popover-panel material-surface" data-material-surface="popover" data-popover-comparison={compact ? 'compact' : undefined} data-state={expanded ? 'open' : 'closing'}
       data-placement={placement?.side} data-positioned={Boolean(placement) || undefined} style={style}
       onAnimationEnd={event => {

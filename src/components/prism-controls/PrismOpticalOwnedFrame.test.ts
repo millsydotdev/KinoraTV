@@ -20,11 +20,16 @@ function exercisePublication(button:boolean,action=false,notice=false,disc=false
   source.width=200;source.height=180;source.style.width='200px';source.style.height='180px';document.body.append(source,mount)
   const root=createRoot(mount),sourceRect=new DOMRect(0,0,200,180),faceRect=new DOMRect(60,60,80,60)
   const callbacks=new Map<number,FrameRequestCallback>()
+  let frameClock=0
   let id=0,observe:IntersectionObserverCallback|undefined,observer:IntersectionObserver|undefined,writes=0,directSamples=0
   let exact=true,sampleAvailable=true
   const pixelsByCanvas=new WeakMap<HTMLCanvasElement,Uint8ClampedArray>()
   vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callbacks.set(++id,callback);return id})
   vi.stubGlobal('cancelAnimationFrame',(n:number)=>callbacks.delete(n))
+  // RAF timestamps and performance.now() share the browser's monotonic clock.
+  // Keep both on one explicit clock so suite scheduling cannot overtake the
+  // future frame timestamps used below.
+  vi.spyOn(performance,'now').mockImplementation(()=>frameClock)
   vi.stubGlobal('IntersectionObserver',class {
     constructor(callback:IntersectionObserverCallback){observe=callback;observer=this as unknown as IntersectionObserver}
     observe(){} disconnect(){}
@@ -66,7 +71,7 @@ function exercisePublication(button:boolean,action=false,notice=false,disc=false
       putImageData:(frame:ImageData)=>{if(canvas.parentElement===mount)writes++;pixelsByCanvas.set(canvas,frame.data.slice())},
     } as unknown as CanvasRenderingContext2D
   } as unknown as typeof HTMLCanvasElement.prototype.getContext)
-  const flush=(now=0)=>act(()=>{const queue=[...callbacks.values()];callbacks.clear();for(const callback of queue)callback(now)})
+  const flush=(now=frameClock)=>act(()=>{frameClock=now;const queue=[...callbacks.values()];callbacks.clear();for(const callback of queue)callback(frameClock)})
   const strict=vi.fn(()=>exact),fast=vi.fn(()=>true),readSample=vi.fn((request:PrismOwnedFrameSample)=>sampleAvailable?opaque(request.rasterWidth,request.rasterHeight):null)
   const ready=vi.fn()
   const render=(scene:PrismOpticalScene,profile?:'carousel-disc-dark'|'neutral-button-dark')=>act(()=>{

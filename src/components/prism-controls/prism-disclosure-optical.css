@@ -59,6 +59,17 @@
   color:var(--text-secondary);
   line-height:1.625;
 }
+/* The measured fallback tile layout keeps the same joins and spacing without
+   claiming an optical surface when no admitted scene is present. */
+.kp-accordion[data-tiles]:not([data-optical]) {gap:0}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile[data-seam="both"] {border-radius:0}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile[data-seam="top"] {border-top-left-radius:0;border-top-right-radius:0}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile[data-seam="bottom"] {border-bottom-left-radius:0;border-bottom-right-radius:0}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile:is([data-seam="both"],[data-seam="top"]) {margin-block-start:-1px}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile[open] {margin-block:10px;border-radius:18px}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile > summary {padding:10px 24px;font-size:calc(1rem * var(--type-scale-body,1));font-weight:calc(var(--type-weight-heading,650) - 50);line-height:1.5}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile > summary svg {opacity:.6}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile > .kp-disclosure-content {padding:0 24px 10px;font-size:calc(1rem * var(--type-scale-body,1));color:var(--text-secondary);line-height:1.625}
 /* The transparent half of the antialiased edge falls outside the canvas.
    Carry its soft contact around the corners without stacking two inset rims. */
 @media (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
@@ -66,3 +77,14 @@
     --kp-scene-exterior-shadow:0 0 1px .35px color-mix(in srgb,currentColor 25%,transparent);
   }
 }
+/* Pinned tile fallback: 60% scene tint, 10.25px frost and an 8% rim.
+   Compose the stock opacity with Kinora's active surface color so Appearance
+   palettes keep their hue when the optical canvas is unavailable. */
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile {
+  background:color-mix(in srgb,var(--surface-card) 60%,transparent);
+  border-color:color-mix(in srgb,currentColor 8%,transparent);
+  -webkit-backdrop-filter:blur(10.25px) saturate(150%);
+  backdrop-filter:blur(10.25px) saturate(150%);
+}
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile > summary,
+.kp-accordion[data-tiles]:not([data-optical]) > .kp-disclosure-tile[open] > summary {background:transparent}

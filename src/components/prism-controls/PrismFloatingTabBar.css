@@ -110,7 +110,7 @@
 }
 .kp-floating-tabbar [role="tab"][aria-selected="true"] { color: var(--nav-selected-ink); }
 .kp-floating-tabbar [role="tab"]:disabled,
-.kp-floating-tabbar [role="tab"][aria-disabled="true"] { opacity: .46; cursor: default; }
+.kp-floating-tabbar [role="tab"][aria-disabled="true"] { opacity: .4; cursor: default; }
 .kp-floating-tabbar [role="tab"] > span[aria-hidden="true"] {
   display: grid;
   place-items: center;
@@ -121,6 +121,7 @@
 .kp-floating-tabbar [role="tab"] > span[aria-hidden="true"] svg { inline-size: 28px; block-size: 28px; }
 .kp-floating-tabbar [role="tab"] > span:not([aria-hidden]) { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .kp-floating-tabbar [role="tab"]:focus-visible { outline: 2px solid var(--focus-color, var(--focus)); outline-offset: -3px; }
+.kp-floating-tabbar-list[data-pointer-pointed] [role="tab"]:focus-visible {outline:0}
 .kp-floating-tabbar-frame:dir(rtl) .kp-floating-tabbar [role="tab"] { direction: rtl; }
 /* A moving optical lens already owns the pill frame by frame. */
 .kp-floating-tabbar [data-glass-ready] [data-glass-highlight],
@@ -140,3 +141,7 @@
   .kp-floating-tabbar [role="tab"]:disabled { color: GrayText; }
   .kp-floating-tabbar [role="tab"]:focus-visible { outline: 2px solid Highlight; }
 }
+.kp-floating-tabbar {position:relative;overflow:visible;transform-origin:center;transition:transform 280ms cubic-bezier(.2,.75,.2,1)}
+.kp-floating-tabbar[data-pointer-active] {transition:none}
+.kp-floating-tabbar-list[data-pointer-lens] > [data-glass-highlight] {transition:none!important}
+.kp-floating-tabbar-list[data-pointer-lens] > [data-glass-highlight] {border-radius:999px;box-shadow:inset 0 1px 0 var(--cool-highlight),0 4px 14px rgb(var(--scrim) / .2)}
