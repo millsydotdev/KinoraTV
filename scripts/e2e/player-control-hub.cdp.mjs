@@ -9,10 +9,14 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { resolvePlayerPreview } from './player-control-hub-preview.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const port = Number(process.env.KINORA_E2E_PORT ?? 4197)
-const origin = `http://127.0.0.1:${port}`
+const selectedPreview = resolvePlayerPreview({
+  origin: process.env.KINORA_E2E_ORIGIN,
+  port: process.env.KINORA_E2E_PORT,
+})
+const origin = selectedPreview.origin
 const chromePort = Number(process.env.KINORA_CDP_PORT ?? 9333)
 const chromeBin = process.env.KINORA_CHROMIUM ?? '/usr/bin/google-chrome'
 const profileDir = process.env.KINORA_CDP_PROFILE ?? '/tmp/kinora-pch-cdp-profile'
@@ -32,10 +36,12 @@ const VIEWPORTS = [
 ]
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 
-const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
-  cwd: root,
-  stdio: ['ignore', 'ignore', 'inherit'],
-})
+const preview = selectedPreview.owned
+  ? spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', String(selectedPreview.port), '--strictPort'], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', 'inherit'],
+  })
+  : null
 const chrome = spawn(chromeBin, [
   '--headless=new',
   `--remote-debugging-port=${chromePort}`,
@@ -92,18 +98,18 @@ const errors = []
 let safeAreaEvidence
 
 try {
-  await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'production preview')
+  await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'verified production preview')
   const expectedIndexDigest = process.env.KINORA_E2E_DIST_INDEX_SHA256
   const localIndex = readFileSync(path.join(root, 'dist/index.html'))
   const localIndexDigest = createHash('sha256').update(localIndex).digest('hex')
   if (expectedIndexDigest !== undefined) assert.match(expectedIndexDigest, /^[a-f0-9]{64}$/, 'Invalid exact pre-browser index digest')
   const servedIndexResponse = await fetch(origin + '/')
-  assert.equal(servedIndexResponse.status, 200, 'The owned preview must serve its built index')
+  assert.equal(servedIndexResponse.status, 200, 'The selected preview must serve its built index')
   const servedIndex = Buffer.from(await servedIndexResponse.arrayBuffer())
   assert.equal(createHash('sha256').update(servedIndex).digest('hex'), expectedIndexDigest ?? localIndexDigest,
     'The Player browser must load the exact manifest-bound built index')
   assert.deepEqual(servedIndex, localIndex,
-    'The owned preview index must match the verified on-disk build')
+    'The selected preview index must match the verified on-disk build')
   console.log(JSON.stringify({ overlayFamily: 'player', servedIndexSha256: expectedIndexDigest ?? localIndexDigest }))
   const version = await waitFor(async () => {
     const response = await fetch(`http://127.0.0.1:${chromePort}/json/version`).catch(() => null)
@@ -370,5 +376,5 @@ try {
   try { if (cdp && session) await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: ZERO_INSETS }, session) } catch { /* target teardown clears the CDP override */ }
   try { cdp?.ws.close() } catch { /* ignore */ }
   chrome.kill('SIGTERM')
-  preview.kill('SIGTERM')
+  if (preview) preview.kill('SIGTERM')
 }

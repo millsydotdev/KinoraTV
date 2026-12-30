@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '../..')
 const plan = JSON.parse(fs.readFileSync(path.join(__dirname, 'p01-production-route-mount.plan.json'), 'utf8'))
 const inventoryOperator = import('../p01-production-inventory.mjs')
 const verifier = import('./verify-p01-production-route-mount.mjs')
+const browserOperatorSource = fs.readFileSync(path.join(__dirname, 'p01-production-route-mount.browser.mjs'), 'utf8')
 
 function captureFile(root, filename, content) {
   fs.mkdirSync(root, { recursive: true })
@@ -88,6 +89,13 @@ test('route plan exactly follows the source census and excludes only the DEV rou
       if (check.viaSource) assert.ok(state.module_sources.includes(check.viaSource))
     }
   }
+})
+
+test('scoped Settings markers settle visibly before exact runtime uniqueness checks', () => {
+  const waitAt = browserOperatorSource.indexOf("await markerScope.waitFor({state:'visible'})")
+  const scopeCountAt = browserOperatorSource.indexOf('assert.equal(await markerScope.count(),1')
+  assert.ok(waitAt >= 0 && scopeCountAt > waitAt, 'the scoped Theme region must settle visibly before its exact-one count')
+  assert.match(browserOperatorSource, /assert\.equal\(await marker\.count\(\),1/)
 })
 
 test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {

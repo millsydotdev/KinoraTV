@@ -204,6 +204,7 @@ if ! mkdir -p "$matrix_dir"; then
   status=1
 fi
 KINORA_VISUAL_EVIDENCE="$KINORA_VISUAL_EVIDENCE" \
+  KINORA_E2E_ORIGIN=http://127.0.0.1:4213/ \
   KINORA_E2E_EXPECTED_SHA="$KINORA_EXPECTED_SHA" \
   KINORA_E2E_DIST_MANIFEST="$overlay_manifest" \
   KINORA_E2E_DIST_MANIFEST_SHA256="$overlay_manifest_sha" \

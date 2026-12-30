@@ -15,7 +15,7 @@ use openssl::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -1025,7 +1025,7 @@ impl RemoteServerManager {
         let artwork_dir = data_dir.as_ref().map(|d| d.join("sources"));
         let (client_sync_scopes, client_sync_scopes_readable) = data_dir
             .as_ref()
-            .map(load_client_sync_scope_registry)
+            .map(|dir| load_client_sync_scope_registry(dir.as_path()))
             .unwrap_or_else(|| (ClientSyncScopeRegistry::default(), true));
 
         Self {
@@ -1921,7 +1921,7 @@ impl RemoteServerManager {
         if !state.client_sync_scopes_readable {
             return Err("scope_store_unavailable");
         }
-        let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
+        let dir = state.data_dir.clone().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
         verify_client_sync_owner_pin(&mut state, &candidate, owner_pin)?;
         if candidate.host_profile_generation != expected_generation {
@@ -1933,7 +1933,7 @@ impl RemoteServerManager {
             .checked_add(1)
             .ok_or("profile_generation_exhausted")?;
         candidate.publish_host_profiles(generation, identities)?;
-        if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
+        if let Err(error) = save_client_sync_scope_registry_to_disk(&dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
         }
@@ -2034,7 +2034,7 @@ impl RemoteServerManager {
         if !state.client_sync_scopes_readable {
             return Err("scope_store_unavailable");
         }
-        let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
+        let dir = state.data_dir.clone().ok_or("persistence_unavailable")?;
         if state.revoking_devices.contains(device_id) {
             return Err("device_unavailable");
         }
@@ -2074,7 +2074,7 @@ impl RemoteServerManager {
             expected_epoch,
             binding_generation,
         )?;
-        if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
+        if let Err(error) = save_client_sync_scope_registry_to_disk(&dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
         }
@@ -2097,7 +2097,7 @@ impl RemoteServerManager {
         if !state.client_sync_scopes_readable {
             return Err("scope_store_unavailable");
         }
-        let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
+        let dir = state.data_dir.clone().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
         verify_client_sync_owner_pin(&mut state, &candidate, owner_pin)?;
         if candidate.host_profile_generation != expected_generation {
@@ -2127,7 +2127,7 @@ impl RemoteServerManager {
             .libraries
             .insert(key.clone(), state.library.clone());
         candidate.legacy_migrated_to = Some(key);
-        if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
+        if let Err(error) = save_client_sync_scope_registry_to_disk(&dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
         }
@@ -3188,7 +3188,9 @@ fn save_client_sync_scope_registry_to_disk(
         if File::open(data_dir).and_then(|dir| dir.sync_all()).is_err() {
             let rollback = match previous {
                 Some(bytes) => write_client_sync_scope_bytes(data_dir, &path, &bytes),
-                None => fs::remove_file(&path).and_then(|_| File::open(data_dir)?.sync_all()),
+                None => fs::remove_file(&path)
+                    .and_then(|_| File::open(data_dir)?.sync_all())
+                    .map_err(|_| ()),
             };
             if rollback.is_err() {
                 return Err(ClientSyncScopeSaveError::Unavailable);
@@ -5074,6 +5076,7 @@ async fn handle_connection<S, F>(
             let (drained_tx, drained_rx) = oneshot::channel();
             let subscriber = {
                 let mut state = manager.inner.lock().await;
+                let state = &mut *state;
                 let revoking = &state.revoking_devices;
                 let owner_id = state.trusted_devices.iter_mut().find_map(|device| {
                     if Some(device.auth_token.as_str()) == auth_token.as_deref()
@@ -5363,6 +5366,7 @@ async fn get_device_by_token(
 ) -> Option<TrustedDevice> {
     let tok = token?;
     let mut state = manager.inner.lock().await;
+    let state = &mut *state;
     let revoking = &state.revoking_devices;
     for dev in &mut state.trusted_devices {
         if dev.auth_token == tok && !dev.revoked && !revoking.contains(&dev.id) {
@@ -10926,7 +10930,7 @@ mod tests {
             .await
             .unwrap();
         let (sender, _receiver) = mpsc::channel(1);
-        let (cancel_tx, mut cancel_rx) = oneshot::channel();
+        let (cancel_tx, cancel_rx) = oneshot::channel();
         let (drained_tx, drained_rx) = oneshot::channel();
         {
             let mut state = manager.inner.lock().await;

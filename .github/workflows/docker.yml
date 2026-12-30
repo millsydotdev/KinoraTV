@@ -153,6 +153,7 @@ jobs:
           labels: ${{ steps.meta-fixtures.outputs.labels }}
           provenance: true
           sbom: true
+          secret-files: runner-ca=/etc/ssl/certs/ca-certificates.crt
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
