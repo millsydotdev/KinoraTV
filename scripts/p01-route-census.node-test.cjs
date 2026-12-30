@@ -15,8 +15,7 @@ test('current route census is reproducible on the exact captured source', () => 
   const check = spawnSync(process.execPath, ['scripts/p01-route-census.mjs', '--check'], { cwd: root, encoding: 'utf8' })
   assert.equal(check.status, 0, check.stderr)
   assert.match(check.stdout, /45 route declarations/)
-  assert.equal(census.sourceCommit, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim())
-  assert.equal(census.sourceTree, execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root, encoding: 'utf8' }).trim())
+  assert.equal(census.sourceBlob, execFileSync('git', ['hash-object', 'src/App.tsx'], { cwd: root, encoding: 'utf8' }).trim())
   assert.equal(census.sourceSha256, digest(app))
 })
 

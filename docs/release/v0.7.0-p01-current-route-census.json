@@ -1,8 +1,7 @@
 {
   "schemaVersion": 1,
   "scope": "Static route declarations from src/App.tsx only; not runtime reachability or a complete P01 inventory.",
-  "sourceCommit": "3e222af0e4f0b22f5ed796bf694ae1c60050d039",
-  "sourceTree": "7a05bbeefe59d30b6864bd593d7d37ea056b5e76",
+  "sourceBlob": "d7c36e4c6f0f5d744f970859e2fbeed6bd29a559",
   "applicationVersion": "0.7.0",
   "sourcePath": "src/App.tsx",
   "sourceSha256": "3326837df323bc2efa61670d7bdbdbbb1b9102e05997106c2d2afdb8d936a55c",

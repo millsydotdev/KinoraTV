@@ -11,8 +11,7 @@ const outputPath = resolve(root, 'docs/release/v0.7.0-p01-current-route-census.j
 const app = readFileSync(appPath, 'utf8')
 const packageInfo = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const priorMap = JSON.parse(readFileSync(mapPath, 'utf8'))
-const commit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-const tree = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim()
+const sourceBlob = execFileSync('git', ['-C', root, 'hash-object', appPath], { encoding: 'utf8' }).trim()
 const sourceHash = (text) => createHash('sha256').update(text).digest('hex')
 
 const importSources = new Map()
@@ -64,8 +63,7 @@ const missingFromPriorMap = [...currentPaths].filter((path) => !priorPaths.has(p
 const census = {
   schemaVersion: 1,
   scope: 'Static route declarations from src/App.tsx only; not runtime reachability or a complete P01 inventory.',
-  sourceCommit: commit,
-  sourceTree: tree,
+  sourceBlob,
   applicationVersion: packageInfo.version,
   sourcePath: 'src/App.tsx',
   sourceSha256: sourceHash(app),
