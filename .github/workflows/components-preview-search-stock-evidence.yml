@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/search-review"
-          "$RUNNER_TEMP/search-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0
+          "$RUNNER_TEMP/search-review/bin/pip" install playwright==1.62.0 Pillow==12.3.0
           "$RUNNER_TEMP/search-review/bin/playwright" install --with-deps chromium
       - name: Verify Search capture contracts
         run: |
