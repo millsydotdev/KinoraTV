@@ -227,6 +227,45 @@ it('mounts both pinned Carousel demo routes with default page 2 and a real next 
   expect(vertical.querySelector('[aria-label="Slide navigation"] [aria-label="Next slide"]')).toBeTruthy()
 })
 
+it('mounts the pinned Date Reel through a separately named comparison route with real controls', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 5, 1, 13, 17, 0, 0))
+  const host = mount('family=date-reel&specimen=glass-date-reel-basic&theme=dark&tier=full')
+  const route = host.querySelector<HTMLElement>('[data-parity-family="date-reel"]')!
+  const fixture = host.querySelector<HTMLElement>('[data-sample="date-reel-stock"]')!
+  const minute = fixture.querySelector<HTMLElement>('[role="spinbutton"][data-field="minute"]')!
+  expect(route.dataset.paritySpecimen).toBe('glass-date-reel-basic')
+  expect(route.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(route.dataset.parityQualification).toBe('source-operator-candidate')
+  expect(route.hasAttribute('data-optical-ready')).toBe(false)
+  expect(fixture.querySelector<HTMLInputElement>('input[type="hidden"]')?.value).toBe('2026-06-02T09:00')
+  const buttonText = [...fixture.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '')
+  expect(buttonText).toHaveLength(3)
+  expect(buttonText[0]).toContain('In an hour')
+  expect(buttonText[1]).toContain('Tomorrow, 9:00')
+  expect(buttonText[2]).toContain('Monday, 9:00')
+  const shortcutButtons = [...fixture.querySelectorAll<HTMLButtonElement>('.kp-date-reel-stock-actions button')]
+  expect(shortcutButtons.map(button => [button.dataset.referenceMaterial, button.dataset.candidateMaterial])).toEqual([
+    ['tinted', 'clear-tint-approximation'],
+    ['liquid', 'clear-surface-candidate'],
+    ['tinted', 'clear-tint-approximation'],
+  ])
+
+  await act(async () => minute.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+  expect(route.dataset.parityState).toBe('2026-06-02T09:05')
+  expect(route.dataset.parityActions).toBe('1')
+
+  await act(async () => minute.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true })))
+  expect(route.dataset.parityState).toBe('2026-06-02T09:10')
+  expect(route.dataset.parityActions).toBe('2')
+
+  const shortcut = fixture.querySelectorAll<HTMLButtonElement>('button')[0]!
+  await act(async () => shortcut.click())
+  expect(route.dataset.parityState).toBe('2026-06-01T14:00')
+  expect(route.dataset.parityActions).toBe('3')
+  vi.useRealTimers()
+})
+
 it('mounts the two pinned Card exports through the DEV route with source and license provenance', () => {
   const basic = mount('family=card')
   const basicMain = basic.querySelector<HTMLElement>('[data-card-parity-benchmark]')!

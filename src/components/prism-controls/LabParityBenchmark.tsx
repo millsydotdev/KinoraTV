@@ -3,6 +3,7 @@ import { PrismCard, PrismButton } from './PrismControls'
 import { PrismSettingSwitch } from './PrismSettingSwitch'
 import { LabParitySwitchLens } from './LabParitySwitchLens'
 import { GlassCardWidgetGlyph } from './GlassCardWidgetGlyph'
+import { LabDateReelParityFixture } from './LabDateReelParityFixture'
 import { labCustomDefaults, resolveLabAppearance } from './labAppearance'
 import { parityRouteIdentity, usePrismSceneRole } from './PrismSceneDecoration'
 import type { PrismOpticalScene } from './PrismOpticalSurface'
@@ -200,7 +201,9 @@ export function LabParityBenchmark() {
   const [fixtureRoute] = useState(parityRouteIdentity)
   const params = new URL(fixtureRoute,window.location.origin).searchParams
   const accent = accents[params.get('accent') ?? 'blue'] ?? accents.blue!
-  const family = params.get('family') === 'button' ? 'button' : params.get('family') === 'switch' ? 'switch' : 'card'
+  const requestedFamily = params.get('family')
+  const dateReelRoute = requestedFamily === 'date-reel'
+  const family = requestedFamily === 'button' || dateReelRoute ? 'button' : requestedFamily === 'switch' ? 'switch' : 'card'
   const light = params.get('theme') === 'light'
   const tierValue = params.get('tier') as MaterialTier
   const tier = tiers.includes(tierValue) ? tierValue : 'full'
@@ -208,17 +211,19 @@ export function LabParityBenchmark() {
   const requestedSpecimen = params.get('specimen')
   const specimen = requestedSpecimen ?? (family === 'card' ? 'glass-card-basic' : null)
   const buttonProps = family === 'button' && specimen === 'glass-button-props'
+  const dateReel = (family === 'button' || dateReelRoute) && specimen === 'glass-date-reel-basic'
   const buttonPropsDisabled = params.get('state') === 'disabled'
   const basicCard = family === 'card' && specimen === 'glass-card-basic'
   const batteryCard = family === 'card' && specimen === 'glass-card-batteries'
   const widgetsCard = family === 'card' && specimen === 'glass-card-widgets'
-  const pattern = buttonProps ? 'solid' : cardParityScenePattern(basicCard, batteryCard, widgetsCard, params.get('scene'))
+  const pattern = buttonProps || dateReel ? 'solid' : cardParityScenePattern(basicCard, batteryCard, widgetsCard, params.get('scene'))
   const motion = basicCard || (pattern === 'stripes' && params.get('motion') === '1')
   const [fixtureOwner,setFixtureOwner] = useState<HTMLElement | null>(null)
   const [checked, setChecked] = useState(params.get('checked') !== '0')
   const [actions, setActions] = useState(0)
+  const [dateReelState, setDateReelState] = useState('default')
   const { canvas, scene } = useOwnedScene(pattern, light, motion,
-    buttonProps ? (light ? '#fbfbfc' : '#08090a') : undefined)
+    buttonProps || dateReel ? (light ? '#fbfbfc' : '#08090a') : undefined)
   // Keep the global upstream capability gate unchanged. Explicit parity
   // fixtures may admit coarse pointer optics only from this owned scene and
   // only while the effective material/accessibility role is valid.
@@ -245,7 +250,7 @@ export function LabParityBenchmark() {
   const icon = params.get('icon')
   const disabled = params.get('disabled') === '1'
   const cardToday = new Date()
-  return <main ref={setFixtureOwner} data-card-parity-benchmark="" data-parity-route={fixtureRoute} data-parity-accent={accent} data-parity-qualification={basicCard || buttonProps ? "live-owned-scene-candidate" : motion ? "motion-diagnostic-no-optics" : "static-comparison-candidate"} data-parity-family={family} data-parity-theme={light ? 'light' : 'dark'} data-parity-actions={actions} data-parity-state={buttonProps ? (buttonPropsDisabled ? 'disabled' : 'default') : undefined} data-parity-specimen={buttonProps ? 'glass-button-props' : basicCard ? 'glass-card-basic' : batteryCard ? 'glass-card-batteries' : widgetsCard ? 'glass-card-widgets' : undefined} data-parity-reference={basicCard || widgetsCard || buttonProps ? '38ed8b9b2792e80cc6878230f395318a9c1d4d61' : undefined} data-parity-art-source={buttonProps ? 'pinned-demo-specification' : basicCard || widgetsCard ? 'pinned-mit-demo-source' : 'kinora-diagnostic'}>
+  return <main ref={setFixtureOwner} data-card-parity-benchmark="" data-parity-route={fixtureRoute} data-parity-accent={accent} data-parity-qualification={dateReel ? params.get('fallback') === '1' ? "fallback-diagnostic-no-optics" : "source-operator-candidate" : basicCard || widgetsCard || buttonProps ? "live-owned-scene-candidate" : motion ? "motion-diagnostic-no-optics" : "static-comparison-candidate"} data-parity-family={dateReel ? 'date-reel' : family} data-parity-component-family={dateReel ? 'date-reel' : undefined} data-parity-theme={light ? 'light' : 'dark'} data-parity-actions={actions} data-parity-state={dateReel ? dateReelState : buttonProps ? (buttonPropsDisabled ? 'disabled' : 'default') : undefined} data-parity-specimen={dateReel ? 'glass-date-reel-basic' : buttonProps ? 'glass-button-props' : basicCard ? 'glass-card-basic' : batteryCard ? 'glass-card-batteries' : widgetsCard ? 'glass-card-widgets' : undefined} data-parity-reference={basicCard || widgetsCard || buttonProps || dateReel ? '38ed8b9b2792e80cc6878230f395318a9c1d4d61' : undefined} data-parity-art-source={dateReel || buttonProps ? 'pinned-demo-specification' : basicCard || widgetsCard ? 'pinned-mit-demo-source' : 'kinora-diagnostic'} data-parity-scene-source={dateReel ? 'owned-solid-reference-page-background' : undefined}>
     <canvas ref={canvas} className="kp-parity-owned-backdrop" aria-hidden="true" />
     <div className="kp-parity-specimen">
       {basicCard && <div className="kp-parity-card-basic-stage">
@@ -304,6 +309,7 @@ export function LabParityBenchmark() {
           </div>
         </PrismCard>
       </div>}
+      {dateReel && <LabDateReelParityFixture optical={{ ...optical, role: 'content' }} onStateChange={value => { setDateReelState(value); setActions(count => count + 1) }} />}
       {buttonProps && <section className="kp-parity-button-props" aria-label="Glass Button material specimen">
         <span className="kp-parity-button-props-label">material</span>
         <div className="kp-parity-button-props-actions">
@@ -323,7 +329,7 @@ export function LabParityBenchmark() {
       {family === 'card' && !basicCard && <PrismCard padding="large" optical={optical} className="kp-parity-card">
         <div className="kp-parity-card-copy"><strong>Playback</strong><span>Current programme</span></div>
       </PrismCard>}
-      {family === 'button' && !buttonProps && <PrismButton optical={optical} size={size} disabled={disabled}
+      {family === 'button' && !buttonProps && !dateReel && <PrismButton optical={optical} size={size} disabled={disabled}
         aria-label={icon === 'only' ? 'Open' : undefined}
         icon={icon === 'start' || icon === 'both' || icon === 'only' ? 'check' : undefined}
         iconRight={icon === 'end' || icon === 'both' ? 'check' : undefined}

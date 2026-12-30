@@ -1,0 +1,104 @@
+name: Components Preview Date Reel Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-date-reel-evidence.yml'
+      - 'scripts/components-preview/date-reel-comparison.py'
+      - 'scripts/components-preview/test_date_reel_comparison.py'
+      - 'src/components/prism-controls/LabDateReelParityFixture.tsx'
+      - 'src/components/prism-controls/LabDateReelParityFixture.css'
+      - 'src/components/prism-controls/LabDateReelParityFixture.test.tsx'
+      - 'src/components/prism-controls/LabParityBenchmark.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.test.tsx'
+      - 'src/components/prism-controls/PrismDateTimeReel.tsx'
+      - 'src/components/prism-controls/PrismDateTimeReel.css'
+      - 'src/components/prism-controls/PrismControls.tsx'
+      - 'src/components/prism-controls/PrismControls.css'
+      - 'src/components/prism-controls/PrismSceneDecoration.tsx'
+      - 'src/components/prism-controls/components-parity-lab.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-date-reel-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-date-reel:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        width: [390, 1440]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          npm ci --ignore-scripts
+          (cd .comparison-reference && corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts)
+      - name: Install bounded hosted browser dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/date-reel-review"
+          "$RUNNER_TEMP/date-reel-review/bin/pip" install playwright==1.62.0
+          "$RUNNER_TEMP/date-reel-review/bin/playwright" install --with-deps chromium
+      - name: Verify Date Reel capture contracts
+        run: |
+          cd scripts/components-preview
+          "$RUNNER_TEMP/date-reel-review/bin/python" -B -m unittest test_date_reel_comparison.py
+      - name: Capture trusted stock and first-party Date Reel states
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-date-reel.log" 2>&1 & kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-date-reel.log" 2>&1 & official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/docs/date-reel >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/date-reel-review/bin/python" scripts/components-preview/date-reel-comparison.py --launch-browser --reference-base http://127.0.0.1:4202 --kinora-base http://127.0.0.1:4201 --reference-checkout .comparison-reference --kinora-checkout . --kinora-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/date-reel-evidence" --width "${{ matrix.width }}" --height 900 --dpr 1
+      - name: Retain actual Date Reel capture evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: date-reel-${{ github.sha }}-${{ matrix.width }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/date-reel-evidence/
+            ${{ runner.temp }}/kinora-date-reel.log
+            ${{ runner.temp }}/official-date-reel.log
+          retention-days: 7
+          if-no-files-found: error
+  compare-date-reel-required:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-date-reel
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require both Date Reel evidence viewports
+        env:
+          MATRIX_RESULT: ${{ needs.compare-date-reel.result }}
+        run: test "$MATRIX_RESULT" = success

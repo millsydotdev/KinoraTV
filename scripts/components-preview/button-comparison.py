@@ -116,6 +116,10 @@ def run_side(browser, base, side, out, viewport, mode):
     assert button.count()==1, f"{side}: expected exactly one pinned Clear button"
     button.wait_for(state="visible",timeout=10000)
     out.mkdir(parents=True,exist_ok=True)
+    initial_placement=button.evaluate("""e => {const r=e.getBoundingClientRect();return {rect:{x:r.x,y:r.y,width:r.width,height:r.height},viewport:{width:innerWidth,height:innerHeight},scroll:{x:scrollX,y:scrollY}}}""")
+    button.scroll_into_view_if_needed()
+    settled_placement=button.evaluate("""e => {const r=e.getBoundingClientRect();return {rect:{x:r.x,y:r.y,width:r.width,height:r.height},viewport:{width:innerWidth,height:innerHeight},scroll:{x:scrollX,y:scrollY}}}""")
+    (out/f"{side}-target-placement.json").write_text(json.dumps({"side":side,"initial":initial_placement,"afterScrollIntoView":settled_placement},indent=2)+"\n")
     result={"side":side,"url":base,"mode":mode,"captures":{}}
     page.mouse.move(0,0)
     result["captures"]["rest"]=capture(page,button,out,side,"rest",mode)

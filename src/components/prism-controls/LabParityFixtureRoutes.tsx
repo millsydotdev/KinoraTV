@@ -109,6 +109,7 @@ export function LabParityFixtureRoutes() {
   if (!import.meta.env.DEV) return null
   const params = new URLSearchParams(window.location.search)
   const family = params.get('family')
+  if (family === 'date-reel') return <LabParityBenchmark />
   if (family === 'card') return <LabParityBenchmark />
   if (family === 'carousel') {
     const orientation = params.get('orientation') === 'vertical' ? 'vertical' : 'horizontal'
