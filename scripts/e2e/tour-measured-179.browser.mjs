@@ -467,6 +467,17 @@ try {
   const panel=page.locator('.guided-tour-callout')
   await panel.getByRole('heading',{name:'Find a channel',exact:true}).waitFor()
   const filter=page.locator('[data-tour="live-filter"]')
+  await filter.waitFor({state:'visible'})
+  // Touch tours deliberately do not auto-focus text inputs, which can open
+  // the device keyboard. Focus this real control through a user-like tap
+  // before measuring the authored viewport obstruction.
+  await filter.evaluate(element=>element.addEventListener('pointerup',event=>{
+   element.dataset.tour179PointerTrusted=String(event.isTrusted)
+   element.dataset.tour179PointerType=event.pointerType
+  },{once:true}))
+  await filter.tap()
+  assert.equal(await filter.getAttribute('data-tour179-pointer-trusted'),'true')
+  assert.equal(await filter.getAttribute('data-tour179-pointer-type'),'touch')
   await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="live-filter"]'))
   await page.evaluate(()=>{
    const obstruction=document.createElement('div')

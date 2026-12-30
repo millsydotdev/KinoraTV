@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {physicalPackageBinary,readLauncherIdentity} from './bundle-lane-049-identity.mjs'
+import {assertUpdaterLaneObservation} from './bundle-lane-049-updater-observation.mjs'
 
 const deadline=performance.now()+330_000
 const remaining=()=>{const ms=Math.floor(deadline-performance.now());assert.ok(ms>0,'overall native operator deadline expired');return ms}
@@ -156,13 +157,21 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   await js("history.pushState({},'', '/settings/about');dispatchEvent(new PopStateEvent('popstate'))")
   await until(()=>js("return Boolean(document.querySelector('#set-updates'))"))
   const autoSelector='[role="switch"][aria-label="Automatic update checks"]'
-  const autoBefore=await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")',autoSelector))
-  assert.equal(autoBefore,label==='production-reopen'?'false':'true')
-  if(autoBefore==='true'){
-   const found=await wd('POST',session+'/element',{using:'css selector',value:autoSelector})
-   const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
-   await wd('POST',session+'/element/'+element+'/click',{})
-   await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")==="false"',autoSelector))
+  const switchPresent=await js('return Boolean(document.querySelector(arguments[0]))',autoSelector)
+  let autoBefore=null,autoAfter=null
+  if(lane==='production'){
+   assert.equal(switchPresent,true,'production updater switch must be present')
+   autoBefore=await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")',autoSelector))
+   assert.equal(autoBefore,label==='production-reopen'?'false':'true')
+   if(autoBefore==='true'){
+    const found=await wd('POST',session+'/element',{using:'css selector',value:autoSelector})
+    const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+    await wd('POST',session+'/element/'+element+'/click',{})
+   }
+   autoAfter=await until(()=>js('const value=document.querySelector(arguments[0])?.getAttribute("aria-checked");return value==="false"?value:null',autoSelector))
+  }else{
+   assert.equal(lane,'staging')
+   assert.equal(switchPresent,false,'staging must not render updater controls')
   }
   const info=await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('app_info').then(done,error=>done({failure:String(error)}))")
   assert.equal(info.name,def.name);assert.equal(info.version,version);assert.equal(info.profile,'release');assert.equal(info.os,'linux')
@@ -177,6 +186,7 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   assert.ok(ui.text.includes(def.name))
   if(lane==='staging'){assert.equal(ui.channel,null);assert.ok(ui.text.includes('Staging updates are disabled until a signed staging manifest is available.'))}
   else assert.equal(ui.channel,'stable')
+  const controlCount=await js('return document.querySelector("#set-updates")?.querySelectorAll("button,[role=button],a,[role=link],select,input,[role=switch],[role=combobox],[role=checkbox]").length ?? -1')
   const windowId=await until(()=>{
    const ids=exec('xdotool',['search','--onlyvisible','--name','^'+def.title.replace(/[\[\]]/g,'\\$&')+'$'],env).split(/\s+/).filter(Boolean)
    for(const id of ids){
@@ -192,7 +202,10 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   // Exact wrong-lane native IPC must reject before its network request.
   // Do not invoke an admitted correct endpoint or native installer.
   const laneCheck=await jsAsync("const endpoint=arguments[0],done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('check_for_updates',{endpoint,allowPrereleases:true,force:true}).then(value=>done({unexpected:value}),error=>done({code:error?.code,message:error?.message}))",def.wrongEndpoint)
-  assert.deepEqual(laneCheck,{code:'blocked',message:"Update manifest is outside the installed bundle's release lane."})
+  const installCheck=lane==='staging'
+   ?await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('install_discovered_update',{manifestUrl:null,expectedVersion:'0.0.0',expectedCommit:'',allowPrereleases:false}).then(value=>done({unexpected:value}),error=>done({code:error?.code,message:error?.message}))")
+   :null
+  assertUpdaterLaneObservation({lane,label,switchPresent,autoBefore,autoAfter,channel:ui.channel,controlCount,uiText:ui.text,laneCheck,installCheck})
   const sentinelKey='kinora.049.authored-profile-sentinel'
   const prior=await js('return localStorage.getItem(arguments[0])',sentinelKey)
   assert.equal(prior,readSentinel)
@@ -200,7 +213,7 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   const screenshot=Buffer.from(await wd('GET',session+'/screenshot'),'base64')
   assert.ok(screenshot.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
   fs.writeFileSync(path.join(dir,label+'-about.png'),screenshot,{flag:'wx',mode:0o600})
-  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel??'staging-fixed',autoBefore,autoAfter:false,laneCheck,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
+  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel,updaterControlCount:controlCount,autoBefore,autoAfter,laneCheck,installCheck,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
  }finally{
   if(session)await wd('DELETE',session).catch(()=>{})
   try{process.kill(-driver.pid,'SIGTERM')}catch{}

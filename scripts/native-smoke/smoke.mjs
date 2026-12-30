@@ -1067,7 +1067,7 @@ try {
     const compressed=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===12&&g.threshold===-24?g:null})()`,10000)
     assert.ok(compressed,'Night Mode did not apply to a real running Web Audio graph')
     await capture('091-native-night-on.png')
-    await options();await choose('Night Mode (Active)')
+    await options();await choose('Night Mode (Web Audio graph applied)')
     const neutral=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===1&&g.threshold===-24?g:null})()`,10000)
     assert.ok(neutral,'Night Mode Off did not restore neutral real graph')
     ok('actual native Web Audio night compression on/off',true,JSON.stringify({compressed,neutral}))

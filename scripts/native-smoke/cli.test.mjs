@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { assertUpdaterLaneObservation, STAGING_UPDATES_DISABLED } from './bundle-lane-049-updater-observation.mjs'
 
 function temporaryDirectory(t) {
   const path = mkdtempSync(join(tmpdir(), 'kinora-smoke-cli-'))
@@ -199,4 +200,35 @@ test('native runner accepts ready services and skips the fixture for intentional
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /Reached native test phase/)
   }
+})
+
+test('bundle lane updater receipt preserves production controls and wrong-lane refusal', () => {
+  const wrongLane = { code: 'blocked', message: "Update manifest is outside the installed bundle's release lane." }
+  assert.equal(assertUpdaterLaneObservation({
+    lane: 'production', label: 'production-first', switchPresent: true,
+    autoBefore: 'true', autoAfter: 'false', channel: 'stable', uiText: 'Automatic update checks', laneCheck: wrongLane,
+    controlCount: 1, installCheck: null,
+  }), true)
+  assert.equal(assertUpdaterLaneObservation({
+    lane: 'production', label: 'production-reopen', switchPresent: true,
+    autoBefore: 'false', autoAfter: 'false', channel: 'stable', uiText: 'Automatic update checks', laneCheck: wrongLane,
+    controlCount: 1, installCheck: null,
+  }), true)
+})
+
+test('bundle lane updater receipt requires staging controls absent and disabled guard first', () => {
+  const staging = {
+    lane: 'staging', label: 'staging-first', switchPresent: false,
+    autoBefore: null, autoAfter: null, channel: null, controlCount: 0, uiText: STAGING_UPDATES_DISABLED,
+    laneCheck: { code: 'blocked', message: STAGING_UPDATES_DISABLED },
+    installCheck: { code: 'blocked', message: STAGING_UPDATES_DISABLED },
+  }
+  assert.equal(assertUpdaterLaneObservation(staging), true)
+  assert.throws(() => assertUpdaterLaneObservation({ ...staging, switchPresent: true }), /staging must not expose automatic updater controls/)
+  assert.throws(() => assertUpdaterLaneObservation({ ...staging, controlCount: 1 }), /must contain no interactive updater controls/)
+  assert.throws(() => assertUpdaterLaneObservation({
+    ...staging,
+    laneCheck: { code: 'blocked', message: "Update manifest is outside the installed bundle's release lane." },
+  }), /Staging updates are disabled/)
+  assert.throws(() => assertUpdaterLaneObservation({ ...staging, installCheck: null }), /Staging updates are disabled/)
 })
