@@ -50,6 +50,18 @@ def verify_png_inventory(root,expected,hashes):
         assert png_dimensions(path)==tuple(dimensions),name
         assert sha(path)==hashes[name],name
 
+def verify_ordinary_lab_order(order):
+    """Check the real ordinary Lab relation without assuming adjacent cards.
+
+    The async action study is a legitimate sibling between Playback controls
+    and the native Input sample. Preserve that source order while allowing
+    unrelated siblings to remain in the Lab.
+    """
+    expected={"directChild":True,"outsideSamples":True,"uniqueStudy":True,
+              "onePlaybackControls":True,"playbackBefore":True,
+              "oneSelectionControls":True,"selectionAfter":True}
+    assert order==expected,order
+
 def focus_edge_witness(before,after,old,new,scroll_before,scroll_after):
     """Unscaled exact local edge pixels, contiguous visible difference, static
     adjacent backing. A caret, shifted page or unrelated dispersed pixels cannot
@@ -99,7 +111,8 @@ def verify_lab_view_receipt(case,origin,choice,effective):
         assert mount["emailNative"] and mount["submitNative"] and mount["clearNative"]
         assert mount["selectCount"]==(2 if isolated else 6)
         assert mount["otherSamples"]==([0,0,0] if isolated else [1,1,1])
-        assert (mount["directChildren"]==3) if isolated else mount["ordinaryPosition"] is True
+        if isolated:assert mount["directChildren"]==3
+        else:verify_ordinary_lab_order(mount["ordinaryOrder"])
     expected={"current":True,"choice":choice,"selectedTheme":choice,"selectedTier":"full",
               "requestedTier":"full","effectiveTier":effective,"effectiveToken":effective}
     captures=case["captures"]

@@ -10,6 +10,14 @@ spec=importlib.util.spec_from_file_location("dialog_comparison",Path(__file__).w
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class DialogEvidenceMath(unittest.TestCase):
+    def test_kinora_uses_the_dedicated_dev_rename_board_fixture(self):
+        self.assertEqual(m.SOURCE["kinora"],{
+            "path":"/prism-controls-lab.html?study=component-parity&family=dialog",
+            "demo":"main[data-parity-family=dialog][data-parity-route=rename-board]",
+            "trigger":"Spring launch","title":"Rename Board",
+            "description":"Everyone on the team will see the new name.",
+            "field":"Board name","commit":"Save"})
+
     def test_positive_receipt_promotion_is_in_memory_until_independent_verification(self):
         report={"executionComplete":True,"complete":False,"passed":False,"failures":[],"files":{"test.png":"digest"}}
         def reject(candidate):
@@ -83,7 +91,6 @@ class DialogEvidenceMath(unittest.TestCase):
                         panel=rect(50,200,340,500)
                         field=rect(80,300,300,344);cancel=rect(80,400,170,444);commit=rect(200,400,300,444)
                         actions=[action(field,label=spec["field"],value=""),action(cancel),action(commit,focus)]
-                        if side=="kinora":actions.insert(0,action(rect(280,210,324,254),label="Close dialog",icons=[rect(292,222,312,242)]))
                         labels=[label(spec["title"],rect(80,210,200,230)),label(spec["description"],rect(80,245,250,265)),label("Cancel",rect(90,410,160,430)),label(spec["commit"],rect(210,410,290,430))]
                         actual={"viewport":vp,"rect":panel,"actions":actions,"labels":labels,"modal":"true","labelledBy":"title","describedBy":"desc","ariaTitleIdCount":1,"ariaDescriptionIdCount":1,"focusInside":True,"scene":{"same":True},"canvas":[{"width":290,"height":300,"count":10,"rect":panel,"alpha":panel,"sha256":"a"*64}]}
                         if focus:

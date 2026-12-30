@@ -2,7 +2,7 @@
 
 ## Hugeicons Core Free Icons
 
-The Play glyph path used by `PrismCarouselComparison.tsx` is from `@hugeicons/core-free-icons` 4.4.0 (MIT). The Navigation and Cloud glyph paths in the DEV-only `LabParityBenchmark.tsx` Card comparison specimen are from the same package version. Their exact paths and renderer viewBox were verified against the pinned Liquid Glass reference; the existing MIT notice below applies to all three glyph paths. No runtime package dependency was added.
+The Play glyph path used by `PrismCarouselComparison.tsx` and `labPlaybackMarks.tsx` is the pinned `PlayIcon` from `@hugeicons/core-free-icons` 4.4.0 (MIT; source file SHA-256 `f5a956b388a80205e3dbd1a11dc7f1ba2d06dfbe66cbe024d7350b989396ab02`). The Navigation and Cloud glyph paths in the DEV-only `LabParityBenchmark.tsx` Card comparison specimen, and the Mail01 glyph path in `LabInputStudy.tsx`, are from the same package version. Their exact paths and renderer viewBox were verified against the pinned Liquid Glass reference; the existing MIT notice below applies to all four glyph paths. No runtime package dependency was added.
 
 MIT License
 

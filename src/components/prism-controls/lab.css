@@ -160,7 +160,7 @@
 /* Original playback marks use a single stroke family and inherit the actual label ink. */
 .kp-lab-playback-stack { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; }
 .kp-lab-playback-mark { display: block; inline-size: 1.375rem; block-size: 1.375rem; flex: none; }
-.kp-lab-playback-play { translate: -.055rem 0; }
+.kp-lab-playback-play { inline-size: 20px; block-size: 20px; translate: none; }
 .kp-lab-optical-stage:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button .kp-lab-playback-stack { gap: .6rem; }
 .kp-lab-optical-stage:is([data-play-visual='crisp'],[data-play-visual='refined'],[data-play-visual='aligned']) > .kp-button .ds-btn-label { font-weight: 680; }
 

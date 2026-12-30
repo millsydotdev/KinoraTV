@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from input_receipt_policy import box, exact_crop, stable_snapshot, focus_edge_witness, verify_png_inventory, sha, verify_lab_view_receipt
+from input_receipt_policy import box, exact_crop, stable_snapshot, focus_edge_witness, verify_png_inventory, sha, verify_lab_view_receipt, verify_ordinary_lab_order
 
 def rect(l,t,r,b):return {"left":l,"top":t,"right":r,"bottom":b,"width":r-l,"height":b-t}
 
@@ -60,7 +60,10 @@ class InputReceiptPolicy(unittest.TestCase):
         origin="http://127.0.0.1:4201"
         ordinary={"url":origin+"/prism-controls-lab.html","study":None,"mainCount":1,"studyCount":1,
                   "emailNative":True,"submitNative":True,"clearNative":True,"selectCount":6,
-                  "otherSamples":[1,1,1],"directChildren":10,"ordinaryPosition":True}
+                  "otherSamples":[1,1,1],"directChildren":10,
+                  "ordinaryOrder":{"directChild":True,"outsideSamples":True,"uniqueStudy":True,
+                    "onePlaybackControls":True,"playbackBefore":True,
+                    "oneSelectionControls":True,"selectionAfter":True}}
         isolated={**ordinary,"url":origin+"/prism-controls-lab.html?study=input","study":"input","selectCount":2,
                   "otherSamples":[0,0,0],"directChildren":3,"ordinaryPosition":None}
         appearance={"current":True,"choice":"light","selectedTheme":"light","selectedTier":"full",
@@ -82,5 +85,15 @@ class InputReceiptPolicy(unittest.TestCase):
             wrong=copy.deepcopy(case)
             mutation(wrong)
             with self.assertRaises(AssertionError):verify_lab_view_receipt(wrong,origin,"light","solid")
+
+    def test_ordinary_order_allows_only_the_source_backed_intervening_lab_sibling(self):
+        source_order={"directChild":True,"outsideSamples":True,"uniqueStudy":True,
+                      "onePlaybackControls":True,"playbackBefore":True,
+                      "oneSelectionControls":True,"selectionAfter":True}
+        verify_ordinary_lab_order(source_order)
+        for key in source_order:
+            altered={**source_order,key:False}
+            with self.assertRaises(AssertionError):verify_ordinary_lab_order(altered)
+        with self.assertRaises(AssertionError):verify_ordinary_lab_order({**source_order,"adjacent":True})
 
 if __name__=="__main__":unittest.main()

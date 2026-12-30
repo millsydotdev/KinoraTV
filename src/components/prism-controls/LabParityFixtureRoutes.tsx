@@ -28,18 +28,18 @@ function StockControlRoute({ family, specimen, state, children }: {
     data-parity-reference="38ed8b9b2792e80cc6878230f395318a9c1d4d61">{children}</main>
 }
 
-function DialogParityRoute() {
+function DialogParityRoute({ light }: { light: boolean }) {
   useLayoutEffect(() => {
     if (!import.meta.env.DEV) return
     const root = document.documentElement
     const previous = new Map(Array.from(root.attributes, attribute => [attribute.name, attribute.value]))
     root.dataset.mode = 'desktop'
-    resolveLabAppearance(root, 'kinora-default', 'full', false, labCustomDefaults)
+    resolveLabAppearance(root, light ? 'light' : 'kinora-default', 'full', false, labCustomDefaults)
     return () => {
       for (const attribute of Array.from(root.attributes)) if (!previous.has(attribute.name)) root.removeAttribute(attribute.name)
       for (const [name, value] of previous) root.setAttribute(name, value)
     }
-  }, [])
+  }, [light])
   if (!import.meta.env.DEV) return null
   return <main data-parity-family="dialog" data-parity-route="rename-board"><LabReferenceDialogStudy /></main>
 }
@@ -75,7 +75,7 @@ export function LabParityFixtureRoutes() {
     const state = params.get('state') === 'next' ? 'next' : 'default'
     return <CarouselParityRoute orientation={orientation} state={state} light={params.get('theme') === 'light'} />
   }
-  if (family === 'dialog') return <DialogParityRoute />
+  if (family === 'dialog') return <DialogParityRoute light={params.get('theme') === 'light'} />
   if (family === 'popover') return <PrismPopoverParityStudy open={params.get('state') === 'open'} />
   if (family === 'checkbox') {
     const state: CheckboxParityState = params.get('state') === 'unchecked' ? 'unchecked' : 'checked'

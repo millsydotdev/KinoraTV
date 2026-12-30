@@ -13,8 +13,8 @@
   align-items: center;
 }
 .kp-lab-optical-stage[data-sample="play"][data-play-visual="aligned"] > .kp-button[data-lab-source-play] .kp-lab-playback-play {
-  inline-size: 1.32em;
-  block-size: 1.32em;
-  stroke-width: 1.9;
-  translate: -.025em 0;
+  inline-size: 20px;
+  block-size: 20px;
+  stroke-width: 1.5;
+  translate: none;
 }

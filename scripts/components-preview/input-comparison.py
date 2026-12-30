@@ -157,17 +157,32 @@ def main():
         for name in ("Lab theme","Material tier"):
             assert main.get_by_role("combobox",name=name,exact=True).count()==1
             assert main.get_by_role("combobox",name=name,exact=True).is_visible()
+        ordinary_order=None
+        if not isolated:
+            ordinary_order=study.evaluate("""e=>{
+              const main=e.closest('main.kp-lab'),children=[...main.children];
+              const directOwner=node=>{let current=node;while(current&&current.parentElement!==main)current=current.parentElement;
+                return current?.parentElement===main?current:null};
+              const controls=[...main.querySelectorAll('#kp-lab-controls')];
+              const selections=[...main.querySelectorAll('h2')].filter(h=>h.textContent.replace(/\\s+/g,' ').trim()==='Selection controls');
+              const controlOwner=controls.length===1?directOwner(controls[0]):null;
+              const selectionOwner=selections.length===1?directOwner(selections[0]):null;
+              return {directChild:e.parentElement===main,outsideSamples:!e.closest('.kp-lab-samples'),
+                uniqueStudy:main.querySelectorAll('[data-sample="input-native-form"]').length===1,
+                onePlaybackControls:controls.length===1,
+                playbackBefore:!!controlOwner&&children.indexOf(controlOwner)<children.indexOf(e),
+                oneSelectionControls:selections.length===1,
+                selectionAfter:!!selectionOwner&&children.indexOf(e)<children.indexOf(selectionOwner)};
+            }""")
         receipt={"url":page.url,"study":main.get_attribute("data-study"),"mainCount":main.count(),"studyCount":study.count(),
                  "selectCount":main.locator(".kp-lab-settings select").count(),"directChildren":main.locator(":scope > *").count(),**native,
                  "otherSamples":[main.locator(selector).count() for selector in ('[data-sample="play"]','#kp-lab-controls','[data-sample="segmented-tabs"]')],
-                 "ordinaryPosition":study.evaluate("""e=>!e.closest('.kp-lab-samples') &&
-                   e.previousElementSibling?.getAttribute('aria-labelledby')==='kp-lab-controls' &&
-                   e.nextElementSibling?.querySelector('h2')?.textContent==='Selection controls'""") if not isolated else None}
+                 "ordinaryOrder":ordinary_order}
         assert receipt["url"]==ORIGINS["kinora"]+"/prism-controls-lab.html"+("?study=input" if isolated else "")
         assert receipt["study"]==("input" if isolated else None)
         assert all(native.values()) and receipt["selectCount"]==(2 if isolated else 6)
         assert receipt["otherSamples"]==([0,0,0] if isolated else [1,1,1])
-        assert receipt["directChildren"]==3 if isolated else receipt["ordinaryPosition"] is True
+        assert receipt["directChildren"]==3 if isolated else all(receipt["ordinaryOrder"].values())
         return receipt
 
     def run_case(browser,side):
@@ -251,8 +266,18 @@ def main():
             if rtl:
                 # Explicit layout study only; no component-specific geometry or styling mutation.
                 page.evaluate("()=>document.documentElement.dir='rtl'")
-            if side=="official":form.scroll_into_view_if_needed(timeout=5000)
             page.wait_for_function("()=>document.fonts.status==='loaded'",timeout=15000)
+            if side=="official":form.scroll_into_view_if_needed(timeout=5000)
+            page.wait_for_function("""form=>new Promise(resolve=>requestAnimationFrame(()=>{
+              const a=form.getBoundingClientRect();
+              requestAnimationFrame(()=>{const b=form.getBoundingClientRect(),inside=form.isConnected&&b.width>0&&b.height>0&&
+                b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight;
+                resolve(inside&&Math.abs(a.left-b.left)<.01&&Math.abs(a.top-b.top)<.01&&
+                  Math.abs(a.right-b.right)<.01&&Math.abs(a.bottom-b.bottom)<.01)});
+            }))""",arg=form,timeout=5000)
+            record["viewportInitialization"]=page.evaluate("""form=>{const r=form.getBoundingClientRect();return {width:innerWidth,height:innerHeight,
+              scroll:[scrollX,scrollY],fonts:document.fonts.status,form:{left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height},
+              fullyVisible:r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}}""",arg=form)
             if side=="official" and not forced:
                 page.wait_for_function("""e=>{const c=e.querySelector('canvas');if(!c||!e.hasAttribute('data-glass-ready'))return false;const s=getComputedStyle(c),d=Math.min(devicePixelRatio||1,2);return c.width===Math.max(2,Math.round(parseFloat(s.width)*d))&&c.height===Math.max(2,Math.round(parseFloat(s.height)*d))&&!(c.width===300&&c.height===150)&&c.getBoundingClientRect().width>0&&c.getBoundingClientRect().height>0}""",arg=host,timeout=15000)
             record["theme"]=page.evaluate("""()=>({tag:document.documentElement.dataset.theme,choice:document.documentElement.dataset.prismAppearanceChoice,

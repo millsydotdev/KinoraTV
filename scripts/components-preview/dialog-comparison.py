@@ -23,8 +23,9 @@ KNOWN_BLOCKED={
 ORIGINS={"official":"http://127.0.0.1:4202","kinora":"http://127.0.0.1:4201"}
 SOURCE={"official":{"path":"/docs/dialog","demo":"glass-dialog-basic.tsx","trigger":"Spring launch","title":"Rename Board",
                     "description":"Everyone on the team will see the new name.","field":"Board name","commit":"Save"},
-        "kinora":{"path":"/prism-controls-lab.html","demo":"[data-sample=dialog]","trigger":"Review playback options","title":"Playback preferences",
-                  "description":"Preview only","field":"Playback preference name","commit":"Apply"}}
+        "kinora":{"path":"/prism-controls-lab.html?study=component-parity&family=dialog","demo":"main[data-parity-family=dialog][data-parity-route=rename-board]",
+                  "trigger":"Spring launch","title":"Rename Board","description":"Everyone on the team will see the new name.",
+                  "field":"Board name","commit":"Save"}}
 
 def clean_checkout(path,sha):
     git=lambda *a:subprocess.check_output(["git","-C",path,*a],text=True).strip()
@@ -95,7 +96,7 @@ SNAPSHOT=r"""(e,p)=>{
  if(!audit||!audit.check(p.persistent)||p.occurrence&&!audit.check(p.occurrence)||p.canvasOccurrence&&!audit.check(p.canvasOccurrence))throw Error('sticky occurrence retired');
  const named=[...p.stage.querySelectorAll('button')].filter(b=>visible(b)&&b.textContent.trim()===p.triggerName);
  if(named.length!==1||named[0]!==p.trigger)throw Error('current exact native trigger ambiguous');
- if(p.side==='kinora'&&(document.querySelectorAll('[data-sample="dialog"]').length!==1||document.querySelector('[data-sample="dialog"]')!==p.stage))throw Error('exact Lab stage changed');
+ if(p.side==='kinora'&&(document.querySelectorAll('main[data-parity-family="dialog"][data-parity-route="rename-board"]').length!==1||document.querySelector('main[data-parity-family="dialog"][data-parity-route="rename-board"]')!==p.stage))throw Error('exact DEV rename-board stage changed');
  if(p.side==='official'&&p.trigger.closest('[role="tabpanel"]')!==p.stage)throw Error('exact official preview changed');
  const dialogs=[...document.querySelectorAll('[role="dialog"],dialog[open]')].filter(n=>visible(n)&&n.getClientRects().length);
  const titleId=e.getAttribute('aria-labelledby'),descId=e.getAttribute('aria-describedby'),allIds=[...document.querySelectorAll('[id]')];
@@ -161,7 +162,7 @@ def validate(s,viewport,opened,official,forced):
     assert vp["width"]==w and vp["height"]==h and vp["docWidth"]==vp["clientWidth"] and vp["bodyWidth"]<=vp["clientWidth"]<=w,vp
     r=finite_rect(s["rect"],True);assert contained(r,screen)
     spec=SOURCE["official" if official else "kinora"]
-    assert len(s["actions"])==((3 if official else 4) if opened else 1)
+    assert len(s["actions"])==(3 if opened else 1)
     if opened:assert [v["text"] for v in s["labels"]]==[spec["title"],spec["description"],"Cancel",spec["commit"]]
     else:assert len(s["labels"])==1 and s["labels"][0]["text"] in (spec["trigger"],"Evening study")
     for row in s["labels"]:
@@ -178,8 +179,7 @@ def validate(s,viewport,opened,official,forced):
         assert all(not overlap(x,y) for b in s["labels"][:i] for x in a["rects"] for y in b["rects"]),"overlapping labels"
     if opened:
         assert s["modal"]=="true" and s["labelledBy"] and s["describedBy"] and s["labelledBy"]!=s["describedBy"] and s["ariaTitleIdCount"]==s["ariaDescriptionIdCount"]==1 and s["focusInside"] is True
-        field=s["actions"][0 if official else 1];assert field["ariaLabel"]==spec["field"] and isinstance(field["value"],str) and field["inputFits"] is True
-        if not official:assert s["actions"][0]["ariaLabel"]=="Close dialog" and s["actions"][0]["icons"],"actual Close icon missing"
+        field=s["actions"][0];assert field["ariaLabel"]==spec["field"] and isinstance(field["value"],str) and field["inputFits"] is True
         if official and not forced:assert any(c["count"]>0 for c in s["canvas"]),"actual upstream optical paint absent"
     else:assert s["actions"],"native trigger not measured"
     # The scrim is intentionally outside the required native control/panel
@@ -283,16 +283,16 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
     page=ctx.new_page();page.on("pageerror",lambda error:r["pageErrors"].append(str(error)))
     spec=SOURCE[side]
     try:
-        page.goto(ORIGINS[side]+spec["path"],wait_until="domcontentloaded",timeout=60000)
+        route=spec["path"]
+        if side=="kinora" and scheme=="light":route+="&theme=light"
+        page.goto(ORIGINS[side]+route,wait_until="domcontentloaded",timeout=60000)
         if side=="official":
             marker=page.get_by_text(spec["demo"],exact=True);assert one(marker)
             stage=page.get_by_role("tabpanel").filter(has=page.get_by_role("button",name=spec["trigger"],exact=True))
             stage.wait_for(state="visible");assert stage.count()==1
         else:
-            theme="light" if scheme=="light" else "dim-charcoal"
-            page.get_by_label("Lab theme").select_option(theme);page.get_by_label("Material tier").select_option("full")
-            page.wait_for_function("v=>document.documentElement.dataset.prismAppearanceChoice===v",arg=theme)
-            stage=page.locator('[data-sample="dialog"]');assert one(stage)
+            theme="light" if scheme=="light" else "kinora-default"
+            stage=page.locator(spec["demo"]);assert one(stage)
         r["theme"]=page.evaluate("""()=>({theme:document.documentElement.dataset.theme,choice:document.documentElement.dataset.prismAppearanceChoice,forced:matchMedia('(forced-colors: active)').matches,scheme:getComputedStyle(document.documentElement).colorScheme,selected:localStorage.getItem('liquid-glass-theme')})""")
         assert r["theme"]["forced"]==forced
         if side=="official":assert r["theme"]["theme"]==r["theme"]["selected"]==scheme
@@ -303,9 +303,9 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
         page.mouse.move(1,1)
         dialog=page.get_by_role("dialog",name=spec["title"],exact=True)
         assert not dialog.is_visible()
-        result=lambda:stage.locator("output").inner_text() if side=="kinora" else trigger.inner_text().strip()
-        initial=result();assert initial==("Spring launch" if side=="official" else "Not applied")
-        committed_value="Spring launch" if side=="official" else ""
+        result=lambda:trigger.inner_text().strip()
+        initial=result();assert initial==spec["trigger"]
+        committed_value=spec["trigger"]
         start_owner_audit(page)
         persistent=admit(page,[stage_owner,trigger])
         closed_args=pin_canvas(page,trigger,{"side":side,"persistent":persistent,"opened":False,"triggerName":spec["trigger"],"stage":stage_owner,"trigger":trigger,"labels":[trigger],"actions":[trigger]})
@@ -321,7 +321,6 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             cancel=one(dialog.get_by_role("button",name="Cancel",exact=True))
             commit=one(dialog.get_by_role("button",name=spec["commit"],exact=True))
             actions=[field,cancel,commit]
-            if side=="kinora":actions.insert(0,one(dialog.get_by_role("button",name="Close dialog",exact=True)))
             assert panel.evaluate("e=>e.contains(document.activeElement)")
             expected=committed_value
             assert field.input_value()==expected,"reopen did not restore committed native field value"
@@ -393,8 +392,8 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             assert field.evaluate("e=>e===document.activeElement")
             page.keyboard.press("Enter") # actual method=dialog form submit, not simulated
         else:
-            # Production Modal is a div role=dialog, with native action buttons.
-            # Its fixture has explicit Apply, not an invented form submit.
+            # The dedicated DEV fixture has an explicit native Save button,
+            # not an invented form submit.
             for _ in range(12):
                 if commit.evaluate("e=>e===document.activeElement"):break
                 page.keyboard.press("Tab");assert panel.evaluate("e=>e.contains(document.activeElement)")
@@ -402,7 +401,7 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             page.keyboard.press("Enter")
         dismissed(panel,"apply");assert result()=="Evening study"
         committed_value="Evening study"
-        if side=="official":closed_args["triggerName"]=committed_value
+        closed_args["triggerName"]=committed_value
         panel,field,cancel,_,args=opened();assert field.input_value()==committed_value
         trusted_click(page,cancel);dismissed(panel,"reopened-applied");assert result()==committed_value
         capture(page,out,r,side,"applied",trigger,closed_args,viewport,False,forced);checkpoint()
