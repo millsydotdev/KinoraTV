@@ -38,6 +38,39 @@ test('backing movement outside target or implausible changed pixel invalidates e
  assert.equal(sampleInkPair(another).invalidBlend,1);assert.equal(sampleInkPair(another).valid,false)
 })
 
+test('captured Chromium subpixel text fringe is accepted only at its observed left edge',()=>{
+ const data=fixture([23,15,8],[245,245,245])
+ // One interior glyph pixel and one exact captured-style LCD fringe pixel.
+ data.write(data.normal,1,2,[245,245,245])
+ data.write(data.normal,0,2,[23,15,30])
+ data.restored=data.normal.slice()
+ const result=sampleInkPair({...data,subpixelText:true})
+ assert.equal(result.subpixelFringe,1)
+ assert.equal(result.guardChanged,0)
+ assert.equal(result.invalidBlend,0)
+ assert.equal(result.valid,true)
+
+ // A changed cell outside that observed one-pixel horizontal footprint is
+ // still guard failure, even when its color exactly matches the intended ink.
+ const outside={...data,normal:data.normal.slice(),restored:data.normal.slice()}
+ outside.write(outside.normal,0,0,outside.ink);outside.restored=outside.normal.slice()
+ assert.equal(sampleInkPair({...outside,subpixelText:true}).guardChanged,1)
+ assert.equal(sampleInkPair({...outside,subpixelText:true}).valid,false)
+
+ // The captured case proves only a left-edge fringe. The right edge remains
+ // in the ordinary guard until an independent capture establishes otherwise.
+ const right={...data,normal:data.normal.slice(),restored:data.normal.slice()}
+ right.write(right.normal,right.inner.x+right.inner.w,2,[23,15,30]);right.restored=right.normal.slice()
+ assert.equal(sampleInkPair({...right,subpixelText:true}).guardChanged,1)
+ assert.equal(sampleInkPair({...right,subpixelText:true}).valid,false)
+
+ // A wrong-hue sample within the footprint is not text coverage.
+ const wrongHue={...data,normal:data.normal.slice(),restored:data.normal.slice()}
+ wrongHue.write(wrongHue.normal,0,2,[22,15,30]);wrongHue.restored=wrongHue.normal.slice()
+ assert.equal(sampleInkPair({...wrongHue,subpixelText:true}).guardChanged,1)
+ assert.equal(sampleInkPair({...wrongHue,subpixelText:true}).valid,false)
+})
+
 test('the third restored normal crop must be byte-identical through glyphs and guard',()=>{
  const data=fixture()
  data.write(data.restored,2,2,[244,245,245])

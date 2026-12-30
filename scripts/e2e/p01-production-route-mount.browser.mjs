@@ -88,7 +88,9 @@ try{
   for(const check of state.mount_checks){
    assert.ok(state.module_sources.includes(check.source),`${state.label}: consumer source must be in the exact static source map`)
    if(check.viaSource)assert.ok(state.module_sources.includes(check.viaSource),`${state.label}: shared primitive source must be in the exact static source map`)
-   const marker=section.getByRole(check.role,{name:check.name,exact:true})
+   const markerScope=check.scope?section.getByRole(check.scope.role,{name:check.scope.name,exact:true}):section
+   if(check.scope)assert.equal(await markerScope.count(),1,`${state.label}: ${check.name} scope must resolve to exactly one runtime region`)
+   const marker=markerScope.getByRole(check.role,{name:check.name,exact:true})
    assert.equal(await marker.count(),1,`${state.label}: ${check.name} must resolve to exactly one runtime marker`)
    await marker.waitFor({state:'visible'})
    mountChecks.push({...check,count:1,mounted:await marker.isVisible()})

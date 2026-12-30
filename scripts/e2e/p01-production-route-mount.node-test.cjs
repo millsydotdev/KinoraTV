@@ -79,6 +79,8 @@ test('route plan exactly follows the source census and excludes only the DEV rou
   assert.deepEqual(plan.route_records.map((item) => ({ path: item.route_pattern, component: item.component, source: item.source, kind: item.disposition })), inventory.routes.map((item) => ({ path: item.path, component: item.component, source: item.source ?? item.declarationSource, kind: item.kind === 'development' ? 'exclude_production_dev_only' : item.kind === 'redirect' ? 'redirect' : 'route_mount' })))
   assert.equal(plan.route_records.filter((route) => route.disposition === 'exclude_production_dev_only').length, 1)
   assert.equal(plan.settings_state_cases.length, 7)
+  const themeMode = plan.settings_state_cases.find((state) => state.label === 'Appearance').mount_checks.find((check) => check.name === 'Theme mode')
+  assert.deepEqual(themeMode.scope, { role: 'region', name: 'Theme' }, 'Theme mode is mounted in its Theme region, a sibling of the broader Appearance region')
   for (const state of plan.settings_state_cases) {
     for (const source of state.module_sources) assert.ok(inventory.screenModules.some((row) => row.source === source), `${state.label}: source module must be present in inventory`)
     for (const check of state.mount_checks) {

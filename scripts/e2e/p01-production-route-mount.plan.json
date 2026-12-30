@@ -1014,7 +1014,11 @@
         {
           "source": "src/screens/settings/SettingsThemeChoices.tsx",
           "role": "radiogroup",
-          "name": "Theme mode"
+          "name": "Theme mode",
+          "scope": {
+            "role": "region",
+            "name": "Theme"
+          }
         },
         {
           "source": "src/screens/settings/SidebarCustomizationSettings.tsx",

@@ -3,6 +3,7 @@
 // Player and tour browser operators to the six independently checked overlay
 // receipts emitted earlier in run-hosted-visual.sh. It adds no fixture page.
 import assert from 'node:assert/strict'
+import { validateOverlayModeLog } from './overlay-204-mode-log.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdir, readFile, readdir, lstat, writeFile } from 'node:fs/promises'
@@ -81,12 +82,11 @@ const existingReceipts = []
 for (const [mode, receiptName] of prior) {
   const modeDir = path.join(evidenceRoot, 'overlay-204', mode)
   const operatorLog = await readFile(path.join(modeDir, 'operator.txt'), 'utf8')
-  assert.match(operatorLog, /operator_exit_status=0\s+receipt_exit_status=0/s,
-    `${mode}: existing operator and receipt validator must both have passed`)
   const bytes = await readFile(path.join(modeDir, receiptName))
+  const modeEvidence = validateOverlayModeLog(operatorLog, { mode, receiptName, head, manifestDigest, receiptSha256: sha(bytes) })
   const receipt = JSON.parse(bytes)
   assert.equal(receipt.head, head, `${mode}: existing receipt must match the exact source head`)
-  existingReceipts.push({ mode, file: receiptName, bytes: bytes.length, sha256: sha(bytes) })
+  existingReceipts.push({ ...modeEvidence, file: receiptName, bytes: bytes.length, sha256: sha(bytes) })
 }
 
 await mkdir(out, { recursive: true })

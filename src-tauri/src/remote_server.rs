@@ -23,9 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::{
-    mpsc, oneshot, watch, Mutex, OwnedRwLockReadGuard, RwLock,
-};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, OwnedRwLockReadGuard, RwLock};
 
 #[path = "remote_mcp.rs"]
 mod mcp;
@@ -341,7 +339,9 @@ pub struct RemoteLibrarySummary {
 }
 
 fn remote_library_has_data(library: &RemoteLibrarySummary) -> bool {
-    !library.favourites.is_empty() || !library.watchlist.is_empty() || !library.watch_progress.is_empty()
+    !library.favourites.is_empty()
+        || !library.watchlist.is_empty()
+        || !library.watch_progress.is_empty()
 }
 
 /// Server-owned ClientSync scope. `profile_id` is assigned only through the
@@ -421,14 +421,22 @@ struct ClientSyncScopeRegistry {
     libraries: HashMap<String, RemoteLibrarySummary>,
 }
 
-fn current_client_sync_scope_schema() -> u8 { 1 }
+fn current_client_sync_scope_schema() -> u8 {
+    1
+}
 
 impl Default for ClientSyncScopeRegistry {
     fn default() -> Self {
-        Self { schema_version: current_client_sync_scope_schema(), owner_pin: None,
-            legacy_migrated_to: None, next_epoch: 0,
-            host_profile_generation: None, host_profiles: Vec::new(),
-            principals: HashMap::new(), libraries: HashMap::new() }
+        Self {
+            schema_version: current_client_sync_scope_schema(),
+            owner_pin: None,
+            legacy_migrated_to: None,
+            next_epoch: 0,
+            host_profile_generation: None,
+            host_profiles: Vec::new(),
+            principals: HashMap::new(),
+            libraries: HashMap::new(),
+        }
     }
 }
 
@@ -438,17 +446,28 @@ impl ClientSyncScopeRegistry {
         generation: u64,
         profiles: Vec<HostProfileIdentity>,
     ) -> Result<(), &'static str> {
-        if profiles.iter().any(|profile| profile.id.is_empty() || profile.id.len() > 80 ||
-            !profile.id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')) {
+        if profiles.iter().any(|profile| {
+            profile.id.is_empty()
+                || profile.id.len() > 80
+                || !profile
+                    .id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        }) {
             return Err("invalid_profile_registry");
         }
         let mut ids = HashSet::new();
-        if profiles.iter().any(|profile| !ids.insert(profile.id.as_str())) {
+        if profiles
+            .iter()
+            .any(|profile| !ids.insert(profile.id.as_str()))
+        {
             return Err("duplicate_profile_id");
         }
         match self.host_profile_generation {
             Some(current) if generation < current => return Err("stale_profile_registry"),
-            Some(current) if generation == current && profiles != self.host_profiles => return Err("conflicting_profile_registry"),
+            Some(current) if generation == current && profiles != self.host_profiles => {
+                return Err("conflicting_profile_registry")
+            }
             Some(current) if generation == current => return Ok(()),
             _ => {}
         }
@@ -467,15 +486,22 @@ impl ClientSyncScopeRegistry {
         binding_generation: &str,
     ) -> Result<ClientSyncPrincipal, &'static str> {
         let profile_id = profile_id.trim();
-        if device_id.trim().is_empty() || profile_id.is_empty() || profile_id.len() > 128 ||
-            profile_id.chars().any(char::is_control) {
+        if device_id.trim().is_empty()
+            || profile_id.is_empty()
+            || profile_id.len() > 128
+            || profile_id.chars().any(char::is_control)
+        {
             return Err("invalid_scope");
         }
         if !valid_client_sync_binding_generation(binding_generation) {
             return Err("invalid_scope_generation");
         }
-        if self.host_profile_generation != Some(profile_generation) || !self.host_profiles.iter().any(|profile|
-            profile.id == profile_id && profile.created_at == profile_created_at) {
+        if self.host_profile_generation != Some(profile_generation)
+            || !self
+                .host_profiles
+                .iter()
+                .any(|profile| profile.id == profile_id && profile.created_at == profile_created_at)
+        {
             return Err("profile_unavailable");
         }
         let current = self.principals.get(device_id);
@@ -483,10 +509,20 @@ impl ClientSyncScopeRegistry {
             return Err("stale_scope");
         }
         self.next_epoch = self.next_epoch.checked_add(1).ok_or("epoch_exhausted")?;
-        let principal = ClientSyncPrincipal { profile_id: profile_id.to_string(), profile_created_at,
-            epoch: self.next_epoch, binding_generation: binding_generation.to_ascii_lowercase() };
-        self.libraries.entry(client_sync_profile_storage_key(profile_id, profile_created_at)).or_default();
-        self.principals.insert(device_id.to_string(), principal.clone());
+        let principal = ClientSyncPrincipal {
+            profile_id: profile_id.to_string(),
+            profile_created_at,
+            epoch: self.next_epoch,
+            binding_generation: binding_generation.to_ascii_lowercase(),
+        };
+        self.libraries
+            .entry(client_sync_profile_storage_key(
+                profile_id,
+                profile_created_at,
+            ))
+            .or_default();
+        self.principals
+            .insert(device_id.to_string(), principal.clone());
         Ok(principal)
     }
 
@@ -494,17 +530,35 @@ impl ClientSyncScopeRegistry {
         self.principals.get(authenticated_device_id)
     }
 
-    fn library_for_device(&self, authenticated_device_id: &str, expected: &ClientSyncPrincipal) -> Option<&RemoteLibrarySummary> {
+    fn library_for_device(
+        &self,
+        authenticated_device_id: &str,
+        expected: &ClientSyncPrincipal,
+    ) -> Option<&RemoteLibrarySummary> {
         let principal = self.principal_for_device(authenticated_device_id)?;
-        if principal != expected || !self.host_profiles.iter().any(|profile|
-            profile.id == principal.profile_id && profile.created_at == principal.profile_created_at) { return None; }
-        self.libraries.get(&client_sync_profile_storage_key(&principal.profile_id, principal.profile_created_at))
+        if principal != expected
+            || !self.host_profiles.iter().any(|profile| {
+                profile.id == principal.profile_id
+                    && profile.created_at == principal.profile_created_at
+            })
+        {
+            return None;
+        }
+        self.libraries.get(&client_sync_profile_storage_key(
+            &principal.profile_id,
+            principal.profile_created_at,
+        ))
     }
 
     fn event_scope_is_current(&self, authenticated_device_id: &str, epoch: u64) -> bool {
-        self.principal_for_device(authenticated_device_id).is_some_and(|principal|
-            principal.epoch == epoch && self.host_profiles.iter().any(|profile|
-                profile.id == principal.profile_id && profile.created_at == principal.profile_created_at))
+        self.principal_for_device(authenticated_device_id)
+            .is_some_and(|principal| {
+                principal.epoch == epoch
+                    && self.host_profiles.iter().any(|profile| {
+                        profile.id == principal.profile_id
+                            && profile.created_at == principal.profile_created_at
+                    })
+            })
     }
 
     fn replace_library_for_device(
@@ -513,11 +567,21 @@ impl ClientSyncScopeRegistry {
         expected: &ClientSyncPrincipal,
         library: RemoteLibrarySummary,
     ) -> Result<(), &'static str> {
-        let principal = self.principal_for_device(authenticated_device_id).ok_or("unbound")?;
-        if principal != expected { return Err("stale_scope"); }
-        if !self.host_profiles.iter().any(|profile| profile.id == principal.profile_id &&
-            profile.created_at == principal.profile_created_at) { return Err("profile_retired"); }
-        self.libraries.insert(client_sync_profile_storage_key(&principal.profile_id, principal.profile_created_at), library);
+        let principal = self
+            .principal_for_device(authenticated_device_id)
+            .ok_or("unbound")?;
+        if principal != expected {
+            return Err("stale_scope");
+        }
+        if !self.host_profiles.iter().any(|profile| {
+            profile.id == principal.profile_id && profile.created_at == principal.profile_created_at
+        }) {
+            return Err("profile_retired");
+        }
+        self.libraries.insert(
+            client_sync_profile_storage_key(&principal.profile_id, principal.profile_created_at),
+            library,
+        );
         Ok(())
     }
 }
@@ -526,16 +590,26 @@ impl ClientSyncScopeRegistry {
 fn checked_client_sync_profiles(
     profiles: Vec<ClientSyncHostProfile>,
 ) -> Result<Vec<HostProfileIdentity>, &'static str> {
-    if profiles.is_empty() || profiles.len() > 64 { return Err("invalid_profile_registry"); }
+    if profiles.is_empty() || profiles.len() > 64 {
+        return Err("invalid_profile_registry");
+    }
     let mut seen = HashSet::new();
     let mut result = Vec::with_capacity(profiles.len());
     for profile in profiles {
-        if profile.id.is_empty() || profile.id.len() > 80 ||
-            !profile.id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') ||
-            !seen.insert(profile.id.clone()) {
+        if profile.id.is_empty()
+            || profile.id.len() > 80
+            || !profile
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            || !seen.insert(profile.id.clone())
+        {
             return Err("invalid_profile_registry");
         }
-        result.push(HostProfileIdentity { id: profile.id, created_at: profile.created_at });
+        result.push(HostProfileIdentity {
+            id: profile.id,
+            created_at: profile.created_at,
+        });
     }
     Ok(result)
 }
@@ -548,8 +622,13 @@ fn verify_client_sync_owner_pin(
 ) -> Result<(), &'static str> {
     let stored = registry.owner_pin.as_ref().ok_or("owner_not_initialized")?;
     let now = Instant::now();
-    if state.client_sync_owner_failures.is_some_and(|(last, attempts)|
-        attempts >= MAX_FAILED_ATTEMPTS && now.duration_since(last) < Duration::from_secs(CLIENT_SYNC_OWNER_LOCKOUT_SECS)) {
+    if state
+        .client_sync_owner_failures
+        .is_some_and(|(last, attempts)| {
+            attempts >= MAX_FAILED_ATTEMPTS
+                && now.duration_since(last) < Duration::from_secs(CLIENT_SYNC_OWNER_LOCKOUT_SECS)
+        })
+    {
         return Err("owner_authentication_locked");
     }
     match crate::pin::verify_pin(candidate, stored) {
@@ -558,9 +637,13 @@ fn verify_client_sync_owner_pin(
             Ok(())
         }
         Ok(_) => {
-            let attempts = state.client_sync_owner_failures
-                .filter(|(last, _)| now.duration_since(*last) < Duration::from_secs(CLIENT_SYNC_OWNER_LOCKOUT_SECS))
-                .map(|(_, count)| count.saturating_add(1)).unwrap_or(1);
+            let attempts = state
+                .client_sync_owner_failures
+                .filter(|(last, _)| {
+                    now.duration_since(*last) < Duration::from_secs(CLIENT_SYNC_OWNER_LOCKOUT_SECS)
+                })
+                .map(|(_, count)| count.saturating_add(1))
+                .unwrap_or(1);
             state.client_sync_owner_failures = Some((now, attempts));
             Err("owner_authentication_failed")
         }
@@ -576,9 +659,14 @@ fn client_sync_profile_authority_status(
         available: !cfg!(windows),
         configured: registry.owner_pin.is_some(),
         generation: registry.host_profile_generation,
-        profiles: registry.host_profiles.iter().map(|profile| ClientSyncHostProfile {
-            id: profile.id.clone(), created_at: profile.created_at,
-        }).collect(),
+        profiles: registry
+            .host_profiles
+            .iter()
+            .map(|profile| ClientSyncHostProfile {
+                id: profile.id.clone(),
+                created_at: profile.created_at,
+            })
+            .collect(),
         legacy_library_available: legacy_library_available && registry.legacy_migrated_to.is_none(),
     }
 }
@@ -589,7 +677,10 @@ enum ClientSyncScopeSaveError {
     Unavailable,
 }
 
-fn client_sync_scope_save_failure(state: &mut ServerInner, error: ClientSyncScopeSaveError) -> &'static str {
+fn client_sync_scope_save_failure(
+    state: &mut ServerInner,
+    error: ClientSyncScopeSaveError,
+) -> &'static str {
     match error {
         ClientSyncScopeSaveError::Capacity => "scope_capacity_exceeded",
         ClientSyncScopeSaveError::Unavailable => {
@@ -897,8 +988,12 @@ impl RemoteServerManager {
     ) -> Self {
         let client_sync_binding_generation = {
             let mut nonce = [0u8; 16];
-            getrandom::fill(&mut nonce).ok().map(|()|
-                nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+            getrandom::fill(&mut nonce).ok().map(|()| {
+                nonce
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            })
         };
         let (loaded_devices, loaded_cfg, loaded_library) = if let Some(ref dir) = data_dir {
             (
@@ -928,7 +1023,8 @@ impl RemoteServerManager {
         let server_client_url = loaded_cfg.and_then(|c| c.server_url);
 
         let artwork_dir = data_dir.as_ref().map(|d| d.join("sources"));
-        let (client_sync_scopes, client_sync_scopes_readable) = data_dir.as_ref()
+        let (client_sync_scopes, client_sync_scopes_readable) = data_dir
+            .as_ref()
             .map(load_client_sync_scope_registry)
             .unwrap_or_else(|| (ClientSyncScopeRegistry::default(), true));
 
@@ -1162,7 +1258,11 @@ impl RemoteServerManager {
     pub async fn get_status(&self) -> RemoteServerStatus {
         let state = self.inner.lock().await;
         let server_url = format!("https://{}:{}", state.local_ip, state.port);
-        let active_count = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+        let active_count = state
+            .trusted_devices
+            .iter()
+            .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+            .count();
         RemoteServerStatus {
             running: state.running,
             port: state.port,
@@ -1178,7 +1278,11 @@ impl RemoteServerManager {
 
     pub async fn get_platform_mode(&self) -> PlatformModeInfo {
         let state = self.inner.lock().await;
-        let active_count = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+        let active_count = state
+            .trusted_devices
+            .iter()
+            .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+            .count();
         PlatformModeInfo {
             mode: state.mode,
             server_url: state.server_client_url.clone(),
@@ -1197,7 +1301,11 @@ impl RemoteServerManager {
         state.mode = mode;
         state.server_client_url = server_url;
         persist_platform_config(&state);
-        let active_count = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+        let active_count = state
+            .trusted_devices
+            .iter()
+            .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+            .count();
         PlatformModeInfo {
             mode: state.mode,
             server_url: state.server_client_url.clone(),
@@ -1215,11 +1323,18 @@ impl RemoteServerManager {
     pub async fn revoke_device(&self, device_id: &str) -> Result<bool, String> {
         let dispatch_lock = {
             let mut state = self.inner.lock().await;
-            if !state.trusted_devices.iter().any(|device| device.id == device_id) {
+            if !state
+                .trusted_devices
+                .iter()
+                .any(|device| device.id == device_id)
+            {
                 return Ok(false);
             }
-            state.command_dispatch_locks.entry(device_id.to_string())
-                .or_insert_with(|| Arc::new(RwLock::new(()))).clone()
+            state
+                .command_dispatch_locks
+                .entry(device_id.to_string())
+                .or_insert_with(|| Arc::new(RwLock::new(())))
+                .clone()
         };
         // Close admission without setting `revoked` yet. SSE cancellation must
         // run before the device write fence, because an admitted scoped SSE
@@ -1227,7 +1342,11 @@ impl RemoteServerManager {
         // only after every already-admitted command has drained.
         let (mut completion, start_drain) = {
             let mut state = self.inner.lock().await;
-            let Some(index) = state.trusted_devices.iter().position(|device| device.id == device_id) else {
+            let Some(index) = state
+                .trusted_devices
+                .iter()
+                .position(|device| device.id == device_id)
+            else {
                 return Ok(false);
             };
             if state.trusted_devices[index].revoked || state.revoking_devices.contains(device_id) {
@@ -1239,34 +1358,58 @@ impl RemoteServerManager {
             } else {
                 let dev_name = state.trusted_devices[index].name.clone();
                 state.revoking_devices.insert(device_id.to_string());
-                let retired_ids: Vec<u64> = state.sse_senders.iter()
+                let retired_ids: Vec<u64> = state
+                    .sse_senders
+                    .iter()
                     .filter(|(_, owner_id, _)| owner_id == device_id)
                     .map(|(id, _, _)| *id)
                     .collect();
-                state.sse_senders.retain(|(_, owner_id, _)| owner_id != device_id);
+                state
+                    .sse_senders
+                    .retain(|(_, owner_id, _)| owner_id != device_id);
                 let mut drained = Vec::new();
                 let mut cancel = Vec::new();
                 for id in retired_ids {
                     state.sse_client_sync_principals.remove(&id);
                     if let Some(mut control) = state.sse_controls.remove(&id) {
-                        if let Some(tx) = control.cancel.take() { cancel.push(tx); }
-                        if let Some(rx) = control.drained.take() { drained.push(rx); }
+                        if let Some(tx) = control.cancel.take() {
+                            cancel.push(tx);
+                        }
+                        if let Some(rx) = control.drained.take() {
+                            drained.push(rx);
+                        }
                     }
                 }
                 let barrier_id = state.next_sse_revocation_id;
                 state.next_sse_revocation_id = state.next_sse_revocation_id.wrapping_add(1);
                 let (done_tx, done_rx) = watch::channel(None);
-                state.sse_revocations.insert(device_id.to_string(), (barrier_id, done_rx.clone()));
-                (done_rx, Some((barrier_id, done_tx, drained, cancel, dev_name, dispatch_lock.clone())))
+                state
+                    .sse_revocations
+                    .insert(device_id.to_string(), (barrier_id, done_rx.clone()));
+                (
+                    done_rx,
+                    Some((
+                        barrier_id,
+                        done_tx,
+                        drained,
+                        cancel,
+                        dev_name,
+                        dispatch_lock.clone(),
+                    )),
+                )
             }
         };
 
         if let Some((barrier_id, done_tx, drained, cancel, dev_name, dispatch_lock)) = start_drain {
-            for tx in cancel { let _ = tx.send(()); }
+            for tx in cancel {
+                let _ = tx.send(());
+            }
             let manager = self.clone();
             let drain_device_id = device_id.to_string();
             tokio::spawn(async move {
-                for receiver in drained { let _ = receiver.await; }
+                for receiver in drained {
+                    let _ = receiver.await;
+                }
                 // SSE cancellation releases its read lease first. This writer
                 // fence then drains commands admitted before `revoking_devices`
                 // was set; commands arriving later fail their admission check.
@@ -1277,32 +1420,57 @@ impl RemoteServerManager {
                 manager.stream_proxy.revoke_device(&drain_device_id);
                 let result = {
                     let mut state = manager.inner.lock().await;
-                    let result = if let Some(index) = state.trusted_devices.iter().position(|device| device.id == drain_device_id) {
+                    let result = if let Some(index) = state
+                        .trusted_devices
+                        .iter()
+                        .position(|device| device.id == drain_device_id)
+                    {
                         state.trusted_devices[index].revoked = true;
                         if let Some(ref dir) = state.data_dir {
                             if save_trusted_devices_to_disk(dir, &state.trusted_devices).is_err() {
                                 Err("Device revocation could not be saved safely.".to_string())
-                            } else { Ok(()) }
-                        } else { Ok(()) }
-                    } else { Ok(()) };
-                    if result.is_ok() { state.revoking_devices.remove(&drain_device_id); }
+                            } else {
+                                Ok(())
+                            }
+                        } else {
+                            Ok(())
+                        }
+                    } else {
+                        Ok(())
+                    };
+                    if result.is_ok() {
+                        state.revoking_devices.remove(&drain_device_id);
+                    }
                     record_audit_action(
-                        &mut state.audit_log, &drain_device_id, &dev_name, "DeviceManagement", "RevokeDevice",
-                        "Device authorization revoked", if result.is_err() { "error" } else { "success" },
+                        &mut state.audit_log,
+                        &drain_device_id,
+                        &dev_name,
+                        "DeviceManagement",
+                        "RevokeDevice",
+                        "Device authorization revoked",
+                        if result.is_err() { "error" } else { "success" },
                     );
                     result
                 };
                 let _ = done_tx.send(Some(result));
                 let mut state = manager.inner.lock().await;
-                if state.sse_revocations.get(&drain_device_id).is_some_and(|(id, _)| *id == barrier_id) {
+                if state
+                    .sse_revocations
+                    .get(&drain_device_id)
+                    .is_some_and(|(id, _)| *id == barrier_id)
+                {
                     state.sse_revocations.remove(&drain_device_id);
                 }
             });
         }
 
         loop {
-            if let Some(result) = completion.borrow().clone() { return result.map(|()| true); }
-            if completion.changed().await.is_err() { return Err("Device revocation drain was interrupted.".into()); }
+            if let Some(result) = completion.borrow().clone() {
+                return result.map(|()| true);
+            }
+            if completion.changed().await.is_err() {
+                return Err("Device revocation drain was interrupted.".into());
+            }
         }
     }
 
@@ -1350,7 +1518,8 @@ impl RemoteServerManager {
         let active = state
             .trusted_devices
             .iter()
-            .any(|device| device.id == device_id && !device.revoked) && !state.revoking_devices.contains(device_id);
+            .any(|device| device.id == device_id && !device.revoked)
+            && !state.revoking_devices.contains(device_id);
         let session_owned = self
             .stream_proxy
             .session_owner(session_key)
@@ -1598,18 +1767,32 @@ impl RemoteServerManager {
         let _profile_fence = self.profile_scope_lock.write().await;
         let device_ids = {
             let state = self.inner.lock().await;
-            let mut ids: Vec<String> = state.client_sync_scopes.principals.keys().cloned().collect();
+            let mut ids: Vec<String> = state
+                .client_sync_scopes
+                .principals
+                .keys()
+                .cloned()
+                .collect();
             ids.sort();
             ids
         };
         let mut fences = Vec::with_capacity(device_ids.len());
-        for id in device_ids { fences.push(self.device_command_lock(&id).await.write_owned().await); }
+        for id in device_ids {
+            fences.push(self.device_command_lock(&id).await.write_owned().await);
+        }
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
-        candidate.publish_host_profiles(generation, profiles.into_iter()
-            .map(|(id, created_at)| HostProfileIdentity { id, created_at }).collect())?;
+        candidate.publish_host_profiles(
+            generation,
+            profiles
+                .into_iter()
+                .map(|(id, created_at)| HostProfileIdentity { id, created_at })
+                .collect(),
+        )?;
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
@@ -1631,15 +1814,31 @@ impl RemoteServerManager {
         let dispatch_lock = self.device_command_lock(device_id).await;
         let _scope_fence = dispatch_lock.write_owned().await;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
-        let device = state.trusted_devices.iter().find(|device| device.id == device_id && !device.revoked)
+        let device = state
+            .trusted_devices
+            .iter()
+            .find(|device| device.id == device_id && !device.revoked)
             .ok_or("device_unavailable")?;
-        if !device.capabilities.contains(&DeviceCapability::ClientSync) { return Err("capability_missing"); }
+        if !device.capabilities.contains(&DeviceCapability::ClientSync) {
+            return Err("capability_missing");
+        }
         let mut candidate = state.client_sync_scopes.clone();
-        let generation = self.client_sync_binding_generation.as_deref().ok_or("scope_generation_unavailable")?;
-        let principal = candidate.bind_owner_approved(device_id, profile_id, profile_created_at,
-            profile_generation, expected_epoch, generation)?;
+        let generation = self
+            .client_sync_binding_generation
+            .as_deref()
+            .ok_or("scope_generation_unavailable")?;
+        let principal = candidate.bind_owner_approved(
+            device_id,
+            profile_id,
+            profile_created_at,
+            profile_generation,
+            expected_epoch,
+            generation,
+        )?;
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
@@ -1659,15 +1858,22 @@ impl RemoteServerManager {
         owner_pin: &str,
         owner_pin_confirmation: &str,
     ) -> Result<ClientSyncProfileAuthorityStatus, &'static str> {
-        if owner_pin != owner_pin_confirmation { return Err("owner_pin_mismatch"); }
+        if owner_pin != owner_pin_confirmation {
+            return Err("owner_pin_mismatch");
+        }
         let pin = crate::pin::hash_pin(owner_pin).map_err(|_| "invalid_owner_pin")?;
         let identities = checked_client_sync_profiles(profiles)?;
         let _profile_fence = self.profile_scope_lock.write().await;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
-        if candidate.owner_pin.is_some() || !candidate.principals.is_empty() || candidate.host_profile_generation.is_some() {
+        if candidate.owner_pin.is_some()
+            || !candidate.principals.is_empty()
+            || candidate.host_profile_generation.is_some()
+        {
             return Err("profile_authority_already_initialized");
         }
         candidate.owner_pin = Some(serde_json::to_value(pin).map_err(|_| "owner_pin_unavailable")?);
@@ -1678,7 +1884,10 @@ impl RemoteServerManager {
         }
         state.client_sync_scopes = candidate.clone();
         let legacy_available = remote_library_has_data(&state.library);
-        Ok(client_sync_profile_authority_status(&candidate, legacy_available))
+        Ok(client_sync_profile_authority_status(
+            &candidate,
+            legacy_available,
+        ))
     }
 
     /// The owner explicitly refreshes the native profile snapshot after local
@@ -1695,19 +1904,33 @@ impl RemoteServerManager {
         let _profile_fence = self.profile_scope_lock.write().await;
         let device_ids = {
             let state = self.inner.lock().await;
-            let mut ids: Vec<String> = state.client_sync_scopes.principals.keys().cloned().collect();
+            let mut ids: Vec<String> = state
+                .client_sync_scopes
+                .principals
+                .keys()
+                .cloned()
+                .collect();
             ids.sort();
             ids
         };
         let mut fences = Vec::with_capacity(device_ids.len());
-        for id in device_ids { fences.push(self.device_command_lock(&id).await.write_owned().await); }
+        for id in device_ids {
+            fences.push(self.device_command_lock(&id).await.write_owned().await);
+        }
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
         verify_client_sync_owner_pin(&mut state, &candidate, owner_pin)?;
-        if candidate.host_profile_generation != expected_generation { return Err("stale_profile_registry"); }
-        let generation = candidate.host_profile_generation.unwrap_or(0).checked_add(1)
+        if candidate.host_profile_generation != expected_generation {
+            return Err("stale_profile_registry");
+        }
+        let generation = candidate
+            .host_profile_generation
+            .unwrap_or(0)
+            .checked_add(1)
             .ok_or("profile_generation_exhausted")?;
         candidate.publish_host_profiles(generation, identities)?;
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
@@ -1716,7 +1939,10 @@ impl RemoteServerManager {
         }
         state.client_sync_scopes = candidate.clone();
         let legacy_available = remote_library_has_data(&state.library);
-        Ok(client_sync_profile_authority_status(&candidate, legacy_available))
+        Ok(client_sync_profile_authority_status(
+            &candidate,
+            legacy_available,
+        ))
     }
 
     /// Local profile deletion may only reduce ClientSync access. This
@@ -1731,23 +1957,52 @@ impl RemoteServerManager {
         let _profile_fence = self.profile_scope_lock.write().await;
         let device_ids = {
             let state = self.inner.lock().await;
-            state.client_sync_scopes.principals.iter().filter_map(|(device, principal)|
-                (principal.profile_id == profile_id && principal.profile_created_at == profile_created_at)
-                    .then_some(device.clone())).collect::<Vec<_>>()
+            state
+                .client_sync_scopes
+                .principals
+                .iter()
+                .filter_map(|(device, principal)| {
+                    (principal.profile_id == profile_id
+                        && principal.profile_created_at == profile_created_at)
+                        .then_some(device.clone())
+                })
+                .collect::<Vec<_>>()
         };
         let mut fences = Vec::with_capacity(device_ids.len());
-        for id in device_ids { fences.push(self.device_command_lock(&id).await.write_owned().await); }
+        for id in device_ids {
+            fences.push(self.device_command_lock(&id).await.write_owned().await);
+        }
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
-        if state.client_sync_scopes.owner_pin.is_none() { return Ok(true); }
-        if !state.client_sync_scopes.host_profiles.iter().any(|profile|
-            profile.id == profile_id && profile.created_at == profile_created_at) { return Ok(true); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
+        if state.client_sync_scopes.owner_pin.is_none() {
+            return Ok(true);
+        }
+        if !state
+            .client_sync_scopes
+            .host_profiles
+            .iter()
+            .any(|profile| profile.id == profile_id && profile.created_at == profile_created_at)
+        {
+            return Ok(true);
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
-        let generation = state.client_sync_scopes.host_profile_generation.unwrap_or(0).checked_add(1)
+        let generation = state
+            .client_sync_scopes
+            .host_profile_generation
+            .unwrap_or(0)
+            .checked_add(1)
             .ok_or("profile_generation_exhausted")?;
-        let profiles = state.client_sync_scopes.host_profiles.iter()
-            .filter(|profile| !(profile.id == profile_id && profile.created_at == profile_created_at))
-            .cloned().collect();
+        let profiles = state
+            .client_sync_scopes
+            .host_profiles
+            .iter()
+            .filter(|profile| {
+                !(profile.id == profile_id && profile.created_at == profile_created_at)
+            })
+            .cloned()
+            .collect();
         let mut candidate = state.client_sync_scopes.clone();
         candidate.publish_host_profiles(generation, profiles)?;
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
@@ -1776,25 +2031,49 @@ impl RemoteServerManager {
         let dispatch_lock = self.device_command_lock(device_id).await;
         let _device_fence = dispatch_lock.write_owned().await;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
-        if state.revoking_devices.contains(device_id) { return Err("device_unavailable"); }
-        if !state.trusted_devices.iter().any(|device| device.id == device_id && !device.revoked &&
-            device.capabilities.contains(&DeviceCapability::ClientSync)) {
+        if state.revoking_devices.contains(device_id) {
+            return Err("device_unavailable");
+        }
+        if !state.trusted_devices.iter().any(|device| {
+            device.id == device_id
+                && !device.revoked
+                && device.capabilities.contains(&DeviceCapability::ClientSync)
+        }) {
             return Err("device_unavailable");
         }
         let mut candidate = state.client_sync_scopes.clone();
         verify_client_sync_owner_pin(&mut state, &candidate, owner_pin)?;
-        if candidate.host_profile_generation != expected_generation { return Err("stale_profile_registry"); }
-        let generation = candidate.host_profile_generation.unwrap_or(0).checked_add(1)
+        if candidate.host_profile_generation != expected_generation {
+            return Err("stale_profile_registry");
+        }
+        let generation = candidate
+            .host_profile_generation
+            .unwrap_or(0)
+            .checked_add(1)
             .ok_or("profile_generation_exhausted")?;
         candidate.publish_host_profiles(generation, identities)?;
-        let target = candidate.host_profiles.iter().find(|profile| profile.id == profile_id)
-            .cloned().ok_or("profile_unavailable")?;
-        let binding_generation = self.client_sync_binding_generation.as_deref()
+        let target = candidate
+            .host_profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .cloned()
+            .ok_or("profile_unavailable")?;
+        let binding_generation = self
+            .client_sync_binding_generation
+            .as_deref()
             .ok_or("scope_generation_unavailable")?;
-        let principal = candidate.bind_owner_approved(device_id, profile_id, target.created_at,
-            generation, expected_epoch, binding_generation)?;
+        let principal = candidate.bind_owner_approved(
+            device_id,
+            profile_id,
+            target.created_at,
+            generation,
+            expected_epoch,
+            binding_generation,
+        )?;
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
@@ -1815,21 +2094,38 @@ impl RemoteServerManager {
     ) -> Result<ClientSyncProfileAuthorityStatus, &'static str> {
         let _profile_fence = self.profile_scope_lock.write().await;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
         let mut candidate = state.client_sync_scopes.clone();
         verify_client_sync_owner_pin(&mut state, &candidate, owner_pin)?;
-        if candidate.host_profile_generation != expected_generation { return Err("stale_profile_registry"); }
-        if candidate.legacy_migrated_to.is_some() { return Err("legacy_library_already_migrated"); }
-        let profile = candidate.host_profiles.iter().find(|profile|
-            profile.id == profile_id && profile.created_at == profile_created_at)
-            .cloned().ok_or("profile_unavailable")?;
-        if !remote_library_has_data(&state.library) { return Err("legacy_library_empty"); }
+        if candidate.host_profile_generation != expected_generation {
+            return Err("stale_profile_registry");
+        }
+        if candidate.legacy_migrated_to.is_some() {
+            return Err("legacy_library_already_migrated");
+        }
+        let profile = candidate
+            .host_profiles
+            .iter()
+            .find(|profile| profile.id == profile_id && profile.created_at == profile_created_at)
+            .cloned()
+            .ok_or("profile_unavailable")?;
+        if !remote_library_has_data(&state.library) {
+            return Err("legacy_library_empty");
+        }
         let key = client_sync_profile_storage_key(&profile.id, profile.created_at);
-        if candidate.libraries.get(&key).is_some_and(remote_library_has_data) {
+        if candidate
+            .libraries
+            .get(&key)
+            .is_some_and(remote_library_has_data)
+        {
             return Err("profile_library_not_empty");
         }
-        candidate.libraries.insert(key.clone(), state.library.clone());
+        candidate
+            .libraries
+            .insert(key.clone(), state.library.clone());
         candidate.legacy_migrated_to = Some(key);
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
@@ -1840,26 +2136,45 @@ impl RemoteServerManager {
     }
 
     #[cfg(any(feature = "desktop", test))]
-    pub(crate) async fn client_sync_profile_authority_status(&self) -> ClientSyncProfileAuthorityStatus {
+    pub(crate) async fn client_sync_profile_authority_status(
+        &self,
+    ) -> ClientSyncProfileAuthorityStatus {
         let _profile_fence = self.profile_scope_lock.read().await;
         let state = self.inner.lock().await;
         if !state.client_sync_scopes_readable {
-            return ClientSyncProfileAuthorityStatus { available: false, configured: false, generation: None,
-                profiles: Vec::new(), legacy_library_available: false };
+            return ClientSyncProfileAuthorityStatus {
+                available: false,
+                configured: false,
+                generation: None,
+                profiles: Vec::new(),
+                legacy_library_available: false,
+            };
         }
-        let mut status = client_sync_profile_authority_status(&state.client_sync_scopes, remote_library_has_data(&state.library));
+        let mut status = client_sync_profile_authority_status(
+            &state.client_sync_scopes,
+            remote_library_has_data(&state.library),
+        );
         status.available = !cfg!(windows) && state.data_dir.is_some();
         status
     }
 
     #[cfg(any(feature = "desktop", test))]
-    pub(crate) async fn client_sync_device_profile_bindings(&self) -> Vec<ClientSyncDeviceProfileBinding> {
+    pub(crate) async fn client_sync_device_profile_bindings(
+        &self,
+    ) -> Vec<ClientSyncDeviceProfileBinding> {
         let _profile_fence = self.profile_scope_lock.read().await;
         let state = self.inner.lock().await;
-        state.client_sync_scopes.principals.iter().map(|(device_id, principal)|
-            ClientSyncDeviceProfileBinding { device_id: device_id.clone(),
-                profile_id: principal.profile_id.clone(), profile_created_at: principal.profile_created_at,
-                epoch: principal.epoch }).collect()
+        state
+            .client_sync_scopes
+            .principals
+            .iter()
+            .map(|(device_id, principal)| ClientSyncDeviceProfileBinding {
+                device_id: device_id.clone(),
+                profile_id: principal.profile_id.clone(),
+                profile_created_at: principal.profile_created_at,
+                epoch: principal.epoch,
+            })
+            .collect()
     }
 
     /// Resolve scope from the authenticated server-side device identity. A
@@ -1871,19 +2186,42 @@ impl RemoteServerManager {
     ) -> Option<ClientSyncPrincipal> {
         let _profile_fence = self.profile_scope_lock.read().await;
         let state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable || !state.trusted_devices.iter().any(|device|
-            device.id == authenticated_device_id && !device.revoked && device.capabilities.contains(&DeviceCapability::ClientSync))
-        { return None; }
-        state.client_sync_scopes.principal_for_device(authenticated_device_id).cloned()
+        if !state.client_sync_scopes_readable
+            || !state.trusted_devices.iter().any(|device| {
+                device.id == authenticated_device_id
+                    && !device.revoked
+                    && device.capabilities.contains(&DeviceCapability::ClientSync)
+            })
+        {
+            return None;
+        }
+        state
+            .client_sync_scopes
+            .principal_for_device(authenticated_device_id)
+            .cloned()
     }
 
-    async fn client_sync_sse_admission(&self, subscriber_id: u64) -> Option<(String, String, ClientSyncPrincipal)> {
+    async fn client_sync_sse_admission(
+        &self,
+        subscriber_id: u64,
+    ) -> Option<(String, String, ClientSyncPrincipal)> {
         let state = self.inner.lock().await;
-        let (_, device_id, _) = state.sse_senders.iter().find(|(id, _, _)| *id == subscriber_id)?;
-        if state.revoking_devices.contains(device_id) { return None; }
-        let principal = state.sse_client_sync_principals.get(&subscriber_id)?.clone();
-        let device = state.trusted_devices.iter().find(|device| device.id == *device_id && !device.revoked &&
-            device.capabilities.contains(&DeviceCapability::ClientSync))?;
+        let (_, device_id, _) = state
+            .sse_senders
+            .iter()
+            .find(|(id, _, _)| *id == subscriber_id)?;
+        if state.revoking_devices.contains(device_id) {
+            return None;
+        }
+        let principal = state
+            .sse_client_sync_principals
+            .get(&subscriber_id)?
+            .clone();
+        let device = state.trusted_devices.iter().find(|device| {
+            device.id == *device_id
+                && !device.revoked
+                && device.capabilities.contains(&DeviceCapability::ClientSync)
+        })?;
         Some((device.id.clone(), device.auth_token.clone(), principal))
     }
 
@@ -1896,18 +2234,30 @@ impl RemoteServerManager {
         event_type: &str,
         data: serde_json::Value,
     ) {
-        let envelope = serde_json::json!({ "type": event_type, "data": data, "timestamp": now_unix_secs() });
-        let Ok(json) = serde_json::to_string(&envelope) else { return; };
+        let envelope =
+            serde_json::json!({ "type": event_type, "data": data, "timestamp": now_unix_secs() });
+        let Ok(json) = serde_json::to_string(&envelope) else {
+            return;
+        };
         let message = format!("data: {json}\n\n");
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return; }
-        let subscribers: HashSet<u64> = state.sse_senders.iter().filter_map(|(id, device_id, _)| {
-            (state.sse_client_sync_principals.get(id) == Some(principal) &&
-                state.client_sync_scopes.principal_for_device(device_id) == Some(principal) &&
-                state.trusted_devices.iter().any(|device| device.id == *device_id && !device.revoked &&
-                    device.capabilities.contains(&DeviceCapability::ClientSync)))
+        if !state.client_sync_scopes_readable {
+            return;
+        }
+        let subscribers: HashSet<u64> = state
+            .sse_senders
+            .iter()
+            .filter_map(|(id, device_id, _)| {
+                (state.sse_client_sync_principals.get(id) == Some(principal)
+                    && state.client_sync_scopes.principal_for_device(device_id) == Some(principal)
+                    && state.trusted_devices.iter().any(|device| {
+                        device.id == *device_id
+                            && !device.revoked
+                            && device.capabilities.contains(&DeviceCapability::ClientSync)
+                    }))
                 .then_some(*id)
-        }).collect();
+            })
+            .collect();
         state.sse_senders.retain(|(id, _, sender)| {
             !subscribers.contains(id) || sender.try_send(message.clone()).is_ok()
         });
@@ -1921,20 +2271,50 @@ impl RemoteServerManager {
         authenticated_device_id: &str,
         auth_token: Option<&str>,
         principal: &ClientSyncPrincipal,
-    ) -> Result<(RemoteLibrarySummary, OwnedRwLockReadGuard<()>, OwnedRwLockReadGuard<()>), &'static str> {
+    ) -> Result<
+        (
+            RemoteLibrarySummary,
+            OwnedRwLockReadGuard<()>,
+            OwnedRwLockReadGuard<()>,
+        ),
+        &'static str,
+    > {
         let profile_fence = self.profile_scope_lock.clone().read_owned().await;
-        let (dispatch_fence, _) = self.admit_device_command(authenticated_device_id, auth_token,
-            &[DeviceCapability::ClientSync]).await.map_err(|_| "device_unavailable")?;
+        let (dispatch_fence, _) = self
+            .admit_device_command(
+                authenticated_device_id,
+                auth_token,
+                &[DeviceCapability::ClientSync],
+            )
+            .await
+            .map_err(|_| "device_unavailable")?;
         let state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
-        if state.data_dir.is_none() { return Err("persistence_unavailable"); }
-        let device = state.trusted_devices.iter().find(|device| device.id == authenticated_device_id && !device.revoked)
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
+        if state.data_dir.is_none() {
+            return Err("persistence_unavailable");
+        }
+        let device = state
+            .trusted_devices
+            .iter()
+            .find(|device| device.id == authenticated_device_id && !device.revoked)
             .ok_or("device_unavailable")?;
-        if !device.capabilities.contains(&DeviceCapability::ClientSync) { return Err("capability_missing"); }
-        let current = state.client_sync_scopes.principal_for_device(authenticated_device_id).ok_or("unbound")?;
-        if current != principal { return Err("stale_scope"); }
-        let library = state.client_sync_scopes.library_for_device(authenticated_device_id, principal)
-            .cloned().ok_or("profile_library_unavailable")?;
+        if !device.capabilities.contains(&DeviceCapability::ClientSync) {
+            return Err("capability_missing");
+        }
+        let current = state
+            .client_sync_scopes
+            .principal_for_device(authenticated_device_id)
+            .ok_or("unbound")?;
+        if current != principal {
+            return Err("stale_scope");
+        }
+        let library = state
+            .client_sync_scopes
+            .library_for_device(authenticated_device_id, principal)
+            .cloned()
+            .ok_or("profile_library_unavailable")?;
         // Route code must retain both guards until the complete response write
         // finishes. Rebind/revoke and profile retirement take the writer fence.
         Ok((library, profile_fence, dispatch_fence))
@@ -1951,11 +2331,24 @@ impl RemoteServerManager {
         principal: &ClientSyncPrincipal,
     ) -> Result<(OwnedRwLockReadGuard<()>, OwnedRwLockReadGuard<()>), &'static str> {
         let profile_fence = self.profile_scope_lock.clone().read_owned().await;
-        let (guard, _) = self.admit_device_command(authenticated_device_id, auth_token,
-            &[DeviceCapability::ClientSync]).await.map_err(|_| "device_unavailable")?;
+        let (guard, _) = self
+            .admit_device_command(
+                authenticated_device_id,
+                auth_token,
+                &[DeviceCapability::ClientSync],
+            )
+            .await
+            .map_err(|_| "device_unavailable")?;
         let state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable || !state.client_sync_scopes.event_scope_is_current(authenticated_device_id, principal.epoch) ||
-            state.client_sync_scopes.principal_for_device(authenticated_device_id) != Some(principal) {
+        if !state.client_sync_scopes_readable
+            || !state
+                .client_sync_scopes
+                .event_scope_is_current(authenticated_device_id, principal.epoch)
+            || state
+                .client_sync_scopes
+                .principal_for_device(authenticated_device_id)
+                != Some(principal)
+        {
             return Err("stale_scope");
         }
         Ok((profile_fence, guard))
@@ -1973,17 +2366,32 @@ impl RemoteServerManager {
         library: RemoteLibrarySummary,
     ) -> Result<(), &'static str> {
         let _profile_fence = self.profile_scope_lock.read().await;
-        let (_dispatch_fence, _) = self.admit_device_command(authenticated_device_id, auth_token,
-            &[DeviceCapability::ClientSync]).await.map_err(|_| "device_unavailable")?;
+        let (_dispatch_fence, _) = self
+            .admit_device_command(
+                authenticated_device_id,
+                auth_token,
+                &[DeviceCapability::ClientSync],
+            )
+            .await
+            .map_err(|_| "device_unavailable")?;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
-        let device = state.trusted_devices.iter().find(|device| device.id == authenticated_device_id && !device.revoked)
+        let device = state
+            .trusted_devices
+            .iter()
+            .find(|device| device.id == authenticated_device_id && !device.revoked)
             .ok_or("device_unavailable")?;
-        if !device.capabilities.contains(&DeviceCapability::ClientSync) { return Err("capability_missing"); }
+        if !device.capabilities.contains(&DeviceCapability::ClientSync) {
+            return Err("capability_missing");
+        }
         let mut candidate = state.client_sync_scopes.clone();
         candidate.replace_library_for_device(authenticated_device_id, principal, library)?;
-        if candidate.principal_for_device(authenticated_device_id) != Some(principal) { return Err("stale_scope"); }
+        if candidate.principal_for_device(authenticated_device_id) != Some(principal) {
+            return Err("stale_scope");
+        }
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
             return Err(code);
@@ -2007,22 +2415,46 @@ impl RemoteServerManager {
         F: FnOnce(&mut RemoteLibrarySummary) -> R,
     {
         let profile_fence = self.profile_scope_lock.clone().read_owned().await;
-        let (device_fence, _) = self.admit_device_command(authenticated_device_id, auth_token,
-            &[DeviceCapability::ClientSync]).await.map_err(|_| "device_unavailable")?;
+        let (device_fence, _) = self
+            .admit_device_command(
+                authenticated_device_id,
+                auth_token,
+                &[DeviceCapability::ClientSync],
+            )
+            .await
+            .map_err(|_| "device_unavailable")?;
         let mut state = self.inner.lock().await;
-        if !state.client_sync_scopes_readable { return Err("scope_store_unavailable"); }
+        if !state.client_sync_scopes_readable {
+            return Err("scope_store_unavailable");
+        }
         let dir = state.data_dir.as_ref().ok_or("persistence_unavailable")?;
-        let device = state.trusted_devices.iter().find(|device| device.id == authenticated_device_id && !device.revoked)
+        let device = state
+            .trusted_devices
+            .iter()
+            .find(|device| device.id == authenticated_device_id && !device.revoked)
             .ok_or("device_unavailable")?;
-        if !device.capabilities.contains(&DeviceCapability::ClientSync) { return Err("capability_missing"); }
-        if state.client_sync_scopes.principal_for_device(authenticated_device_id) != Some(principal) {
+        if !device.capabilities.contains(&DeviceCapability::ClientSync) {
+            return Err("capability_missing");
+        }
+        if state
+            .client_sync_scopes
+            .principal_for_device(authenticated_device_id)
+            != Some(principal)
+        {
             return Err("stale_scope");
         }
-        let key = client_sync_profile_storage_key(&principal.profile_id, principal.profile_created_at);
+        let key =
+            client_sync_profile_storage_key(&principal.profile_id, principal.profile_created_at);
         let mut candidate = state.client_sync_scopes.clone();
-        let library = candidate.libraries.get_mut(&key).ok_or("profile_library_unavailable")?;
-        if !candidate.host_profiles.iter().any(|profile| profile.id == principal.profile_id &&
-            profile.created_at == principal.profile_created_at) { return Err("profile_retired"); }
+        let library = candidate
+            .libraries
+            .get_mut(&key)
+            .ok_or("profile_library_unavailable")?;
+        if !candidate.host_profiles.iter().any(|profile| {
+            profile.id == principal.profile_id && profile.created_at == principal.profile_created_at
+        }) {
+            return Err("profile_retired");
+        }
         let result = mutate(library);
         if let Err(error) = save_client_sync_scope_registry_to_disk(dir, &candidate) {
             let code = client_sync_scope_save_failure(&mut state, error);
@@ -2125,7 +2557,11 @@ impl RemoteServerManager {
         let mut state = self.inner.lock().await;
         if state.running {
             let server_url = format!("https://{}:{}", state.local_ip, state.port);
-            let active_count = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+            let active_count = state
+                .trusted_devices
+                .iter()
+                .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+                .count();
             return Ok(RemoteServerStatus {
                 running: true,
                 port: state.port,
@@ -2263,7 +2699,11 @@ impl RemoteServerManager {
         });
 
         let server_url = format!("https://{}:{}", state.local_ip, state.port);
-        let active_count = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+        let active_count = state
+            .trusted_devices
+            .iter()
+            .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+            .count();
         Ok(RemoteServerStatus {
             running: true,
             port: state.port,
@@ -2655,33 +3095,44 @@ fn load_trusted_devices_from_disk(data_dir: &Path) -> Vec<TrustedDevice> {
 
 fn load_client_sync_scope_registry(data_dir: &Path) -> (ClientSyncScopeRegistry, bool) {
     let file_path = data_dir.join("client_sync_profiles.json");
-    let file = match crate::sources::open_regular_receipt_file(&file_path, MAX_CLIENT_SYNC_SCOPE_BYTES) {
-        Ok(Some(file)) => file,
-        Ok(None) => return (ClientSyncScopeRegistry::default(), true),
-        Err(_) => return (ClientSyncScopeRegistry::default(), false),
-    };
+    let file =
+        match crate::sources::open_regular_receipt_file(&file_path, MAX_CLIENT_SYNC_SCOPE_BYTES) {
+            Ok(Some(file)) => file,
+            Ok(None) => return (ClientSyncScopeRegistry::default(), true),
+            Err(_) => return (ClientSyncScopeRegistry::default(), false),
+        };
     let mut data = Vec::new();
-    if std::io::Read::take(file, MAX_CLIENT_SYNC_SCOPE_BYTES + 1).read_to_end(&mut data).is_err()
-        || data.len() as u64 > MAX_CLIENT_SYNC_SCOPE_BYTES {
+    if std::io::Read::take(file, MAX_CLIENT_SYNC_SCOPE_BYTES + 1)
+        .read_to_end(&mut data)
+        .is_err()
+        || data.len() as u64 > MAX_CLIENT_SYNC_SCOPE_BYTES
+    {
         return (ClientSyncScopeRegistry::default(), false);
     }
     match serde_json::from_slice::<ClientSyncScopeRegistry>(&data) {
-            Ok(mut registry) if registry.schema_version == current_client_sync_scope_schema()
-                && registry.principals.values().all(|principal| principal.epoch > 0 && principal.epoch <= registry.next_epoch
-                    && valid_client_sync_binding_generation(&principal.binding_generation))
-                && registry.libraries.values().all(|library| serde_json::to_vec(library)
-                    .map_or(false, |bytes| bytes.len() <= MAX_CLIENT_SYNC_PROFILE_BYTES)) => {
-                // Persisted bindings cannot prove they were not rolled back as a
-                // valid older file. Keep partitioned data, but require a fresh
-                // owner approval after every server process start.
-                registry.principals.clear();
-                registry.host_profiles.clear();
-                registry.host_profile_generation = None;
-                (registry, true)
-            },
-            Ok(_) => (ClientSyncScopeRegistry::default(), false),
-            // Never overwrite unreadable scope authority with an empty store.
-            Err(_) => (ClientSyncScopeRegistry::default(), false),
+        Ok(mut registry)
+            if registry.schema_version == current_client_sync_scope_schema()
+                && registry.principals.values().all(|principal| {
+                    principal.epoch > 0
+                        && principal.epoch <= registry.next_epoch
+                        && valid_client_sync_binding_generation(&principal.binding_generation)
+                })
+                && registry.libraries.values().all(|library| {
+                    serde_json::to_vec(library)
+                        .map_or(false, |bytes| bytes.len() <= MAX_CLIENT_SYNC_PROFILE_BYTES)
+                }) =>
+        {
+            // Persisted bindings cannot prove they were not rolled back as a
+            // valid older file. Keep partitioned data, but require a fresh
+            // owner approval after every server process start.
+            registry.principals.clear();
+            registry.host_profiles.clear();
+            registry.host_profile_generation = None;
+            (registry, true)
+        }
+        Ok(_) => (ClientSyncScopeRegistry::default(), false),
+        // Never overwrite unreadable scope authority with an empty store.
+        Err(_) => (ClientSyncScopeRegistry::default(), false),
     }
 }
 
@@ -2689,54 +3140,78 @@ fn save_client_sync_scope_registry_to_disk(
     data_dir: &Path,
     registry: &ClientSyncScopeRegistry,
 ) -> Result<(), ClientSyncScopeSaveError> {
-    let bytes = serde_json::to_vec_pretty(registry).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    if bytes.len() > MAX_CLIENT_SYNC_SCOPE_BYTES as usize || registry.libraries.values().any(|library|
-        serde_json::to_vec(library).map_or(true, |bytes| bytes.len() > MAX_CLIENT_SYNC_PROFILE_BYTES)) {
+    let bytes =
+        serde_json::to_vec_pretty(registry).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+    if bytes.len() > MAX_CLIENT_SYNC_SCOPE_BYTES as usize
+        || registry.libraries.values().any(|library| {
+            serde_json::to_vec(library)
+                .map_or(true, |bytes| bytes.len() > MAX_CLIENT_SYNC_PROFILE_BYTES)
+        })
+    {
         return Err(ClientSyncScopeSaveError::Capacity);
     }
     // This scope registry is authorization state. Until the Windows path has
     // a durable replace plus parent-directory flush implementation, fail closed
     // rather than publishing a binding whose rename durability is unknown.
     #[cfg(windows)]
-    { let _ = (data_dir, registry); return Err(ClientSyncScopeSaveError::Unavailable); }
+    {
+        let _ = (data_dir, registry);
+        return Err(ClientSyncScopeSaveError::Unavailable);
+    }
     #[cfg(not(windows))]
     {
-    fs::create_dir_all(data_dir).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    let dir_meta = fs::symlink_metadata(data_dir).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    if !dir_meta.is_dir() || dir_meta.file_type().is_symlink() { return Err(ClientSyncScopeSaveError::Unavailable); }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700)).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    }
-    let path = data_dir.join("client_sync_profiles.json");
-    let previous = read_client_sync_scope_bytes(&path).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    let temp = create_client_sync_stage(data_dir, "client-sync-profiles", &bytes).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    if read_client_sync_scope_bytes(&path).map_err(|_| ClientSyncScopeSaveError::Unavailable)? != previous {
-        let _ = fs::remove_file(&temp);
-        return Err(ClientSyncScopeSaveError::Unavailable);
-    }
-    fs::rename(&temp, &path).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
-    #[cfg(unix)]
-    if File::open(data_dir).and_then(|dir| dir.sync_all()).is_err() {
-        let rollback = match previous {
-            Some(bytes) => write_client_sync_scope_bytes(data_dir, &path, &bytes),
-            None => fs::remove_file(&path).and_then(|_| File::open(data_dir)?.sync_all()),
-        };
-        if rollback.is_err() { return Err(ClientSyncScopeSaveError::Unavailable); }
-        return Err(ClientSyncScopeSaveError::Unavailable);
-    }
-    Ok(())
+        fs::create_dir_all(data_dir).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        let dir_meta =
+            fs::symlink_metadata(data_dir).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        if !dir_meta.is_dir() || dir_meta.file_type().is_symlink() {
+            return Err(ClientSyncScopeSaveError::Unavailable);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))
+                .map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        }
+        let path = data_dir.join("client_sync_profiles.json");
+        let previous = read_client_sync_scope_bytes(&path)
+            .map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        let temp = create_client_sync_stage(data_dir, "client-sync-profiles", &bytes)
+            .map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        if read_client_sync_scope_bytes(&path).map_err(|_| ClientSyncScopeSaveError::Unavailable)?
+            != previous
+        {
+            let _ = fs::remove_file(&temp);
+            return Err(ClientSyncScopeSaveError::Unavailable);
+        }
+        fs::rename(&temp, &path).map_err(|_| ClientSyncScopeSaveError::Unavailable)?;
+        #[cfg(unix)]
+        if File::open(data_dir).and_then(|dir| dir.sync_all()).is_err() {
+            let rollback = match previous {
+                Some(bytes) => write_client_sync_scope_bytes(data_dir, &path, &bytes),
+                None => fs::remove_file(&path).and_then(|_| File::open(data_dir)?.sync_all()),
+            };
+            if rollback.is_err() {
+                return Err(ClientSyncScopeSaveError::Unavailable);
+            }
+            return Err(ClientSyncScopeSaveError::Unavailable);
+        }
+        Ok(())
     }
 }
 
 fn read_client_sync_scope_bytes(path: &Path) -> Result<Option<Vec<u8>>, ()> {
-    let Some(file) = crate::sources::open_regular_receipt_file(path, MAX_CLIENT_SYNC_SCOPE_BYTES).map_err(|_| ())? else {
+    let Some(file) = crate::sources::open_regular_receipt_file(path, MAX_CLIENT_SYNC_SCOPE_BYTES)
+        .map_err(|_| ())?
+    else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
-    std::io::Read::take(file, MAX_CLIENT_SYNC_SCOPE_BYTES + 1).read_to_end(&mut bytes).map_err(|_| ())?;
-    if bytes.len() as u64 > MAX_CLIENT_SYNC_SCOPE_BYTES { return Err(()); }
+    std::io::Read::take(file, MAX_CLIENT_SYNC_SCOPE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ())?;
+    if bytes.len() as u64 > MAX_CLIENT_SYNC_SCOPE_BYTES {
+        return Err(());
+    }
     Ok(Some(bytes))
 }
 
@@ -2744,7 +3219,9 @@ fn write_client_sync_scope_bytes(data_dir: &Path, path: &Path, bytes: &[u8]) -> 
     let temp = create_client_sync_stage(data_dir, "client-sync-rollback", bytes)?;
     fs::rename(&temp, path).map_err(|_| ())?;
     #[cfg(unix)]
-    File::open(data_dir).and_then(|dir| dir.sync_all()).map_err(|_| ())?;
+    File::open(data_dir)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| ())?;
     Ok(())
 }
 
@@ -2765,24 +3242,50 @@ fn create_client_sync_stage_with_nonce(
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600).custom_flags(libc::O_NOFOLLOW); }
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
     #[cfg(windows)]
-    { use std::os::windows::fs::OpenOptionsExt; options.custom_flags(0x00200000); }
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x00200000);
+    }
     let mut file = options.open(&temp).map_err(|_| ())?;
-    let opened_result = file.write_all(bytes).and_then(|_| file.sync_all()).and_then(|_| file.metadata());
+    let opened_result = file
+        .write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| file.metadata());
     let opened = match opened_result {
         Ok(metadata) if metadata.is_file() && metadata.len() == bytes.len() as u64 => metadata,
-        _ => { drop(file); let _ = fs::remove_file(&temp); return Err(()); }
+        _ => {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(());
+        }
     };
     drop(file);
     let named = match fs::symlink_metadata(&temp) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() == opened.len() => metadata,
-        _ => { let _ = fs::remove_file(&temp); return Err(()); }
+        Ok(metadata)
+            if metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && metadata.len() == opened.len() =>
+        {
+            metadata
+        }
+        _ => {
+            let _ = fs::remove_file(&temp);
+            return Err(());
+        }
     };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if opened.dev() != named.dev() || opened.ino() != named.ino() || opened.nlink() != 1 || named.nlink() != 1 {
+        if opened.dev() != named.dev()
+            || opened.ino() != named.ino()
+            || opened.nlink() != 1
+            || named.nlink() != 1
+        {
             let _ = fs::remove_file(&temp);
             return Err(());
         }
@@ -3008,7 +3511,11 @@ async fn handle_connection<S, F>(
         }
         ("GET", "/api/info") | ("GET", "/info") => {
             let state = manager.inner.lock().await;
-            let active_devices = state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+            let active_devices = state
+                .trusted_devices
+                .iter()
+                .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+                .count();
             let info = serde_json::json!({
                 "appName": "Kinora",
                 "version": env!("CARGO_PKG_VERSION"),
@@ -3617,18 +4124,35 @@ async fn handle_connection<S, F>(
                 return;
             };
             if !caller.capabilities.contains(&DeviceCapability::ClientSync) {
-                send_forbidden(&mut stream, "Profile-scoped ClientSync authorization is required").await;
+                send_forbidden(
+                    &mut stream,
+                    "Profile-scoped ClientSync authorization is required",
+                )
+                .await;
                 return;
             }
-            let Some(principal) = manager.client_sync_scope_for_authenticated_device(&caller.id).await else {
-                send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+            let Some(principal) = manager
+                .client_sync_scope_for_authenticated_device(&caller.id)
+                .await
+            else {
+                send_forbidden(
+                    &mut stream,
+                    "Owner-approved ClientSync profile binding is required",
+                )
+                .await;
                 return;
             };
-            let (library, profile_fence, device_fence) = match manager.read_client_sync_library_for_device(
-                &caller.id, auth_token.as_deref(), &principal).await {
+            let (library, profile_fence, device_fence) = match manager
+                .read_client_sync_library_for_device(&caller.id, auth_token.as_deref(), &principal)
+                .await
+            {
                 Ok(receipt) => receipt,
                 Err(_) => {
-                    send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+                    send_forbidden(
+                        &mut stream,
+                        "Owner-approved ClientSync profile binding is required",
+                    )
+                    .await;
                     return;
                 }
             };
@@ -3638,7 +4162,11 @@ async fn handle_connection<S, F>(
                 json.len(),
                 json
             );
-            let _ = tokio::time::timeout(REMOTE_RESPONSE_WRITE_TIMEOUT, stream.write_all(resp.as_bytes())).await;
+            let _ = tokio::time::timeout(
+                REMOTE_RESPONSE_WRITE_TIMEOUT,
+                stream.write_all(resp.as_bytes()),
+            )
+            .await;
             drop(device_fence);
             drop(profile_fence);
         }
@@ -3858,17 +4386,12 @@ async fn handle_connection<S, F>(
                         "rejected",
                     );
                     drop(state);
-                    send_forbidden(&mut stream, "Agent command capability is not authorized")
-                        .await;
+                    send_forbidden(&mut stream, "Agent command capability is not authorized").await;
                     return;
                 }
 
                 let (dispatch_guard, caller) = match manager
-                    .admit_device_command(
-                        &caller.id,
-                        auth_token.as_deref(),
-                        &required_capabilities,
-                    )
+                    .admit_device_command(&caller.id, auth_token.as_deref(), &required_capabilities)
                     .await
                 {
                     Ok(admitted) => admitted,
@@ -4052,8 +4575,11 @@ async fn handle_connection<S, F>(
                     }
                     "status" => {
                         let mut state = manager.inner.lock().await;
-                        let active_devices =
-                            state.trusted_devices.iter().filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id)).count();
+                        let active_devices = state
+                            .trusted_devices
+                            .iter()
+                            .filter(|d| !d.revoked && !state.revoking_devices.contains(&d.id))
+                            .count();
                         let json = serde_json::json!({
                             "ok": true,
                             "action": "status",
@@ -4256,11 +4782,22 @@ async fn handle_connection<S, F>(
                 return;
             };
             if !caller.capabilities.contains(&DeviceCapability::ClientSync) {
-                send_forbidden(&mut stream, "Profile-scoped ClientSync authorization is required").await;
+                send_forbidden(
+                    &mut stream,
+                    "Profile-scoped ClientSync authorization is required",
+                )
+                .await;
                 return;
             }
-            let Some(principal) = manager.client_sync_scope_for_authenticated_device(&caller.id).await else {
-                send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+            let Some(principal) = manager
+                .client_sync_scope_for_authenticated_device(&caller.id)
+                .await
+            else {
+                send_forbidden(
+                    &mut stream,
+                    "Owner-approved ClientSync profile binding is required",
+                )
+                .await;
                 return;
             };
             let body = extract_body(&req_str);
@@ -4269,18 +4806,37 @@ async fn handle_connection<S, F>(
                 let _ = stream.write_all(resp.as_bytes()).await;
                 return;
             };
-            let item_ref = value.get("itemRef").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let item_ref = value
+                .get("itemRef")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             if item_ref.is_empty() {
                 send_forbidden(&mut stream, "A profile-owned progress item is required").await;
                 return;
             }
-            let title = value.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let position = value.get("position").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let duration = value.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let remove = value.get("remove").and_then(|v| v.as_bool()).unwrap_or(false);
+            let title = value
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let position = value
+                .get("position")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let duration = value
+                .get("duration")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let remove = value
+                .get("remove")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let client_updated_at = value.get("updatedAt").and_then(|v| v.as_u64());
             let now = now_unix_secs();
-            let effective_ts = client_updated_at.unwrap_or(now).min(now.saturating_add(300));
+            let effective_ts = client_updated_at
+                .unwrap_or(now)
+                .min(now.saturating_add(300));
             let mut ignored_stale = false;
             let mutation = manager.mutate_client_sync_library_for_device(
                 &caller.id, auth_token.as_deref(), &principal, |library| {
@@ -4313,19 +4869,33 @@ async fn handle_connection<S, F>(
             let (event, profile_fence, device_fence) = match mutation {
                 Ok(guards) => guards,
                 Err(_) => {
-                    send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+                    send_forbidden(
+                        &mut stream,
+                        "Owner-approved ClientSync profile binding is required",
+                    )
+                    .await;
                     return;
                 }
             };
             if let Some(event) = event {
-                manager.broadcast_client_sync_event(&principal, "sync_progress", event).await;
+                manager
+                    .broadcast_client_sync_event(&principal, "sync_progress", event)
+                    .await;
             }
-            let response_body = if ignored_stale { r#"{"ok":true,"ignored":"stale"}"# } else { r#"{"ok":true}"# };
+            let response_body = if ignored_stale {
+                r#"{"ok":true,"ignored":"stale"}"#
+            } else {
+                r#"{"ok":true}"#
+            };
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{response_body}",
                 response_body.len()
             );
-            let _ = tokio::time::timeout(REMOTE_RESPONSE_WRITE_TIMEOUT, stream.write_all(response.as_bytes())).await;
+            let _ = tokio::time::timeout(
+                REMOTE_RESPONSE_WRITE_TIMEOUT,
+                stream.write_all(response.as_bytes()),
+            )
+            .await;
             drop(device_fence);
             drop(profile_fence);
         }
@@ -4335,11 +4905,22 @@ async fn handle_connection<S, F>(
                 return;
             };
             if !caller.capabilities.contains(&DeviceCapability::ClientSync) {
-                send_forbidden(&mut stream, "Profile-scoped ClientSync authorization is required").await;
+                send_forbidden(
+                    &mut stream,
+                    "Profile-scoped ClientSync authorization is required",
+                )
+                .await;
                 return;
             }
-            let Some(principal) = manager.client_sync_scope_for_authenticated_device(&caller.id).await else {
-                send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+            let Some(principal) = manager
+                .client_sync_scope_for_authenticated_device(&caller.id)
+                .await
+            else {
+                send_forbidden(
+                    &mut stream,
+                    "Owner-approved ClientSync profile binding is required",
+                )
+                .await;
                 return;
             };
             let body = extract_body(&req_str);
@@ -4348,11 +4929,33 @@ async fn handle_connection<S, F>(
                 let _ = stream.write_all(resp.as_bytes()).await;
                 return;
             };
-            let action = value.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let id = value.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if id.is_empty() || !matches!(action.as_str(), "toggle_favourite" | "add_favourite" | "remove_favourite" |
-                "toggle_watchlist" | "add_watchlist" | "remove_watchlist" | "mark_watched") {
-                send_forbidden(&mut stream, "A valid profile-owned library action is required").await;
+            let action = value
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let id = value
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if id.is_empty()
+                || !matches!(
+                    action.as_str(),
+                    "toggle_favourite"
+                        | "add_favourite"
+                        | "remove_favourite"
+                        | "toggle_watchlist"
+                        | "add_watchlist"
+                        | "remove_watchlist"
+                        | "mark_watched"
+                )
+            {
+                send_forbidden(
+                    &mut stream,
+                    "A valid profile-owned library action is required",
+                )
+                .await;
                 return;
             }
             let mutation = manager.mutate_client_sync_library_for_device(
@@ -4385,14 +4988,24 @@ async fn handle_connection<S, F>(
             let (event, profile_fence, device_fence) = match mutation {
                 Ok(guards) => guards,
                 Err(_) => {
-                    send_forbidden(&mut stream, "Owner-approved ClientSync profile binding is required").await;
+                    send_forbidden(
+                        &mut stream,
+                        "Owner-approved ClientSync profile binding is required",
+                    )
+                    .await;
                     return;
                 }
             };
-            manager.broadcast_client_sync_event(&principal, "sync_library", event).await;
+            manager
+                .broadcast_client_sync_event(&principal, "sync_library", event)
+                .await;
             // Personal sync events are not emitted to the legacy global SSE bus.
             let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{\"ok\":true}";
-            let _ = tokio::time::timeout(REMOTE_RESPONSE_WRITE_TIMEOUT, stream.write_all(response.as_bytes())).await;
+            let _ = tokio::time::timeout(
+                REMOTE_RESPONSE_WRITE_TIMEOUT,
+                stream.write_all(response.as_bytes()),
+            )
+            .await;
             drop(device_fence);
             drop(profile_fence);
         }
@@ -4477,17 +5090,26 @@ async fn handle_connection<S, F>(
                 owner_id.map(|owner_id| {
                     let id = state.next_sse_id;
                     state.next_sse_id = state.next_sse_id.wrapping_add(1);
-                    if state.trusted_devices.iter().any(|device| device.id == owner_id &&
-                        device.capabilities.contains(&DeviceCapability::ClientSync)) {
-                        if let Some(principal) = state.client_sync_scopes.principal_for_device(&owner_id).cloned() {
+                    if state.trusted_devices.iter().any(|device| {
+                        device.id == owner_id
+                            && device.capabilities.contains(&DeviceCapability::ClientSync)
+                    }) {
+                        if let Some(principal) = state
+                            .client_sync_scopes
+                            .principal_for_device(&owner_id)
+                            .cloned()
+                        {
                             state.sse_client_sync_principals.insert(id, principal);
                         }
                     }
                     state.sse_senders.push((id, owner_id, tx));
-                    state.sse_controls.insert(id, SseControl {
-                        cancel: Some(cancel_tx),
-                        drained: Some(drained_rx),
-                    });
+                    state.sse_controls.insert(
+                        id,
+                        SseControl {
+                            cancel: Some(cancel_tx),
+                            drained: Some(drained_rx),
+                        },
+                    );
                     id
                 })
             };
@@ -4496,7 +5118,9 @@ async fn handle_connection<S, F>(
                 return;
             };
             let mut _registration = SseRegistrationGuard {
-                manager: manager.clone(), id: subscriber_id, drained: Some(drained_tx),
+                manager: manager.clone(),
+                id: subscriber_id,
+                drained: Some(drained_tx),
             };
 
             let initial_json = {
@@ -4598,8 +5222,10 @@ fn agent_command_capabilities(action: &str) -> Option<&'static [DeviceCapability
 }
 
 async fn remove_sse_subscriber(manager: &RemoteServerManager, id: u64) {
-    let mut state=manager.inner.lock().await;
-    state.sse_senders.retain(|(subscriber_id, _, _)| *subscriber_id != id);
+    let mut state = manager.inner.lock().await;
+    state
+        .sse_senders
+        .retain(|(subscriber_id, _, _)| *subscriber_id != id);
     state.sse_client_sync_principals.remove(&id);
     state.sse_controls.remove(&id);
 }
@@ -4610,13 +5236,28 @@ async fn sse_client_sync_delivery_fences(
     message: &str,
 ) -> Result<Option<(OwnedRwLockReadGuard<()>, OwnedRwLockReadGuard<()>)>, ()> {
     let is_sync_event = serde_json::from_str::<serde_json::Value>(
-        message.strip_prefix("data: ").unwrap_or("").trim()
-    ).ok().and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_owned))
-        .is_some_and(|kind| kind == "sync_progress" || kind == "sync_library");
-    if !is_sync_event { return Ok(None); }
-    let (device_id, token, principal) = manager.client_sync_sse_admission(subscriber_id).await.ok_or(())?;
-    manager.admit_client_sync_event_for_device(&device_id, Some(&token), &principal)
-        .await.map(Some).map_err(|_| ())
+        message.strip_prefix("data: ").unwrap_or("").trim(),
+    )
+    .ok()
+    .and_then(|value| {
+        value
+            .get("type")
+            .and_then(|kind| kind.as_str())
+            .map(str::to_owned)
+    })
+    .is_some_and(|kind| kind == "sync_progress" || kind == "sync_library");
+    if !is_sync_event {
+        return Ok(None);
+    }
+    let (device_id, token, principal) = manager
+        .client_sync_sse_admission(subscriber_id)
+        .await
+        .ok_or(())?;
+    manager
+        .admit_client_sync_event_for_device(&device_id, Some(&token), &principal)
+        .await
+        .map(Some)
+        .map_err(|_| ())
 }
 
 async fn write_sse_or_cancel<S: tokio::io::AsyncWrite + Unpin>(
@@ -7228,151 +7869,404 @@ mod tests {
     fn client_sync_scope_registry_is_owner_bound_partitioned_and_replay_safe() {
         let mut scopes = ClientSyncScopeRegistry::default();
         assert!(scopes.principal_for_device("desktop").is_none());
-        scopes.publish_host_profiles(1, vec![HostProfileIdentity { id: "profile-a".into(), created_at: 1 },
-            HostProfileIdentity { id: "profile-b".into(), created_at: 2 }]).unwrap();
-        assert!(scopes.bind_owner_approved("desktop", "profile-a", 1, 1, None, TEST_BINDING_GENERATION).is_ok());
+        scopes
+            .publish_host_profiles(
+                1,
+                vec![
+                    HostProfileIdentity {
+                        id: "profile-a".into(),
+                        created_at: 1,
+                    },
+                    HostProfileIdentity {
+                        id: "profile-b".into(),
+                        created_at: 2,
+                    },
+                ],
+            )
+            .unwrap();
+        assert!(scopes
+            .bind_owner_approved("desktop", "profile-a", 1, 1, None, TEST_BINDING_GENERATION)
+            .is_ok());
         let a1 = scopes.principal_for_device("desktop").unwrap().clone();
-        assert!(scopes.replace_library_for_device("desktop", &a1, RemoteLibrarySummary {
-            favourites: vec!["movie:a".into()], ..Default::default()
-        }).is_ok());
-        assert_eq!(scopes.library_for_device("desktop", &a1).unwrap().favourites, vec!["movie:a".to_string()]);
+        assert!(scopes
+            .replace_library_for_device(
+                "desktop",
+                &a1,
+                RemoteLibrarySummary {
+                    favourites: vec!["movie:a".into()],
+                    ..Default::default()
+                }
+            )
+            .is_ok());
+        assert_eq!(
+            scopes
+                .library_for_device("desktop", &a1)
+                .unwrap()
+                .favourites,
+            vec!["movie:a".to_string()]
+        );
 
-        let b = scopes.bind_owner_approved("desktop", "profile-b", 2, 1, Some(a1.epoch), TEST_BINDING_GENERATION).unwrap();
+        let b = scopes
+            .bind_owner_approved(
+                "desktop",
+                "profile-b",
+                2,
+                1,
+                Some(a1.epoch),
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
         assert_ne!(a1.epoch, b.epoch);
         assert!(scopes.library_for_device("desktop", &a1).is_none());
-        assert!(scopes.library_for_device("desktop", &b).unwrap().favourites.is_empty());
-        assert_eq!(scopes.bind_owner_approved("desktop", "profile-a", 1, 1, Some(a1.epoch), TEST_BINDING_GENERATION), Err("stale_scope"));
+        assert!(scopes
+            .library_for_device("desktop", &b)
+            .unwrap()
+            .favourites
+            .is_empty());
+        assert_eq!(
+            scopes.bind_owner_approved(
+                "desktop",
+                "profile-a",
+                1,
+                1,
+                Some(a1.epoch),
+                TEST_BINDING_GENERATION
+            ),
+            Err("stale_scope")
+        );
 
-        assert!(scopes.bind_owner_approved("desktop", "foreign", 3, 1, Some(b.epoch), TEST_BINDING_GENERATION).is_err());
-        assert!(scopes.bind_owner_approved("desktop", "profile-a", 1, 0, Some(b.epoch), TEST_BINDING_GENERATION).is_err());
-        let a2 = scopes.bind_owner_approved("desktop", "profile-a", 1, 1, Some(b.epoch), TEST_BINDING_GENERATION).unwrap();
+        assert!(scopes
+            .bind_owner_approved(
+                "desktop",
+                "foreign",
+                3,
+                1,
+                Some(b.epoch),
+                TEST_BINDING_GENERATION
+            )
+            .is_err());
+        assert!(scopes
+            .bind_owner_approved(
+                "desktop",
+                "profile-a",
+                1,
+                0,
+                Some(b.epoch),
+                TEST_BINDING_GENERATION
+            )
+            .is_err());
+        let a2 = scopes
+            .bind_owner_approved(
+                "desktop",
+                "profile-a",
+                1,
+                1,
+                Some(b.epoch),
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
         assert_ne!(a1.epoch, a2.epoch);
         assert!(scopes.library_for_device("desktop", &a1).is_none());
-        assert_eq!(scopes.library_for_device("desktop", &a2).unwrap().favourites, vec!["movie:a".to_string()]);
+        assert_eq!(
+            scopes
+                .library_for_device("desktop", &a2)
+                .unwrap()
+                .favourites,
+            vec!["movie:a".to_string()]
+        );
 
-        let mut round_trip: ClientSyncScopeRegistry = serde_json::from_slice(
-            &serde_json::to_vec(&scopes).unwrap()).unwrap();
+        let mut round_trip: ClientSyncScopeRegistry =
+            serde_json::from_slice(&serde_json::to_vec(&scopes).unwrap()).unwrap();
         assert_eq!(round_trip.principal_for_device("desktop"), Some(&a2));
-        assert_eq!(round_trip.library_for_device("desktop", &a2).unwrap().favourites, vec!["movie:a".to_string()]);
+        assert_eq!(
+            round_trip
+                .library_for_device("desktop", &a2)
+                .unwrap()
+                .favourites,
+            vec!["movie:a".to_string()]
+        );
         assert!(round_trip.publish_host_profiles(0, vec![]).is_err());
         assert!(round_trip.library_for_device("desktop", &a2).is_some());
-        round_trip.publish_host_profiles(2, vec![HostProfileIdentity { id: "profile-b".into(), created_at: 2 }]).unwrap();
+        round_trip
+            .publish_host_profiles(
+                2,
+                vec![HostProfileIdentity {
+                    id: "profile-b".into(),
+                    created_at: 2,
+                }],
+            )
+            .unwrap();
         assert!(round_trip.library_for_device("desktop", &a2).is_none());
-        round_trip.publish_host_profiles(3, vec![HostProfileIdentity { id: "profile-a".into(), created_at: 3 },
-            HostProfileIdentity { id: "profile-b".into(), created_at: 2 }]).unwrap();
-        let recreated = round_trip.bind_owner_approved("desktop", "profile-a", 3, 3, Some(a2.epoch), TEST_BINDING_GENERATION).unwrap();
+        round_trip
+            .publish_host_profiles(
+                3,
+                vec![
+                    HostProfileIdentity {
+                        id: "profile-a".into(),
+                        created_at: 3,
+                    },
+                    HostProfileIdentity {
+                        id: "profile-b".into(),
+                        created_at: 2,
+                    },
+                ],
+            )
+            .unwrap();
+        let recreated = round_trip
+            .bind_owner_approved(
+                "desktop",
+                "profile-a",
+                3,
+                3,
+                Some(a2.epoch),
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
         assert!(round_trip.library_for_device("desktop", &a2).is_none());
-        assert!(round_trip.library_for_device("desktop", &recreated).unwrap().favourites.is_empty());
+        assert!(round_trip
+            .library_for_device("desktop", &recreated)
+            .unwrap()
+            .favourites
+            .is_empty());
     }
 
     #[tokio::test]
-    async fn client_sync_native_owner_bootstrap_is_one_time_and_profile_inputs_are_not_credentials() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-owner-bootstrap-{}-{}", std::process::id(), now_unix_secs()));
+    async fn client_sync_native_owner_bootstrap_is_one_time_and_profile_inputs_are_not_credentials()
+    {
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-owner-bootstrap-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
         let profiles = vec![
-            ClientSyncHostProfile { id: "owner-profile".into(), created_at: 10 },
-            ClientSyncHostProfile { id: "child-profile".into(), created_at: 20 },
+            ClientSyncHostProfile {
+                id: "owner-profile".into(),
+                created_at: 10,
+            },
+            ClientSyncHostProfile {
+                id: "child-profile".into(),
+                created_at: 20,
+            },
         ];
-        let status = manager.bootstrap_client_sync_profile_authority(
-            profiles.clone(), "5729", "5729").await.unwrap();
+        let status = manager
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         assert!(status.configured);
         assert_eq!(status.profiles.len(), 2);
-        assert!(manager.bootstrap_client_sync_profile_authority(
-            profiles.clone(), "1111", "1111").await.is_err(),
-            "a second renderer bootstrap cannot replace the native owner verifier");
+        assert!(
+            manager
+                .bootstrap_client_sync_profile_authority(profiles.clone(), "1111", "1111")
+                .await
+                .is_err(),
+            "a second renderer bootstrap cannot replace the native owner verifier"
+        );
 
         {
             let mut state = manager.inner.lock().await;
             state.trusted_devices.push(TrustedDevice {
-                id: "fixture-device".into(), name: "Synthetic client".into(),
-                device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                auth_token: "synthetic-token".into(), paired_at: 1, last_seen_at: 1,
-                ip_address: None, user_agent: None, revoked: false,
+                id: "fixture-device".into(),
+                name: "Synthetic client".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "synthetic-token".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
             });
         }
-        assert!(manager.owner_bind_client_sync_device(
-            "1111", "fixture-device", "owner-profile", profiles.clone(), Some(1), None).await.is_err());
+        assert!(manager
+            .owner_bind_client_sync_device(
+                "1111",
+                "fixture-device",
+                "owner-profile",
+                profiles.clone(),
+                Some(1),
+                None
+            )
+            .await
+            .is_err());
         let fake_pin_payload: ClientSyncHostProfile = serde_json::from_str(
             r#"{"id":"child-profile","createdAt":20,"ownerPin":{"algorithm":"pbkdf2-sha256","salt":"00","hash":"00","iterations":100000,"version":2}}"#
         ).unwrap();
         assert_eq!(fake_pin_payload.id, "child-profile");
-        let principal = manager.owner_bind_client_sync_device(
-            "5729", "fixture-device", &fake_pin_payload.id, profiles.clone(), Some(1), None).await.unwrap();
+        let principal = manager
+            .owner_bind_client_sync_device(
+                "5729",
+                "fixture-device",
+                &fake_pin_payload.id,
+                profiles.clone(),
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
         assert_eq!(principal.profile_id, "child-profile");
 
-        let saved: ClientSyncScopeRegistry = serde_json::from_slice(
-            &fs::read(dir.join("client_sync_profiles.json")).unwrap()).unwrap();
+        let saved: ClientSyncScopeRegistry =
+            serde_json::from_slice(&fs::read(dir.join("client_sync_profiles.json")).unwrap())
+                .unwrap();
         assert!(saved.owner_pin.is_some());
-        assert_eq!(saved.principal_for_device("fixture-device"), Some(&principal));
-        assert!(manager.client_sync_device_profile_bindings().await.iter().any(|binding|
-            binding.device_id == "fixture-device" && binding.profile_id == "child-profile"));
+        assert_eq!(
+            saved.principal_for_device("fixture-device"),
+            Some(&principal)
+        );
+        assert!(manager
+            .client_sync_device_profile_bindings()
+            .await
+            .iter()
+            .any(|binding| binding.device_id == "fixture-device"
+                && binding.profile_id == "child-profile"));
         drop(manager);
         let restarted = RemoteServerManager::new(Some(dir.clone()));
         let after_restart = restarted.client_sync_profile_authority_status().await;
         assert!(after_restart.configured);
-        assert!(after_restart.profiles.is_empty(), "restart requires an owner-authenticated current snapshot");
-        assert!(restarted.refresh_client_sync_owner_profiles("1111", None, profiles.clone()).await.is_err());
-        assert!(restarted.refresh_client_sync_owner_profiles("5729", None, profiles).await.is_ok());
+        assert!(
+            after_restart.profiles.is_empty(),
+            "restart requires an owner-authenticated current snapshot"
+        );
+        assert!(restarted
+            .refresh_client_sync_owner_profiles("1111", None, profiles.clone())
+            .await
+            .is_err());
+        assert!(restarted
+            .refresh_client_sync_owner_profiles("5729", None, profiles)
+            .await
+            .is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn client_sync_owner_profile_refresh_retires_old_scope_and_keeps_data() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-owner-retire-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-owner-retire-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
         let profiles = vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-            ClientSyncHostProfile { id: "profile-b".into(), created_at: 2 },
+            ClientSyncHostProfile {
+                id: "profile-a".into(),
+                created_at: 1,
+            },
+            ClientSyncHostProfile {
+                id: "profile-b".into(),
+                created_at: 2,
+            },
         ];
-        manager.bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729").await.unwrap();
+        manager
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
             state.trusted_devices.push(TrustedDevice {
-                id: "retire-device".into(), name: "Synthetic client".into(),
-                device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                auth_token: "synthetic-token".into(), paired_at: 1, last_seen_at: 1,
-                ip_address: None, user_agent: None, revoked: false,
+                id: "retire-device".into(),
+                name: "Synthetic client".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "synthetic-token".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
             });
         }
-        let principal = manager.owner_bind_client_sync_device(
-            "5729", "retire-device", "profile-b", profiles, Some(1), None).await.unwrap();
+        let principal = manager
+            .owner_bind_client_sync_device(
+                "5729",
+                "retire-device",
+                "profile-b",
+                profiles,
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
-            state.client_sync_scopes.libraries.get_mut(&client_sync_profile_storage_key("profile-b", 2)).unwrap()
-                .favourites.push("synthetic-favourite".into());
+            state
+                .client_sync_scopes
+                .libraries
+                .get_mut(&client_sync_profile_storage_key("profile-b", 2))
+                .unwrap()
+                .favourites
+                .push("synthetic-favourite".into());
             let dir = state.data_dir.as_ref().unwrap();
             save_client_sync_scope_registry_to_disk(dir, &state.client_sync_scopes).unwrap();
         }
-        manager.refresh_client_sync_owner_profiles("5729", Some(2), vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-        ]).await.unwrap();
+        manager
+            .refresh_client_sync_owner_profiles(
+                "5729",
+                Some(2),
+                vec![ClientSyncHostProfile {
+                    id: "profile-a".into(),
+                    created_at: 1,
+                }],
+            )
+            .await
+            .unwrap();
         let state = manager.inner.lock().await;
-        assert!(state.client_sync_scopes.library_for_device("retire-device", &principal).is_none());
-        assert_eq!(state.client_sync_scopes.libraries.get(&client_sync_profile_storage_key("profile-b", 2)).unwrap().favourites,
-            vec!["synthetic-favourite".to_string()], "profile retirement must preserve remote bytes");
+        assert!(state
+            .client_sync_scopes
+            .library_for_device("retire-device", &principal)
+            .is_none());
+        assert_eq!(
+            state
+                .client_sync_scopes
+                .libraries
+                .get(&client_sync_profile_storage_key("profile-b", 2))
+                .unwrap()
+                .favourites,
+            vec!["synthetic-favourite".to_string()],
+            "profile retirement must preserve remote bytes"
+        );
         drop(state);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn client_sync_stale_owner_snapshot_cannot_resurrect_retired_profile_or_rebind_device() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-owner-stale-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-owner-stale-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
         let original_profiles = vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-            ClientSyncHostProfile { id: "profile-b".into(), created_at: 2 },
+            ClientSyncHostProfile {
+                id: "profile-a".into(),
+                created_at: 1,
+            },
+            ClientSyncHostProfile {
+                id: "profile-b".into(),
+                created_at: 2,
+            },
         ];
-        manager.bootstrap_client_sync_profile_authority(original_profiles.clone(), "5729", "5729").await.unwrap();
+        manager
+            .bootstrap_client_sync_profile_authority(original_profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
             state.trusted_devices.push(TrustedDevice {
-                id: "stale-device".into(), name: "Synthetic client".into(),
-                device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                auth_token: "synthetic-token".into(), paired_at: 1, last_seen_at: 1,
-                ip_address: None, user_agent: None, revoked: false,
+                id: "stale-device".into(),
+                name: "Synthetic client".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "synthetic-token".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
             });
         }
         let initial = manager.client_sync_profile_authority_status().await;
@@ -7381,69 +8275,166 @@ mod tests {
         // A current owner-authorized refresh retires profile B and advances the
         // authority generation. Delayed snapshots from before that transaction
         // must fail even though they carry a correct owner PIN.
-        manager.refresh_client_sync_owner_profiles("5729", Some(1), vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-        ]).await.unwrap();
-        assert_eq!(manager.client_sync_profile_authority_status().await.generation, Some(2));
-        assert!(matches!(manager.refresh_client_sync_owner_profiles("5729", Some(1), original_profiles.clone()).await,
-            Err("stale_profile_registry")));
-        assert!(matches!(manager.owner_bind_client_sync_device(
-            "5729", "stale-device", "profile-b", original_profiles, Some(1), None).await,
-            Err("stale_profile_registry")));
-        assert!(manager.client_sync_device_profile_bindings().await.is_empty());
+        manager
+            .refresh_client_sync_owner_profiles(
+                "5729",
+                Some(1),
+                vec![ClientSyncHostProfile {
+                    id: "profile-a".into(),
+                    created_at: 1,
+                }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            manager
+                .client_sync_profile_authority_status()
+                .await
+                .generation,
+            Some(2)
+        );
+        assert!(matches!(
+            manager
+                .refresh_client_sync_owner_profiles("5729", Some(1), original_profiles.clone())
+                .await,
+            Err("stale_profile_registry")
+        ));
+        assert!(matches!(
+            manager
+                .owner_bind_client_sync_device(
+                    "5729",
+                    "stale-device",
+                    "profile-b",
+                    original_profiles,
+                    Some(1),
+                    None
+                )
+                .await,
+            Err("stale_profile_registry")
+        ));
+        assert!(manager
+            .client_sync_device_profile_bindings()
+            .await
+            .is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn client_sync_profile_capacity_rejects_one_owner_without_poisoning_other_profiles() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-scope-capacity-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-scope-capacity-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
         let profiles = vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-            ClientSyncHostProfile { id: "profile-b".into(), created_at: 2 },
+            ClientSyncHostProfile {
+                id: "profile-a".into(),
+                created_at: 1,
+            },
+            ClientSyncHostProfile {
+                id: "profile-b".into(),
+                created_at: 2,
+            },
         ];
-        manager.bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729").await.unwrap();
+        manager
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
             for id in ["device-a", "device-b"] {
                 state.trusted_devices.push(TrustedDevice {
-                    id: id.into(), name: "Synthetic client".into(),
-                    device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                    auth_token: format!("token-{id}"), paired_at: 1, last_seen_at: 1,
-                    ip_address: None, user_agent: None, revoked: false,
+                    id: id.into(),
+                    name: "Synthetic client".into(),
+                    device_type: DeviceType::DesktopClient,
+                    capabilities: vec![DeviceCapability::ClientSync],
+                    auth_token: format!("token-{id}"),
+                    paired_at: 1,
+                    last_seen_at: 1,
+                    ip_address: None,
+                    user_agent: None,
+                    revoked: false,
                 });
             }
         }
-        let principal_a = manager.owner_bind_client_sync_device(
-            "5729", "device-a", "profile-a", profiles.clone(), Some(1), None).await.unwrap();
-        let principal_b = manager.owner_bind_client_sync_device(
-            "5729", "device-b", "profile-b", profiles, Some(2), None).await.unwrap();
+        let principal_a = manager
+            .owner_bind_client_sync_device(
+                "5729",
+                "device-a",
+                "profile-a",
+                profiles.clone(),
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
+        let principal_b = manager
+            .owner_bind_client_sync_device("5729", "device-b", "profile-b", profiles, Some(2), None)
+            .await
+            .unwrap();
         let scope_path = dir.join("client_sync_profiles.json");
         let previous = fs::read(&scope_path).unwrap();
 
-        let rejected = manager.mutate_client_sync_library_for_device(
-            "device-a", Some("token-device-a"), &principal_a,
-            |library| library.favourites.push("oversized-synthetic-item".repeat(MAX_CLIENT_SYNC_PROFILE_BYTES / 16)),
-        ).await;
+        let rejected = manager
+            .mutate_client_sync_library_for_device(
+                "device-a",
+                Some("token-device-a"),
+                &principal_a,
+                |library| {
+                    library
+                        .favourites
+                        .push("oversized-synthetic-item".repeat(MAX_CLIENT_SYNC_PROFILE_BYTES / 16))
+                },
+            )
+            .await;
         assert!(matches!(rejected, Err("scope_capacity_exceeded")));
-        assert!(manager.inner.lock().await.client_sync_scopes_readable,
-            "known capacity rejection must not poison unrelated profile authority");
-        assert_eq!(fs::read(&scope_path).unwrap(), previous,
-            "known capacity rejection must not write or publish the candidate registry");
+        assert!(
+            manager.inner.lock().await.client_sync_scopes_readable,
+            "known capacity rejection must not poison unrelated profile authority"
+        );
+        assert_eq!(
+            fs::read(&scope_path).unwrap(),
+            previous,
+            "known capacity rejection must not write or publish the candidate registry"
+        );
         {
             let state = manager.inner.lock().await;
-            assert!(state.client_sync_scopes.library_for_device("device-a", &principal_a).unwrap().favourites.is_empty());
-            assert!(state.client_sync_scopes.library_for_device("device-b", &principal_b).unwrap().favourites.is_empty());
+            assert!(state
+                .client_sync_scopes
+                .library_for_device("device-a", &principal_a)
+                .unwrap()
+                .favourites
+                .is_empty());
+            assert!(state
+                .client_sync_scopes
+                .library_for_device("device-b", &principal_b)
+                .unwrap()
+                .favourites
+                .is_empty());
         }
-        let ((), _, _) = manager.mutate_client_sync_library_for_device(
-            "device-b", Some("token-device-b"), &principal_b,
-            |library| library.favourites.push("fixture:small-valid-item".into()),
-        ).await.unwrap();
-        assert_eq!(manager.inner.lock().await.client_sync_scopes
-            .library_for_device("device-b", &principal_b).unwrap().favourites,
-            vec!["fixture:small-valid-item".to_string()]);
+        let ((), _, _) = manager
+            .mutate_client_sync_library_for_device(
+                "device-b",
+                Some("token-device-b"),
+                &principal_b,
+                |library| library.favourites.push("fixture:small-valid-item".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            manager
+                .inner
+                .lock()
+                .await
+                .client_sync_scopes
+                .library_for_device("device-b", &principal_b)
+                .unwrap()
+                .favourites,
+            vec!["fixture:small-valid-item".to_string()]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -7451,36 +8442,71 @@ mod tests {
     #[tokio::test]
     async fn client_sync_uncertain_persistence_failure_still_fails_closed() {
         use std::os::unix::fs::symlink;
-        let dir = std::env::temp_dir().join(format!("kinora-client-scope-fail-closed-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-scope-fail-closed-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let held = dir.with_extension("held");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&held);
         let manager = RemoteServerManager::new(Some(dir.clone()));
-        let profiles = vec![ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 }];
-        manager.bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729").await.unwrap();
+        let profiles = vec![ClientSyncHostProfile {
+            id: "profile-a".into(),
+            created_at: 1,
+        }];
+        manager
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
             state.trusted_devices.push(TrustedDevice {
-                id: "device-a".into(), name: "Synthetic client".into(),
-                device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                auth_token: "token-a".into(), paired_at: 1, last_seen_at: 1,
-                ip_address: None, user_agent: None, revoked: false,
+                id: "device-a".into(),
+                name: "Synthetic client".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "token-a".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
             });
         }
-        let principal = manager.owner_bind_client_sync_device(
-            "5729", "device-a", "profile-a", profiles, Some(1), None).await.unwrap();
+        let principal = manager
+            .owner_bind_client_sync_device("5729", "device-a", "profile-a", profiles, Some(1), None)
+            .await
+            .unwrap();
         fs::rename(&dir, &held).unwrap();
         symlink(&held, &dir).unwrap();
 
-        assert!(matches!(manager.mutate_client_sync_library_for_device(
-            "device-a", Some("token-a"), &principal,
-            |library| library.favourites.push("fixture:uncertain-write".into()),
-        ).await, Err("scope_persist_failed")));
+        assert!(matches!(
+            manager
+                .mutate_client_sync_library_for_device(
+                    "device-a",
+                    Some("token-a"),
+                    &principal,
+                    |library| library.favourites.push("fixture:uncertain-write".into()),
+                )
+                .await,
+            Err("scope_persist_failed")
+        ));
         let status = manager.client_sync_profile_authority_status().await;
-        assert!(!status.available && !status.configured,
-            "an uncertain authority write failure must fail closed for all scoped routes");
-        assert!(manager.inner.lock().await.client_sync_scopes.libraries
-            .get(&client_sync_profile_storage_key("profile-a", 1)).unwrap().favourites.is_empty());
+        assert!(
+            !status.available && !status.configured,
+            "an uncertain authority write failure must fail closed for all scoped routes"
+        );
+        assert!(manager
+            .inner
+            .lock()
+            .await
+            .client_sync_scopes
+            .libraries
+            .get(&client_sync_profile_storage_key("profile-a", 1))
+            .unwrap()
+            .favourites
+            .is_empty());
 
         let _ = fs::remove_file(&dir);
         let _ = fs::remove_dir_all(&held);
@@ -7489,36 +8515,61 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn client_sync_scope_loader_rejects_oversized_profile_library() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-scope-load-cap-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-scope-load-cap-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let mut registry = ClientSyncScopeRegistry::default();
-        registry.host_profiles.push(HostProfileIdentity { id: "profile-a".into(), created_at: 1 });
-        registry.host_profile_generation = Some(1);
-        registry.libraries.insert(client_sync_profile_storage_key("profile-a", 1), RemoteLibrarySummary {
-            favourites: vec!["x".repeat(MAX_CLIENT_SYNC_PROFILE_BYTES + 1)],
-            ..Default::default()
+        registry.host_profiles.push(HostProfileIdentity {
+            id: "profile-a".into(),
+            created_at: 1,
         });
+        registry.host_profile_generation = Some(1);
+        registry.libraries.insert(
+            client_sync_profile_storage_key("profile-a", 1),
+            RemoteLibrarySummary {
+                favourites: vec!["x".repeat(MAX_CLIENT_SYNC_PROFILE_BYTES + 1)],
+                ..Default::default()
+            },
+        );
         let bytes = serde_json::to_vec(&registry).unwrap();
-        assert!((bytes.len() as u64) < MAX_CLIENT_SYNC_SCOPE_BYTES,
-            "fixture exceeds the per-profile bound while staying below the whole-store bound");
+        assert!(
+            (bytes.len() as u64) < MAX_CLIENT_SYNC_SCOPE_BYTES,
+            "fixture exceeds the per-profile bound while staying below the whole-store bound"
+        );
         fs::write(dir.join("client_sync_profiles.json"), bytes).unwrap();
 
         let (_, readable) = load_client_sync_scope_registry(&dir);
-        assert!(!readable, "a persisted registry must not bypass per-profile admission limits");
+        assert!(
+            !readable,
+            "a persisted registry must not bypass per-profile admission limits"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
-    async fn client_sync_legacy_library_migrates_only_after_owner_confirmation_and_keeps_original() {
-        let dir = std::env::temp_dir().join(format!("kinora-client-owner-migrate-{}-{}", std::process::id(), now_unix_secs()));
+    async fn client_sync_legacy_library_migrates_only_after_owner_confirmation_and_keeps_original()
+    {
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-client-owner-migrate-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
         let legacy = RemoteLibrarySummary {
             favourites: vec!["fixture:legacy-favourite".into()],
             watchlist: vec!["fixture:legacy-watchlist".into()],
-            watch_progress: vec![RemoteWatchProgressItem { item_ref: "fixture:legacy-episode".into(),
-                title: "Synthetic episode".into(), position: 12.0, duration: 30.0, updated_at: 2 }],
+            watch_progress: vec![RemoteWatchProgressItem {
+                item_ref: "fixture:legacy-episode".into(),
+                title: "Synthetic episode".into(),
+                position: 12.0,
+                duration: 30.0,
+                updated_at: 2,
+            }],
         };
         {
             let mut state = manager.inner.lock().await;
@@ -7527,25 +8578,57 @@ mod tests {
             save_library_sync_to_disk(data_dir, &legacy);
         }
         let profiles = vec![
-            ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 },
-            ClientSyncHostProfile { id: "profile-b".into(), created_at: 2 },
+            ClientSyncHostProfile {
+                id: "profile-a".into(),
+                created_at: 1,
+            },
+            ClientSyncHostProfile {
+                id: "profile-b".into(),
+                created_at: 2,
+            },
         ];
-        let setup = manager.bootstrap_client_sync_profile_authority(profiles, "5729", "5729").await.unwrap();
+        let setup = manager
+            .bootstrap_client_sync_profile_authority(profiles, "5729", "5729")
+            .await
+            .unwrap();
         assert!(setup.legacy_library_available);
-        assert!(manager.migrate_legacy_client_sync_library("1111", "profile-a", 1, setup.generation).await.is_err());
-        let migrated = manager.migrate_legacy_client_sync_library("5729", "profile-a", 1, setup.generation).await.unwrap();
+        assert!(manager
+            .migrate_legacy_client_sync_library("1111", "profile-a", 1, setup.generation)
+            .await
+            .is_err());
+        let migrated = manager
+            .migrate_legacy_client_sync_library("5729", "profile-a", 1, setup.generation)
+            .await
+            .unwrap();
         assert!(!migrated.legacy_library_available);
-        assert!(manager.migrate_legacy_client_sync_library("5729", "profile-b", 2, setup.generation).await.is_err(),
-            "legacy data can be assigned once to one explicit profile");
+        assert!(
+            manager
+                .migrate_legacy_client_sync_library("5729", "profile-b", 2, setup.generation)
+                .await
+                .is_err(),
+            "legacy data can be assigned once to one explicit profile"
+        );
         let state = manager.inner.lock().await;
-        assert_eq!(state.library.favourites, legacy.favourites,
-            "the previous singleton is preserved byte-for-byte at the logical record boundary");
-        let migrated_profile = state.client_sync_scopes.libraries.get(&client_sync_profile_storage_key("profile-a", 1)).unwrap();
+        assert_eq!(
+            state.library.favourites, legacy.favourites,
+            "the previous singleton is preserved byte-for-byte at the logical record boundary"
+        );
+        let migrated_profile = state
+            .client_sync_scopes
+            .libraries
+            .get(&client_sync_profile_storage_key("profile-a", 1))
+            .unwrap();
         assert_eq!(migrated_profile.favourites, legacy.favourites);
         assert_eq!(migrated_profile.watchlist, legacy.watchlist);
         assert_eq!(migrated_profile.watch_progress.len(), 1);
-        assert_eq!(migrated_profile.watch_progress[0].item_ref, "fixture:legacy-episode");
-        assert!(!state.client_sync_scopes.libraries.contains_key(&client_sync_profile_storage_key("profile-b", 2)));
+        assert_eq!(
+            migrated_profile.watch_progress[0].item_ref,
+            "fixture:legacy-episode"
+        );
+        assert!(!state
+            .client_sync_scopes
+            .libraries
+            .contains_key(&client_sync_profile_storage_key("profile-b", 2)));
         drop(state);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -7553,17 +8636,37 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn client_sync_scope_persistence_never_migrates_or_overwrites_legacy_library() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_test_{}", now_unix_secs()));
+        let dir =
+            std::env::temp_dir().join(format!("kinora_client_scope_test_{}", now_unix_secs()));
         fs::create_dir_all(&dir).unwrap();
         let legacy = br#"{"favourites":["fixture-legacy"],"watchlist":[],"watchProgress":[]}"#;
         fs::write(dir.join("remote_library_sync.json"), legacy).unwrap();
         let mut registry = ClientSyncScopeRegistry::default();
-        registry.publish_host_profiles(1, vec![HostProfileIdentity { id: "profile".into(), created_at: 1 }]).unwrap();
-        registry.bind_owner_approved("device", "profile", 1, 1, None, TEST_BINDING_GENERATION).unwrap();
+        registry
+            .publish_host_profiles(
+                1,
+                vec![HostProfileIdentity {
+                    id: "profile".into(),
+                    created_at: 1,
+                }],
+            )
+            .unwrap();
+        registry
+            .bind_owner_approved("device", "profile", 1, 1, None, TEST_BINDING_GENERATION)
+            .unwrap();
         save_client_sync_scope_registry_to_disk(&dir, &registry).unwrap();
         let restored_old_scope = fs::read(dir.join("client_sync_profiles.json")).unwrap();
         let old_epoch = registry.principal_for_device("device").unwrap().epoch;
-        let later_principal = registry.bind_owner_approved("device", "profile", 1, 1, Some(old_epoch), TEST_BINDING_GENERATION).unwrap();
+        let later_principal = registry
+            .bind_owner_approved(
+                "device",
+                "profile",
+                1,
+                1,
+                Some(old_epoch),
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
         save_client_sync_scope_registry_to_disk(&dir, &registry).unwrap();
         // Simulate restoring a valid but older authorization file over a newer one.
         fs::write(dir.join("client_sync_profiles.json"), restored_old_scope).unwrap();
@@ -7571,17 +8674,39 @@ mod tests {
         assert!(readable);
         assert!(loaded.principal_for_device("device").is_none());
         assert!(loaded.host_profiles.is_empty());
-        assert!(loaded.libraries[&client_sync_profile_storage_key("profile", 1)].favourites.is_empty());
+        assert!(
+            loaded.libraries[&client_sync_profile_storage_key("profile", 1)]
+                .favourites
+                .is_empty()
+        );
         // A valid restored file cannot prove freshness. Data remains partitioned,
         // while every old principal is retired until the owner re-approves it.
-        assert_eq!(fs::read(dir.join("remote_library_sync.json")).unwrap(), legacy);
-        loaded.publish_host_profiles(1, vec![HostProfileIdentity { id: "profile".into(), created_at: 1 }]).unwrap();
-        let rebound = loaded.bind_owner_approved("device", "profile", 1, 1, None, NEXT_BINDING_GENERATION).unwrap();
+        assert_eq!(
+            fs::read(dir.join("remote_library_sync.json")).unwrap(),
+            legacy
+        );
+        loaded
+            .publish_host_profiles(
+                1,
+                vec![HostProfileIdentity {
+                    id: "profile".into(),
+                    created_at: 1,
+                }],
+            )
+            .unwrap();
+        let rebound = loaded
+            .bind_owner_approved("device", "profile", 1, 1, None, NEXT_BINDING_GENERATION)
+            .unwrap();
         // The restored older counter deliberately reuses the numeric epoch;
         // process generation still makes the later pre-restore principal stale.
         assert_eq!(rebound.epoch, later_principal.epoch);
-        assert_ne!(rebound.binding_generation, later_principal.binding_generation);
-        assert!(loaded.library_for_device("device", &later_principal).is_none());
+        assert_ne!(
+            rebound.binding_generation,
+            later_principal.binding_generation
+        );
+        assert!(loaded
+            .library_for_device("device", &later_principal)
+            .is_none());
         assert!(loaded.library_for_device("device", &rebound).is_some());
 
         fs::write(dir.join("client_sync_profiles.json"), b"{broken").unwrap();
@@ -7594,102 +8719,264 @@ mod tests {
     #[test]
     fn client_sync_scope_store_rejects_symlink_oversize_and_preserves_old_bytes() {
         use std::os::unix::fs::symlink;
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_fs_test_{}", now_unix_secs()));
+        let dir =
+            std::env::temp_dir().join(format!("kinora_client_scope_fs_test_{}", now_unix_secs()));
         fs::create_dir_all(&dir).unwrap();
         let sentinel = dir.join("sentinel");
         fs::write(&sentinel, b"keep-this-file").unwrap();
         let scope_path = dir.join("client_sync_profiles.json");
         symlink(&sentinel, &scope_path).unwrap();
         assert!(!load_client_sync_scope_registry(&dir).1);
-        assert!(save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default()).is_err());
+        assert!(
+            save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default())
+                .is_err()
+        );
         assert_eq!(fs::read(&sentinel).unwrap(), b"keep-this-file");
         fs::remove_file(&scope_path).unwrap();
-        fs::write(&scope_path, vec![b'x'; MAX_CLIENT_SYNC_SCOPE_BYTES as usize + 1]).unwrap();
+        fs::write(
+            &scope_path,
+            vec![b'x'; MAX_CLIENT_SYNC_SCOPE_BYTES as usize + 1],
+        )
+        .unwrap();
         assert!(!load_client_sync_scope_registry(&dir).1);
-        assert!(save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default()).is_err());
-        assert_eq!(fs::metadata(&scope_path).unwrap().len(), MAX_CLIENT_SYNC_SCOPE_BYTES + 1);
+        assert!(
+            save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default())
+                .is_err()
+        );
+        assert_eq!(
+            fs::metadata(&scope_path).unwrap().len(),
+            MAX_CLIENT_SYNC_SCOPE_BYTES + 1
+        );
 
         fs::remove_file(&scope_path).unwrap();
         let nonce = [7u8; 16];
-        let stage_name = format!(".client-sync-test-{}.tmp", nonce.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+        let stage_name = format!(
+            ".client-sync-test-{}.tmp",
+            nonce
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
         let stage_path = dir.join(stage_name);
         symlink(&sentinel, &stage_path).unwrap();
-        assert!(create_client_sync_stage_with_nonce(&dir, "client-sync-test", b"new-scope", nonce).is_err());
+        assert!(
+            create_client_sync_stage_with_nonce(&dir, "client-sync-test", b"new-scope", nonce)
+                .is_err()
+        );
         assert_eq!(fs::read(&sentinel).unwrap(), b"keep-this-file");
-        assert!(fs::symlink_metadata(&stage_path).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&stage_path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(not(windows))]
     #[tokio::test]
     async fn client_sync_internal_admission_requires_live_capable_device_and_current_scope() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_manager_test_{}", now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora_client_scope_manager_test_{}",
+            now_unix_secs()
+        ));
         let manager = RemoteServerManager::new(Some(dir.clone()));
-        manager.inner.lock().await.trusted_devices.push(TrustedDevice {
-            id: "scope-device".into(), name: "Fixture".into(), device_type: DeviceType::DesktopClient,
-            capabilities: vec![DeviceCapability::ClientSync], auth_token: "fixture-only".into(),
-            paired_at: 1, last_seen_at: 1, ip_address: None, user_agent: None, revoked: false,
-        });
-        manager.publish_client_sync_host_profiles_after_owner_snapshot(1, vec![("profile-a".into(), 1), ("profile-b".into(), 2)]).await.unwrap();
-        assert!(manager.bind_client_sync_profile_after_owner_approval("scope-device", "foreign", 3, 1, None).await.is_err());
-        assert!(manager.bind_client_sync_profile_after_owner_approval("scope-device", "profile-a", 1, 0, None).await.is_err());
-        let a1 = manager.bind_client_sync_profile_after_owner_approval("scope-device", "profile-a", 1, 1, None).await.unwrap();
+        manager
+            .inner
+            .lock()
+            .await
+            .trusted_devices
+            .push(TrustedDevice {
+                id: "scope-device".into(),
+                name: "Fixture".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "fixture-only".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
+            });
+        manager
+            .publish_client_sync_host_profiles_after_owner_snapshot(
+                1,
+                vec![("profile-a".into(), 1), ("profile-b".into(), 2)],
+            )
+            .await
+            .unwrap();
+        assert!(manager
+            .bind_client_sync_profile_after_owner_approval("scope-device", "foreign", 3, 1, None)
+            .await
+            .is_err());
+        assert!(manager
+            .bind_client_sync_profile_after_owner_approval("scope-device", "profile-a", 1, 0, None)
+            .await
+            .is_err());
+        let a1 = manager
+            .bind_client_sync_profile_after_owner_approval("scope-device", "profile-a", 1, 1, None)
+            .await
+            .unwrap();
         assert!(valid_client_sync_binding_generation(&a1.binding_generation));
         assert_ne!(a1.binding_generation, TEST_BINDING_GENERATION);
-        assert!(manager.read_client_sync_library_for_device("scope-device", Some("wrong-token"), &a1).await.is_err());
-        manager.replace_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1, RemoteLibrarySummary {
-            watchlist: vec!["movie:a".into()], ..Default::default()
-        }).await.unwrap();
-        let (first_read, _profile_read, _device_read) = manager.read_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1).await.unwrap();
+        assert!(manager
+            .read_client_sync_library_for_device("scope-device", Some("wrong-token"), &a1)
+            .await
+            .is_err());
+        manager
+            .replace_client_sync_library_for_device(
+                "scope-device",
+                Some("fixture-only"),
+                &a1,
+                RemoteLibrarySummary {
+                    watchlist: vec!["movie:a".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let (first_read, _profile_read, _device_read) = manager
+            .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1)
+            .await
+            .unwrap();
         assert_eq!(first_read.watchlist, vec!["movie:a".to_string()]);
-        let event_guard = manager.admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1).await.unwrap();
+        let event_guard = manager
+            .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1)
+            .await
+            .unwrap();
         drop(event_guard);
-        let b = manager.bind_client_sync_profile_after_owner_approval("scope-device", "profile-b", 2, 1, Some(a1.epoch)).await.unwrap();
-        assert!(manager.read_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1).await.is_err());
-        assert!(manager.admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1).await.is_err());
-        let (b_read, _profile_read, _device_read) = manager.read_client_sync_library_for_device("scope-device", Some("fixture-only"), &b).await.unwrap();
+        let b = manager
+            .bind_client_sync_profile_after_owner_approval(
+                "scope-device",
+                "profile-b",
+                2,
+                1,
+                Some(a1.epoch),
+            )
+            .await
+            .unwrap();
+        assert!(manager
+            .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1)
+            .await
+            .is_err());
+        assert!(manager
+            .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1)
+            .await
+            .is_err());
+        let (b_read, _profile_read, _device_read) = manager
+            .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &b)
+            .await
+            .unwrap();
         assert!(b_read.watchlist.is_empty());
-        let event_guard = manager.admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &b).await.unwrap();
+        let event_guard = manager
+            .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &b)
+            .await
+            .unwrap();
         let publish_manager = manager.clone();
         let mut publish = tokio::spawn(async move {
-            publish_manager.publish_client_sync_host_profiles_after_owner_snapshot(2, vec![("profile-a".into(), 1)]).await
+            publish_manager
+                .publish_client_sync_host_profiles_after_owner_snapshot(
+                    2,
+                    vec![("profile-a".into(), 1)],
+                )
+                .await
         });
-        assert!(tokio::time::timeout(Duration::from_millis(20), &mut publish).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut publish)
+                .await
+                .is_err()
+        );
         drop(event_guard);
         publish.await.unwrap().unwrap();
-        assert!(manager.admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &b).await.is_err());
+        assert!(manager
+            .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &b)
+            .await
+            .is_err());
         manager.inner.lock().await.trusted_devices[0].revoked = true;
-        assert_eq!(manager.read_client_sync_library_for_device("scope-device", Some("fixture-only"), &b).await.unwrap_err(), "device_unavailable");
+        assert_eq!(
+            manager
+                .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &b)
+                .await
+                .unwrap_err(),
+            "device_unavailable"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(not(windows))]
     #[tokio::test]
     async fn client_sync_read_holds_scope_and_device_fences_until_response_delivery_finishes() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_read_fence_{}", now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora_client_scope_read_fence_{}",
+            now_unix_secs()
+        ));
         let manager = RemoteServerManager::new(Some(dir.clone()));
-        manager.inner.lock().await.trusted_devices.push(TrustedDevice {
-            id: "response-device".into(), name: "Fixture".into(), device_type: DeviceType::DesktopClient,
-            capabilities: vec![DeviceCapability::ClientSync], auth_token: "fixture-only".into(),
-            paired_at: 1, last_seen_at: 1, ip_address: None, user_agent: None, revoked: false,
-        });
-        manager.publish_client_sync_host_profiles_after_owner_snapshot(1, vec![
-            ("profile-a".into(), 1), ("profile-b".into(), 2),
-        ]).await.unwrap();
-        let a = manager.bind_client_sync_profile_after_owner_approval("response-device", "profile-a", 1, 1, None).await.unwrap();
-        manager.replace_client_sync_library_for_device("response-device", Some("fixture-only"), &a, RemoteLibrarySummary {
-            favourites: vec!["fixture-a".into()], ..Default::default()
-        }).await.unwrap();
+        manager
+            .inner
+            .lock()
+            .await
+            .trusted_devices
+            .push(TrustedDevice {
+                id: "response-device".into(),
+                name: "Fixture".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "fixture-only".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
+            });
+        manager
+            .publish_client_sync_host_profiles_after_owner_snapshot(
+                1,
+                vec![("profile-a".into(), 1), ("profile-b".into(), 2)],
+            )
+            .await
+            .unwrap();
+        let a = manager
+            .bind_client_sync_profile_after_owner_approval(
+                "response-device",
+                "profile-a",
+                1,
+                1,
+                None,
+            )
+            .await
+            .unwrap();
+        manager
+            .replace_client_sync_library_for_device(
+                "response-device",
+                Some("fixture-only"),
+                &a,
+                RemoteLibrarySummary {
+                    favourites: vec!["fixture-a".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
 
-        let (response, profile_fence, device_fence) = manager.read_client_sync_library_for_device(
-            "response-device", Some("fixture-only"), &a).await.unwrap();
+        let (response, profile_fence, device_fence) = manager
+            .read_client_sync_library_for_device("response-device", Some("fixture-only"), &a)
+            .await
+            .unwrap();
         assert_eq!(response.favourites, vec!["fixture-a".to_string()]);
         let boot_generation = a.binding_generation.clone();
         let rebind_manager = manager.clone();
         let mut rebind = tokio::spawn(async move {
-            rebind_manager.bind_client_sync_profile_after_owner_approval("response-device", "profile-b", 2, 1, Some(a.epoch)).await
+            rebind_manager
+                .bind_client_sync_profile_after_owner_approval(
+                    "response-device",
+                    "profile-b",
+                    2,
+                    1,
+                    Some(a.epoch),
+                )
+                .await
         });
-        assert!(tokio::time::timeout(Duration::from_millis(20), &mut rebind).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut rebind)
+            .await
+            .is_err());
 
         // This point models the route finishing its full response write while
         // retaining both leases. No rebind can finish before this release.
@@ -7698,70 +8985,148 @@ mod tests {
         let b = rebind.await.unwrap().unwrap();
         assert_ne!(b.profile_id, "profile-a");
         assert_eq!(b.binding_generation, boot_generation);
-        assert!(manager.read_client_sync_library_for_device("response-device", Some("fixture-only"), &ClientSyncPrincipal {
-            profile_id: "profile-a".into(), profile_created_at: 1, epoch: 1,
-            binding_generation: TEST_BINDING_GENERATION.into(),
-        }).await.is_err());
+        assert!(manager
+            .read_client_sync_library_for_device(
+                "response-device",
+                Some("fixture-only"),
+                &ClientSyncPrincipal {
+                    profile_id: "profile-a".into(),
+                    profile_created_at: 1,
+                    epoch: 1,
+                    binding_generation: TEST_BINDING_GENERATION.into(),
+                }
+            )
+            .await
+            .is_err());
         let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(not(windows))]
     #[tokio::test]
     async fn client_sync_devices_cannot_cross_profiles_and_revoke_waits_for_admitted_response() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_devices_{}", now_unix_secs()));
+        let dir =
+            std::env::temp_dir().join(format!("kinora_client_scope_devices_{}", now_unix_secs()));
         let manager = RemoteServerManager::new(Some(dir.clone()));
         {
             let mut state = manager.inner.lock().await;
             for (id, token) in [("device-a", "token-a"), ("device-b", "token-b")] {
                 state.trusted_devices.push(TrustedDevice {
-                    id: id.into(), name: id.into(), device_type: DeviceType::DesktopClient,
-                    capabilities: vec![DeviceCapability::ClientSync], auth_token: token.into(),
-                    paired_at: 1, last_seen_at: 1, ip_address: None, user_agent: None, revoked: false,
+                    id: id.into(),
+                    name: id.into(),
+                    device_type: DeviceType::DesktopClient,
+                    capabilities: vec![DeviceCapability::ClientSync],
+                    auth_token: token.into(),
+                    paired_at: 1,
+                    last_seen_at: 1,
+                    ip_address: None,
+                    user_agent: None,
+                    revoked: false,
                 });
             }
         }
-        manager.publish_client_sync_host_profiles_after_owner_snapshot(1, vec![
-            ("profile-a".into(), 1), ("profile-b".into(), 2),
-        ]).await.unwrap();
-        let a = manager.bind_client_sync_profile_after_owner_approval("device-a", "profile-a", 1, 1, None).await.unwrap();
-        let b = manager.bind_client_sync_profile_after_owner_approval("device-b", "profile-b", 2, 1, None).await.unwrap();
-        manager.replace_client_sync_library_for_device("device-a", Some("token-a"), &a, RemoteLibrarySummary {
-            favourites: vec!["fixture-profile-a".into()], ..Default::default()
-        }).await.unwrap();
-        manager.replace_client_sync_library_for_device("device-b", Some("token-b"), &b, RemoteLibrarySummary {
-            favourites: vec!["fixture-profile-b".into()], ..Default::default()
-        }).await.unwrap();
+        manager
+            .publish_client_sync_host_profiles_after_owner_snapshot(
+                1,
+                vec![("profile-a".into(), 1), ("profile-b".into(), 2)],
+            )
+            .await
+            .unwrap();
+        let a = manager
+            .bind_client_sync_profile_after_owner_approval("device-a", "profile-a", 1, 1, None)
+            .await
+            .unwrap();
+        let b = manager
+            .bind_client_sync_profile_after_owner_approval("device-b", "profile-b", 2, 1, None)
+            .await
+            .unwrap();
+        manager
+            .replace_client_sync_library_for_device(
+                "device-a",
+                Some("token-a"),
+                &a,
+                RemoteLibrarySummary {
+                    favourites: vec!["fixture-profile-a".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        manager
+            .replace_client_sync_library_for_device(
+                "device-b",
+                Some("token-b"),
+                &b,
+                RemoteLibrarySummary {
+                    favourites: vec!["fixture-profile-b".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
 
-        let (a_read, profile_fence, device_fence) = manager.read_client_sync_library_for_device(
-            "device-a", Some("token-a"), &a).await.unwrap();
-        let (b_read, _profile_b, _device_b) = manager.read_client_sync_library_for_device(
-            "device-b", Some("token-b"), &b).await.unwrap();
+        let (a_read, profile_fence, device_fence) = manager
+            .read_client_sync_library_for_device("device-a", Some("token-a"), &a)
+            .await
+            .unwrap();
+        let (b_read, _profile_b, _device_b) = manager
+            .read_client_sync_library_for_device("device-b", Some("token-b"), &b)
+            .await
+            .unwrap();
         assert_eq!(a_read.favourites, vec!["fixture-profile-a".to_string()]);
         assert_eq!(b_read.favourites, vec!["fixture-profile-b".to_string()]);
-        assert!(manager.read_client_sync_library_for_device("device-b", Some("token-b"), &a).await.is_err());
+        assert!(manager
+            .read_client_sync_library_for_device("device-b", Some("token-b"), &a)
+            .await
+            .is_err());
 
         let revoke_manager = manager.clone();
-        let mut revoke = tokio::spawn(async move { revoke_manager.revoke_device("device-a").await });
-        assert!(tokio::time::timeout(Duration::from_millis(20), &mut revoke).await.is_err());
+        let mut revoke =
+            tokio::spawn(async move { revoke_manager.revoke_device("device-a").await });
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut revoke)
+            .await
+            .is_err());
         drop(device_fence);
         drop(profile_fence);
         assert!(revoke.await.unwrap().unwrap());
-        assert!(manager.read_client_sync_library_for_device("device-a", Some("token-a"), &a).await.is_err());
-        let (still_owned, _profile_b, _device_b) = manager.read_client_sync_library_for_device(
-            "device-b", Some("token-b"), &b).await.unwrap();
-        assert_eq!(still_owned.favourites, vec!["fixture-profile-b".to_string()]);
+        assert!(manager
+            .read_client_sync_library_for_device("device-a", Some("token-a"), &a)
+            .await
+            .is_err());
+        let (still_owned, _profile_b, _device_b) = manager
+            .read_client_sync_library_for_device("device-b", Some("token-b"), &b)
+            .await
+            .unwrap();
+        assert_eq!(
+            still_owned.favourites,
+            vec!["fixture-profile-b".to_string()]
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn client_sync_scope_loader_rejects_principal_epochs_above_persisted_counter() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_epoch_{}", now_unix_secs()));
+        let dir =
+            std::env::temp_dir().join(format!("kinora_client_scope_epoch_{}", now_unix_secs()));
         fs::create_dir_all(&dir).unwrap();
         let mut registry = ClientSyncScopeRegistry::default();
-        registry.publish_host_profiles(1, vec![HostProfileIdentity { id: "profile".into(), created_at: 1 }]).unwrap();
-        let principal = registry.bind_owner_approved("device", "profile", 1, 1, None, TEST_BINDING_GENERATION).unwrap();
+        registry
+            .publish_host_profiles(
+                1,
+                vec![HostProfileIdentity {
+                    id: "profile".into(),
+                    created_at: 1,
+                }],
+            )
+            .unwrap();
+        let principal = registry
+            .bind_owner_approved("device", "profile", 1, 1, None, TEST_BINDING_GENERATION)
+            .unwrap();
         registry.next_epoch = principal.epoch - 1;
-        fs::write(dir.join("client_sync_profiles.json"), serde_json::to_vec(&registry).unwrap()).unwrap();
+        fs::write(
+            dir.join("client_sync_profiles.json"),
+            serde_json::to_vec(&registry).unwrap(),
+        )
+        .unwrap();
         let (_, readable) = load_client_sync_scope_registry(&dir);
         assert!(!readable);
         let _ = fs::remove_dir_all(dir);
@@ -7770,9 +9135,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn client_sync_scope_persistence_fails_closed_until_windows_durability_is_implemented() {
-        let dir = std::env::temp_dir().join(format!("kinora_client_scope_windows_{}", now_unix_secs()));
+        let dir =
+            std::env::temp_dir().join(format!("kinora_client_scope_windows_{}", now_unix_secs()));
         fs::create_dir_all(&dir).unwrap();
-        assert!(save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default()).is_err());
+        assert!(
+            save_client_sync_scope_registry_to_disk(&dir, &ClientSyncScopeRegistry::default())
+                .is_err()
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -8481,10 +9850,19 @@ mod tests {
         assert!(!revoke.is_finished(), "revoke crossed an admitted command");
         {
             let state = manager.inner.lock().await;
-            assert!(!state.trusted_devices.iter().find(|device| device.id == snapshot.id).unwrap().revoked,
-                "the final revoked bit is committed only after admitted commands drain");
-            assert!(state.revoking_devices.contains(&snapshot.id),
-                "new admissions are closed while existing commands finish");
+            assert!(
+                !state
+                    .trusted_devices
+                    .iter()
+                    .find(|device| device.id == snapshot.id)
+                    .unwrap()
+                    .revoked,
+                "the final revoked bit is committed only after admitted commands drain"
+            );
+            assert!(
+                state.revoking_devices.contains(&snapshot.id),
+                "new admissions are closed while existing commands finish"
+            );
         }
         assert_eq!(manager.stream_proxy.session_owner(&opened_stream.session_key).as_deref(), Some(snapshot.id.as_str()),
             "proxy cleanup waits for admitted device work instead of invalidating the session early");
@@ -8495,22 +9873,30 @@ mod tests {
         let waiting_id = snapshot.id.clone();
         let waiting_token = paired.token.clone();
         let waiting = tokio::spawn(async move {
-            waiting_manager.admit_device_command(
-                &waiting_id,
-                Some(&waiting_token),
-                &required,
-            ).await.map(|(_, owner)| owner.id)
+            waiting_manager
+                .admit_device_command(&waiting_id, Some(&waiting_token), &required)
+                .await
+                .map(|(_, owner)| owner.id)
         });
-        assert_eq!(tokio::time::timeout(Duration::from_secs(1), waiting)
-            .await
-            .expect("revoking state rejects new admission promptly")
-            .unwrap().unwrap_err(), CastDispatchRefusal::Unauthorized);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), waiting)
+                .await
+                .expect("revoking state rejects new admission promptly")
+                .unwrap()
+                .unwrap_err(),
+            CastDispatchRefusal::Unauthorized
+        );
         drop(in_flight);
         drop(parallel_in_flight);
 
         assert!(revoke.await.unwrap().unwrap());
-        assert!(manager.stream_proxy.session_owner(&opened_stream.session_key).is_none(),
-            "all sessions are retired after the final device fence drains");
+        assert!(
+            manager
+                .stream_proxy
+                .session_owner(&opened_stream.session_key)
+                .is_none(),
+            "all sessions are retired after the final device fence drains"
+        );
         assert_eq!(
             manager
                 .admit_stream_segment(&snapshot.id, &opened_stream.session_key)
@@ -8674,7 +10060,10 @@ mod tests {
             assert_eq!(headers.split_whitespace().nth(1), Some("403"), "{action}");
             let reply: serde_json::Value = serde_json::from_str(body).unwrap();
             assert_eq!(reply["error"], "Agent command capability is not authorized");
-            assert!(deliveries.lock().unwrap().is_empty(), "{action} was dispatched");
+            assert!(
+                deliveries.lock().unwrap().is_empty(),
+                "{action} was dispatched"
+            );
             let audit = manager.get_audit_log().await;
             assert_eq!(audit.last().unwrap().action, action);
             assert_eq!(audit.last().unwrap().status, "rejected");
@@ -9205,59 +10594,125 @@ mod tests {
             let mut state = manager.inner.lock().await;
             for (id, token) in [("sync-a", "token-a"), ("sync-b", "token-b")] {
                 state.trusted_devices.push(TrustedDevice {
-                    id: id.into(), name: id.into(), device_type: DeviceType::DesktopClient,
-                    capabilities: vec![DeviceCapability::ClientSync], auth_token: token.into(),
-                    paired_at: 1, last_seen_at: 1, ip_address: None, user_agent: None, revoked: false,
+                    id: id.into(),
+                    name: id.into(),
+                    device_type: DeviceType::DesktopClient,
+                    capabilities: vec![DeviceCapability::ClientSync],
+                    auth_token: token.into(),
+                    paired_at: 1,
+                    last_seen_at: 1,
+                    ip_address: None,
+                    user_agent: None,
+                    revoked: false,
                 });
             }
         }
-        manager.publish_client_sync_host_profiles_after_owner_snapshot(1, vec![
-            ("profile-a".into(), 1), ("profile-b".into(), 2),
-        ]).await.unwrap();
-        let a = manager.bind_client_sync_profile_after_owner_approval("sync-a", "profile-a", 1, 1, None).await.unwrap();
-        let b = manager.bind_client_sync_profile_after_owner_approval("sync-b", "profile-b", 2, 1, None).await.unwrap();
+        manager
+            .publish_client_sync_host_profiles_after_owner_snapshot(
+                1,
+                vec![("profile-a".into(), 1), ("profile-b".into(), 2)],
+            )
+            .await
+            .unwrap();
+        let a = manager
+            .bind_client_sync_profile_after_owner_approval("sync-a", "profile-a", 1, 1, None)
+            .await
+            .unwrap();
+        let b = manager
+            .bind_client_sync_profile_after_owner_approval("sync-b", "profile-b", 2, 1, None)
+            .await
+            .unwrap();
         let (a_tx, mut a_rx) = mpsc::channel(4);
         let (b_tx, mut b_rx) = mpsc::channel(4);
         {
             let mut state = manager.inner.lock().await;
-            state.sse_senders.extend([(31, "sync-a".into(), a_tx), (32, "sync-b".into(), b_tx)]);
+            state
+                .sse_senders
+                .extend([(31, "sync-a".into(), a_tx), (32, "sync-b".into(), b_tx)]);
             state.sse_client_sync_principals.insert(31, a.clone());
             state.sse_client_sync_principals.insert(32, b);
         }
-        manager.broadcast_client_sync_event(&a, "sync_library", serde_json::json!({
-            "favourites": ["movie:a"], "watchlist": []
-        })).await;
+        manager
+            .broadcast_client_sync_event(
+                &a,
+                "sync_library",
+                serde_json::json!({
+                    "favourites": ["movie:a"], "watchlist": []
+                }),
+            )
+            .await;
         let queued = a_rx.try_recv().unwrap();
         assert!(queued.contains("movie:a"));
         assert!(b_rx.try_recv().is_err());
 
-        manager.broadcast_client_sync_event(&a, "sync_library", serde_json::json!({
-            "favourites": ["queued-before-rebind"], "watchlist": []
-        })).await;
+        manager
+            .broadcast_client_sync_event(
+                &a,
+                "sync_library",
+                serde_json::json!({
+                    "favourites": ["queued-before-rebind"], "watchlist": []
+                }),
+            )
+            .await;
         assert!(a_rx.try_recv().unwrap().contains("queued-before-rebind"));
-        manager.broadcast_client_sync_event(&a, "sync_library", serde_json::json!({
-            "favourites": ["queued-old-principal"], "watchlist": []
-        })).await;
+        manager
+            .broadcast_client_sync_event(
+                &a,
+                "sync_library",
+                serde_json::json!({
+                    "favourites": ["queued-old-principal"], "watchlist": []
+                }),
+            )
+            .await;
         let queued_old = a_rx.try_recv().unwrap();
         assert!(queued_old.contains("queued-old-principal"));
-        let in_flight_fences = sse_client_sync_delivery_fences(&manager, 31, &queued_old).await.unwrap().unwrap();
+        let in_flight_fences = sse_client_sync_delivery_fences(&manager, 31, &queued_old)
+            .await
+            .unwrap()
+            .unwrap();
         let rebind_manager = manager.clone();
         let expected_epoch = a.epoch;
         let mut rebind = tokio::spawn(async move {
-            rebind_manager.bind_client_sync_profile_after_owner_approval("sync-a", "profile-b", 2, 1, Some(expected_epoch)).await
+            rebind_manager
+                .bind_client_sync_profile_after_owner_approval(
+                    "sync-a",
+                    "profile-b",
+                    2,
+                    1,
+                    Some(expected_epoch),
+                )
+                .await
         });
-        assert!(tokio::time::timeout(Duration::from_millis(20), &mut rebind).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut rebind)
+            .await
+            .is_err());
         drop(in_flight_fences);
         let next = rebind.await.unwrap().unwrap();
         assert_ne!(a.binding_generation, next.binding_generation);
-        let (subscriber_device, subscriber_token, captured_principal) = manager.client_sync_sse_admission(31).await.unwrap();
+        let (subscriber_device, subscriber_token, captured_principal) =
+            manager.client_sync_sse_admission(31).await.unwrap();
         assert_eq!(subscriber_device, "sync-a");
         assert_eq!(subscriber_token, "token-a");
-        assert!(manager.admit_client_sync_event_for_device(&subscriber_device, Some(&subscriber_token), &captured_principal).await.is_err());
-        assert!(sse_client_sync_delivery_fences(&manager, 31, &queued_old).await.is_err());
-        manager.broadcast_client_sync_event(&a, "sync_library", serde_json::json!({
-            "favourites": ["stale-profile-event"], "watchlist": []
-        })).await;
+        assert!(manager
+            .admit_client_sync_event_for_device(
+                &subscriber_device,
+                Some(&subscriber_token),
+                &captured_principal
+            )
+            .await
+            .is_err());
+        assert!(sse_client_sync_delivery_fences(&manager, 31, &queued_old)
+            .await
+            .is_err());
+        manager
+            .broadcast_client_sync_event(
+                &a,
+                "sync_library",
+                serde_json::json!({
+                    "favourites": ["stale-profile-event"], "watchlist": []
+                }),
+            )
+            .await;
         assert!(a_rx.try_recv().is_err());
         let _ = fs::remove_dir_all(dir);
     }
@@ -9269,11 +10724,22 @@ mod tests {
         let (server, mut client) = tokio::io::duplex(2048);
         let timeout_mgr = mgr.clone();
         let task = tokio::spawn(async move {
-            tokio::time::timeout(Duration::from_millis(200), handle_connection(
-                server, "127.0.0.1:43210".parse().unwrap(), None, timeout_mgr, Arc::new(|_| {}),
-            )).await
+            tokio::time::timeout(
+                Duration::from_millis(200),
+                handle_connection(
+                    server,
+                    "127.0.0.1:43210".parse().unwrap(),
+                    None,
+                    timeout_mgr,
+                    Arc::new(|_| {}),
+                ),
+            )
+            .await
         });
-        client.write_all(b"GET /api/events?token=timeout-token HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        client
+            .write_all(b"GET /api/events?token=timeout-token HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
         wait_for_sse_count(&mgr, 1).await;
         assert!(task.await.unwrap().is_err());
         wait_for_sse_count(&mgr, 0).await;
@@ -9283,7 +10749,9 @@ mod tests {
     #[tokio::test]
     async fn sse_unknown_revocation_does_not_create_barrier() {
         let mgr = RemoteServerManager::new(None);
-        for _ in 0..3 { assert!(!mgr.revoke_device("missing-sse-device").await.unwrap()); }
+        for _ in 0..3 {
+            assert!(!mgr.revoke_device("missing-sse-device").await.unwrap());
+        }
         assert!(mgr.inner.lock().await.sse_revocations.is_empty());
     }
 
@@ -9296,8 +10764,16 @@ mod tests {
         let (drained_tx, drained_rx) = oneshot::channel();
         {
             let mut state = mgr.inner.lock().await;
-            state.sse_senders.push((41, "sse-held-drain".into(), sender));
-            state.sse_controls.insert(41, SseControl { cancel: Some(cancel_tx), drained: Some(drained_rx) });
+            state
+                .sse_senders
+                .push((41, "sse-held-drain".into(), sender));
+            state.sse_controls.insert(
+                41,
+                SseControl {
+                    cancel: Some(cancel_tx),
+                    drained: Some(drained_rx),
+                },
+            );
         }
         let first_mgr = mgr.clone();
         let first = tokio::spawn(async move { first_mgr.revoke_device("sse-held-drain").await });
@@ -9305,12 +10781,17 @@ mod tests {
         first.abort();
         assert!(first.await.unwrap_err().is_cancelled());
         let second_mgr = mgr.clone();
-        let mut second = tokio::spawn(async move { second_mgr.revoke_device("sse-held-drain").await });
-        assert!(tokio::time::timeout(Duration::from_millis(20), &mut second).await.is_err());
+        let mut second =
+            tokio::spawn(async move { second_mgr.revoke_device("sse-held-drain").await });
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut second)
+            .await
+            .is_err());
         drained_tx.send(()).unwrap();
         assert!(second.await.unwrap().unwrap());
         for _ in 0..100 {
-            if mgr.inner.lock().await.sse_revocations.is_empty() { break; }
+            if mgr.inner.lock().await.sse_revocations.is_empty() {
+                break;
+            }
             tokio::task::yield_now().await;
         }
         assert!(mgr.inner.lock().await.sse_revocations.is_empty());
@@ -9328,31 +10809,70 @@ mod tests {
         let target_sentinel = "revoked-target-private-event";
         {
             let state = mgr.inner.lock().await;
-            let sender = state.sse_senders.iter().find(|(_, owner, _)| owner == "sse-revoke-a").unwrap();
-            sender.2.try_send(format!("data: {target_sentinel}\n\n")).unwrap();
+            let sender = state
+                .sse_senders
+                .iter()
+                .find(|(_, owner, _)| owner == "sse-revoke-a")
+                .unwrap();
+            sender
+                .2
+                .try_send(format!("data: {target_sentinel}\n\n"))
+                .unwrap();
         }
         let first_mgr = mgr.clone();
         let second_mgr = mgr.clone();
         let first = tokio::spawn(async move { first_mgr.revoke_device("sse-revoke-a").await });
         let second = tokio::spawn(async move { second_mgr.revoke_device("sse-revoke-a").await });
-        assert!(tokio::time::timeout(Duration::from_secs(1), first).await.unwrap().unwrap().unwrap());
-        assert!(tokio::time::timeout(Duration::from_secs(1), second).await.unwrap().unwrap().unwrap());
+        assert!(tokio::time::timeout(Duration::from_secs(1), first)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap());
+        assert!(tokio::time::timeout(Duration::from_secs(1), second)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap());
         wait_for_sse_count(&mgr, 1).await;
-        mgr.update_playback_state(RemotePlaybackState::default()).await;
+        mgr.update_playback_state(RemotePlaybackState::default())
+            .await;
         let state = mgr.inner.lock().await;
-        assert_eq!(state.sse_senders.iter().map(|(_, owner, _)| owner.as_str()).collect::<Vec<_>>(), vec!["sse-revoke-b"]);
+        assert_eq!(
+            state
+                .sse_senders
+                .iter()
+                .map(|(_, owner, _)| owner.as_str())
+                .collect::<Vec<_>>(),
+            vec!["sse-revoke-b"]
+        );
         assert_eq!(state.sse_controls.len(), 1);
         drop(state);
         task_a.await.unwrap();
         let mut target_bytes = Vec::new();
-        tokio::time::timeout(Duration::from_secs(1), client_a.read_to_end(&mut target_bytes)).await.unwrap().unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            client_a.read_to_end(&mut target_bytes),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(!String::from_utf8_lossy(&target_bytes).contains(target_sentinel));
         let sentinel = "peer-only-after-target-revoke";
-        mgr.update_playback_state(RemotePlaybackState { title: sentinel.into(), ..RemotePlaybackState::default() }).await;
+        mgr.update_playback_state(RemotePlaybackState {
+            title: sentinel.into(),
+            ..RemotePlaybackState::default()
+        })
+        .await;
         let mut peer_bytes = Vec::new();
         let mut chunk = [0u8; 512];
-        while !peer_bytes.windows(sentinel.len()).any(|window| window == sentinel.as_bytes()) {
-            let count = tokio::time::timeout(Duration::from_secs(1), client_b.read(&mut chunk)).await.unwrap().unwrap();
+        while !peer_bytes
+            .windows(sentinel.len())
+            .any(|window| window == sentinel.as_bytes())
+        {
+            let count = tokio::time::timeout(Duration::from_secs(1), client_b.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
             assert!(count > 0);
             peer_bytes.extend_from_slice(&chunk[..count]);
         }
@@ -9364,33 +10884,71 @@ mod tests {
 
     #[tokio::test]
     async fn profile_scoped_sse_revoke_cancels_delivery_before_waiting_for_device_fence() {
-        let dir = std::env::temp_dir().join(format!("kinora-sync-sse-revoke-order-{}-{}", std::process::id(), now_unix_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "kinora-sync-sse-revoke-order-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let manager = RemoteServerManager::new(Some(dir.clone()));
-        let profiles = vec![ClientSyncHostProfile { id: "profile-a".into(), created_at: 1 }];
-        manager.bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729").await.unwrap();
+        let profiles = vec![ClientSyncHostProfile {
+            id: "profile-a".into(),
+            created_at: 1,
+        }];
+        manager
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         {
             let mut state = manager.inner.lock().await;
             state.trusted_devices.push(TrustedDevice {
-                id: "sync-sse-device".into(), name: "Synthetic ClientSync device".into(),
-                device_type: DeviceType::DesktopClient, capabilities: vec![DeviceCapability::ClientSync],
-                auth_token: "sync-sse-token".into(), paired_at: 1, last_seen_at: 1,
-                ip_address: None, user_agent: None, revoked: false,
+                id: "sync-sse-device".into(),
+                name: "Synthetic ClientSync device".into(),
+                device_type: DeviceType::DesktopClient,
+                capabilities: vec![DeviceCapability::ClientSync],
+                auth_token: "sync-sse-token".into(),
+                paired_at: 1,
+                last_seen_at: 1,
+                ip_address: None,
+                user_agent: None,
+                revoked: false,
             });
         }
-        let principal = manager.owner_bind_client_sync_device(
-            "5729", "sync-sse-device", "profile-a", profiles, Some(1), None).await.unwrap();
+        let principal = manager
+            .owner_bind_client_sync_device(
+                "5729",
+                "sync-sse-device",
+                "profile-a",
+                profiles,
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
         let (sender, _receiver) = mpsc::channel(1);
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let (drained_tx, drained_rx) = oneshot::channel();
         {
             let mut state = manager.inner.lock().await;
-            state.sse_senders.push((71, "sync-sse-device".into(), sender));
-            state.sse_client_sync_principals.insert(71, principal.clone());
-            state.sse_controls.insert(71, SseControl { cancel: Some(cancel_tx), drained: Some(drained_rx) });
+            state
+                .sse_senders
+                .push((71, "sync-sse-device".into(), sender));
+            state
+                .sse_client_sync_principals
+                .insert(71, principal.clone());
+            state.sse_controls.insert(
+                71,
+                SseControl {
+                    cancel: Some(cancel_tx),
+                    drained: Some(drained_rx),
+                },
+            );
         }
         let event = "data: {\"type\":\"sync_library\",\"data\":{\"favourites\":[\"fixture\"]}}\n\n";
-        let fences = sse_client_sync_delivery_fences(&manager, 71, event).await.unwrap().unwrap();
+        let fences = sse_client_sync_delivery_fences(&manager, 71, event)
+            .await
+            .unwrap()
+            .unwrap();
         let cancellation_writer = tokio::spawn(async move {
             cancel_rx.await.unwrap();
             drop(fences);
@@ -9400,11 +10958,21 @@ mod tests {
         let revoke_manager = manager.clone();
         let result = tokio::time::timeout(Duration::from_secs(1), async move {
             revoke_manager.revoke_device("sync-sse-device").await
-        }).await.expect("revoke must cancel the SSE writer before waiting on its delivery lease").unwrap();
+        })
+        .await
+        .expect("revoke must cancel the SSE writer before waiting on its delivery lease")
+        .unwrap();
         assert!(result);
         cancellation_writer.await.unwrap();
         let state = manager.inner.lock().await;
-        assert!(state.trusted_devices.iter().find(|device| device.id == "sync-sse-device").unwrap().revoked);
+        assert!(
+            state
+                .trusted_devices
+                .iter()
+                .find(|device| device.id == "sync-sse-device")
+                .unwrap()
+                .revoked
+        );
         assert!(state.sse_senders.is_empty());
         assert!(state.sse_controls.is_empty());
         drop(state);
@@ -9413,18 +10981,37 @@ mod tests {
 
     async fn wait_for_sse_count(mgr: &RemoteServerManager, expected: usize) {
         for _ in 0..100 {
-            if mgr.inner.lock().await.sse_senders.len() == expected { return; }
+            if mgr.inner.lock().await.sse_senders.len() == expected {
+                return;
+            }
             tokio::task::yield_now().await;
         }
         assert_eq!(mgr.inner.lock().await.sse_senders.len(), expected);
     }
 
-    async fn start_sse_test_connection(mgr: RemoteServerManager, token: &'static str, capacity: usize) -> (tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
+    async fn start_sse_test_connection(
+        mgr: RemoteServerManager,
+        token: &'static str,
+        capacity: usize,
+    ) -> (tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
         let (server, mut client) = tokio::io::duplex(capacity);
         let task = tokio::spawn(async move {
-            handle_connection(server, "127.0.0.1:43210".parse().unwrap(), None, mgr, Arc::new(|_| {})).await;
+            handle_connection(
+                server,
+                "127.0.0.1:43210".parse().unwrap(),
+                None,
+                mgr,
+                Arc::new(|_| {}),
+            )
+            .await;
         });
-        client.write_all(format!("GET /api/events?token={token} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await.unwrap();
+        client
+            .write_all(
+                format!("GET /api/events?token={token} HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
         (task, client)
     }
 
@@ -9432,20 +11019,35 @@ mod tests {
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 512];
         loop {
-            let count = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut chunk)).await.unwrap().unwrap();
+            let count = tokio::time::timeout(Duration::from_secs(1), stream.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
             assert!(count > 0);
             bytes.extend_from_slice(&chunk[..count]);
             if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-                if bytes[header_end + 4..].windows(2).any(|window| window == b"\n\n") { return; }
+                if bytes[header_end + 4..]
+                    .windows(2)
+                    .any(|window| window == b"\n\n")
+                {
+                    return;
+                }
             }
         }
     }
 
     async fn insert_sse_test_device(mgr: &RemoteServerManager, id: &str, token: &str) {
         mgr.inner.lock().await.trusted_devices.push(TrustedDevice {
-            id: id.into(), name: id.into(), device_type: DeviceType::Phone,
-            capabilities: vec![DeviceCapability::RemoteControl], auth_token: token.into(),
-            paired_at: 1, last_seen_at: 1, ip_address: None, user_agent: None, revoked: false,
+            id: id.into(),
+            name: id.into(),
+            device_type: DeviceType::Phone,
+            capabilities: vec![DeviceCapability::RemoteControl],
+            auth_token: token.into(),
+            paired_at: 1,
+            last_seen_at: 1,
+            ip_address: None,
+            user_agent: None,
+            revoked: false,
         });
     }
 
@@ -10683,8 +12285,10 @@ mod tests {
 
         let mgr = RemoteServerManager::new(Some(temp_dir.clone()));
         mgr.update_library(RemoteLibrarySummary {
-            favourites: vec!["fixture-host-private".into()], ..Default::default()
-        }).await;
+            favourites: vec!["fixture-host-private".into()],
+            ..Default::default()
+        })
+        .await;
         let status = mgr
             .start(Some(srv_port), Some("739104".to_string()), |_| {})
             .await
@@ -10717,56 +12321,118 @@ mod tests {
         let pair_json: serde_json::Value = client
             .post(format!("{base}/pair"))
             .header("Content-Type", "application/json")
-            .body(r#"{"pin":"739104","deviceName":"Sync Test Client","deviceType":"desktopClient"}"#)
-            .send().await.unwrap().json().await.unwrap();
+            .body(
+                r#"{"pin":"739104","deviceName":"Sync Test Client","deviceType":"desktopClient"}"#,
+            )
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         let token = pair_json["token"].as_str().unwrap().to_string();
-        let unbound_library = client.get(format!("{base}/api/library"))
+        let unbound_library = client
+            .get(format!("{base}/api/library"))
             .header("Authorization", format!("Bearer {token}"))
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unbound_library.status().as_u16(), 403);
-        let unbound_progress = client.post(format!("{base}/api/sync/progress"))
+        let unbound_progress = client
+            .post(format!("{base}/api/sync/progress"))
             .header("Authorization", format!("Bearer {token}"))
             .header("Content-Type", "application/json")
             .body(r#"{"itemRef":"movie:blade","title":"Blade","position":420,"duration":7000}"#)
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unbound_progress.status().as_u16(), 403);
 
-        let unbound_membership = client.post(format!("{base}/api/sync/library"))
+        let unbound_membership = client
+            .post(format!("{base}/api/sync/library"))
             .header("Authorization", format!("Bearer {token}"))
             .header("Content-Type", "application/json")
             .body(r#"{"action":"add_favourite","id":"movie:blade"}"#)
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unbound_membership.status().as_u16(), 403);
 
         // Explicit first-owner bootstrap and owner-authenticated binding use
         // native-saved PIN authority, not a renderer-supplied PIN hash.
         let device = get_device_by_token(&mgr, Some(&token)).await.unwrap();
         let initial_profiles = vec![
-            ClientSyncHostProfile { id: "profile-primary".into(), created_at: 1 },
-            ClientSyncHostProfile { id: "profile-other".into(), created_at: 2 },
+            ClientSyncHostProfile {
+                id: "profile-primary".into(),
+                created_at: 1,
+            },
+            ClientSyncHostProfile {
+                id: "profile-other".into(),
+                created_at: 2,
+            },
         ];
-        let bootstrapped = mgr.bootstrap_client_sync_profile_authority(
-            initial_profiles.clone(), "5729", "5729").await.unwrap();
+        let bootstrapped = mgr
+            .bootstrap_client_sync_profile_authority(initial_profiles.clone(), "5729", "5729")
+            .await
+            .unwrap();
         assert!(bootstrapped.configured);
-        assert!(mgr.bootstrap_client_sync_profile_authority(
-            initial_profiles.clone(), "0000", "0000").await.is_err(),
-            "a renderer cannot replace the native first-owner verifier");
-        assert!(mgr.owner_bind_client_sync_device(
-            "1111", &device.id, "profile-primary", initial_profiles.clone(), Some(1), None).await.is_err(),
-            "a renderer-supplied PIN guess cannot bind a device");
-        let principal = mgr.owner_bind_client_sync_device(
-            "5729", &device.id, "profile-primary", initial_profiles.clone(), Some(1), None).await.unwrap();
+        assert!(
+            mgr.bootstrap_client_sync_profile_authority(initial_profiles.clone(), "0000", "0000")
+                .await
+                .is_err(),
+            "a renderer cannot replace the native first-owner verifier"
+        );
+        assert!(
+            mgr.owner_bind_client_sync_device(
+                "1111",
+                &device.id,
+                "profile-primary",
+                initial_profiles.clone(),
+                Some(1),
+                None
+            )
+            .await
+            .is_err(),
+            "a renderer-supplied PIN guess cannot bind a device"
+        );
+        let principal = mgr
+            .owner_bind_client_sync_device(
+                "5729",
+                &device.id,
+                "profile-primary",
+                initial_profiles.clone(),
+                Some(1),
+                None,
+            )
+            .await
+            .unwrap();
         let second_pair: serde_json::Value = client.post(format!("{base}/pair"))
             .header("Content-Type", "application/json")
             .body(r#"{"pin":"739104","deviceName":"Second Sync Client","deviceType":"desktopClient"}"#)
             .send().await.unwrap().json().await.unwrap();
         let second_token = second_pair["token"].as_str().unwrap().to_string();
-        let second_device = get_device_by_token(&mgr, Some(&second_token)).await.unwrap();
+        let second_device = get_device_by_token(&mgr, Some(&second_token))
+            .await
+            .unwrap();
         mgr.owner_bind_client_sync_device(
-            "5729", &second_device.id, "profile-other", initial_profiles.clone(), Some(2), None).await.unwrap();
-        let library: serde_json::Value = client.get(format!("{base}/api/library"))
+            "5729",
+            &second_device.id,
+            "profile-other",
+            initial_profiles.clone(),
+            Some(2),
+            None,
+        )
+        .await
+        .unwrap();
+        let library: serde_json::Value = client
+            .get(format!("{base}/api/library"))
             .header("Authorization", format!("Bearer {token}"))
-            .send().await.unwrap().json().await.unwrap();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         assert_eq!(library["favourites"], serde_json::json!([]));
 
         let prog_resp = client.post(format!("{base}/api/sync/progress"))
@@ -10775,44 +12441,87 @@ mod tests {
             .body(r#"{"itemRef":"movie:blade","title":"Blade","position":420,"duration":7000,"profileId":"profile-other"}"#)
             .send().await.unwrap();
         assert_eq!(prog_resp.status().as_u16(), 200);
-        let lib_resp = client.post(format!("{base}/api/sync/library"))
+        let lib_resp = client
+            .post(format!("{base}/api/sync/library"))
             .header("Authorization", format!("Bearer {token}"))
             .header("Content-Type", "application/json")
             .body(r#"{"action":"add_favourite","id":"movie:blade"}"#)
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(lib_resp.status().as_u16(), 200);
 
-        let scoped: serde_json::Value = client.get(format!("{base}/api/library"))
+        let scoped: serde_json::Value = client
+            .get(format!("{base}/api/library"))
             .header("Authorization", format!("Bearer {token}"))
-            .send().await.unwrap().json().await.unwrap();
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         assert_eq!(scoped["favourites"], serde_json::json!(["movie:blade"]));
         assert_eq!(scoped["watchProgress"][0]["position"], 420.0);
-        let other_write = client.post(format!("{base}/api/sync/library"))
+        let other_write = client
+            .post(format!("{base}/api/sync/library"))
             .header("Authorization", format!("Bearer {second_token}"))
             .header("Content-Type", "application/json")
             .body(r#"{"action":"add_favourite","id":"movie:other"}"#)
-            .send().await.unwrap();
+            .send()
+            .await
+            .unwrap();
         assert_eq!(other_write.status().as_u16(), 200);
-        let other_library: serde_json::Value = client.get(format!("{base}/api/library"))
+        let other_library: serde_json::Value = client
+            .get(format!("{base}/api/library"))
             .header("Authorization", format!("Bearer {second_token}"))
-            .send().await.unwrap().json().await.unwrap();
-        assert_eq!(other_library["favourites"], serde_json::json!(["movie:other"]));
-        let primary_again: serde_json::Value = client.get(format!("{base}/api/library"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            other_library["favourites"],
+            serde_json::json!(["movie:other"])
+        );
+        let primary_again: serde_json::Value = client
+            .get(format!("{base}/api/library"))
             .header("Authorization", format!("Bearer {token}"))
-            .send().await.unwrap().json().await.unwrap();
-        assert_eq!(primary_again["favourites"], serde_json::json!(["movie:blade"]));
-        assert_eq!(mgr.get_library().await.favourites, vec!["fixture-host-private".to_string()],
-            "profile sync must not modify the legacy singleton");
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            primary_again["favourites"],
+            serde_json::json!(["movie:blade"])
+        );
+        assert_eq!(
+            mgr.get_library().await.favourites,
+            vec!["fixture-host-private".to_string()],
+            "profile sync must not modify the legacy singleton"
+        );
 
         mgr.stop().await;
 
         // 3. Restart preserves profile-partitioned data but retires the old principal.
         let reloaded = RemoteServerManager::new(Some(temp_dir.clone()));
         let restored = reloaded.get_library().await;
-        assert_eq!(restored.favourites, vec!["fixture-host-private".to_string()]);
+        assert_eq!(
+            restored.favourites,
+            vec!["fixture-host-private".to_string()]
+        );
         let state = reloaded.inner.lock().await;
-        assert!(state.client_sync_scopes.principal_for_device(&device.id).is_none());
-        let saved = state.client_sync_scopes.libraries.get(&client_sync_profile_storage_key("profile-primary", 1)).unwrap();
+        assert!(state
+            .client_sync_scopes
+            .principal_for_device(&device.id)
+            .is_none());
+        let saved = state
+            .client_sync_scopes
+            .libraries
+            .get(&client_sync_profile_storage_key("profile-primary", 1))
+            .unwrap();
         assert_eq!(saved.favourites, vec!["movie:blade".to_string()]);
         assert_eq!(saved.watch_progress.len(), 1);
         assert_eq!(saved.watch_progress[0].item_ref, "movie:blade");

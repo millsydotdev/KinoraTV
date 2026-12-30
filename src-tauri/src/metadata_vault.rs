@@ -124,7 +124,10 @@ fn get_machine_identifier() -> Vec<u8> {
 
 fn read_salt_file(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, IngestError> {
     let failed = || {
-        IngestError::new(ErrorCode::Storage, "Saved credentials key could not be verified.")
+        IngestError::new(
+            ErrorCode::Storage,
+            "Saved credentials key could not be verified.",
+        )
     };
     let Some(file) = sources::open_regular_receipt_file(&dir.join(name), MAX_SALT_FILE_BYTES)
         .map_err(|_| failed())?
@@ -181,14 +184,15 @@ fn get_or_create_salt(dir: &Path) -> Result<Vec<u8>, IngestError> {
 
 fn derive_key(dir: &Path) -> Result<[u8; 32], IngestError> {
     let machine_id = get_machine_identifier();
-    let vault_exists = sources::open_regular_receipt_file(
-        &dir.join(VAULT_FILE),
-        MAX_VAULT_FILE_BYTES,
-    )
-    .map_err(|_| {
-        IngestError::new(ErrorCode::Storage, "Saved credentials could not be read safely.")
-    })?
-    .is_some();
+    let vault_exists =
+        sources::open_regular_receipt_file(&dir.join(VAULT_FILE), MAX_VAULT_FILE_BYTES)
+            .map_err(|_| {
+                IngestError::new(
+                    ErrorCode::Storage,
+                    "Saved credentials could not be read safely.",
+                )
+            })?
+            .is_some();
     let salt = match read_salt_file(dir, SALT_FILE)? {
         Some(salt) => salt,
         None if vault_exists => {
@@ -819,23 +823,22 @@ mod tests {
 
             let cold = MetadataVault::new(Some(dir.clone()));
             assert!(cold.load_checked().is_err(), "{damaged_salt}");
-            assert!(cold
-                .save_metadata(MetadataCredentials::default())
-                .is_err(),
-                "{damaged_salt}");
+            assert!(
+                cold.save_metadata(MetadataCredentials::default()).is_err(),
+                "{damaged_salt}"
+            );
             assert_eq!(
                 fs::read(&vault_path).unwrap(),
                 original_vault,
                 "{damaged_salt}"
             );
-            assert_eq!(fs::read(&salt_path).ok(), damaged_salt_bytes, "{damaged_salt}");
             assert_eq!(
-                open_source_url(
-                    &source_dir,
-                    "fixture-source",
-                    &source_url_ciphertext
-                )
-                .unwrap(),
+                fs::read(&salt_path).ok(),
+                damaged_salt_bytes,
+                "{damaged_salt}"
+            );
+            assert_eq!(
+                open_source_url(&source_dir, "fixture-source", &source_url_ciphertext).unwrap(),
                 "https://example.invalid/fixture.m3u",
                 "source URL salt is independent of the metadata vault salt"
             );
@@ -886,12 +889,20 @@ mod tests {
                 }
                 _ => unreachable!(),
             };
-            let oversized_salt = (damaged_salt == "oversized").then(|| fs::read(&salt_path).unwrap());
+            let oversized_salt =
+                (damaged_salt == "oversized").then(|| fs::read(&salt_path).unwrap());
 
             let cold = MetadataVault::new(Some(dir.clone()));
             assert!(cold.load_checked().is_err(), "{damaged_salt}");
-            assert!(cold.save_metadata(MetadataCredentials::default()).is_err(), "{damaged_salt}");
-            assert_eq!(fs::read(&vault_path).unwrap(), original_vault, "{damaged_salt}");
+            assert!(
+                cold.save_metadata(MetadataCredentials::default()).is_err(),
+                "{damaged_salt}"
+            );
+            assert_eq!(
+                fs::read(&vault_path).unwrap(),
+                original_vault,
+                "{damaged_salt}"
+            );
             let after = fs::symlink_metadata(&salt_path).unwrap();
             match damaged_salt {
                 "symlink" => {
@@ -1197,7 +1208,11 @@ mod tests {
     fn unsupported_vault_versions_fail_closed_without_destroying_recoverable_bytes() {
         for unsupported_version in [Some(0), Some(VAULT_VERSION + 1), None] {
             let label = unsupported_version.map_or("missing", |version| {
-                if version == 0 { "legacy" } else { "future" }
+                if version == 0 {
+                    "legacy"
+                } else {
+                    "future"
+                }
             });
             let dir = temp_dir(&format!("version-recovery-{label}"));
             let vault = MetadataVault::new(Some(dir.clone()));
@@ -1223,16 +1238,34 @@ mod tests {
             let unsupported_bytes = fs::read(&path).unwrap();
 
             let incompatible = MetadataVault::new(Some(dir.clone()));
-            assert!(incompatible.load_checked().is_err(), "{label} vault version");
             assert!(
-                incompatible.save_metadata(MetadataCredentials::default()).is_err(),
+                incompatible.load_checked().is_err(),
                 "{label} vault version"
             );
-            assert_eq!(fs::read(&path).unwrap(), unsupported_bytes, "{label} vault version");
-            assert_eq!(fs::read(&salt_path).unwrap(), original_salt, "{label} vault version");
+            assert!(
+                incompatible
+                    .save_metadata(MetadataCredentials::default())
+                    .is_err(),
+                "{label} vault version"
+            );
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                unsupported_bytes,
+                "{label} vault version"
+            );
+            assert_eq!(
+                fs::read(&salt_path).unwrap(),
+                original_salt,
+                "{label} vault version"
+            );
 
             fs::write(&path, &compatible_bytes).unwrap();
-            assert_eq!(MetadataVault::new(Some(dir.clone())).load_checked().unwrap(), fixture);
+            assert_eq!(
+                MetadataVault::new(Some(dir.clone()))
+                    .load_checked()
+                    .unwrap(),
+                fixture
+            );
             let _ = fs::remove_dir_all(&dir);
         }
     }

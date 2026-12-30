@@ -28,9 +28,9 @@ export async function settleInkFrames(capture, samePixels) {
  }
  return {stable:false,frames}
 }
-export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,circle=false}){
+export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,circle=false,subpixelText=false}){
  if(normal.length!==width*height*4||hidden.length!==normal.length||restored.length!==normal.length||ink.length!==3)throw Error('Paired screenshot dimensions differ')
- let total=0,changed=0,guardChanged=0,invalidBlend=0,core=0,minimum=Infinity,nearest=Infinity,worst=null,restoredDrift=0
+ let total=0,changed=0,guardChanged=0,invalidBlend=0,subpixelFringe=0,core=0,minimum=Infinity,nearest=Infinity,worst=null,restoredDrift=0
  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
   const offset=(y*width+x)*4,foreground=normal.slice(offset,offset+3),backing=hidden.slice(offset,offset+3)
   if(normal.slice(offset,offset+4).some((value,i)=>value!==restored[offset+i]))restoredDrift++
@@ -38,18 +38,35 @@ export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,cir
   const interior=x>=inner.x&&x<inner.x+inner.w&&y>=inner.y&&y<inner.y+inner.h
   const inCircle=!circle||((x-inner.x+.5-inner.w/2)/(inner.w*.43))**2+((y-inner.y+.5-inner.h/2)/(inner.h*.43))**2<=1
   if(!interior||!inCircle){
-   if(delta>6)guardChanged++
+   if(delta>6){
+    // This captured Chromium case has a one-device-pixel left text fringe.
+    // Admit only that observed edge, and only when every RGB channel is a
+    // bounded coverage sample toward this exact text ink. The right, vertical,
+    // diagonal and outer guard remain fully checked.
+    const horizontalTextFringe=subpixelText&&inCircle&&y>=inner.y&&y<inner.y+inner.h&&
+     x===inner.x-1
+    if(horizontalTextFringe&&channelCoverage(foreground,backing,ink))subpixelFringe++
+    else guardChanged++
+   }
    continue
   }
   total++
   if(delta<=6)continue
   changed++
-  // An antialiased glyph pixel must lie along the actual backing-to-ink
-  // colour segment; changed unrelated material cannot become a sample.
-  const ray=ink.map((v,i)=>v-backing[i]),norm=ray.reduce((sum,v)=>sum+v*v,0)
-  const alpha=norm?ray.reduce((sum,v,i)=>sum+v*(foreground[i]-backing[i]),0)/norm:0
-  const residual=dist(foreground,backing.map((v,i)=>v+alpha*ray[i]))
-  if(alpha<=0||alpha>1.15||residual>25){invalidBlend++;continue}
+  // Opaque compositing uses one alpha. LCD text antialiasing uses one
+  // coverage value per subpixel channel; each must remain in the exact
+  // captured backing-to-ink interval, with no slack or hue tolerance.
+  let alpha
+  if(subpixelText){
+   const channels=channelCoverage(foreground,backing,ink)
+   if(!channels){invalidBlend++;continue}
+   alpha=Math.min(...channels)
+  }else{
+   const ray=ink.map((v,i)=>v-backing[i]),norm=ray.reduce((sum,v)=>sum+v*v,0)
+   alpha=norm?ray.reduce((sum,v,i)=>sum+v*(foreground[i]-backing[i]),0)/norm:0
+   const residual=dist(foreground,backing.map((v,i)=>v+alpha*ray[i]))
+   if(alpha<=0||alpha>1.15||residual>25){invalidBlend++;continue}
+  }
   const inkDistance=dist(foreground,ink)
   nearest=Math.min(nearest,inkDistance)
   // Near-full, visible original ink, not the antialiasing fringe. Contrast
@@ -60,5 +77,21 @@ export function sampleInkPair({normal,hidden,restored,width,height,inner,ink,cir
   if(ratio<minimum){minimum=ratio;worst={x,y,backing,foreground,alpha}}
  }
  const sufficient=core>=Math.max(3,Math.ceil(total*.002))
- return{ink,total,changed,guardChanged,invalidBlend,restoredDrift,core,nearestInkDistance:Number.isFinite(nearest)?nearest:null,contrast:Number.isFinite(minimum)?minimum:null,worst,valid:sufficient&&guardChanged===0&&invalidBlend===0&&restoredDrift===0&&nearest<=40}
+ return{ink,total,changed,guardChanged,invalidBlend,subpixelFringe,restoredDrift,core,nearestInkDistance:Number.isFinite(nearest)?nearest:null,contrast:Number.isFinite(minimum)?minimum:null,worst,valid:sufficient&&guardChanged===0&&invalidBlend===0&&restoredDrift===0&&nearest<=40}
+}
+
+// Per-channel RGB coverage is exact: a channel whose ink equals its backing
+// must remain unchanged, and every other channel must stay between those
+// two captured endpoint values. This models LCD/subpixel rasterization while
+// rejecting overshoot, unrelated hues, and arbitrary outside-target changes.
+function channelCoverage(foreground,backing,ink){
+ const coverage=[]
+ for(let i=0;i<3;i++){
+  const span=ink[i]-backing[i],delta=foreground[i]-backing[i]
+  if(span===0){if(delta!==0)return null;coverage.push(1);continue}
+  const alpha=delta/span
+  if(alpha<0||alpha>1)return null
+  coverage.push(alpha)
+ }
+ return coverage
 }

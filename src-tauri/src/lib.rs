@@ -2880,9 +2880,10 @@ end run"#;
         owner_pin_confirmation: String,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
-        manager.bootstrap_client_sync_profile_authority(
-            profiles, &owner_pin, &owner_pin_confirmation,
-        ).await.map_err(|error| error.to_string())
+        manager
+            .bootstrap_client_sync_profile_authority(profiles, &owner_pin, &owner_pin_confirmation)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Owner-authenticated refresh of profile identities. This call can only
@@ -2894,7 +2895,9 @@ end run"#;
         owner_pin: String,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
-        manager.refresh_client_sync_owner_profiles(&owner_pin, expected_generation, profiles).await
+        manager
+            .refresh_client_sync_owner_profiles(&owner_pin, expected_generation, profiles)
+            .await
             .map_err(|error| error.to_string())
     }
 
@@ -2911,9 +2914,17 @@ end run"#;
         owner_pin: String,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<remote_server::ClientSyncPrincipal, String> {
-        manager.owner_bind_client_sync_device(
-            &owner_pin, &device_id, &profile_id, profiles, expected_generation, expected_epoch,
-        ).await.map_err(|error| error.to_string())
+        manager
+            .owner_bind_client_sync_device(
+                &owner_pin,
+                &device_id,
+                &profile_id,
+                profiles,
+                expected_generation,
+                expected_epoch,
+            )
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Lists current server-owned device bindings for the local owner UI.
@@ -2932,7 +2943,9 @@ end run"#;
         profile_created_at: u64,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<bool, String> {
-        manager.retire_client_sync_profile(&profile_id, profile_created_at).await
+        manager
+            .retire_client_sync_profile(&profile_id, profile_created_at)
+            .await
             .map_err(|error| error.to_string())
     }
 
@@ -2945,9 +2958,14 @@ end run"#;
         expected_generation: Option<u64>,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
     ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
-        manager.migrate_legacy_client_sync_library(
-            &owner_pin, &profile_id, profile_created_at, expected_generation,
-        ).await
+        manager
+            .migrate_legacy_client_sync_library(
+                &owner_pin,
+                &profile_id,
+                profile_created_at,
+                expected_generation,
+            )
+            .await
             .map_err(|error| error.to_string())
     }
 
