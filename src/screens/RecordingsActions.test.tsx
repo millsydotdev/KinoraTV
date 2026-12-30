@@ -378,6 +378,19 @@ describe('Recordings action recovery', () => {
     } finally { partial.unmount() }
   })
 
+  it('reports a lost protection reply without claiming success', async () => {
+    const completed: Recording = { ...recording, status: 'completed', filePath: '/fixture/playlist.m3u8', durationSecs: 71 }
+    const protect = vi.fn().mockRejectedValue(new Error('Authored lost reply'))
+    const view = mount({ ...storeWith([completed]), dvrAvailability: 'available', protectRecording: protect })
+    try {
+      const button = [...view.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Protect')!
+      await act(async () => button.click())
+      expect(protect).toHaveBeenCalledExactlyOnceWith(completed.id, true)
+      expect(toast).toHaveBeenCalledWith('Could not confirm recording protection.')
+      expect(toast).not.toHaveBeenCalledWith('"' + completed.title + '" is now protected from auto-cleanup')
+    } finally { view.unmount() }
+  })
+
   it('disables protection until the native receipt is readable and serializes duplicate clicks', async () => {
     isTauri.mockReturnValue(true)
     const partial: Recording = { ...recording, status: 'failed', scheduledCapture: true,

@@ -43,6 +43,19 @@ Both start an isolated loopback server. The Guide check needs FFmpeg on PATH to 
 
 For the Live TV guided tour's disappearing-target regression only, use `KINORA_GUIDE_E2E_SCENE=tour-target node scripts/e2e/guide-catch-up.browser.mjs`. It starts in Help and uses the real Guide filter to remove and then restore the channel target on the same saved step. Restoring focus does not start playback. Only the operator's explicit selection opens the same authored 640×360 clip, and the app stores the completed tour without altering the unrelated saved tour. This is browser verification of tour behavior, not a native stream test.
 
+## Material tier on production overlays (#149, #193, #215)
+
+The material witness is part of the real `catch-up` Guide-to-Player route. Run each case in a separate process so the browser profile starts with one explicit material environment:
+
+```sh
+for tier in full lightweight solid reduced-transparency forced-colors; do
+  KINORA_GUIDE_E2E_SCENE=catch-up KINORA_149_MATERIAL_WITNESS="$tier" \
+    node scripts/e2e/guide-catch-up.browser.mjs
+done
+```
+
+The mounted Catch-up modal measures the legacy scrim blur token and computed filter; the decoded local replay then measures the production `videoDock` material role over the actual video rectangle, including its border, radius, shadow, depth and elevation tokens. The decoder must advance and render different frame pixels at both default widths. At desktop width, the full tier additionally hashes a small raster sample where the `videoDock` top padding intersects the displayed 16:9 video; the portrait layout retains decoded-frame and layer-geometry checks because its contained picture does not reach the bottom dock. `full` requires active backdrop blur; lightweight, solid, reduced-transparency and forced-colors require zero scrim blur and no `videoDock` backdrop filter. This loop is intentionally explicit because the default broad run uses the default material preference; it is not a native GPU or OS accessibility-engine result.
+
 For audio rotation, start a preview bound to loopback, then run:
 
 ```sh

@@ -119,6 +119,8 @@ impl From<&Recording> for RecordingCancelOwner {
 pub struct RecordingStopOwner {
     pub schedule: RecordingCancelOwner,
     pub capture_started_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<RecordingGeneration>,
 }
 
 impl From<&Recording> for RecordingStopOwner {
@@ -126,7 +128,75 @@ impl From<&Recording> for RecordingStopOwner {
         Self {
             schedule: RecordingCancelOwner::from(row),
             capture_started_at: row.capture_started_at,
+            generation: row.generation.clone(),
         }
+    }
+}
+
+fn stop_request_matches(row: &Recording, expected: &RecordingStopOwner) -> bool {
+    expected.schedule == RecordingCancelOwner::from(row)
+        && expected.capture_started_at == row.capture_started_at
+        // Older frontends do not send this field. Preserve that request shape
+        // while making every generation-qualified request exact.
+        && expected
+            .generation
+            .as_ref()
+            .is_none_or(|generation| row.generation.as_ref() == Some(generation))
+}
+
+/// Opaque lineage for newly created recordings. Legacy rows remain unqualified.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RecordingGeneration(String);
+
+impl TryFrom<String> for RecordingGeneration {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            Ok(Self(value))
+        } else {
+            Err("Invalid recording generation.".into())
+        }
+    }
+}
+
+impl From<RecordingGeneration> for String {
+    fn from(value: RecordingGeneration) -> Self {
+        value.0
+    }
+}
+
+impl RecordingGeneration {
+    fn mint_with(fill: impl FnOnce(&mut [u8]) -> Result<(), ()>) -> Result<Self, IngestError> {
+        let mut bytes = [0u8; 32];
+        fill(&mut bytes).map_err(|_| {
+            IngestError::new(ErrorCode::Storage, "Could not establish recording lineage.")
+        })?;
+        Ok(Self(bytes.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+
+    fn mint() -> Result<Self, IngestError> {
+        Self::mint_with(|bytes| getrandom::fill(bytes).map_err(|_| ()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingLineageOwner {
+    pub id: String,
+    pub generation: RecordingGeneration,
+}
+
+impl RecordingLineageOwner {
+    pub fn from_recording(row: &Recording) -> Option<Self> {
+        Some(Self {
+            id: row.id.clone(),
+            generation: row.generation.clone()?,
+        })
     }
 }
 
@@ -134,6 +204,8 @@ impl From<&Recording> for RecordingStopOwner {
 #[serde(rename_all = "camelCase")]
 pub struct Recording {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<RecordingGeneration>,
     pub channel_id: String,
     pub channel_name: String,
     #[serde(default)]
@@ -1142,6 +1214,7 @@ async fn capture_request<T>(
 struct CaptureWorkerOwner {
     schedule: RecordingCancelOwner,
     file_path: Option<String>,
+    generation: Option<RecordingGeneration>,
 }
 
 impl From<&Recording> for CaptureWorkerOwner {
@@ -1149,6 +1222,7 @@ impl From<&Recording> for CaptureWorkerOwner {
         Self {
             schedule: RecordingCancelOwner::from(row),
             file_path: row.file_path.clone(),
+            generation: row.generation.clone(),
         }
     }
 }
@@ -3370,12 +3444,14 @@ impl DvrEngine {
         let now = now_secs();
         let dur = duration_secs.unwrap_or(3600);
         let end_time = now + (dur as i64);
+        let generation = RecordingGeneration::mint()?;
         let id = format!("rec_{}_{:08x}", now, rand_u32());
 
         let folder = self.get_recording_folder(&channel_name, &id, &title);
         let (file_path, file_size_bytes) = self.write_live_hls_manifest(&folder)?;
 
         let recording = Recording {
+            generation: Some(generation),
             id: id.clone(),
             channel_id,
             channel_name,
@@ -3806,6 +3882,7 @@ impl DvrEngine {
         self.ensure_recovered()?;
         let now = now_secs();
         let dur = duration_secs.unwrap_or(3600);
+        let generation = RecordingGeneration::mint()?;
         let id = format!("rec_{}_{:08x}", now, rand_u32());
 
         let folder = self.get_recording_folder(&channel_name, &id, &title);
@@ -3818,6 +3895,7 @@ impl DvrEngine {
         };
 
         let recording = Recording {
+            generation: Some(generation),
             id,
             channel_id,
             channel_name,
@@ -3940,7 +4018,7 @@ impl DvrEngine {
             .ok_or_else(|| IngestError::new(ErrorCode::Storage, "Recording not found."))?;
         if matching.next().is_some()
             || row.status != RecordingStatus::Recording
-            || RecordingStopOwner::from(row) != *expected
+            || !stop_request_matches(row, expected)
         {
             return Err(IngestError::new(
                 ErrorCode::Storage,
@@ -3956,7 +4034,9 @@ impl DvrEngine {
             .unwrap_or_else(|p| p.into_inner())
             .entry(recording_id.to_owned())
             .or_insert(PendingFinish {
-                expected_owner: Some(expected.clone()),
+                // Capture the current durable lineage even when an older
+                // frontend supplied the backward-compatible owner shape.
+                expected_owner: Some(RecordingStopOwner::from(row)),
                 observed_at: now_secs(),
                 kind: FinishKind::Manual,
                 error: None,
@@ -4366,9 +4446,11 @@ impl DvrEngine {
         }
 
         let dur = duration.max(60) as u64;
+        let generation = RecordingGeneration::mint()?;
         let id = format!("rec_{}_{:08x}", start_time, rand_u32());
 
         let recording = Recording {
+            generation: Some(generation),
             id,
             channel_id,
             channel_name,
@@ -7454,6 +7536,15 @@ mod tests {
         let mut stale_start = expected.clone();
         stale_start.capture_started_at = Some(99);
         assert!(engine.stop_recording(&stale_start).is_err());
+        let mut stale_generation = expected.clone();
+        stale_generation.generation = Some(
+            RecordingGeneration::mint_with(|bytes| {
+                bytes.fill(0x56);
+                Ok(())
+            })
+            .unwrap(),
+        );
+        assert!(engine.stop_recording(&stale_generation).is_err());
         assert!(engine.pending_finishes.lock().unwrap().is_empty());
         assert_eq!(
             engine.get_recordings()[0].status,
@@ -7531,13 +7622,24 @@ mod tests {
             .unwrap();
         let original_owner = CaptureWorkerOwner::from(&original);
         let old_lease = engine.claim_capture(&original_owner).unwrap();
-        // Retire the worker as Stop would, then model a same-ID replacement with a new generation.
+        // Retire the worker as Stop would, then model a same-ID replacement whose
+        // schedule and media path are unchanged but whose lineage is new.
         {
             let mut rows = engine.recordings.lock().unwrap();
             engine.signal_stop_capture(&original.id);
-            rows[0].created_at += 1;
+            rows[0].generation = Some(
+                RecordingGeneration::mint_with(|bytes| {
+                    bytes.fill(0x12);
+                    Ok(())
+                })
+                .unwrap(),
+            );
         }
         let replacement = engine.get_recordings()[0].clone();
+        assert_eq!(original.id, replacement.id);
+        assert_eq!(original.created_at, replacement.created_at);
+        assert_eq!(original.file_path, replacement.file_path);
+        assert_ne!(original.generation, replacement.generation);
         let fresh_owner = CaptureWorkerOwner::from(&replacement);
         assert!(engine.claim_capture(&original_owner).is_none());
         let fresh = engine.claim_capture(&fresh_owner).unwrap();
@@ -7577,6 +7679,7 @@ mod tests {
         let committed = fs::read(&metadata).unwrap();
         let committed_rows: Vec<Recording> = serde_json::from_slice(&committed).unwrap();
         assert_eq!(committed_rows[0].created_at, replacement.created_at);
+        assert_eq!(committed_rows[0].generation, replacement.generation);
         assert_eq!(committed_rows[0].duration_secs, 2);
         assert!(!engine
             .save_worker_progress(&original_owner, &old_lease.stop_flag)
@@ -7595,6 +7698,54 @@ mod tests {
                 .unwrap()
                 .len()
                 > before.len()
+        );
+    }
+
+    #[test]
+    fn pending_finish_refuses_same_schedule_with_replaced_generation() {
+        let temp = TempDir::new("stale-pending-finish-generation");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let row = engine
+            .start_manual_recording(
+                "channel".into(),
+                "Authored".into(),
+                None,
+                None,
+                "Authored".into(),
+                None,
+                None,
+            )
+            .unwrap();
+        engine
+            .append_segment(&row.id, b"authored media", 2.0)
+            .unwrap();
+        let expected = RecordingStopOwner::from(&row);
+        engine.pending_finishes.lock().unwrap().insert(
+            row.id.clone(),
+            PendingFinish {
+                expected_owner: Some(expected),
+                observed_at: now_secs(),
+                kind: FinishKind::Manual,
+                error: None,
+                programme_covered: false,
+            },
+        );
+        {
+            let mut rows = engine.recordings.lock().unwrap();
+            rows[0].generation = Some(
+                RecordingGeneration::mint_with(|bytes| {
+                    bytes.fill(0x34);
+                    Ok(())
+                })
+                .unwrap(),
+            );
+        }
+        let result = engine.finish_recording(&row.id);
+        assert!(result.is_err());
+        assert!(engine.pending_finishes.lock().unwrap().is_empty());
+        assert_eq!(
+            engine.get_recordings()[0].status,
+            RecordingStatus::Recording
         );
     }
 
@@ -11083,6 +11234,7 @@ mod tests {
         fs::create_dir_all(media.parent().unwrap()).unwrap();
         fs::write(&media, b"x").unwrap();
         engine.recordings.lock().unwrap().push(Recording {
+            generation: None,
             id: "rec_keep_unknown_disk".into(),
             channel_id: "channel".into(),
             channel_name: "Channel".into(),
@@ -11117,6 +11269,50 @@ mod tests {
         assert_eq!(query_disk_metrics(&missing_storage), None);
     }
 
+    #[test]
+    fn recording_generation_refuses_entropy_failure_and_invalid_input() {
+        assert!(RecordingGeneration::mint_with(|_| Err(())).is_err());
+        assert!(RecordingGeneration::try_from("invalid".to_string()).is_err());
+        let generation = RecordingGeneration::mint_with(|bytes| {
+            bytes.fill(0xab);
+            Ok(())
+        })
+        .unwrap();
+        let encoded: String = generation.clone().into();
+        assert_eq!(encoded, "ab".repeat(32));
+        assert_eq!(RecordingGeneration::try_from(encoded).unwrap(), generation);
+        assert!(RecordingGeneration::try_from("AB".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn legacy_recording_remains_unqualified_and_keeps_protection() {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut row = owned_cleanup_fixture(&engine, "legacy", "Legacy", now_secs());
+        row.is_protected = true;
+        let mut value = serde_json::to_value(&row).unwrap();
+        value.as_object_mut().unwrap().remove("generation");
+        let decoded: Recording = serde_json::from_value(value).unwrap();
+        assert!(decoded.is_protected);
+        assert!(RecordingLineageOwner::from_recording(&decoded).is_none());
+        row.generation = Some(
+            RecordingGeneration::mint_with(|bytes| {
+                bytes.fill(1);
+                Ok(())
+            })
+            .unwrap(),
+        );
+        let owner = RecordingLineageOwner::from_recording(&row).unwrap();
+        row.generation = Some(
+            RecordingGeneration::mint_with(|bytes| {
+                bytes.fill(2);
+                Ok(())
+            })
+            .unwrap(),
+        );
+        assert_ne!(Some(owner), RecordingLineageOwner::from_recording(&row));
+    }
+
     const CLEANUP_MANIFEST: &[u8] = b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:2.000,\nsegment_0.ts\n#EXT-X-ENDLIST\n";
     const CLEANUP_SEGMENT: [u8; 188] = [0x47; 188];
     const CLEANUP_BYTES: u64 = (CLEANUP_MANIFEST.len() + CLEANUP_SEGMENT.len()) as u64;
@@ -11135,6 +11331,7 @@ mod tests {
         )
         .unwrap();
         Recording {
+            generation: None,
             id: id.into(),
             channel_id: "channel".into(),
             channel_name: "Channel".into(),

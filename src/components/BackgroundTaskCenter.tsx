@@ -615,7 +615,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
                     <span className="ds-task-item-stage">Operation ID: <code>{t.id}</code></span>
                   )}
                   {t.status === 'running' && (
-                    <ProgressBar progress={typeof t.progress === 'number' && Number.isFinite(t.progress) ? t.progress : undefined} className="ds-task-progress" />
+                    <ProgressBar progress={typeof t.progress === 'number' && Number.isFinite(t.progress) ? t.progress : undefined} label={`Progress for ${t.name}${detail !== 'essential' && t.stage ? `: ${t.stage}` : ''}`} className="ds-task-progress" />
                   )}
                 </li>
               )

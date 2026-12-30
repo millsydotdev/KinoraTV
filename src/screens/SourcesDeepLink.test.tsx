@@ -11,6 +11,7 @@ import type { StorageNotice } from '../lib/native'
 import * as native from '../lib/native'
 import { savePodcastSubscription, removePodcastSubscription, podcastStorageKey, PODCAST_SUBSCRIPTIONS_STORAGE_KEY } from '../state/podcastSubscriptions'
 import type { PodcastFeed } from '../lib/podcast/types'
+import type { Source } from '../data/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -20,7 +21,7 @@ const fixtureSources = [{ resourceId: saved.id, resource: saved, addedAt: 1, isF
 const allResources = [saved, unsaved]
 const verify = vi.fn()
 
-function Fixture({ storageNotice, add = false }: { storageNotice?: StorageNotice; add?: boolean }) {
+function Fixture({ storageNotice, add = false, sources }: { storageNotice?: StorageNotice; add?: boolean; sources?: Source[] }) {
   const store = useStore()
   const loc = useLocation()
   const mediaLibrary = {
@@ -30,7 +31,7 @@ function Fixture({ storageNotice, add = false }: { storageNotice?: StorageNotice
     verifyResourceNow: verify,
   }
   return (
-    <StoreContext.Provider value={{ ...store, mediaLibrary, ...(storageNotice ? { storageNotice } : {}) }}>
+    <StoreContext.Provider value={{ ...store, mediaLibrary, ...(sources ? { sources } : {}), ...(storageNotice ? { storageNotice } : {}) }}>
       {add ? <AddSource /> : <Sources />}
       <output data-location>{loc.search}</output>
     </StoreContext.Provider>
@@ -39,7 +40,7 @@ function Fixture({ storageNotice, add = false }: { storageNotice?: StorageNotice
 
 let host: HTMLDivElement
 let root: Root
-async function mount(id: string, route?:string, storageNotice?:StorageNotice, add=false) {
+async function mount(id: string, route?:string, storageNotice?:StorageNotice, add=false, sources?:Source[]) {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   await act(async () => {
@@ -47,7 +48,7 @@ async function mount(id: string, route?:string, storageNotice?:StorageNotice, ad
       <MemoryRouter initialEntries={[route??('/sources?tab=my-sources&select=' + encodeURIComponent(id))]}>
         <ToastProvider>
           <StoreProvider>
-            <Fixture storageNotice={storageNotice} add={add} />
+            <Fixture storageNotice={storageNotice} add={add} sources={sources} />
           </StoreProvider>
         </ToastProvider>
       </MemoryRouter>,
@@ -103,6 +104,36 @@ describe('Sources authoritative indexed podcast count',()=>{
     expect(host.textContent).toContain('Saved podcast feeds unavailable')
     expect(host.textContent).toContain('Podcast feed count unavailable')
     expect(host.textContent).not.toContain('No sources yet')
+  })
+})
+
+describe('Sources empty Active Sources actions', () => {
+  it('shows one Add Source action only for verified empty inventory and keeps the header action when populated', async () => {
+    await mount('', '/sources')
+    expect(host.textContent).toContain('No sources yet')
+    expect(host.querySelectorAll('a[data-tour="source-add"]')).toHaveLength(1)
+    expect(host.querySelector('a.sources-add-header')).toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+
+    const sample: Source = {
+      id: 'sample-active-source', name: 'Sample active source', kind: 'm3u', url: 'https://example.test/sample.m3u',
+      addedAt: 1, lastChecked: null, status: 'pending', streams: null, scan: null, history: [], refreshInterval: 'manual',
+    }
+    await mount('', '/sources', undefined, false, [sample])
+    expect(host.querySelector('a.sources-add-header')).not.toBeNull()
+    expect(host.textContent).toContain('Sample active source')
+    await act(async () => root.unmount())
+    host.remove()
+
+    await mount('', '/sources', 'unreadable')
+    expect(host.querySelector('a.sources-add-header')).not.toBeNull()
+    expect(host.querySelector('a[aria-label="Add a feed or personal resource"]')).not.toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+
+    await mount('', '/sources?tab=my-sources')
+    expect(host.querySelector('a.sources-add-header')).not.toBeNull()
   })
 })
 

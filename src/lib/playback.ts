@@ -333,13 +333,16 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const current=statusReceipt.state
   const [trackSnapshot, setTrackSnapshot] = useState<{
     tracks: Tracks
-    owner: { streamUrl: string; attempt: number } | null
+    owner: { streamUrl: string; attempt: number; telemetryOwner: object } | null
   }>({ tracks: NO_TRACKS, owner: null })
   const prefsRef = useRef(prefs)
   const userPaused = useRef(false)
   prefsRef.current = prefs
   const hlsRef = useRef<import('hls.js').default | null>(null)
   const dashRef = useRef<import('dashjs').MediaPlayerClass | null>(null)
+  // A retained React callback must not command the mutable engine refs after
+  // its decoder attempt has been replaced.
+  const trackCommandOwnerRef = useRef<object | null>(null)
   const [attempt, setAttempt] = useState(0)
   const telemetryOwner = useMemo(() => ({}), [streamUrl, attempt, video, historyObservation, isLive, progressAdmission])
   const [pipelineReceipt, setPipelineReceipt] = useState<{owner:object; format:PlaybackPipeline}|null>(null)
@@ -348,7 +351,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     metadata:(video:HTMLVideoElement)=>{duration:number;seekable:boolean}|null}|null>(null)
   const lastDirectAttachment=useRef<string|null>(null)
   const [mediaServerSourceReceipt,setMediaServerSourceReceipt] = useState<{owner:object;evidence:MediaServerPlaybackSourceEvidence}|null>(null)
-  const tracks = trackSnapshot.owner?.streamUrl === streamUrl && trackSnapshot.owner?.attempt === attempt
+  const tracks = trackSnapshot.owner?.streamUrl === streamUrl && trackSnapshot.owner?.attempt === attempt &&
+    trackSnapshot.owner?.telemetryOwner === telemetryOwner
     ? trackSnapshot.tracks : NO_TRACKS
   const [muted, setMuted] = useState(false)
   const [volume, setVolumeState] = useState(1)
@@ -356,9 +360,11 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   useEffect(() => {
     const el = video.current
     if (!streamUrl || !el) {
+      trackCommandOwnerRef.current = null
       setStatusReceipt({owner:telemetryOwner,state:IDLE})
       return
     }
+    trackCommandOwnerRef.current = telemetryOwner
     // Everything below belongs to this channel and attempt; once superseded it must not touch state.
     let live = true
     // Explicit pause belongs to this decoder attempt, not the old channel.
@@ -400,7 +406,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     setTrackSnapshot({ tracks: NO_TRACKS, owner: null })
     const publishTracks = (next: Tracks, observed = true) => {
       if (!live) return
-      setTrackSnapshot({ tracks: next, owner: observed ? { streamUrl, attempt } : null })
+      setTrackSnapshot({ tracks: next, owner: observed ? { streamUrl, attempt, telemetryOwner } : null })
     }
 
     // One watchdog: armed while the stream should be making progress, cleared when it does.
@@ -602,7 +608,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       receiverSources.delete(el)
       disarm()
       set(el.error.code === 4 ? state('unsupported', CODEC_HELP) : state('error', 'This stream could not be decoded.', true))
-      if(activeMsSession){live=false;stopAttempt()}
+      live = false
+      stopAttempt()
     }
     const onVolume = () => {
       if (!live) return
@@ -933,6 +940,8 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
           el.removeEventListener('error',onError)
           disarm()
           set(state('error', 'Direct stream playback could not be decoded or was interrupted.', true))
+          live = false
+          stopAttempt()
         }
         directCleanup = () => {
           el.removeEventListener('loadedmetadata', onLoadedMeta)
@@ -1345,6 +1354,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     return () => {
       const finalProgress=readProgress(el)
       live = false
+      if (trackCommandOwnerRef.current === telemetryOwner) trackCommandOwnerRef.current = null
       retireProgress()
       if(ownedProgressRef.current?.owner===telemetryOwner)ownedProgressRef.current=null
       cancelDirectFetch()
@@ -1383,6 +1393,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   }, [streamUrl, attempt, video, historyObservation, isLive, progressAdmission])
 
   const setAudioTrack = useCallback((id: number) => {
+    if (trackCommandOwnerRef.current !== telemetryOwner) return
     const h = hlsRef.current
     if (h) h.audioTrack = id
     const d = dashRef.current
@@ -1400,12 +1411,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
       }
     }
-    setTrackSnapshot((report) => report.owner?.streamUrl === streamUrl && report.owner?.attempt === attempt
+    setTrackSnapshot((report) => report.owner?.telemetryOwner === telemetryOwner
       ? { ...report, tracks: { ...report.tracks, audioId: id } }
       : report)
-  }, [video, streamUrl, attempt])
+  }, [video, streamUrl, attempt, telemetryOwner])
 
   const setSubtitleTrack = useCallback((id: number) => {
+    if (trackCommandOwnerRef.current !== telemetryOwner) return
     const h = hlsRef.current
     if (h) h.subtitleTrack = id
     const d = dashRef.current
@@ -1422,10 +1434,13 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         }
       }
     }
-    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, subtitleId: id } }))
-  }, [video])
+    setTrackSnapshot((report) => report.owner?.telemetryOwner === telemetryOwner
+      ? { ...report, tracks: { ...report.tracks, subtitleId: id } }
+      : report)
+  }, [video, telemetryOwner])
 
   const setLevel = useCallback((id: number) => {
+    if (trackCommandOwnerRef.current !== telemetryOwner) return
     const h = hlsRef.current
     if (h) h.nextLevel = id
     const d = dashRef.current
@@ -1437,8 +1452,10 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
         d.setRepresentationForTypeByIndex('video', id, true)
       }
     }
-    setTrackSnapshot((report) => ({ ...report, tracks: { ...report.tracks, levelId: id } }))
-  }, [])
+    setTrackSnapshot((report) => report.owner?.telemetryOwner === telemetryOwner
+      ? { ...report, tracks: { ...report.tracks, levelId: id } }
+      : report)
+  }, [telemetryOwner])
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
 
@@ -1483,6 +1500,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
   const ready = current.status === 'playing' || current.status === 'paused' || current.status === 'ended' || current.status === 'buffering'
   const hasCurrentTrackReport = trackSnapshot.owner?.streamUrl === streamUrl
     && trackSnapshot.owner?.attempt === attempt
+    && trackSnapshot.owner?.telemetryOwner === telemetryOwner
 
   const telemetryFormat = pipelineReceipt?.owner === telemetryOwner ? pipelineReceipt.format : undefined
   const telemetryStateCurrent=statusReceipt.owner===telemetryOwner

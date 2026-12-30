@@ -149,24 +149,26 @@ afterEach(async () => {
 })
 
 describe('UpdaterProvider and UpdateNotificationBanner lifecycle', () => {
-  it('keeps staging fixed to its installed lane without persisting production channel selections', async () => {
+  it('keeps the updater inert in staging even when automatic checks were previously enabled', async () => {
     nativeMocks.staging = true
-    let complete!: (value:UpdateCheckResult) => void
-    nativeMocks.checkForUpdates.mockReturnValueOnce(new Promise(resolve => { complete=resolve }))
+    localStorage.setItem(UPDATE_AUTO_CHECK_KEY, 'true')
+    localStorage.setItem(UPDATE_PENDING_VERSION_KEY, JSON.stringify({ kind: 'build', version: APP_VERSION, commit: '12345678' }))
     await mount(<UpdaterProvider><UpdaterHarness /></UpdaterProvider>)
-    const initial = localStorage.getItem(UPDATE_CHANNEL_KEY)
+
     await clickButton('Switch Prerelease')
-    expect(localStorage.getItem(UPDATE_CHANNEL_KEY)).toBe(initial)
     await clickButton('Manual Check')
-    expect(textOf('message')).toContain('isolated Kinora staging channel')
-    expect(nativeMocks.checkForUpdates).toHaveBeenCalledWith(null, true, true)
-    await act(async()=>complete({...SIGNED_AVAILABLE,
-      latestVersion:'0.7.1',manifestUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json',
-      downloadUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/Kinora.AppImage',
-      releaseUrl:'https://github.com/millsydotdev/KinoraTV/releases/tag/staging-latest',
-    }))
-    expect(textOf('targetVersion')).toBe('0.7.1')
+    await clickButton('Silent Check')
+    await clickButton('Disable Auto Check')
+    await clickButton('Trigger Install')
+
+    expect(nativeMocks.getAppInfo).not.toHaveBeenCalled()
+    expect(nativeMocks.checkForUpdates).not.toHaveBeenCalled()
     expect(nativeMocks.installUpdate).not.toHaveBeenCalled()
+    expect(nativeMocks.restartApp).not.toHaveBeenCalled()
+    expect(textOf('visible')).toBe('false')
+    expect(localStorage.getItem(UPDATE_CHANNEL_KEY)).toBeNull()
+    expect(localStorage.getItem(UPDATE_AUTO_CHECK_KEY)).toBe('true')
+    expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).not.toBeNull()
   })
 
   it('shows notification banner on signed update, persists dismissal, and re-shows on newer version or manual check', async () => {

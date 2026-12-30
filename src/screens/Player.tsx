@@ -872,6 +872,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     isTimeshiftDelayed,
     aspectRatio,
     pictureSettings,
+    audioEnhancerApplication,
     abLoop,
     watchdogState,
     selectedServerId: contextSelectedServerId,
@@ -902,6 +903,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     cancelRetry,
     dismissFallbackNotice,
   } = playbackCtx
+  const audioEnhancerApplicationLabel = (requested: boolean) => audioEnhancerApplication === 'graph-applied' ? 'Web Audio graph applied' :
+    audioEnhancerApplication === 'unavailable' ? 'Web Audio unavailable; preferences kept' :
+    audioEnhancerApplication === 'error' ? 'Web Audio application failed; preferences kept' :
+    audioEnhancerApplication === 'requested' || requested ? 'Requested; application unconfirmed' : 'Off'
 
   // Sample controls are explicitly local and cannot touch a retained real
   // decoder or its live DSP settings, even while browsing over a dock.
@@ -1539,24 +1544,29 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   const takeScreenshot = async () => {
     const video = videoRef.current
-    if (!video) return
+    const owner = feedbackOwner
+    const isCurrentOwner = () => liveFeedbackOwner.current === owner &&
+      !intentOwner.current.invalidated && entryProfileMatches && !isRestricted
+    if (!video || !isCurrentOwner()) return
     try {
       setShutterFlash(true)
       window.setTimeout(() => setShutterFlash(false), 200)
 
       const result = await captureVideoFrame(video)
+      if (!isCurrentOwner()) return
       const itemTitle = channelItem?.name || (item && 'title' in item ? (item as any).title : 'Stream')
       const filename = generateScreenshotFilename(itemTitle, pos)
 
       const copied = await copyFrameToClipboard(result.blob)
+      if (!isCurrentOwner()) return
       if (copied) {
         toast(`Frame copied to clipboard (${result.width}x${result.height})`)
       } else {
         downloadFrame(result.blob, filename)
-        toast(`Snapshot saved: ${filename}`)
+        toast(`Snapshot download requested: ${filename}`)
       }
     } catch {
-      toast('Could not capture frame from video')
+      if (isCurrentOwner()) toast('Could not capture frame from video')
     }
   }
 
@@ -3970,33 +3980,33 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
                         onSelect={() => {
                           const next = !dialogueBoost
                           setDialogueBoost(next)
-                          toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
+                          toast(next ? 'Dialogue Clarity Boost requested' : 'Dialogue Clarity Boost preference disabled')
                           close()
                         }}
                       >
-                        Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
+                        Dialogue Boost {dialogueBoost ? `(${audioEnhancerApplicationLabel(dialogueBoost)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={nightMode}
                         onSelect={() => {
                           const next = !nightMode
                           setNightMode(next)
-                          toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
+                          toast(next ? 'Night Mode compression requested' : 'Night Mode preference disabled')
                           close()
                         }}
                       >
-                        Night Mode {nightMode ? '(Active)' : '(Off)'}
+                        Night Mode {nightMode ? `(${audioEnhancerApplicationLabel(nightMode)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={autoLoudness}
                         onSelect={() => {
                           const next = !autoLoudness
                           setAutoLoudness(next)
-                          toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
+                          toast(next ? 'Dynamic-range compression requested' : 'Dynamic-range compression preference disabled')
                           close()
                         }}
                       >
-                        Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
+                        Dynamic-range compression {autoLoudness ? `(${audioEnhancerApplicationLabel(autoLoudness)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={eqPreset !== 'flat'}
@@ -4343,6 +4353,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
               pictureSettings={pictureSettings}
               onChangePictureSettings={(next) => setPictureSettings(next)}
               isAudioEnhancerEnabled={isAudioEnhancerEnabled}
+              audioEnhancerApplication={audioEnhancerApplication}
               audioTracks={
                 hasRealStream
                   ? playback.tracks.audio.map((t) => ({ id: t.id, label: t.label }))
@@ -5089,6 +5100,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           <div className="force-dark cinema-portal-context"><SubtitleSearchModal
             open={subtitleSearchOpen}
             onClose={() => setSubtitleSearchOpen(false)}
+            mediaOwnerKey={feedbackOwner}
             mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
             season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
             episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}

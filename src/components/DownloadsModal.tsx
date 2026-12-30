@@ -390,21 +390,70 @@ export function DownloadsModal({ open, onClose, onPlayItem, onOpenBookItem, allo
       }
     } catch (error) {
       const genericMessage = 'Could not update this download. Check its status and try again.'
-      if (taskId) failTask(taskId, options.task ? taskFailureMessages[options.task] : genericMessage)
-      if (generation === viewGeneration.current) {
-        const current = await refreshDownloads()
-        if (generation === viewGeneration.current) {
-          const pending = current?.find((entry) => entry.id === id)
-          const safeErrorMessage = error instanceof IngestError && error.message.trim()
-            ? error.message.trim()
-            : null
-          setActionError(options.task === 'cancel' && pending && downloadCleanupPending(pending)
-            ? 'Cancellation cleanup is not confirmed. Use Retry cleanup to finish it.'
-            : options.task === 'delete' && pending && downloadCleanupPending(pending)
-              ? 'Removal is not confirmed. Use Retry removal to finish it.'
-              : options.failureMessage?.(current, safeErrorMessage) ?? safeErrorMessage ?? genericMessage)
+      if (generation !== viewGeneration.current) {
+        if (taskId) unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
+        return
+      }
+      const current = await refreshDownloads()
+      if (generation !== viewGeneration.current) {
+        if (taskId) unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
+        return
+      }
+      const pending = current?.find((entry) => entry.id === id)
+      const operation = options.task
+      const confirmed = Boolean(operation && current && (
+        operation === 'pause' ? pending?.status === 'paused'
+          : operation === 'resume' || operation === 'retry'
+            ? pending?.status === 'queued' || pending?.status === 'downloading' || pending?.status === 'completed'
+            : operation === 'cancel' ? pending?.status === 'cancelled' && downloadCleanupPending(pending) === null
+              : operation === 'delete' ? pending === undefined
+                : false
+      ))
+      const noEffectConfirmed = Boolean(operation && current && pending && (
+        operation === 'pause' ? pending.status === 'downloading'
+          : operation === 'resume' || operation === 'retry' ? pending.status === 'failed'
+            : operation === 'cancel' ? pending.status === 'queued' || pending.status === 'downloading' || pending.status === 'paused' || pending.status === 'completed'
+              : operation === 'delete' ? downloadCleanupPending(pending) === null
+                : false
+      ))
+      if (taskId && operation) {
+        if (confirmed) {
+          const result = operation === 'pause'
+            ? 'Download paused. Current status confirms the change after the request returned an error.'
+            : operation === 'cancel' ? 'Download cancelled. Current status confirms cleanup after the request returned an error.'
+              : operation === 'delete' ? 'Download removed. Current inventory confirms it is gone after the request returned an error.'
+                : pending?.status === 'completed' ? 'The download has already finished.'
+                  : 'Download in progress. Current status confirms the transfer after the request returned an error.'
+          completeTask(taskId, result)
+        } else if (operation === 'cancel' && pending && downloadCleanupPending(pending)) {
+          unconfirmTask(taskId, 'Cancellation cleanup is not confirmed. Use Retry cleanup in Downloads to finish it.')
+        } else if (operation === 'delete' && pending && downloadCleanupPending(pending)) {
+          unconfirmTask(taskId, 'Removal cleanup is not confirmed. Use Retry removal in Downloads to finish it.')
+        } else if (!current || (!pending && operation !== 'delete') || !noEffectConfirmed) {
+          unconfirmTask(taskId, 'The download outcome could not be checked. Open Downloads to check its current state.')
+        } else {
+          failTask(taskId, taskFailureMessages[operation])
         }
       }
+      const safeErrorMessage = error instanceof IngestError && error.message.trim()
+        ? error.message.trim()
+        : null
+      if (confirmed) return
+      const unconfirmedMessage: Record<ReportedDownloadAction, string> = {
+        pause: 'Pause could not be confirmed. Check the download’s current status before trying again.',
+        resume: 'Resume could not be confirmed. Check the download’s current status before trying again.',
+        retry: 'Retry could not be confirmed. Check the download’s current status before trying again.',
+        cancel: 'Cancellation could not be confirmed. Check the download’s current status before trying again.',
+        delete: 'Removal could not be confirmed. Check the download’s current status before trying again.',
+      }
+      setActionError(operation === 'cancel' && pending?.status === 'completed'
+        ? completedCancelMessage
+        : operation === 'cancel' && pending && downloadCleanupPending(pending)
+          ? 'Cancellation cleanup is not confirmed. Use Retry cleanup to finish it.'
+          : operation === 'delete' && pending && downloadCleanupPending(pending)
+            ? 'Removal is not confirmed. Use Retry removal to finish it.'
+            : operation && !noEffectConfirmed ? unconfirmedMessage[operation]
+              : options.failureMessage?.(current, safeErrorMessage) ?? safeErrorMessage ?? genericMessage)
     } finally {
       if (generation === viewGeneration.current) {
         actionsInFlight.current.delete(id)

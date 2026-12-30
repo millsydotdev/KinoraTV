@@ -9,7 +9,7 @@ import { Group, Row } from './SettingsPrimitives'
 export function CastingSettings() {
   const { isScanning, devices, session, error, startDiscovery, disconnect, setVolume, play, pause, toggleMute } = useCasting()
   const isCastingEnabled = useFeatureFlag('dlnaCasting')
-  const canDiscoverCastTargets = isTauri()
+  const canDiscoverCastTargets = isCastingEnabled && isTauri()
 
   return (
     <div className="settings-panel">
@@ -55,16 +55,19 @@ export function CastingSettings() {
               </button>
             </div>
           </div>
-          <div className="set-row" id="setting-cast-volume" tabIndex={-1} role="group" aria-label="Receiver volume">
-            <div className="set-text">
-              <span className="set-title">Receiver Volume</span>
-              <span className="faint">{session.volume===null?'Unknown':session.volume+'%'}</span>
+          {isCastingEnabled && <>
+            <div className="set-row" id="setting-cast-volume" tabIndex={-1} role="group" aria-label="Receiver volume">
+              <div className="set-text">
+                <span className="set-title">Receiver Volume</span>
+                <span className="faint">{session.volume===null?'Unknown':session.volume+'%'}</span>
+              </div>
+              <div className="set-control">
+                <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
+              </div>
             </div>
-            <div className="set-control">
-              <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
-            </div>
-          </div>
-          <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
+            <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
+          </>}
+          {!isCastingEnabled && <p className="faint" role="status">Casting is off. Receiver discovery and playback controls are disabled; the existing session can still be ended above.</p>}
           {session.lastAcknowledgedCommand&&<p className="faint" role="status">{session.lastAcknowledgedCommand}</p>}
         </Group>
       )}
@@ -72,21 +75,23 @@ export function CastingSettings() {
       <Group title="Discovered Receivers">
         <div id="setting-cast-scan" tabIndex={-1} role="group" aria-label="Scan network for casting receivers" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
           <span className="faint">
-            {canDiscoverCastTargets
+            {!isCastingEnabled
+              ? 'Casting is off. Enable casting before discovering receivers.'
+              : canDiscoverCastTargets
               ? 'Find supported receivers on your local network.'
               : 'Receiver discovery is unavailable in this browser. Open the desktop app to look for receivers.'}
           </span>
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            onClick={() => startDiscovery()}
+            onClick={() => { if (canDiscoverCastTargets) void startDiscovery() }}
             disabled={isScanning || !canDiscoverCastTargets}
           >
             {isScanning ? 'Scanning...' : 'Scan Network'}
           </button>
         </div>
 
-        {devices.map((device) => (
+        {isCastingEnabled && devices.map((device) => (
           <div key={receiverKey(device)} className="set-row" data-setting-record-kind="discovered-receiver">
             <div className="set-text">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -125,11 +130,15 @@ export function CastingSettings() {
       </Group>
 
       <Group title="Discovery Protocols">
-        <Row title="DLNA / UPnP AV" hint="Discover compatible DLNA MediaRenderer devices. Start supported HLS video in Kinora before casting via a receiver-bound playback relay; direct source addresses are not sent.">
-          <span className="muted">{canDiscoverCastTargets ? 'HLS relay (UPnP AV)' : 'Unavailable in this browser'}</span>
+        <Row title="DLNA / UPnP AV" hint={!isCastingEnabled
+          ? 'Enable the Casting feature flag before discovering or connecting to DLNA receivers.'
+          : 'Discover compatible DLNA MediaRenderer devices. Start supported HLS video in Kinora before casting via a receiver-bound playback relay; direct source addresses are not sent.'}>
+          <span className="muted">{!isCastingEnabled ? 'Disabled by feature flag' : canDiscoverCastTargets ? 'HLS relay (UPnP AV)' : 'Unavailable in this browser'}</span>
         </Row>
-        <Row title="Google Cast (Chromecast)" hint="Start HLS video in Kinora, then select your receiver from the Cast menu.">
-          <span className="muted">HLS video</span>
+        <Row title="Google Cast (Chromecast)" hint={!isCastingEnabled
+          ? 'Enable the Casting feature flag before starting a Google Cast session.'
+          : 'Start HLS video in Kinora, then select your receiver from the Cast menu.'}>
+          <span className="muted">{isCastingEnabled ? 'HLS video' : 'Disabled by feature flag'}</span>
         </Row>
         <Row title="Apple AirPlay" hint="AirPlay discovery and receiver streaming are planned for a future release.">
           <span className="pending-tag">Not yet supported</span>

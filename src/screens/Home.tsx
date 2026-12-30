@@ -14,6 +14,12 @@ import { PageHeader } from '../components/PageHeader'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { ChannelCard, PosterCard, WideCard, XtreamArt, XtreamPosterCard, idleLabel } from '../components/Tiles'
 import { ContentRail } from '../components/ContentRail'
+import { SkeletonRail } from '../components/design-system/Feedback'
+import { EmptyState, ErrorState } from '../components/design-system/Feedback'
+import { readBookshelf, getBookshelfStorageKey } from '../state/bookshelf'
+import { isExternalItemKidSafe } from '../lib/kidsMode'
+import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
+import { capturePodcastEpisodeReceipt, podcastEpisodeRoute, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
 import { HOME_CONTINUATION_WIDGET, HOME_EPG_WIDGET } from '../lib/contentWidgetRegistry'
 import { missingEpgSlot, presentOwnedEpgWindow } from '../lib/epgWidgetPresentation'
 import { useToast } from '../components/Toast'
@@ -29,7 +35,8 @@ import { useProfiles } from '../state/profiles'
 import { useStore } from '../state/store'
 import { browsableXtreamCatalogue } from '../lib/browsableXtreamCatalogue'
 import { useUniversalPlayback } from '../state/playbackContext'
-import { useLocalMedia } from '../state/localMedia'
+import { useLocalMedia, type LocalMediaState } from '../state/localMedia'
+import { ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { inNativeShell } from '../lib/native'
 import { LocalVideoIndexStatus } from '../components/LocalVideoIndexStatus'
 import { useMediaServers } from '../state/mediaServers'
@@ -703,6 +710,137 @@ function HomeLiveTvSetupBanner({ onLookAround }: { onLookAround?: () => void }) 
   )
 }
 
+
+export function HomeBookshelfWidget({profileId,isKidsMode,demoTitles}: {profileId:string;isKidsMode:boolean;demoTitles:boolean}) {
+  const profiles=useProfiles()
+  const snapshot=profiles.getProfileOwnershipSnapshot()
+  const profileEpoch=snapshot?.profileId===profileId?snapshot.epoch:null
+  const ownerCurrent=snapshot?.profileId===profileId&&profiles.isProfileOwnershipCurrent()
+  const [revision,setRevision]=useState(0)
+  useEffect(()=>{
+    setRevision(value=>value+1)
+    const storageChanged=(event:StorageEvent)=>{
+      if(event.key!==null&&event.key!==getBookshelfStorageKey(profileId))return
+      setRevision(value=>value+1)
+    }
+    window.addEventListener('storage',storageChanged)
+    return ()=>window.removeEventListener('storage',storageChanged)
+  },[profileEpoch,profileId])
+  const receipt=useMemo(()=>!demoTitles&&ownerCurrent?readBookshelf(profileId):{status:'unavailable' as const},[demoTitles,ownerCurrent,profileEpoch,profileId,revision])
+  const current=receipt.status==='ready'&&ownerCurrent&&receipt.isCurrent()
+  if(demoTitles)return null
+  if(receipt.status!=='ready'||!current)return <ErrorState title="Bookshelf unavailable" description="Saved book data could not be read for the current profile. This does not confirm that your Bookshelf is empty."
+    retryLabel="Retry Bookshelf" onRetry={()=>setRevision(value=>value+1)} className="home-bookshelf-unavailable" />
+  const books=receipt.entries.filter(book=>book.hasCachedFile&&(!isKidsMode||isExternalItemKidSafe(book.title,null,book.author))).slice(0,6)
+  if(books.length===0)return <EmptyState icon="book" title={receipt.entries.length===0?"Your Bookshelf is empty":"No books are available to open in this view"}
+    description={receipt.entries.length===0?"Books you save for offline reading will appear here.":"Saved book records exist, but none are currently eligible to open from this view."}
+    action={<Link to="/books" className="btn btn-secondary btn-small">Open Bookshelf</Link>} className="home-bookshelf-empty" />
+  return <ContentRail id="home-bookshelf" icon="book" title="From your Bookshelf"
+    sub={`Showing ${books.length} saved ${books.length===1?'book':'books'}`} viewAll="/books" layout="poster">
+    {books.map(book=><PosterCard key={book.id} to={`/books?${new URLSearchParams({open:book.id,openProfile:profileId,openEpoch:String(profileEpoch)}).toString()}`}
+      title={book.title} art={book.shelfCover} line={[book.author,book.format.toUpperCase()].filter(Boolean).join(' · ')} />)}
+  </ContentRail>
+}
+
+
+
+export function HomeLocalMusicWidget({profileId,isKidsMode,demoTitles,localMedia}: {
+  profileId:string;isKidsMode:boolean;demoTitles:boolean;
+  localMedia:Pick<LocalMediaState,'catalogue'|'libraries'|'catalogueStatus'|'librariesStatus'|'catalogueHasReceipt'|'catalogueLimitExceeded'|'catalogueRevision'|'librariesRevision'|'isIndexReceiptCurrent'|'scanning'|'refreshCatalogue'|'refreshLibraries'>
+}) {
+  const profiles=useProfiles()
+  const snapshot=profiles.getProfileOwnershipSnapshot()
+  const profileEpoch=snapshot?.profileId===profileId?snapshot.epoch:null
+  const ownerCurrent=()=>{
+    const now=profiles.getProfileOwnershipSnapshot()
+    return snapshot?.profileId===profileId&&now?.profileId===snapshot.profileId&&now.epoch===snapshot.epoch&&profiles.isProfileOwnershipCurrent()
+  }
+  const [,setRevision]=useState(0)
+  useEffect(()=>{setRevision(value=>value+1)},[profileId,snapshot?.epoch])
+  if(demoTitles)return null
+  if(localMedia.catalogueStatus==='checking'||localMedia.librariesStatus==='checking'||
+    localMedia.libraries.some(library=>library.mediaType==='music'&&localMedia.scanning[library.id]))
+    return <SkeletonRail layout="poster" count={4} className="home-local-music-loading" />
+  const receiptCurrent=ownerCurrent()&&localMedia.catalogueHasReceipt&&!localMedia.catalogueLimitExceeded&&
+    localMedia.catalogueStatus==='ready'&&localMedia.librariesStatus==='ready'&&
+    localMedia.isIndexReceiptCurrent(localMedia.catalogueRevision,localMedia.librariesRevision)
+  if(!receiptCurrent)return <ErrorState title="Local music index unavailable" description="Kinora could not confirm the current music folders and indexed tracks."
+    retryLabel="Refresh music index" onRetry={()=>{setRevision(value=>value+1);void Promise.all([localMedia.refreshCatalogue(),localMedia.refreshLibraries()])}} className="home-local-music-unavailable" />
+  const tracks=isKidsMode?[]:ownedLocalMusicTracks(localMedia.catalogue.music,localMedia.libraries).slice(0,6)
+  if(tracks.length===0)return <EmptyState icon="music" title={isKidsMode?"Local music hidden in Kids Mode":"No indexed local music yet"}
+    description={isKidsMode?"Local music is hidden while Kids Mode is active.":"Connect a music folder to show playable WAV and FLAC tracks here."}
+    action={!isKidsMode?<Link to="/sources?section=local-folders&addFolder=1&mediaType=music" className="btn btn-secondary btn-small">Connect Music Folder</Link>:undefined}
+    className="home-local-music-empty" />
+  return <ContentRail id="home-local-music" icon="music" title="Your Local Music"
+    sub={`Showing ${tracks.length} indexed local ${tracks.length===1?'track':'tracks'}`} viewAll="/music" layout="poster">
+    {tracks.map(track=><PosterCard key={`${track.libraryId}:${track.id}`}
+      to={`/music?${new URLSearchParams({folder:track.libraryId,play:track.id,musicProfile:profileId,musicEpoch:String(profileEpoch)}).toString()}`}
+      title={track.title} line={[track.artist,track.album].filter(Boolean).join(' · ')||'Local music'} />)}
+  </ContentRail>
+}
+
+export function HomePodcastWidget({profileId,isKidsMode,demoTitles}: {profileId:string;isKidsMode:boolean;demoTitles:boolean}) {
+  const profiles=useProfiles()
+  const snapshot=profiles.getProfileOwnershipSnapshot()
+  const profileEpoch=snapshot?.profileId===profileId?snapshot.epoch:null
+  const ownerCurrent=()=>{
+    const now=profiles.getProfileOwnershipSnapshot()
+    return snapshot?.profileId===profileId&&now?.profileId===snapshot.profileId&&now.epoch===snapshot.epoch&&profiles.isProfileOwnershipCurrent()
+  }
+  const receipt=usePodcastSourceReceipt(profileId)
+  const episodes:Array<{id:string;title:string;show:string;art?:string;to:string}> = []
+  let unavailable=!ownerCurrent()||receipt.status!=='ready'||!receipt.current()
+  if(!demoTitles&&!unavailable&&receipt.status==='ready'){
+    for(const subscription of receipt.subscriptions){
+      const source=capturePodcastEpisodeReceipt(profileId,subscription.feedUrl)
+      if(!source||!source.current()){unavailable=true;continue}
+      const rows=source.episodes.filter(episode=>episode.audioUrl&&(!isKidsMode||isExternalItemKidSafe(episode.title,null,episode.description)))
+        .map(episode=>({id:`podcast:${subscription.id}:${episode.id}`,title:episode.title,show:subscription.title,
+          art:episode.artworkUrl??subscription.artworkUrl??undefined,to:podcastEpisodeRoute(profileId,subscription.id,episode.id,profileEpoch)}))
+      if(source.current())episodes.push(...rows)
+      else unavailable=true
+    }
+    if(!receipt.current()||!ownerCurrent()){unavailable=true;episodes.length=0}
+  }
+  if(demoTitles)return null
+  if(unavailable)return <ErrorState title="Podcast library unavailable" description="Saved podcast subscriptions or episode records could not be read for the current profile." className="home-podcast-unavailable" />
+  if(episodes.length===0)return <EmptyState icon="podcast" title="No podcast episodes available in this view"
+    description="Saved podcast episodes will appear here when their audio is available for the current profile."
+    action={<Link to="/podcasts" className="btn btn-secondary btn-small">Open Podcasts</Link>} className="home-podcast-empty" />
+  const visible=episodes.slice(0,6)
+  return <ContentRail id="home-podcasts" icon="podcast" title="From your Podcasts"
+    sub={`Showing ${visible.length} saved ${visible.length===1?'episode':'episodes'}`} viewAll="/podcasts" layout="poster">
+    {visible.map(episode=><PosterCard key={episode.id} to={episode.to} title={episode.title} art={episode.art} line={episode.show} />)}
+  </ContentRail>
+}
+
+export function HomeAudiobookWidget({profileId,isKidsMode,demoTitles}: {profileId:string;isKidsMode:boolean;demoTitles:boolean}) {
+  const profiles=useProfiles()
+  const snapshot=profiles.getProfileOwnershipSnapshot()
+  const profileEpoch=snapshot?.profileId===profileId?snapshot.epoch:null
+  const ownerCurrent=()=>{
+    const now=profiles.getProfileOwnershipSnapshot()
+    return snapshot?.profileId===profileId&&now?.profileId===snapshot.profileId&&now.epoch===snapshot.epoch&&profiles.isProfileOwnershipCurrent()
+  }
+  const {receipt,current}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles)
+  if(demoTitles)return null
+  if(isKidsMode)return <EmptyState icon="book" title="Audiobooks hidden in Kids Mode"
+    description="Feed audiobooks are hidden while Kids Mode is active." className="home-audiobook-kids-hidden" />
+  if(receipt.status!=='ready'||!ownerCurrent()||!current())return <ErrorState title="Audiobook library unavailable"
+    description="Saved audiobook records could not be read for the current profile. This does not confirm that the library is empty."
+    className="home-audiobooks-unavailable" />
+  const books=receipt.books.filter(book=>book.chapters.length>0&&(!isKidsMode||isExternalItemKidSafe(book.title,null,book.author))).slice(0,6)
+  if(books.length===0)return <EmptyState icon="book" title={receipt.books.length===0?"No saved audiobooks":"No audiobooks are available to open in this view"}
+    description={receipt.books.length===0?"Audiobooks saved from a feed will appear here.":"Saved audiobook records exist, but none are currently eligible in this view."}
+    action={<Link to="/audiobooks" className="btn btn-secondary btn-small">Open Audiobooks</Link>} className="home-audiobooks-empty" />
+  return <ContentRail id="home-audiobooks" icon="book" title="Your Audiobooks"
+    sub={`Showing ${books.length} saved ${books.length===1?'audiobook':'audiobooks'}`} viewAll="/audiobooks" layout="poster">
+    {books.map(book=><PosterCard key={book.id}
+      to={`/audiobooks?${new URLSearchParams({book:book.id,bookProfile:profileId,bookEpoch:String(profileEpoch)}).toString()}`}
+      title={book.title} art={book.artworkUrl} line={[book.author,book.narrator].filter(Boolean).join(' · ')||'Saved audiobook'} />)}
+  </ContentRail>
+}
+
 export function Home() {
   const now = useNow()
   const store = useStore()
@@ -710,7 +848,8 @@ export function Home() {
   const toast = useToast()
   const {
     storageSummary, catalogue: localCatalogue, libraries: localLibraries,
-    catalogueStatus, catalogueHasReceipt, librariesStatus, refreshCatalogue,
+    catalogueStatus, catalogueHasReceipt, catalogueRevision, librariesStatus, librariesRevision,
+    isIndexReceiptCurrent, catalogueLimitExceeded, scanning, refreshCatalogue, refreshLibraries,
   } = useLocalMedia()
   const { items: mediaServerItems } = useMediaServers()
   const stalkerVodItems=useOwnedStalkerVodItems()
@@ -1386,6 +1525,11 @@ export function Home() {
             {showLocalIndex && activeSections.some(section => section.id === 'trending-popular' || section.id === 'series-rail') && <LocalVideoIndexStatus scope="home" status={catalogueStatus} hasIndexedVideo={hasLocalVideo} refresh={refreshCatalogue} />}
 
             {renderedSections}
+            <HomeBookshelfWidget profileId={store.activeProfile?.id??'default'} isKidsMode={isKidsMode} demoTitles={demoTitles} />
+            <HomeLocalMusicWidget profileId={store.activeProfile?.id??'default'} isKidsMode={isKidsMode} demoTitles={demoTitles}
+              localMedia={{catalogue:localCatalogue,libraries:localLibraries,catalogueStatus,librariesStatus,catalogueHasReceipt,catalogueLimitExceeded,catalogueRevision,librariesRevision,isIndexReceiptCurrent,scanning,refreshCatalogue,refreshLibraries}} />
+            <HomePodcastWidget profileId={store.activeProfile?.id??'default'} isKidsMode={isKidsMode} demoTitles={demoTitles} />
+            <HomeAudiobookWidget profileId={store.activeProfile?.id??'default'} isKidsMode={isKidsMode} demoTitles={demoTitles} />
 
             <p className="footer-note faint">
               {channelMode === 'playlists'

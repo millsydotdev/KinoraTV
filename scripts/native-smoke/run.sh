@@ -86,7 +86,12 @@ inner() {
     # Allow time for app startup, source import, and playback before the requested soak duration.
     SMOKE_TIMEOUT=$((${KINORA_SOAK_S:-60} + 120))
   fi
-  KINORA_SMOKE_DIR=$D timeout "$SMOKE_TIMEOUT" node $HERE/smoke.mjs "$BIN" "$PHASE" "$KIND"
+  DRIVER_STARTTIME=$(sed 's/^.*) //' "/proc/$DRV/stat" | awk '{print $20}')
+  if [[ ! "$DRIVER_STARTTIME" =~ ^[0-9]+$ ]]; then
+    printf 'FAIL: tauri-driver process identity could not be captured; native smoke was not run.\n' >&2
+    return 1
+  fi
+  KINORA_SMOKE_DIR=$D KINORA_NATIVE_DRIVER_PID=$DRV KINORA_NATIVE_DRIVER_STARTTIME=$DRIVER_STARTTIME timeout "$SMOKE_TIMEOUT" node $HERE/smoke.mjs "$BIN" "$PHASE" "$KIND"
   cleanup_inner
   trap - EXIT
 }

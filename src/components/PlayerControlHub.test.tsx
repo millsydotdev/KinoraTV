@@ -285,6 +285,17 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(host.querySelector('.pch-eq-console button[aria-pressed="true"]')?.textContent).toBe('Flat')
   })
 
+  it('distinguishes a retained DSP preference from confirmed Web Audio graph application', async () => {
+    await act(async () => {
+      root.render(<PlayerControlHub {...baseProps('audio')} dialogueBoost audioEnhancerApplication="unavailable" />)
+    })
+    expect(host.textContent).toContain('Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Dialogue Boost: Web Audio unavailable; preferences kept')
+    expect(host.textContent).not.toContain('Dialogue Boost: On')
+    expect(host.textContent).toContain('This reports graph application only, not audible output.')
+    expect(host.textContent).not.toContain('audible output confirmed')
+  })
+
   it('does not claim an audio output device is active when the endpoint is unknown', async () => {
     await act(async () => {
       root.render(<PlayerControlHub {...baseProps('devices')} />)

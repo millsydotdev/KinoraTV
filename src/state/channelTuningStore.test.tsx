@@ -51,11 +51,20 @@ it('publishes the current source projection and refuses ambiguous channel lookup
     expect(retired()?.sourceId).toBe('third')
     expect(current().captureChannelTune({ id: 'unique', sourceId: 'first' })()).toBeUndefined()
     expect(current().captureChannelTune({ number: '12' })()).toBeUndefined()
-    await act(async () => { await current().removePlaylist('second') })
+    const retainedBeforeCommit: boolean[] = []
+    await act(async () => {
+      const removal = current().removePlaylist('second')
+      retainedBeforeCommit.push(retired.retainsStream(c))
+      await removal
+    })
     expect(retired()).toBeUndefined()
+    expect(retainedBeforeCommit).toEqual([true])
+    expect(retired.retainsStream(c)).toBe(true)
     expect(current().captureChannelTune({ number: '12' })()?.sourceId).toBe('first')
     expect(current().findChannel('shared')?.sourceId).toBe('first')
     expect(current().channelTuning.resolveNumber('12').status).toBe('matched')
+    await act(async () => { await current().removePlaylist('third') })
+    expect(retired.retainsStream(c)).toBe(false)
   } finally {
     await act(async () => root.unmount())
     host.remove()

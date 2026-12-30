@@ -22,8 +22,14 @@ export function serialize091PreWakeReceipt(input) {
     'generationCurrent', 'ownerPresent', 'capturedOwnerCurrent', 'channelIndexCurrent', 'playlistSnapshotCurrent',
     'profileSnapshotCurrent', 'playlistAuthorityCurrent', 'profileWriteAllowed', 'targetMatchesChannel',
     'resolvedChannelMatches', 'admittedPlaylistOccurrenceMatches', 'liveIndexOccurrenceMatches',
-    'pairingRevisionAbsent', 'retained',
+    'sourceRowSnapshotUnique', 'currentSourceRowUnique', 'sourceRowSameIdentity', 'channelCollectionSameIdentity',
+    'capturedChannelOccurrenceUnique', 'currentChannelOccurrenceUnique', 'sourceSnapshotCurrent',
+    'sourceRowStateOnlyShape', 'sourceRowLineageCurrent',
+    'channelSnapshotCurrent', 'pairingAuthorityCurrent', 'pairingRevisionAbsent', 'retained',
   ]
+  const SAFE_SOURCE_MUTATIONS = new Set([
+    'same-array', 'unrelated-row-change', 'selected-row-state-only', 'selected-row-removed', 'selected-row-replaced', 'unknown',
+  ])
   const bool = value => value === true
   const number = value => Number.isFinite(value) ? value : null
   const count = value => Number.isInteger(value) && value >= 0 ? value : 0
@@ -80,7 +86,14 @@ export function serialize091PreWakeReceipt(input) {
       nightMode: bool(receipt?.nightMode),
       failedAt: SAFE_FAILURE_STAGES.has(receipt?.admission?.failedAt) ? receipt.admission.failedAt : 'other',
       admission: projectFlags(receipt?.admission, admissionFlags),
-      sourceOwner: projectFlags(receipt?.sourceOwner, sourceOwnerFlags),
+      sourceOwner: (() => {
+        const projected = projectFlags(receipt?.sourceOwner, sourceOwnerFlags)
+        return projected ? {
+          ...projected,
+          sourceMutationKind: SAFE_SOURCE_MUTATIONS.has(receipt.sourceOwner.sourceMutationKind)
+            ? receipt.sourceOwner.sourceMutationKind : 'unknown',
+        } : null
+      })(),
       decoder: receipt?.decoder && typeof receipt.decoder === 'object' ? {
         connected: bool(receipt.decoder.connected),
         readyState: number(receipt.decoder.readyState),

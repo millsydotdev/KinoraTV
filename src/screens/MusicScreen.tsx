@@ -5,6 +5,7 @@ import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
 import { audioCatalogue, localMusicTrack, ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
+import { useProfiles } from '../state/profiles'
 import { groupLocalMusic, localAlbumArtworkRef, localArtistArtworkRef, localAlbumSourceLabels, orderAlbumTracks } from '../lib/localMusicBrowse'
 import { localMusicFavouriteRef } from '../lib/localMusicFavourites'
 import { inNativeShell, type LocalLibrary, type LocalMusicTrack } from '../lib/native'
@@ -20,7 +21,10 @@ import './LocalMusic.css'
 
 export function MusicScreen() {
   const store = useStore()
-  const { catalogue, libraries = [], loading, catalogueStatus, catalogueLimitExceeded, librariesStatus, scanning = {}, refreshCatalogue } = useLocalMedia()
+  const localMedia=useLocalMedia()
+  const { catalogue, libraries = [], loading, catalogueStatus, catalogueLimitExceeded, catalogueHasReceipt, catalogueRevision, librariesRevision, isIndexReceiptCurrent, librariesStatus, scanning = {}, refreshCatalogue } = localMedia
+  const profiles=useProfiles()
+  const profileSnapshot=profiles.getProfileOwnershipSnapshot()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
   const folderId = searchParams.get('folder')
@@ -35,25 +39,48 @@ export function MusicScreen() {
   const openedTrackRequest = useRef<string | null>(null)
   const [folderPlaybackNotice, setFolderPlaybackNotice] = useState<{ folderId: string; message: string } | null>(null)
   const requestedTrackId = searchParams.get('play')
+  const requestedProfile=searchParams.get('musicProfile')
+  const requestedEpoch=searchParams.get('musicEpoch')
+  const hasOwnerBinding=requestedProfile!==null||requestedEpoch!==null
+  const ownerBindingCurrent=()=>{
+    if(!hasOwnerBinding)return true
+    const now=profiles.getProfileOwnershipSnapshot()
+    return requestedProfile!==null&&requestedEpoch!==null&&profileSnapshot?.profileId===requestedProfile&&
+      String(profileSnapshot.epoch)===requestedEpoch&&now?.profileId===requestedProfile&&now.epoch===profileSnapshot.epoch&&
+      store.activeProfile.id===requestedProfile&&profiles.isProfileOwnershipCurrent()
+  }
   useEffect(() => {
     if (!requestedTrackId) {
       openedTrackRequest.current = null
       return
     }
-    const request = JSON.stringify([folderId, requestedTrackId])
+    const request = JSON.stringify([folderId, requestedTrackId,requestedProfile,requestedEpoch])
     if (openedTrackRequest.current === request) return
     const finish = () => {
       openedTrackRequest.current = request
       const next = new URLSearchParams(searchParams)
       next.delete('play')
+      next.delete('musicProfile');next.delete('musicEpoch')
       setSearchParams(next, { replace: true })
+    }
+    const retireBoundIntent=()=>{
+      openedTrackRequest.current=request
+      const next=new URLSearchParams(searchParams)
+      next.delete('play');next.delete('folder');next.delete('musicProfile');next.delete('musicEpoch')
+      setSearchParams(next,{replace:true})
+    }
+    if(hasOwnerBinding&&!ownerBindingCurrent()){
+      retireBoundIntent()
+      return
     }
     const localRequest=requestedTrackId.startsWith('la_')
     if ((folderId||localRequest) && (librariesStatus === 'checking' || catalogueStatus === 'checking')) return
     const selection = audioCatalogue(store.mediaLibrary.audioQueue, store.mediaLibrary.mySources, 'music', store.isKidsMode, ownedTracks)
       .find((entry) => entry.routeId === requestedTrackId)
     if (folderId||localRequest) {
-      const checked = librariesStatus === 'ready' && catalogueStatus === 'ready'
+      const receiptCurrent=catalogueHasReceipt&&catalogueRevision>0&&librariesRevision>0&&
+        isIndexReceiptCurrent(catalogueRevision,librariesRevision)
+      const checked = librariesStatus === 'ready' && catalogueStatus === 'ready'&&(!hasOwnerBinding||receiptCurrent)
       if (!checked || !selection?.localFile || (folderId&&(!folder||selection.localFile.libraryId!==folder.id))) {
         setFolderPlaybackNotice({ folderId:folderId??'', message: checked
           ? 'This track is not indexed in the selected music folder.'
@@ -63,11 +90,15 @@ export function MusicScreen() {
       }
     }
     if (!selection) return
+    if(hasOwnerBinding&&!ownerBindingCurrent()){
+      retireBoundIntent()
+      return
+    }
     setFolderPlaybackNotice(null)
     finish()
     if (selection.savedResource || selection.localFile) store.mediaLibrary.playAudio(selection.track)
     else store.mediaLibrary.promoteQueuedAudio(selection.track)
-  }, [requestedTrackId, folderId, folder, librariesStatus, catalogueStatus, searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, ownedTracks])
+  }, [requestedTrackId, folderId, folder, requestedProfile,requestedEpoch,hasOwnerBinding,profileSnapshot?.profileId,profileSnapshot?.epoch,profiles,store.activeProfile.id,librariesStatus,catalogueStatus,catalogueHasReceipt,catalogueRevision,librariesRevision,isIndexReceiptCurrent,searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, ownedTracks])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <>

@@ -925,7 +925,14 @@ function AppearanceSection({
 }) {
   const toast = useToast()
   const notifications = useContext(NotificationContext)
-  const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
+  const [draftState, setDraftState] = useState(() => ({ profileId, settings: appearanceLookSettings(savedPrefs) }))
+  const draft = draftState.profileId === profileId ? draftState.settings : appearanceLookSettings(savedPrefs)
+  const setDraft = useCallback((update: AppearanceLookSettings | ((current: AppearanceLookSettings) => AppearanceLookSettings)) => {
+    setDraftState((previous) => {
+      const current = previous.profileId === profileId ? previous.settings : appearanceLookSettings(savedPrefs)
+      return { profileId, settings: typeof update === 'function' ? update(current) : update }
+    })
+  }, [profileId, savedPrefs])
   const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
   const latestLooks = useRef(looksState)
   const lookReadEpoch = useRef(0)
@@ -1028,7 +1035,7 @@ function AppearanceSection({
     setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
       ? previous
       : { ...previous, themeMode, ...(themeMode === 'system' ? {} : { theme: themeMode }) })
-  }, [])
+  }, [setDraft])
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
   const [systemTheme, setSystemTheme] = useState<'dark' | 'light'>(() =>
@@ -2547,14 +2554,15 @@ function DvrSection() {
 }
 
 function StorageSettingsSection() {
-  const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
+  const { storageSummary, storageStatus, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
   const isNativeStorage = inNativeShell()
   const refreshInFlight = useRef(false)
   const [refreshingVolumes, setRefreshingVolumes] = useState(false)
-  const volumes = storageSummary?.volumes ?? []
+  const currentStorageSummary = storageStatus === 'available' ? storageSummary : null
+  const volumes = currentStorageSummary?.volumes ?? []
   const hasConfiguredFolders = libraries.some((library) => library.folders.length > 0)
-  const canRefreshVolumes = isNativeStorage && (hasConfiguredFolders || volumes.length > 0)
+  const canRefreshVolumes = isNativeStorage && (hasConfiguredFolders || volumes.length > 0 || storageStatus === 'unavailable')
   const refreshVolumes = async () => {
     if (refreshInFlight.current) return
     refreshInFlight.current = true
@@ -2571,10 +2579,10 @@ function StorageSettingsSection() {
   useEffect(() => () => { pickerRequest.current = null }, [])
   const navigate = useNavigate()
   const isScanningAny = Object.values(scanning).some(Boolean)
-  const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
-  const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
-  const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
-  const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
+  const hasSummary = Boolean(currentStorageSummary && currentStorageSummary.totalDiskBytes > 0)
+  const totalFree = hasSummary && currentStorageSummary ? formatBytesHelper(currentStorageSummary.availableDiskBytes) : null
+  const totalDisk = hasSummary && currentStorageSummary ? formatBytesHelper(currentStorageSummary.totalDiskBytes) : null
+  const pctUsed = hasSummary && currentStorageSummary && Number.isFinite(currentStorageSummary.percentUsed) ? currentStorageSummary.percentUsed.toFixed(1) : null
   const handleAddFolder = async () => {
     if (!isNativeStorage || pickerRequest.current) return
     const request = Symbol()
@@ -2677,18 +2685,22 @@ function StorageSettingsSection() {
               ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
               : !inNativeShell()
                 ? 'Available in the desktop app'
+                : storageStatus === 'unavailable'
+                  ? 'Storage capacity is unavailable. Retry to check.'
+                  : storageStatus === 'checking'
+                    ? 'Checking storage capacity…'
                 : libraries.length
                   ? 'Capacity is unavailable for the configured folders'
                   : 'Add a media folder to see its storage capacity'}
           </span>
         </Row>
         <Row title="Media Indexed by Kinora" hint="Total bytes of personal movies and episodes currently indexed.">
-          <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
+          <span className="muted">{!isNativeStorage ? 'Available in the desktop app' : storageStatus === 'unavailable' ? 'Media index is unavailable. Retry to check.' : storageStatus === 'checking' ? 'Checking media index…' : currentStorageSummary && (currentStorageSummary.mediaIndexedBytes > 0 || currentStorageSummary.mediaItemCount > 0) ? `${formatBytesHelper(currentStorageSummary.mediaIndexedBytes)} (${currentStorageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
         </Row>
         <Row title="Storage volumes" hint="Filesystems used by your configured media folders. Paths identify mount points, not individual folders.">
-          {volumes.length || canRefreshVolumes ? (
+          {volumes.length || canRefreshVolumes || storageStatus === 'checking' ? (
             <div className="settings-media-volumes">
-              {!volumes.length && <span className="muted" role="status">No configured media folder is currently available.</span>}
+              {!volumes.length && <span className="muted" role="status">{storageStatus === 'unavailable' ? 'Storage status unavailable. Retry to check volumes.' : storageStatus === 'checking' ? 'Checking storage volumes…' : 'No configured media folder is currently available.'}</span>}
               {volumes.map((vol) => (
                 <div key={vol.id} className="settings-media-volume">
                   <div className="settings-media-volume-location">
@@ -2708,7 +2720,7 @@ function StorageSettingsSection() {
                   aria-disabled={refreshingVolumes || undefined}
                   onClick={() => void refreshVolumes()}
                 >
-                  <Icon name="refresh" size={14} /> {refreshingVolumes ? 'Refreshing volumes…' : 'Refresh volumes'}
+                  <Icon name="refresh" size={14} /> {refreshingVolumes ? 'Refreshing volumes…' : storageStatus === 'unavailable' ? 'Retry storage check' : 'Refresh volumes'}
                 </button>
               )}
             </div>
@@ -3492,7 +3504,7 @@ function DataSection() {
         buildProfile: safeValue(appInfo?.profile, /^(debug|release|development|production|staging)$/i),
         targetOs: safeValue(appInfo?.os, /^(android|linux|windows|macos|ios|freebsd)$/i),
         targetArch: safeValue(appInfo?.arch, /^(x86|x86_64|arm|aarch64|arm64|riscv64)$/i),
-        commitHash: safeValue(appInfo?.commitHash, /^[0-9a-f]{7,40}$/i),
+        commitShortId: safeValue(appInfo?.commitHash, /^[0-9a-f]{8}$/i),
       },
       display,
       sourceCounts,

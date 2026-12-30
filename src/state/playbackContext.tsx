@@ -135,8 +135,8 @@ export interface ActiveStreamItem {
   subtitle?: string
   channel?: Channel
   sourceAdmission?: () => boolean
-  /** Opt-in, boolean-only receipt for native source-owner diagnosis. */
-  sourceAdmissionDiagnostics?: () => Record<string, boolean>
+  /** Opt-in, bounded boolean/enum receipt for native source-owner diagnosis. */
+  sourceAdmissionDiagnostics?: () => Record<string, boolean | string>
   sourceOwner?: object | null
   isLive?: boolean
   programmeArt?: string
@@ -158,7 +158,7 @@ type NativeLiveAdmissionReceipt = {
   monotonicMs: number
   nightMode: boolean
   admission: Readonly<Record<string, boolean | null | string>>
-  sourceOwner: Readonly<Record<string, boolean>> | null
+  sourceOwner: Readonly<Record<string, boolean | string>> | null
   decoder: {
     connected: boolean
     readyState: number | null
@@ -228,6 +228,7 @@ export interface UniversalPlaybackContextValue {
   aspectRatio: AspectRatioMode
   pictureSettings: PictureCalibrationSettings
   audioEnhancerSettings: AudioEnhancerSettings
+  audioEnhancerApplication: AudioEnhancerApplication
   abLoop: AbLoopPoints
   watchdogState: 'healthy' | 'buffering' | 'stalled'
   streamOptions: StreamVariant[]
@@ -267,6 +268,9 @@ export interface UniversalPlaybackContextValue {
   cancelRetry: () => void
   dismissFallbackNotice: () => void
 }
+
+/** Confirms Web Audio graph application only. It does not report physical audibility or device routing. */
+export type AudioEnhancerApplication = 'inactive' | 'requested' | 'graph-applied' | 'unavailable' | 'error'
 
 const defaultPlaybackState: PlaybackState = {
   status: 'idle',
@@ -330,10 +334,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [tuneRouteToken])
 
   const [activeStream, setActiveStream] = useState<ActiveStreamItem | null>(null)
-  const guardedLive = activeStream?.isLive && activeStream.sourceAdmission
+  const observesRestore = Boolean(activeStream && (!activeStream.isLive || activeStream.sourceAdmission))
   const restoreGeneration = useSyncExternalStore(
-    guardedLive ? subscribeRestoreBoundary : noStalkerSubscription,
-    guardedLive ? getProfileRestoreGeneration : noStalkerRevision,
+    observesRestore ? subscribeRestoreBoundary : noStalkerSubscription,
+    observesRestore ? getProfileRestoreGeneration : noStalkerRevision,
     noStalkerRevision,
   )
   const observesStalker = Boolean(activeStream?.isLive && activeStream.streamUrl.startsWith('stalker-owned:'))
@@ -364,6 +368,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const profileId=item.isLive?null:storeRef.current.activeProfile.id
     const snapshot=profileAuthorityRef.current.getProfileOwnershipSnapshot()
     const profileEpoch=profileId===null?null:snapshot?.epoch??null
+    const restoreGeneration=getProfileRestoreGeneration()
     const returnId = item.isLive && item.channel && item.sourceAdmission
       ? continuedChannel ?? globalThis.crypto?.randomUUID?.() : undefined
     let lastCheck:Readonly<Record<string,boolean|null|string>>={failedAt:'not-checked'}
@@ -395,6 +400,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         if(!fields.stalkerPublicationCurrent)return fail('stalker-publication-rejected')
       }
       if(profileId===null){lastCheck={...fields,failedAt:'none'};return true}
+      if(!isProfileStoreMutationAllowed()||getProfileRestoreGeneration()!==restoreGeneration)return fail('profile-restore-boundary')
       const authority=profileAuthorityRef.current
       fields.profileOwnerCurrent=vodProfileRef.current===profileId&&storeRef.current.activeProfile.id===profileId&&authority.isProfileOwnershipCurrent()
       if(!fields.profileOwnerCurrent)return fail('profile-owner-changed')
@@ -461,6 +467,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('auto')
   const [pictureSettings, setPictureSettings] = useState<PictureCalibrationSettings>(DEFAULT_PICTURE_SETTINGS)
   const [audioEnhancerSettings, setAudioEnhancerSettingsState] = useState<AudioEnhancerSettings>(DEFAULT_AUDIO_SETTINGS)
+  const [audioEnhancerApplicationReceipt, setAudioEnhancerApplicationReceipt] = useState<{
+    owner: object
+    state: AudioEnhancerApplication
+  } | null>(null)
   const [abLoop, setAbLoop] = useState<AbLoopPoints>(DEFAULT_AB_LOOP)
   const abLoopRef = useRef<AbLoopPoints>(DEFAULT_AB_LOOP)
   abLoopRef.current = abLoop
@@ -480,6 +490,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
   const [retryAttempt, setRetryAttempt] = useState(0)
   const [retryTimerRemaining, setRetryTimerRemaining] = useState<number | null>(null)
+  const retryCancelledRef = useRef(false)
   const retryIntervalRef = useRef<number>(0)
   const retryGenerationRef = useRef(0)
 
@@ -589,6 +600,13 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       !!o.video && o.video.isConnected && videoRef.current === o.video && o.video.readyState >= 1 &&
       !!o.source && o.video.currentSrc === o.source && storeRef.current.canWritePlayerCalibration === o.admission && o.admission()
   }, [calibrationDecoderOwner])
+  const publishAudioEnhancerApplication = useCallback((owner: object, state: AudioEnhancerApplication) => {
+    if (owner === calibrationDecoderOwner && calibrationDecoderCurrent()) {
+      setAudioEnhancerApplicationReceipt({ owner, state })
+    }
+  }, [calibrationDecoderCurrent, calibrationDecoderOwner])
+  const audioEnhancerApplication = audioEnhancerApplicationReceipt?.owner === calibrationDecoderOwner &&
+    calibrationDecoderCurrent() ? audioEnhancerApplicationReceipt.state : 'inactive'
   const isCalibrationOwnerCurrent = useCallback((expectedKey: string) =>
     calibrationDecoderCurrent() && activeCalibrationKey(calibrationDecoderOwner.stream) === expectedKey,
     [calibrationDecoderCurrent, calibrationDecoderOwner])
@@ -634,24 +652,34 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       : DEFAULT_AUDIO_SETTINGS
     const active = featureEnabled && admitted && isAudioEnhancerActive(effectiveSettings)
     if (!active) {
+      const requested = isAudioEnhancerActive({ ...audioEnhancerSettings, audioDelayMs })
+      let resetFailed = false
       if (audioEnhancerRef.current?.isAttached()) {
-        try { audioEnhancerRef.current.apply(DEFAULT_AUDIO_SETTINGS) } catch {}
+        try { audioEnhancerRef.current.apply(DEFAULT_AUDIO_SETTINGS) } catch { resetFailed = true }
         if (!activeStream) audioEnhancerRef.current.suspend()
       }
+      publishAudioEnhancerApplication(calibrationDecoderOwner, resetFailed ? 'error' : featureEnabled && requested ? 'requested' : 'inactive')
       setDelayReadback({owner:calibrationDecoderOwner,value:null})
       return
     }
+    publishAudioEnhancerApplication(calibrationDecoderOwner, 'requested')
     if (!audioEnhancerRef.current) audioEnhancerRef.current = new AudioEnhancer()
     const enhancer = audioEnhancerRef.current
     if (!enhancer.isAttachedTo(video) && !enhancer.attach(video)) {
+      publishAudioEnhancerApplication(calibrationDecoderOwner, 'unavailable')
       setDelayReadback({owner:calibrationDecoderOwner,value:null})
       return
     }
-    try { enhancer.apply(effectiveSettings) } catch {}
+    try {
+      enhancer.apply(effectiveSettings)
+      publishAudioEnhancerApplication(calibrationDecoderOwner, 'graph-applied')
+    } catch {
+      publishAudioEnhancerApplication(calibrationDecoderOwner, 'error')
+    }
     return enhancer.observeDelayState(video, value => {
       if (calibrationDecoderCurrent()) setDelayReadback({owner:calibrationDecoderOwner,value})
     })
-  }, [audioEnhancerSettings, audioDelayMs, activeStream, playback.telemetryReady, calibrationDecoderCurrent, calibrationDecoderOwner])
+  }, [audioEnhancerSettings, audioDelayMs, activeStream, playback.telemetryReady, calibrationDecoderCurrent, calibrationDecoderOwner, publishAudioEnhancerApplication])
 
   useEffect(() => {
     return () => {
@@ -676,6 +704,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const isTimeshiftDelayed = timeshiftOffsetSecs > 0
 
   const beginStream = useCallback((item: ActiveStreamItem, mirrorOf?: ActiveStreamItem) => {
+    if (!item.isLive && !isProfileStoreMutationAllowed()) return
     const continued = mirrorOf ? progressAdmissionRef.current : undefined
     if (mirrorOf && (activeStreamRef.current !== mirrorOf || !continued?.isCurrent())) return
     if (item.sourceAdmission && !item.sourceAdmission()) return
@@ -713,6 +742,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setPipMode((mode) => (mode === 'hidden' ? 'docked' : mode))
 
     if (!isSameStream) {
+      retryCancelledRef.current = false
       if (!mirrorOf) {
         const empty = new Set<string>()
         attemptedServersRef.current = empty
@@ -783,6 +813,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     setActiveStream(null)
     setPipMode('hidden')
     setFallbackNotice(null)
+    retryCancelledRef.current = false
     setAttemptedServers(empty)
     setRetryAttempt(0)
     setRetryTimerRemaining(null)
@@ -807,7 +838,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const observeRetirement=nativeLiveAdmissionObserver()
     if(observeRetirement){
       const video=videoRef.current
-      let sourceOwner:Readonly<Record<string,boolean>>|null=null
+      let sourceOwner:Readonly<Record<string,boolean|string>>|null=null
       try { sourceOwner=activeStream.sourceAdmissionDiagnostics?.()??null } catch {}
       const receipt:NativeLiveAdmissionReceipt={
         event:'live-admission-retired',
@@ -842,12 +873,13 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const stream = activeStreamRef.current
-    if (!stream || stream.isLive || (vodProfileRef.current === store.activeProfile.id&&progressAdmissionRef.current?.isCurrent())) return
-    // A retained decoder belongs to the profile that opened it. New activity
-    // must come from an explicit Play/Resume by the new profile.
+    const admission = progressAdmissionRef.current
+    if (!stream || stream.isLive || (vodProfileRef.current === store.activeProfile.id && admission?.isCurrent())) return
+    // Pausing can synchronously admit a replacement through a media listener.
     videoRef.current?.pause()
+    if (activeStreamRef.current !== stream || progressAdmissionRef.current !== admission) return
     stopPlayback()
-  }, [store.activeProfile.id,speedProfileEpoch,stopPlayback])
+  }, [store.activeProfile.id,speedProfileEpoch,restoreGeneration,stopPlayback])
 
   const selectServer = useCallback((serverId: string) => {
     const prev=activeStreamRef.current
@@ -1010,7 +1042,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   const { recordStreamFailure, clearStreamFailure } = store
 
   const retry = useCallback(() => {
+    retryCancelledRef.current = false
     clearTimers()
+    setRetryAttempt(0)
     setRetryTimerRemaining(null)
     const stream = activeStreamRef.current
     const channelId = stream?.channel?.id || (stream?.ref?.startsWith('channel:') ? stream.ref.slice('channel:'.length) : null)
@@ -1039,6 +1073,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   }, [playback.state.status, playback.state.message, playback.state.canRetry, activeStream?.channel?.id, activeStream?.ref, recordStreamFailure, clearStreamFailure])
 
   const cancelRetry = useCallback(() => {
+    retryCancelledRef.current = true
     clearTimers()
     setRetryTimerRemaining(null)
     setRetryAttempt(MAX_RETRY_ATTEMPTS)
@@ -1048,7 +1083,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleOnline = () => {
       const currentPlayback = playbackRef.current
-      if (currentPlayback.state.status === 'error' && currentPlayback.state.canRetry) {
+      if (!retryCancelledRef.current && currentPlayback.state.status === 'error' && currentPlayback.state.canRetry) {
         if (retryIntervalRef.current) {
           window.clearInterval(retryIntervalRef.current)
           retryIntervalRef.current = 0
@@ -1193,6 +1228,22 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       syncLivePosition()
     }
 
+    const onSeeked = () => {
+      onSeekableChange()
+      const stream=activeStreamRef.current,admission=progressAdmissionRef.current,reporter=playbackRef.current
+      if(!stream||stream.isLive)return
+      const owns=()=>progressOwnerCurrent(admission,stream,el,reporter)
+      const measured=owns()?reporter.readOwnedProgress?.(el):null
+      if(!measured||!owns())return
+      currentTimeRef.current=measured.position
+      setCurrentTime(measured.position)
+      if(stream.ref&&owns()){
+        const position=Math.floor(measured.position)
+        lastSavedProgressSecRef.current=position
+        storeRef.current.setProgress(stream.ref,position,Math.floor(measured.duration))
+      }
+    }
+
     const onPlaying = () => {
       if (!currentMetadata()||el.paused || el.seeking || !Number.isFinite(el.currentTime)) return
       const stalled=stallOwnerRef.current
@@ -1234,7 +1285,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     el.addEventListener('loadedmetadata', onLoadedMetadata)
     el.addEventListener('durationchange', onDurationChange)
     el.addEventListener('progress', onSeekableChange)
-    el.addEventListener('seeked', onSeekableChange)
+    el.addEventListener('seeked', onSeeked)
     el.addEventListener('emptied', onSeekableChange)
     el.addEventListener('timeupdate', onSeekableChange)
     el.addEventListener('playing', onPlaying)
@@ -1248,7 +1299,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       el.removeEventListener('loadedmetadata', onLoadedMetadata)
       el.removeEventListener('durationchange', onDurationChange)
       el.removeEventListener('progress', onSeekableChange)
-      el.removeEventListener('seeked', onSeekableChange)
+      el.removeEventListener('seeked', onSeeked)
       el.removeEventListener('emptied', onSeekableChange)
       el.removeEventListener('timeupdate', onSeekableChange)
       el.removeEventListener('playing', onPlaying)
@@ -1282,12 +1333,9 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
       v.currentTime = target
       const confirmed=stream.isLive?null:reporter.readOwnedMetadata?.(v)
       if(!owns()||(!stream.isLive&&!confirmed))return
-      currentTimeRef.current = target
-      setCurrentTime(target)
-      if (stream.ref && !stream.isLive && confirmed && owns()) {
-        const pos = Math.floor(target)
-        lastSavedProgressSecRef.current = pos
-        storeRef.current.setProgress(stream.ref, pos, Math.floor(confirmed.duration))
+      if(stream.isLive){
+        currentTimeRef.current=target
+        setCurrentTime(target)
       }
     } catch {
       // Ignore if seeking fails
@@ -1625,6 +1673,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     aspectRatio,
     pictureSettings,
     audioEnhancerSettings,
+    audioEnhancerApplication,
     abLoop,
     watchdogState,
     streamOptions: streamOptionsList,
@@ -1689,6 +1738,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     aspectRatio,
     pictureSettings,
     audioEnhancerSettings,
+    audioEnhancerApplication,
     abLoop,
     watchdogState,
     streamOptionsList,
@@ -1768,6 +1818,7 @@ const FALLBACK_CONTEXT: UniversalPlaybackContextValue = {
   aspectRatio: 'auto',
   pictureSettings: DEFAULT_PICTURE_SETTINGS,
   audioEnhancerSettings: DEFAULT_AUDIO_SETTINGS,
+  audioEnhancerApplication: 'inactive',
   abLoop: DEFAULT_AB_LOOP,
   watchdogState: 'healthy',
   streamOptions: EMPTY_STREAM_OPTIONS,

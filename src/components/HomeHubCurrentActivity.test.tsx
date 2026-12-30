@@ -14,6 +14,7 @@ const decoder = {
   playbackState: { status: 'idle', message: null, canRetry: false } as PlaybackState,
   ready: false,
   hasCurrentTrackReport: false,
+  telemetryStateCurrent: true,
   lineup: new Map<string, Channel>(),
 }
 
@@ -98,6 +99,35 @@ it('uses only the current exact live video state, never a tune intent or an inel
   }
 })
 
+it('does not attribute a retired terminal telemetry status to the newly selected live channel', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const next = { ...owned, id: 'authored:next', name: 'Next station' }
+  const state = {
+    activeStream: { channel: next, title: next.name, streamUrl: next.streamUrl!, isLive: true },
+    playbackState: { status: 'unsupported', message: 'old decoder detail', canRetry: false } as PlaybackState,
+    ready: false,
+    hasCurrentTrackReport: false,
+    telemetryStateCurrent: false,
+  }
+  try {
+    for (const status of ['error', 'unsupported'] as const) {
+      state.playbackState = { status, message: 'old decoder detail', canRetry: false }
+      const { activityStatus } = presentHomeHubLivePlayback(state, id => id === next.id ? next : undefined)
+      await act(async () => root.render(<HomeHubCurrentActivity {...labels} activityStatus={activityStatus} />))
+      expect(host.querySelector('[aria-label="Live TV playback"] [role="status"]')?.textContent).toBe('Next station · Connecting')
+      expect(host.textContent).not.toContain('Playback unavailable')
+      expect(host.textContent).not.toContain('Playback failed')
+      expect(host.textContent).not.toContain('old decoder detail')
+    }
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('renders one accessible decoder status in the matching preview and keeps distinct/paused detail in Activity', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
@@ -109,6 +139,7 @@ it('renders one accessible decoder status in the matching preview and keeps dist
     playbackState: { status: 'playing', message: null, canRetry: false } as PlaybackState,
     ready: true,
     hasCurrentTrackReport: true,
+    telemetryStateCurrent: true,
   }
   const show = (preview: Channel) => {
     const { previewPlayback, activityStatus } = presentHomeHubLivePlayback(state, id => id === owned.id ? owned : undefined, preview)

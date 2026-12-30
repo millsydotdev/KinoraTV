@@ -44,6 +44,11 @@ impl UpdateBundleLane {
         self == Self::Staging || requested
     }
 
+    /// Staging has no signed manifest provenance yet; only production can query/install updates.
+    pub fn updates_enabled(self) -> bool {
+        self == Self::Production
+    }
+
     pub fn endpoint(
         self,
         requested: Option<&str>,
@@ -2148,6 +2153,9 @@ mod tests {
     fn installed_bundle_lane_pins_manifest_and_package_identity() {
         let prod = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora");
         let stage = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora.staging");
+        assert!(prod.updates_enabled());
+        assert!(!stage.updates_enabled());
+        assert!(!UpdateBundleLane::from_identifier("unknown").updates_enabled());
         assert_eq!(prod.endpoint(None, false).unwrap(), None);
         assert_eq!(
             stage.endpoint(None, false).unwrap().as_deref(),

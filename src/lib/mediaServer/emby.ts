@@ -1,3 +1,4 @@
+import { readVideoGenres } from './types'
 /**
  * Emby Media Server Client Adapter for Kinora.
  *
@@ -222,6 +223,7 @@ export class EmbyAdapter {
         title: String(it.Name || 'Untitled'),
         year,
         overview: typeof it.Overview === 'string' ? it.Overview : undefined,
+        genres: readVideoGenres(it.Genres, 'emby'),
         posterUrl,
         backdropUrl,
         rating: typeof it.CommunityRating === 'number' ? it.CommunityRating.toFixed(1) : null,

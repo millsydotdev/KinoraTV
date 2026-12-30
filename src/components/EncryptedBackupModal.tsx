@@ -419,8 +419,8 @@ export function EncryptedBackupModal({
       if(finishedSubtitle.status!=='ready'||finishedSubtitle.raw!==subtitleAppearance.raw)
         throw new Error('Current profile subtitle appearance changed or is unavailable. No vault file was created. Retry the export.')
       triggerBackupDownload(encryptedBuffer, 'kinora-vault')
-      recordBackupHistory('export', APP_VERSION, `Exported ${Array.isArray(nativeConfiguration.savedSources) ? nativeConfiguration.savedSources.length + ' sources' : 'browser profile data (native configuration excluded)'} and ${backupLibrary.favourites.length} favourites`,operation.owner.profileId)
-      toast('Encrypted backup (.kinorabackup) downloaded successfully.')
+      recordBackupHistory('export', APP_VERSION, `Download requested: ${Array.isArray(nativeConfiguration.savedSources) ? nativeConfiguration.savedSources.length + ' sources' : 'browser profile data (native configuration excluded)'} and ${backupLibrary.favourites.length} favourites`,operation.owner.profileId)
+      toast('Encrypted backup download requested.')
       close()
     } catch (err: unknown) {
       if(operation.current())setErrorMsg(err instanceof Error ? err.message : 'Encryption failed.')

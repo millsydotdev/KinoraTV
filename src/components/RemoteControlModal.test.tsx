@@ -407,6 +407,36 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).toContain('Test Phone')
   })
 
+  it('does not show a dispatched audit action as completed success', async () => {
+    vi.spyOn(nativeModule, 'getAuditLog').mockResolvedValue([
+      {
+        id: 'aud-success', timestamp: 1700000000, deviceId: 'dev-123', deviceName: 'Test Phone',
+        capability: 'RemoteControl', action: 'confirmed_action', details: '{}', status: 'success',
+      },
+      {
+        id: 'aud-dispatched', timestamp: 1700000001, deviceId: 'dev-123', deviceName: 'Test Phone',
+        capability: 'RemoteControl', action: 'queued_action', details: '{}', status: 'dispatched',
+      },
+    ])
+
+    await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+    const auditTabBtn = [...host.querySelectorAll<HTMLButtonElement>('.remote-tab-btn')]
+      .find((button) => button.textContent?.includes('Audit Log'))!
+    await act(async () => auditTabBtn.click())
+
+    const statusFor = (action: string) => {
+      const row = [...host.querySelectorAll<HTMLTableRowElement>('.audit-table tbody tr')]
+        .find((candidate) => candidate.textContent?.includes(action))!
+      return row.querySelector<HTMLTableCellElement>('td:last-child')!
+    }
+    const confirmedColor = statusFor('confirmed_action').style.color
+    const dispatchedColor = statusFor('queued_action').style.color
+    expect(statusFor('confirmed_action').textContent).toContain('success')
+    expect(statusFor('queued_action').textContent).toContain('dispatched')
+    expect(confirmedColor).toBe('#10b981')
+    expect(dispatchedColor).not.toBe(confirmedColor)
+  })
+
   it('allows renaming a trusted device inline and regenerating a 6-digit PIN', async () => {
     const mockDevice: nativeModule.TrustedDevice = {
       id: 'dev-456',

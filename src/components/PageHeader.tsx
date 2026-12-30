@@ -984,7 +984,7 @@ export function PageHeader({
           >
             <Icon name="grid" size={18} />
           </button>
-          {isDlnaCastingEnabled && (
+          {(isDlnaCastingEnabled || isConnected) && (
             <button
               type="button"
               className={`icon-btn header-cast-btn ${isConnected ? 'is-connected' : ''}`}
@@ -1012,8 +1012,8 @@ export function PageHeader({
       </div>
       {actions && <div className="header-page-actions" role="group" aria-label="Page actions">{actions}</div>}
       {tabs && <div className="page-header-tabs-row">{tabs}</div>}
-      {isDlnaCastingEnabled && castOpen && typeof document !== 'undefined' && createPortal(
-        <CastModal open={castOpen} onClose={() => setCastOpen(false)} />,
+      {(isDlnaCastingEnabled || isConnected) && castOpen && typeof document !== 'undefined' && createPortal(
+        <CastModal open={castOpen} onClose={() => setCastOpen(false)} discoveryEnabled={isDlnaCastingEnabled} />,
         document.body,
       )}
       {quickSearchOpen && typeof document !== 'undefined' && createPortal(

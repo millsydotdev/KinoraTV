@@ -84,7 +84,8 @@ export function parseAppInfo(raw: unknown): AppInfo {
     os: v.os,
     arch: v.arch,
     tauriVersion: v.tauriVersion,
-    commitHash: typeof v.commitHash === 'string' && /^[a-fA-F0-9]{8}$/.test(v.commitHash) ? v.commitHash : undefined,
+    commitHash: typeof v.commitHash === 'string' && /^(?:[a-fA-F0-9]{8}|[a-fA-F0-9]{40})$/.test(v.commitHash)
+      ? v.commitHash.slice(0, 8) : undefined,
     dataDir: typeof v.dataDir === 'string' && v.dataDir.length > 0 ? v.dataDir : undefined,
   }
 }
@@ -3182,7 +3183,12 @@ export async function loadNativePersonPortrait(owner:NativePersonPortraitOwner):
  */
 export async function fetchSubtitle(url: string, apiKey?: string | null): Promise<string | null> {
   if (!isTauri()) return null
-  return await invoke('fetch_subtitle', { url, apiKey: apiKey ?? null })
+  try {
+    return await invoke('fetch_subtitle', { url, apiKey: apiKey ?? null })
+  } catch (error) {
+    if (error instanceof Error) throw error
+    throw toIngestError(error, 'Could not fetch subtitles. Retry the search.')
+  }
 }
 
 /**
@@ -3192,10 +3198,15 @@ export async function fetchSubtitle(url: string, apiKey?: string | null): Promis
 export async function downloadOpensubtitlesFile(fileId: number, apiKey?: string | null): Promise<string | null> {
   if (!Number.isFinite(fileId) || fileId <= 0) return null
   if (!isTauri()) return null
-  return await invoke('download_opensubtitles_file', {
-    fileId: Math.floor(fileId),
-    apiKey: apiKey?.trim() || null,
-  })
+  try {
+    return await invoke('download_opensubtitles_file', {
+      fileId: Math.floor(fileId),
+      apiKey: apiKey?.trim() || null,
+    })
+  } catch (error) {
+    if (error instanceof Error) throw error
+    throw toIngestError(error, 'Could not download subtitles. Retry the download.')
+  }
 }
 
 /**
@@ -3369,7 +3380,7 @@ export async function checkForUpdates(
   allowPrereleases = false,
   force = false,
 ): Promise<UpdateCheckResult | null> {
-  if (!inNativeShell()) return null
+  if (!inNativeShell() || isStaging()) return null
   try {
     const payload: { endpoint?: string; allowPrereleases?: boolean; force?: boolean } = {}
     if (endpoint) payload.endpoint = endpoint
@@ -3474,6 +3485,7 @@ export async function installUpdate(
   expectedCommit?: string | null,
   allowPrereleases = false,
 ): Promise<UpdateInstallResult> {
+  if (isStaging()) return { success: false, error: 'Staging updates are disabled until a signed staging manifest is available.' }
   if (!inNativeShell()) {
     return { success: false, error: 'Cannot install updates in web preview.' }
   }
@@ -3709,7 +3721,7 @@ export async function saveLocalLibrary(library: LocalLibrary): Promise<LocalLibr
       else libs.push(library)
       localStorage.setItem('kinora.local_libraries.v1', JSON.stringify(libs))
     } catch {
-      // Ignore
+      throw new Error('Could not save local media folder.')
     }
     return library
   }
@@ -3725,7 +3737,7 @@ export async function deleteLocalLibrary(libraryId: string): Promise<boolean> {
         localStorage.setItem('kinora.local_libraries.v1', JSON.stringify(libs.filter((l) => l.id !== libraryId)))
       }
     } catch {
-      // Ignore
+      return false
     }
     return true
   }
@@ -3733,15 +3745,7 @@ export async function deleteLocalLibrary(libraryId: string): Promise<boolean> {
 }
 
 export async function scanLocalLibrary(libraryId: string): Promise<LocalScanResult> {
-  if (!isTauri()) {
-    return {
-      libraryId,
-      itemsIndexed: 0,
-      itemsRemoved: 0,
-      errors: [],
-      durationMs: 120,
-    }
-  }
+  if (!isTauri()) throw new Error('Local media scanning is only available in the native app.')
   return await invoke<LocalScanResult>('scan_local_library', { libraryId })
 }
 
@@ -3847,30 +3851,31 @@ export async function getLocalMediaCatalogue(options?: { requireReceipt?: boolea
   }
 }
 
-export async function getStorageVolumesInfo(): Promise<StorageVolumesSummary> {
-  if (!isTauri()) {
-    return {
-      volumes: [],
-      totalDiskBytes: 0,
-      availableDiskBytes: 0,
-      usedDiskBytes: 0,
-      percentUsed: 0,
-      mediaIndexedBytes: 0,
-      mediaItemCount: 0,
-    }
-  }
+function isStorageVolumesSummary(value: unknown): value is StorageVolumesSummary {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const summary = value as Record<string, unknown>
+  const bytes = (input: unknown): input is number => typeof input === 'number' && Number.isFinite(input) && input >= 0
+  const percent = (input: unknown): input is number => bytes(input) && input <= 100
+  return Array.isArray(summary.volumes) && summary.volumes.every((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+    const volume = entry as Record<string, unknown>
+    return typeof volume.id === 'string' && volume.id.length > 0 &&
+      typeof volume.mountPoint === 'string' && typeof volume.label === 'string' &&
+      bytes(volume.totalBytes) && bytes(volume.availableBytes) && bytes(volume.usedBytes) &&
+      percent(volume.percentUsed)
+  }) && bytes(summary.totalDiskBytes) && bytes(summary.availableDiskBytes) &&
+    bytes(summary.usedDiskBytes) && percent(summary.percentUsed) &&
+    bytes(summary.mediaIndexedBytes) && Number.isSafeInteger(summary.mediaItemCount) &&
+    (summary.mediaItemCount as number) >= 0
+}
+
+export async function getStorageVolumesInfo(): Promise<StorageVolumesSummary | null> {
+  if (!isTauri()) return null
   try {
-    return await invoke<StorageVolumesSummary>('get_storage_volumes_info')
+    const receipt = await invoke<unknown>('get_storage_volumes_info')
+    return isStorageVolumesSummary(receipt) ? receipt : null
   } catch {
-    return {
-      volumes: [],
-      totalDiskBytes: 0,
-      availableDiskBytes: 0,
-      usedDiskBytes: 0,
-      percentUsed: 0,
-      mediaIndexedBytes: 0,
-      mediaItemCount: 0,
-    }
+    return null
   }
 }
 

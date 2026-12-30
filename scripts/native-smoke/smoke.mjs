@@ -13,6 +13,10 @@ import { nativeControlActionableSource } from './control-readiness.mjs'
 import { initialPlaybackProbeScript, volumePlanScript, volumePointerReadyScript, volumeFocusedScript, volumeReceiptScript } from './initial-playback-trace.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
 import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateHevcFixture } from './format-evidence.mjs'
+import { installHevcFrameProbe } from './hevc-frame-probe.mjs'
+import { identifyNativeBinary } from './native-binary-identity.mjs'
+import { readOwnedProcessTree } from './owned-process-tree.mjs'
 const [, , app, phase, kind] = process.argv
 const historyWitness = process.env.KINORA_NATIVE_FRESH_HISTORY ?? 'real'
 if (!['real', 'legacy-probe'].includes(historyWitness) || (historyWitness === 'legacy-probe' && phase !== 'fresh')) {
@@ -122,6 +126,12 @@ if (phase === 'dvr-075') {
 const results = []
 const cspBeforeReload = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
+const nativeBinaryIdentity = await identifyNativeBinary(app)
+const launcherIdentity = {
+  pid: Number(process.env.KINORA_NATIVE_DRIVER_PID),
+  startTimeTicks: Number(process.env.KINORA_NATIVE_DRIVER_STARTTIME),
+}
+let measuredAppRoot = null
 const guideOrigin = isProfiling ? await readFixtureStart(fs.createReadStream(`${FX}/guide-big.xml.gz`)) : null
 const guideProof = {}
 const profileStartedAt = new Date().toISOString()
@@ -256,30 +266,38 @@ const capture = async (name) => {
 const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
-const rssSnapshot = () => { try {
-  const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,rss=,args=']).toString().trim().split('\n').map((line) => {
-    const [, pid, ppid, kb, command] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)/) ?? []
-    return pid ? [pid, ppid, command.split('/').at(-1), kb] : []
-  }).filter((row) => row.length)
-  const mine = new Set(rows.filter((r) => r[2] === 'kinora').map((r) => r[0]))
-  let added
-  do {
-    added = false
-    for (const [pid, ppid] of rows) if (mine.has(ppid) && !mine.has(pid)) { mine.add(pid); added = true }
-  } while (added)
-  const countProcEntries = (pid, folder) => { try { return fs.readdirSync(`/proc/${pid}/${folder}`).length } catch { return null } }
-  return rows.filter(([pid]) => mine.has(pid)).map(([pid, ppid, process, kb]) => ({
-    pid: Number(pid), ppid: Number(ppid), process, rssBytes: Number(kb) * 1024,
-    fdCount: countProcEntries(pid, 'fd'), threadCount: countProcEntries(pid, 'task'),
-  }))
-} catch { return [] } }
-const rss = () => rssSnapshot().map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
+const processOwnershipSnapshot = () => {
+  const snapshot = readOwnedProcessTree({
+    launcher: launcherIdentity,
+    executablePath: nativeBinaryIdentity.path,
+    expectedAppRoot: isProfiling || phase === 'soak' ? measuredAppRoot : null,
+  })
+  if (snapshot.status === 'owned' && (isProfiling || phase === 'soak') && !measuredAppRoot) {
+    measuredAppRoot = { pid: snapshot.root.pid, startTimeTicks: snapshot.root.startTimeTicks }
+  }
+  return snapshot
+}
+const rssSnapshot = () => {
+  const ownership = processOwnershipSnapshot()
+  return ownership.status === 'owned' ? ownership.processes : []
+}
+const rss = () => {
+  const ownership = processOwnershipSnapshot()
+  return ownership.status === 'owned'
+    ? ownership.processes.map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
+    : `unavailable (${ownership.reason})`
+}
 const rssSummary = summarizeProcessSamples
+const processOwnershipFailures = (samples) => samples.flatMap((sample) => sample.processOwnership?.status === 'owned'
+  ? []
+  : [`process ownership unavailable at ${sample.label ?? `${sample.elapsedSeconds ?? 0}s`}: ${sample.processOwnership?.reason ?? 'no receipt'}`])
 const recordProfileSample = (label) => {
-  const sample = { label, elapsedSeconds: Math.round((Date.now() - profileStarted) / 1000), processes: rssSnapshot() }
+  const ownership = processOwnershipSnapshot()
+  const sample = { label, elapsedSeconds: Math.round((Date.now() - profileStarted) / 1000), processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }
   profileSamples.push(sample)
   fs.writeFileSync(profileTrace, JSON.stringify({
     startedAt: profileStartedAt,
+    nativeBinaryIdentity,
     environment: { platform: process.platform, release: os.release(), architecture: os.arch(), cpu: os.cpus()[0]?.model ?? 'unknown' },
     guideProof,
     samples: profileSamples,
@@ -834,16 +852,18 @@ try {
     const v = 'document.querySelector("video.player-video")'
     const start = await js(`return ${v}.currentTime`); const began = Date.now()
     let worst = 0
-    const samples = [{ elapsedSeconds: 0, processes: rssSnapshot() }]
+    const ownership = processOwnershipSnapshot()
+    const samples = [{ elapsedSeconds: 0, processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }]
     const trace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/soak-${kind}-${Date.now()}.json`
-    const saveTrace = () => fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, samples, memoryByProcess: rssSummary(samples) }, null, 2))
+    const saveTrace = () => fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, nativeBinaryIdentity, samples, memoryByProcess: rssSummary(samples) }, null, 2))
     saveTrace()
     ok('the Kinora process RSS is measurable', samples[0].processes.some((p) => p.process === 'kinora'), rss())
     for (let at = 0; at < secs; at += 30) {
       await wait(30000)
       const t = await js(`return ${v}.currentTime`)
       const lag = (Date.now() - began) / 1000 - (t - start); worst = Math.max(worst, lag)
-      const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processes: rssSnapshot() }
+      const ownership = processOwnershipSnapshot()
+      const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }
       samples.push(sample)
       saveTrace()
       note(`after ${at + 30} s`, `position ${t.toFixed(1)}, behind ${lag.toFixed(1)} s, ${rss()}, status "${await status()}"`)
@@ -851,10 +871,12 @@ try {
     note('memory trace', trace)
     const memoryByProcess = rssSummary(samples)
     note('memory summary', JSON.stringify(memoryByProcess))
+    const ownershipFailures = processOwnershipFailures(samples)
+    ok('soak samples remain tied to the launched process tree', ownershipFailures.length === 0, ownershipFailures.join('; ') || 'all samples owned')
     if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
       const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
       if (budget.memory) {
-        const failures = evaluateMemoryBudget(memoryByProcess, budget.memory)
+        const failures = [...evaluateMemoryBudget(memoryByProcess, budget.memory), ...ownershipFailures]
         ok('memory performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
       }
     }
@@ -866,11 +888,40 @@ try {
     const v = 'document.querySelector("video.player-video")'
     await watch('Format fMP4')
     ok('fMP4/CMAF plays', !!(await playing(30000, 2)), await status())
-    await watch('Format HEVC')
-    const hevc = await playing(20000, 1)
-    note('HEVC on this system', hevc ? 'plays' : `does not play: ${await status()}`)
+    const priorSource = await js(`return ${v}?.currentSrc ?? ''`)
+    const fixtureLogPath = path.join(process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke', 'fixture.log')
+    const priorFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
+    const hevcId = await watch('Format HEVC')
+    const expectedSource = await until(`(() => { const v = ${v}; return v?.currentSrc && v.currentSrc !== ${JSON.stringify(priorSource)} ? v.currentSrc : null })()`)
+    const frameProbe = await js(`const install = ${installHevcFrameProbe.toString()}; const probe = install(${v}, arguments[0]); window.__hevcFrameProbe = probe; return { supported: probe.supported, expectedSource: probe.expectedSource }`, expectedSource)
+    const hevcTime = await playing(20000, 1)
+    const hevcMedia = await js(`return (() => { const v = ${v}; const q = v?.getVideoPlaybackQuality?.(); return { source: v?.currentSrc ?? '', readyState: v?.readyState ?? 0, width: v?.videoWidth ?? 0, height: v?.videoHeight ?? 0, decodedFrames: Math.max(q?.totalVideoFrames ?? 0, v?.webkitDecodedFrameCount ?? 0), paused: v?.paused ?? true } })()`)
     const support = await js(`return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')`)
-    ok('HEVC result agrees with what the system reports, or says why', !!hevc === support || (await status()).length > 0, `reported ${support}`)
+    const hevcRecovery = await js(`return (() => { const r = document.querySelector('[data-testid="player-recovery-stage"]'); return r ? { phase: r.dataset.recoveryPhase ?? '', diagnosis: r.querySelector('.recovery-diagnosis')?.textContent ?? '' } : null })()`)
+    const routeMatches = await js(`return location.pathname === ${JSON.stringify(`/watch/${encodeURIComponent('channel:' + hevcId)}`)}`)
+    const sourceFrame = await js(`return (() => { const v = ${v}; const p = window.__hevcFrameProbe; return { bound: Boolean(p?.observedSource && p.observedSource === v?.currentSrc), presentedFrames: p?.presentedFrames ?? 0, playheadSeconds: p?.playheadSeconds ?? 0 } })()`)
+    await js('window.__hevcFrameProbe?.cancel?.(); delete window.__hevcFrameProbe; return true')
+    const currentFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
+    const hevcFixtureRequested = currentFixtureLines.slice(priorFixtureLines.length).some((line) => {
+      const fields = line.split(' ')
+      return fields[1] === 'GET' && fields[2]?.split('?', 1)[0] === '/hevc/index.m3u8'
+    })
+    const hevcResult = evaluateHevcFixture({
+      mimeSupported: support,
+      sourceChanged: Boolean(hevcMedia.source && hevcMedia.source !== priorSource),
+      routeMatches,
+      fixtureRequested: hevcFixtureRequested,
+      playheadSeconds: Number(hevcTime ?? 0),
+      paused: hevcMedia.paused,
+      readyState: hevcMedia.readyState,
+      width: hevcMedia.width,
+      height: hevcMedia.height,
+      decodedFrames: hevcMedia.decodedFrames,
+      presentedCurrentSource: frameProbe.supported && sourceFrame.bound && sourceFrame.presentedFrames > 0 && sourceFrame.playheadSeconds > 1,
+      recoveryPhase: hevcRecovery?.phase ?? '',
+      diagnosis: hevcRecovery?.diagnosis ?? '',
+    })
+    ok('HEVC fixture decodes or is explicitly refused as unsupported', hevcResult.passed, `${hevcResult.outcome}; fixture request ${hevcFixtureRequested}; source changed ${hevcMedia.source !== priorSource}; selected route matches ${routeMatches}; current-source frame callback ${sourceFrame.bound}; MIME support ${support}; playhead ${hevcTime ?? 'no advance'}; frames ${hevcMedia.decodedFrames}; recovery ${hevcRecovery?.phase ?? 'none'}: ${hevcRecovery?.diagnosis ?? await status()}`)
     await watch('Format Alternate')
     ok('separate audio and subtitle renditions play', !!(await playing(30000, 1)), await status())
     await clickSel('[aria-label="Audio"]'); await wait(300)
@@ -2900,17 +2951,22 @@ try {
 } catch (e) {
   ok('script completed', false, String(e))
 } finally {
+  if (phase === 'formats') await js('window.__hevcFrameProbe?.cancel?.(); delete window.__hevcFrameProbe; return true').catch(() => {})
   if (isProfiling && process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
     try {
       const { memory } = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
       if (memory) {
-        const failures = evaluateGuideMemory(profileSamples, memory)
+        const failures = [...evaluateGuideMemory(profileSamples, memory), ...processOwnershipFailures(profileSamples)]
         ok('memory performance budget', failures.length === 0, failures.length ? 'See measured failures below' : 'Full recorded route within limits')
         for (const failure of failures) note('memory budget failure', failure)
       }
     } catch (error) {
       ok('memory performance budget', false, String(error))
     }
+  }
+  if (isProfiling) {
+    const ownershipFailures = processOwnershipFailures(profileSamples)
+    ok('profile samples remain tied to the launched process tree', ownershipFailures.length === 0, ownershipFailures.join('; ') || 'all samples owned')
   }
   await wd('DELETE', S).catch(() => {})
 }

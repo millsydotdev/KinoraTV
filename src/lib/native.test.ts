@@ -4,7 +4,7 @@ import {
   loadLocalMediaArtwork,
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, GuideFileAdmissionRetired, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, saveSourceIndexes, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedSourceIndex, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, saveSourceIndexes, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedSourceIndex, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult, saveLocalLibrary, deleteLocalLibrary, scanLocalLibrary
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -17,6 +17,36 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
+})
+
+it('does not report a browser local-library save when storage rejects the write', async () => {
+  const library = {
+    id: 'browser-fixture', name: 'Fixture library', mediaType: 'movies' as const,
+    folders: ['/fixture'], lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+  }
+  const setItem = vi.fn(() => { throw new Error('synthetic storage quota') })
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => '[]'), setItem })
+  await expect(saveLocalLibrary(library)).rejects.toThrow('Could not save local media folder.')
+  expect(setItem).toHaveBeenCalledOnce()
+})
+
+it('does not report a browser local-library delete when storage rejects the write', async () => {
+  const library = {
+    id: 'browser-fixture', name: 'Fixture library', mediaType: 'movies' as const,
+    folders: ['/fixture'], lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+  }
+  const setItem = vi.fn(() => { throw new Error('synthetic storage quota') })
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => JSON.stringify([library])), setItem })
+  await expect(deleteLocalLibrary(library.id)).resolves.toBe(false)
+  expect(setItem).toHaveBeenCalledOnce()
+})
+
+it('does not report a browser local-media scan as a successful empty scan', async () => {
+  shell.inside = false
+  await expect(scanLocalLibrary('browser-fixture')).rejects.toThrow(
+    'Local media scanning is only available in the native app.'
+  )
+  expect(shell.invoke).not.toHaveBeenCalled()
 })
 
 it('requires the actual native start-download status rather than normalizing a missing action receipt to queued', async () => {
@@ -390,6 +420,15 @@ describe('native boundary', () => {
     expect(parseAppInfo(valid)).toEqual(valid)
   })
 
+  it('normalizes a full GitHub SHA fallback to the short native build identity', () => {
+    const full = 'abcdef0123456789abcdef0123456789abcdef01'
+    expect(parseAppInfo({ ...valid, commitHash: full }).commitHash).toBe('abcdef01')
+    expect(parseAppInfo({ ...valid, commitHash: 'deadbeef' }).commitHash).toBe('deadbeef')
+    for (const invalid of ['abcdef0', 'abcdef012', 'abcdef0123456789abcdef0123456789abcdef0', 'abcdef0123456789abcdef0123456789abcdef012']) {
+      expect(parseAppInfo({ ...valid, commitHash: invalid }).commitHash).toBeUndefined()
+    }
+  })
+
   it('rejects malformed or unexpected responses', () => {
     expect(() => parseAppInfo(null)).toThrow()
     expect(() => parseAppInfo({ ...valid, profile: 'staging' })).toThrow()
@@ -483,11 +522,23 @@ describe('native boundary', () => {
     await expect(loadXtreamSeries('source-1', 'series-1')).rejects.toThrow('Kinora could not read this provider series.')
   })
 
-  it('does not report fabricated browser-host storage measurements', async () => {
-    await expect(getStorageVolumesInfo()).resolves.toEqual({
+  it('reports browser storage as unavailable instead of fabricating zero measurements', async () => {
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+  })
+
+  it('preserves a confirmed native zero while distinguishing malformed or unavailable storage reads', async () => {
+    shell.inside = true
+    const empty = {
       volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
       percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
-    })
+    }
+    shell.invoke.mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ ...empty, mediaItemCount: '0' })
+      .mockRejectedValueOnce(new Error('synthetic native storage refusal'))
+    await expect(getStorageVolumesInfo()).resolves.toEqual(empty)
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+    expect(shell.invoke.mock.calls).toEqual(Array.from({ length: 3 }, () => ['get_storage_volumes_info']))
   })
 
   it('distinguishes browser unavailability, native selection, cancellation, and picker errors', async () => {
@@ -2072,4 +2123,14 @@ it('requires a native acknowledgement for conditional source saves', async () =>
   expect(shell.invoke).toHaveBeenLastCalledWith('save_sources', { saved, checked: true, expected: saved })
   shell.inside = false
   await expect(saveSources(saved, undefined, true, saved)).rejects.toMatchObject({ code: 'storage' })
+})
+
+it('preserves structured subtitle provider failures for visible retry feedback', async () => {
+  const { fetchSubtitle, downloadOpensubtitlesFile } = await import('./native')
+  shell.inside = true
+  const failure = { code: 'http-status', message: 'OpenSubtitles subtitle download quota or rate limit reached (HTTP 429).' }
+  shell.invoke.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockRejectedValueOnce({ unexpected: 'private data' })
+  await expect(fetchSubtitle('https://api.opensubtitles.com/api/v1/subtitles')).rejects.toMatchObject(failure)
+  await expect(downloadOpensubtitlesFile(42, 'fixture-key')).rejects.toMatchObject(failure)
+  await expect(downloadOpensubtitlesFile(42)).rejects.toThrow('Could not download subtitles. Retry the download.')
 })

@@ -555,7 +555,7 @@ function RecordingsView() {
           : 'Could not confirm recording protection.')
       }
     } catch {
-      if (currentView()) toast('Could not update protection')
+      if (currentView()) toast('Could not confirm recording protection.')
     } finally {
       protectionPending.current.delete(rec.id)
     }

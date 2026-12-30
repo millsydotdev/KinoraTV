@@ -15,16 +15,36 @@ const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf
 const cargoLockPath = path.join(repoRoot, 'src-tauri', 'Cargo.lock');
 
 function readBuildCommit() {
-  const envSha = (process.env.GITHUB_SHA || '').trim();
-  if (/^[0-9a-f]{7,40}$/i.test(envSha)) return envSha.toLowerCase();
+  const envSha = process.env.GITHUB_SHA || '';
+  if (/^[0-9a-f]{40}$/i.test(envSha)) return envSha.toLowerCase();
   try {
-    return execSync('git rev-parse HEAD', { cwd: repoRoot, encoding: 'utf8' }).trim().toLowerCase();
+    const gitSha = execSync('git rev-parse HEAD', { cwd: repoRoot, encoding: 'utf8' }).trim();
+    return /^[0-9a-f]{40}$/i.test(gitSha) ? gitSha.toLowerCase() : 'unknown';
   } catch {
     return 'unknown';
   }
 }
 
+function readBuildTimestamp() {
+  const sourceDateEpoch = (process.env.SOURCE_DATE_EPOCH || '').trim();
+  if (/^\d+$/.test(sourceDateEpoch)) {
+    const date = new Date(Number(sourceDateEpoch) * 1000);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function stableSerialNumber(value) {
+  const namespace = Buffer.from('6ba7b8109dad11d180b400c04fd430c8', 'hex');
+  const digest = require('crypto').createHash('sha1').update(namespace).update(value).digest().subarray(0, 16);
+  digest[6] = (digest[6] & 0x0f) | 0x50;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = digest.toString('hex');
+  return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 const buildCommit = readBuildCommit();
+const buildTimestamp = readBuildTimestamp();
 
 const components = [];
 
@@ -85,10 +105,10 @@ if (fs.existsSync(cargoLockPath)) {
 const sbom = {
   bomFormat: 'CycloneDX',
   specVersion: '1.5',
-  serialNumber: `urn:uuid:${require('crypto').randomUUID()}`,
+  serialNumber: '',
   version: 1,
   metadata: {
-    timestamp: new Date().toISOString(),
+    timestamp: buildTimestamp,
     tools: [
       {
         vendor: 'millsydotdev',
@@ -106,6 +126,7 @@ const sbom = {
   },
   components
 };
+sbom.serialNumber = stableSerialNumber(JSON.stringify({ ...sbom, serialNumber: undefined }));
 
 const outputArg = process.argv[2];
 const outputPath = outputArg ? path.resolve(outputArg) : path.join(repoRoot, 'dist', 'bom.json');
@@ -113,4 +134,4 @@ const outputPath = outputArg ? path.resolve(outputArg) : path.join(repoRoot, 'di
 fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, JSON.stringify(sbom, null, 2), 'utf8');
 
-console.log(`[SBOM] Successfully generated CycloneDX SBOM with ${components.length} components: ${outputPath}`);
+console.log(`[SBOM] Successfully generated CycloneDX SBOM with ${components.length} components for ${buildCommit}: ${outputPath}`);

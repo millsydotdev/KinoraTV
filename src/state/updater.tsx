@@ -22,6 +22,7 @@ import {
 
 const STARTUP_CHECK_DELAY_MS = 12_000
 const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 hours
+export const STAGING_UPDATES_DISABLED_MESSAGE = 'Staging updates are disabled until a signed staging manifest is available.'
 
 function openUpdatesView() {
   if (typeof window === 'undefined') return
@@ -105,7 +106,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
   // Only fresh native app_info can confirm a post-restart receipt. No browser preview writes.
   useEffect(() => {
-    if (!inNativeShell()) return
+    if (!inNativeShell() || isStaging()) return
     const receipt = readPendingUpdateRaw()
     let active = true
     const generation = checkGenerationRef.current
@@ -122,7 +123,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [confirmInstalledVersion])
 
   const checkNow = useCallback(async (opts?: { force?: boolean; silent?: boolean }) => {
-    if (!inNativeShell() || checkInFlightRef.current || installInFlightRef.current) return
+    if (!inNativeShell() || isStaging() || checkInFlightRef.current || installInFlightRef.current) return
     const android = !isStaging() && typeof window !== 'undefined' ? (window as Window & { KinoraAndroidUpdates?: { isStoreManaged: () => boolean; check: (manual: boolean) => void } }).KinoraAndroidUpdates : undefined
     if (android) {
       if (!android.isStoreManaged()) android.check(!opts?.silent)
@@ -305,7 +306,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
 
   // Startup delayed check + periodic 6-hour background check + automatic reconnect recovery
   useEffect(() => {
-    if (!state.autoCheckEnabled || !inNativeShell()) return
+    if (!state.autoCheckEnabled || !inNativeShell() || isStaging()) return
 
     const startupTimer = window.setTimeout(() => {
       void checkNow({ force: false, silent: true })
@@ -353,6 +354,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setAutoCheckEnabled = useCallback((enabled: boolean) => {
+    if (isStaging()) return
     saveAutoCheckEnabled(enabled)
     setState((prev) => ({ ...prev, autoCheckEnabled: enabled }))
   }, [])
@@ -375,6 +377,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const downloadAndInstall = useCallback(async (): Promise<{ success: boolean; error?: string }> => {
+    if (isStaging()) return { success: false, error: STAGING_UPDATES_DISABLED_MESSAGE }
     if (installInFlightRef.current) {
       return { success: false, error: 'An update installation is already in progress.' }
     }
@@ -587,6 +590,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
   downloadAndInstallRef.current = downloadAndInstall
 
   const restartNow = useCallback(async () => {
+    if (isStaging()) return
     await restartApp()
   }, [])
 
@@ -596,7 +600,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
     state.stage === 'verifying' ||
     state.stage === 'installing'
 
-  const notificationVisible = useMemo(() => shouldShowUpdateNotification(state), [state])
+  const notificationVisible = useMemo(() => !isStaging() && shouldShowUpdateNotification(state), [state])
 
   const value = useMemo<UpdaterContextValue>(
     () => ({

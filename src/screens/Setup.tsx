@@ -87,7 +87,8 @@ export function Setup() {
   const setupBodyRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const orientation = window.matchMedia?.('(orientation: landscape)')
-    if (!orientation?.addEventListener) return
+    const viewport = window.visualViewport
+    if (!orientation?.addEventListener && !viewport?.addEventListener) return
     let frame = 0
     const keepActiveFieldInView = () => {
       window.cancelAnimationFrame(frame)
@@ -109,10 +110,14 @@ export function Setup() {
         })
       })
     }
-    orientation.addEventListener('change', keepActiveFieldInView)
+    orientation?.addEventListener('change', keepActiveFieldInView)
+    viewport?.addEventListener('resize', keepActiveFieldInView)
+    viewport?.addEventListener('scroll', keepActiveFieldInView)
     return () => {
       window.cancelAnimationFrame(frame)
-      orientation.removeEventListener('change', keepActiveFieldInView)
+      orientation?.removeEventListener('change', keepActiveFieldInView)
+      viewport?.removeEventListener('resize', keepActiveFieldInView)
+      viewport?.removeEventListener('scroll', keepActiveFieldInView)
     }
   }, [])
   const operationEpoch = useRef(0)

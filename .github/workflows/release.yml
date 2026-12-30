@@ -679,43 +679,107 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Stage A - Upload signed release assets, checksums and SBOM (excluding latest.json)
+      - name: Stage A - Preflight immutable release and upload signed assets (excluding latest.json)
+        id: release_assets
         if: steps.ver.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="v${{ steps.ver.outputs.version }}"
           TITLE="Kinora v${{ steps.ver.outputs.version }}"
           NOTES="${{ steps.ver.outputs.notes_file }}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Existing GitHub Release $TAG found: updating assets and release notes in place without altering the Git tag."
-            gh release delete-asset "$TAG" "Kinora.app.tar.gz" --yes 2>/dev/null || true
-            gh release delete-asset "$TAG" "Kinora.app.tar.gz.sig" --yes 2>/dev/null || true
-            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"
-          else
-            echo "Creating GitHub Release $TAG targeting ${{ github.sha }}."
-            EXTRA_ARGS=()
-            if [ "${{ steps.ver.outputs.is_prerelease }}" = "true" ]; then
-              EXTRA_ARGS+=(--prerelease)
-            fi
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          STATUS="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$TMP_DIR/release.json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          if [ "$STATUS" = "404" ]; then
+            printf '{"notFound":true}\n' > "$TMP_DIR/release.json"
+            PLAN="$(node scripts/release-publication-guard.cjs \
+              --tag "$TAG" --target-commit "${{ github.sha }}" \
+              --prerelease "${{ steps.ver.outputs.is_prerelease }}" \
+              --title "$TITLE" --notes-file "$NOTES" \
+              --expected-dir release-dist --release-json "$TMP_DIR/release.json" \
+              --download-dir "$TMP_DIR/empty-downloads")"
+            ACTION="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).action)' "$PLAN")"
+            EXTRA_ARGS=(--draft --verify-tag)
+            if [ "${{ steps.ver.outputs.is_prerelease }}" = "true" ]; then EXTRA_ARGS+=(--prerelease); fi
             gh release create "$TAG" --target "${{ github.sha }}" --title "$TITLE" --notes-file "$NOTES" "${EXTRA_ARGS[@]}"
-          fi
-
-          ASSETS=()
-          for f in release-dist/*; do
-            base=$(basename "$f")
-            if [ "$base" = "latest.json" ]; then
-              continue
+            mapfile -t ASSET_NAMES < <(node -e 'for (const name of JSON.parse(process.argv[1]).upload) process.stdout.write(`${name}\n`)' "$PLAN")
+            ASSET_PATHS=()
+            for name in "${ASSET_NAMES[@]}"; do ASSET_PATHS+=("release-dist/$name"); done
+            gh release upload "$TAG" "${ASSET_PATHS[@]}"
+          elif [ "$STATUS" = "200" ]; then
+            mkdir -p "$TMP_DIR/downloaded"
+            ASSET_COUNT="$(node -e 'const r=require(process.argv[1]); if(!Array.isArray(r.assets))process.exit(2); process.stdout.write(String(r.assets.length))' "$TMP_DIR/release.json")"
+            if [ "$ASSET_COUNT" -gt 0 ]; then gh release download "$TAG" --dir "$TMP_DIR/downloaded"; fi
+            PLAN="$(node scripts/release-publication-guard.cjs \
+              --tag "$TAG" --target-commit "${{ github.sha }}" \
+              --prerelease "${{ steps.ver.outputs.is_prerelease }}" \
+              --title "$TITLE" --notes-file "$NOTES" \
+              --expected-dir release-dist --release-json "$TMP_DIR/release.json" \
+              --download-dir "$TMP_DIR/downloaded")"
+            ACTION="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).action)' "$PLAN")"
+            if [ "$ACTION" = "resume-draft" ]; then
+              mapfile -t ASSET_NAMES < <(node -e 'for (const name of JSON.parse(process.argv[1]).upload) process.stdout.write(`${name}\n`)' "$PLAN")
+              if [ "${#ASSET_NAMES[@]}" -gt 0 ]; then
+                ASSET_PATHS=()
+                for name in "${ASSET_NAMES[@]}"; do ASSET_PATHS+=("release-dist/$name"); done
+                gh release upload "$TAG" "${ASSET_PATHS[@]}"
+              fi
             fi
-            ASSETS+=("$f")
-          done
+          else
+            echo "::error::Release API returned HTTP ${STATUS}; refusing to treat an API error as a new release."
+            exit 1
+          fi
+          echo "action=$ACTION" >> "$GITHUB_OUTPUT"
 
-          echo "Uploading ${#ASSETS[@]} release assets (before latest.json)..."
-          gh release upload "$TAG" "${ASSETS[@]}" --clobber
+      - name: Stage B0 - Verify and publish complete signed release assets
+        if: steps.ver.outputs.should_publish == 'true' && steps.release_assets.outputs.action != 'already-complete'
+        id: release_preflight
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ steps.ver.outputs.version }}"
+          TITLE="Kinora v${{ steps.ver.outputs.version }}"
+          NOTES="${{ steps.ver.outputs.notes_file }}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          STATUS="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$TMP_DIR/release.json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          if [ "$STATUS" != "200" ]; then echo "::error::Expected release object; API returned HTTP ${STATUS}."; exit 1; fi
+          mkdir -p "$TMP_DIR/downloaded"
+          gh release download "$TAG" --dir "$TMP_DIR/downloaded"
+          PLAN="$(node scripts/release-publication-guard.cjs \
+            --tag "$TAG" --target-commit "${{ github.sha }}" \
+            --prerelease "${{ steps.ver.outputs.is_prerelease }}" \
+            --title "$TITLE" --notes-file "$NOTES" \
+            --expected-dir release-dist --release-json "$TMP_DIR/release.json" \
+            --download-dir "$TMP_DIR/downloaded")"
+          ACTION="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).action)' "$PLAN")"
+          if [ "$ACTION" = "resume-draft" ]; then
+            MISSING="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).upload.length))' "$PLAN")"
+            if [ "$MISSING" != "0" ]; then echo "::error::Draft asset set is incomplete after upload; refusing publication."; exit 1; fi
+            RELEASE_ID="$(node -e 'process.stdout.write(String(require(process.argv[1]).id))' "$TMP_DIR/release.json")"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --method PATCH -F draft=false >/dev/null
+            ACTION="publish-manifest-only"
+          fi
+          case "$ACTION" in
+            publish-manifest-only|already-complete) echo "action=$ACTION" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unexpected release state before HTTP verification: ${ACTION}."; exit 1 ;;
+          esac
 
       - name: Stage B - Verify HTTP 200 reachability of all asset URLs before publishing latest.json
-        if: steps.ver.outputs.should_publish == 'true'
+        if: steps.ver.outputs.should_publish == 'true' && steps.release_assets.outputs.action != 'already-complete'
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           URLS=$(TAG="$TAG" node -e '
@@ -739,12 +803,43 @@ jobs:
           echo "All platform updater assets, checksums, and SBOM verified reachable (HTTP 200)."
 
       - name: Stage C - Publish latest.json updater manifest last
-        if: steps.ver.outputs.should_publish == 'true'
+        if: steps.ver.outputs.should_publish == 'true' && steps.release_assets.outputs.action != 'already-complete'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="v${{ steps.ver.outputs.version }}"
-          gh release upload "$TAG" release-dist/latest.json --clobber
+          TITLE="Kinora v${{ steps.ver.outputs.version }}"
+          NOTES="${{ steps.ver.outputs.notes_file }}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          STATUS="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+            --output "$TMP_DIR/release.json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          if [ "$STATUS" != "200" ]; then echo "::error::Expected published release before latest.json; API returned HTTP ${STATUS}."; exit 1; fi
+          mkdir -p "$TMP_DIR/downloaded" "$TMP_DIR/manifest-readback"
+          gh release download "$TAG" --dir "$TMP_DIR/downloaded"
+          PLAN="$(node scripts/release-publication-guard.cjs \
+            --tag "$TAG" --target-commit "${{ github.sha }}" \
+            --prerelease "${{ steps.ver.outputs.is_prerelease }}" \
+            --title "$TITLE" --notes-file "$NOTES" \
+            --expected-dir release-dist --release-json "$TMP_DIR/release.json" \
+            --download-dir "$TMP_DIR/downloaded")"
+          ACTION="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).action)' "$PLAN")"
+          if [ "$ACTION" = "publish-manifest-only" ]; then
+            gh release upload "$TAG" release-dist/latest.json
+          elif [ "$ACTION" != "already-complete" ]; then
+            echo "::error::Refusing latest.json upload from release state ${ACTION}."
+            exit 1
+          fi
+          gh release download "$TAG" latest.json --dir "$TMP_DIR/manifest-readback"
+          cmp --silent release-dist/latest.json "$TMP_DIR/manifest-readback/latest.json" || {
+            echo "::error::Downloaded latest.json bytes do not match the verified candidate."
+            exit 1
+          }
           MANIFEST_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/latest.json"
           echo "Verifying live manifest at $MANIFEST_URL"
           LIVE_JSON=$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$MANIFEST_URL")
@@ -759,7 +854,7 @@ jobs:
           ' "$LIVE_JSON"
 
       - name: Stage D - Dispatch AUR and Flathub store publish workflow
-        if: steps.ver.outputs.should_publish == 'true' && steps.ver.outputs.is_prerelease == 'false'
+        if: steps.ver.outputs.should_publish == 'true' && steps.ver.outputs.is_prerelease == 'false' && steps.release_assets.outputs.action != 'already-complete'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AUR_ENABLED: ${{ vars.AUR_PUBLISH_ENABLED == 'true' && 'true' || 'false' }}

@@ -17,6 +17,7 @@ import {
   loadMetadataConfig,
   searchMovieMetadata,
   searchSeriesMetadata,
+  searchSeriesMetadataWithTvmazeStatus,
   searchExactArtworkMetadata,
   normalizeArtworkImdbId,
   type MovieMetadataDetails,
@@ -258,6 +259,8 @@ export interface EnrichmentProgress {
   succeeded: number
   failed: number
   ambiguous: number
+  providerWarnings: number
+  skipped: number
   currentStage: string
   lastEnrichedTime?: number
 }
@@ -280,6 +283,8 @@ export interface EnrichmentCandidate {
   imdbId?: string
   type: 'movie' | 'series' | 'episode' | 'programme'
 }
+
+type SingleCandidateEnrichmentOutcome = 'enriched' | 'no-match' | 'not-stored' | 'failed'
 
 interface PendingArtworkEnrichment {
   candidate: EnrichmentCandidate
@@ -333,6 +338,8 @@ class ContentArtworkEngine {
     succeeded: 0,
     failed: 0,
     ambiguous: 0,
+    providerWarnings: 0,
+    skipped: 0,
     currentStage: 'Idle',
   }
 
@@ -560,7 +567,7 @@ class ContentArtworkEngine {
       }
       this.onDemandAttempted.set(next.attemptKey, Date.now())
       void this.enrichSingleCandidate(next.candidate)
-        .then(next.resolve, () => next.resolve(false))
+        .then(outcome => next.resolve(outcome === 'enriched'), () => next.resolve(false))
         .finally(() => {
           this.onDemandRunning--
           this.onDemandRequests.delete(next.attemptKey)
@@ -581,12 +588,12 @@ class ContentArtworkEngine {
       : searchSeriesMetadata(item.title, item.year, { imdbId: item.imdbId })
   }
 
-  private async enrichSingleCandidate(item: EnrichmentCandidate): Promise<boolean> {
-    if (this.playbackActive) return false
+  private async enrichSingleCandidate(item: EnrichmentCandidate): Promise<SingleCandidateEnrichmentOutcome> {
+    if (this.playbackActive) return 'not-stored'
     try {
       const results = await this.searchEnrichment(item)
 
-      if (results.length === 0) return false
+      if (results.length === 0) return 'no-match'
 
       const prior = new Map<string, ArtworkRecord | undefined>()
       for (const res of results) {
@@ -619,7 +626,7 @@ class ContentArtworkEngine {
         if (accepted && !prior.has(key)) prior.set(key, previous)
       }
 
-      if (!prior.size) return false
+      if (!prior.size) return 'no-match'
       if (!this.persistToStorage([...prior.keys()])) {
         for (const [key, record] of prior) {
           if (record) this.registry.set(key, record)
@@ -627,12 +634,12 @@ class ContentArtworkEngine {
         }
         // A write refusal may be retried immediately without waiting out provider backoff.
         this.onDemandAttempted.delete(`${item.type}:${item.id}${isSourceQualifiedArtworkIdentity(item.id) ? `:${normalizeArtworkImdbId(item.imdbId)}` : ''}`)
-        return false
+        return 'not-stored'
       }
       this.notifyArtworkSubscribers()
-      return true
+      return 'enriched'
     } catch {
-      return false
+      return 'failed'
     }
   }
 
@@ -1727,6 +1734,8 @@ class ContentArtworkEngine {
       succeeded: 0,
       failed: 0,
       ambiguous: 0,
+      providerWarnings: 0,
+      skipped: 0,
       currentStage: 'Discovering un-enriched media and programme titles...',
     }
     if (onProgress) onProgress(this.enrichmentState)
@@ -1825,11 +1834,28 @@ class ContentArtworkEngine {
           this.enrichmentState.currentStage = `Enriching: ${item.title}`
           try {
             if (isSourceQualifiedArtworkIdentity(item.id)) {
-              if (await this.enrichSingleCandidate(item)) this.enrichmentState.succeeded++
+              const outcome = await this.enrichSingleCandidate(item)
+              if (outcome === 'enriched') this.enrichmentState.succeeded++
+              else if (outcome === 'failed') this.enrichmentState.failed++
               else this.enrichmentState.ambiguous++
               return
             }
-            const results = await this.searchEnrichment(item)
+            let results
+            if (item.type === 'series') {
+              const outcome = await searchSeriesMetadataWithTvmazeStatus(item.title, item.year, {
+                imdbId: item.imdbId,
+                thetvdbId: undefined,
+              })
+              if (this.cancelRequested) return
+              if (outcome.retired) {
+                this.enrichmentState.skipped++
+                return
+              }
+              if (outcome.tvmazeFailure) this.enrichmentState.providerWarnings++
+              results = outcome.results
+            } else {
+              results = await this.searchEnrichment(item)
+            }
 
             if (results.length > 0) {
               let stored = false
@@ -1867,7 +1893,7 @@ class ContentArtworkEngine {
               this.enrichmentState.ambiguous++
             }
           } catch {
-            this.enrichmentState.failed++
+            if (!this.cancelRequested) this.enrichmentState.failed++
           } finally {
             this.enrichmentState.processed++
           }
@@ -1883,8 +1909,23 @@ class ContentArtworkEngine {
 
     this.enrichmentState.isRunning = false
     this.enrichmentState.isPaused = false
-    this.enrichmentState.lastEnrichedTime = Date.now()
-    this.enrichmentState.currentStage = `Complete. Processed ${this.enrichmentState.processed} titles (${this.enrichmentState.succeeded} enriched).`
+    if (this.cancelRequested) {
+      this.enrichmentState.currentStage = 'Enrichment cancelled.'
+    } else {
+      this.enrichmentState.lastEnrichedTime = Date.now()
+      const statusCounts = [
+        `${this.enrichmentState.succeeded} enriched`,
+        ...(this.enrichmentState.failed > 0 ? [`${this.enrichmentState.failed} failed`] : []),
+        ...(this.enrichmentState.providerWarnings > 0 ? [`${this.enrichmentState.providerWarnings} provider warning${this.enrichmentState.providerWarnings === 1 ? '' : 's'}`] : []),
+        ...(this.enrichmentState.skipped > 0 ? [`${this.enrichmentState.skipped} skipped`] : []),
+      ].join(', ')
+      const hasWarnings = this.enrichmentState.providerWarnings > 0 || this.enrichmentState.skipped > 0
+      this.enrichmentState.currentStage = this.enrichmentState.failed > 0
+        ? `Completed with errors${hasWarnings ? ' and warnings' : ''}. Processed ${this.enrichmentState.processed} titles (${statusCounts}).`
+        : hasWarnings
+          ? `Completed with warnings. Processed ${this.enrichmentState.processed} titles (${statusCounts}).`
+          : `Complete. Processed ${this.enrichmentState.processed} titles (${statusCounts}).`
+    }
     this.persistToStorage()
     this.notifyArtworkSubscribers()
     if (onProgress) onProgress(this.enrichmentState)

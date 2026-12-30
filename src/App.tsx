@@ -69,7 +69,7 @@ import { hydrateTraktConfig, performTraktSync, collectTraktLocalWatched } from '
 import { registerCommandHandler } from './lib/commands'
 import { kinoraCapabilities, type LiveProgrammeHit, type MediaSearchHit } from './lib/capabilities'
 import { getAllReleases, getReleaseByVersion } from './lib/changelog'
-import { executeInputAction, initGlobalRemoteNav, restoreRouteFocus, saveRouteFocus } from './lib/remoteNav'
+import { executeInputAction, initGlobalRemoteNav, saveRouteFocus, scheduleRouteFocusRestore } from './lib/remoteNav'
 import {
   getEffectiveInputProfile,
   getLastInputSource,
@@ -712,15 +712,14 @@ function Shell() {
       restoreFrame = window.requestAnimationFrame(restoreScroll)
     }
     restoreScroll()
-    const timer = setTimeout(() => {
-      // An active control can own focus during a query-string update or delayed route restore.
-      if (document.activeElement?.closest('[data-preserve-route-focus]')) return
-      // When a scroll position is being restored, a fallback focus must not jump the page.
-      restoreRouteFocus(pathname, { revealFallback: saved === undefined || saved <= 0 })
-    }, 80)
+    // A destination control focused after the route commits owns focus before this fallback runs.
+    const cancelFocusRestore = scheduleRouteFocusRestore(pathname, {
+      revealFallback: saved === undefined || saved <= 0,
+      delay: 80,
+    })
     return () => {
       saveRouteFocus(pathname)
-      clearTimeout(timer)
+      cancelFocusRestore()
       if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame)
     }
   }, [pathname, navigationType])

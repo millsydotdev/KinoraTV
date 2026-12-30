@@ -12,6 +12,7 @@ import { useToast } from '../components/Toast'
 import { useStore } from '../state/store'
 import { inNativeShell } from '../lib/native'
 import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
+import { isExternalItemKidSafe } from '../lib/kidsMode'
 import { verifiedPodcastAuthor, type PodcastEpisode, type PodcastSubscription } from '../lib/podcast/types'
 import {
   canSavePodcastQueue,
@@ -66,6 +67,7 @@ export function PodcastsScreen() {
 
   const needle=episodeQuery.trim().toLocaleLowerCase()
   const unplayedInbox=ownerRows.flatMap(({sub,receipt})=>receipt.episodes.flatMap(ep=>{
+    if(store.isKidsMode&&!isExternalItemKidSafe(ep.title,null,ep.description))return []
     const prog=getEpisodePlaybackProgress(ep.id,profileId)
     if(prog?.isFinished||needle&&![ep.title,sub.title,verifiedPodcastAuthor(sub)].some(text=>text?.toLocaleLowerCase().includes(needle)))return []
     const parsedMs=ep.publishedDate?Date.parse(ep.publishedDate):0
@@ -86,6 +88,10 @@ export function PodcastsScreen() {
 
   type Receipt=NonNullable<ReturnType<typeof capturePodcastEpisodeReceipt>>
   const inboxOwnerCurrent=(receipt:Receipt,ep:PodcastEpisode)=>{
+    if(store.isKidsMode&&!isExternalItemKidSafe(ep.title,null,ep.description)){
+      toast('This podcast episode is not eligible in Kids Mode.')
+      return false
+    }
     const valid=profileOwner()&&receipt.current()&&receipt.episodes.some(item=>JSON.stringify(item)===JSON.stringify(ep))
     if(!valid)toast('Saved podcast source changed. Refresh to load its current episodes.')
     return valid

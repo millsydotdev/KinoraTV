@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BooksScreen } from './BooksScreen'
 
@@ -17,6 +17,7 @@ const { cachedFiles, shelf, progressByProfile, store, nativeShell, catalogs, cac
     setupStatus: 'idle',
     setupStep: '',
     setupCompletedSteps: [],
+    isKidsMode: false,
   },
   nativeShell: { current: false },
   catalogs: [{ id: 'fixture-catalog', name: 'Fixture Catalogue', url: 'https://books.example.test/opds', isDefault: true }],
@@ -118,17 +119,20 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
   let host: HTMLDivElement
   let root: Root
 
+  function RouteProbe() { const location=useLocation(); return <output data-testid="book-route">{location.pathname+location.search}</output> }
+
   const mount = async (path = '/books', downloadId?: string) => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => root.render(<MemoryRouter initialEntries={[downloadId ? { pathname: path, state: { bookDownloadId: downloadId } } : path]}><BooksScreen /></MemoryRouter>))
+    await act(async () => root.render(<MemoryRouter initialEntries={[downloadId ? { pathname: path, state: { bookDownloadId: downloadId } } : path]}><RouteProbe /><BooksScreen /></MemoryRouter>))
   }
 
   beforeEach(() => {
     ownerEpoch.current=0
     shelfDenied.current=false
     store.activeProfile = { id: 'profile-reader' }
+    store.isKidsMode=false
     store.prefs.contextualGuidance = true
     cachedFiles.clear()
     shelf.clear()
@@ -1006,6 +1010,60 @@ describe('BooksScreen OPDS bookshelf persistence', () => {
     expect(shelf.get('profile-other')).toEqual([peer])
     expect(cachedFiles.get('profile-reader:'+entry.id)).toBe(cached)
     expect(toast).toHaveBeenCalledWith(expect.stringContaining('Saved bookshelf records changed'),expect.any(Object))
+  })
+
+
+  it('opens a current owner-bound Discover book intent for its exact profile epoch', async () => {
+    const entry = { id:'book-bound', title:'Current Owner Book', author:'Reader', format:'epub' as const,
+      addedAt:'2026-12-01T00:00:00.000Z',lastOpenedAt:'2026-12-07T00:00:00.000Z',hasCachedFile:true }
+    shelf.set('profile-reader',[entry])
+    cachedFiles.set('profile-reader:book-bound',new File(['current owner bytes'],'book-bound.epub'))
+    parseLocalBookFile.mockResolvedValue({id:'epub:bound',title:'Current Owner Book',author:'Reader',format:'epub',chapters:[{title:'Chapter 1',content:['Saved text.']}]})
+    await mount('/books?open=book-bound&openProfile=profile-reader&openEpoch=0&fixture=preserved')
+    await vi.waitFor(()=>expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('book-bound'))
+    expect(host.querySelector('[data-testid="book-route"]')?.textContent).toBe('/books?fixture=preserved')
+  })
+
+  it('blocks an adult-title bookshelf route in Kids Mode before reading its cached file',async()=>{
+    const entry={id:'book-kids-blocked',title:'Fixture horror stories',author:'Reader',format:'epub' as const,
+      addedAt:'2026-12-01T00:00:00.000Z',lastOpenedAt:'2026-12-07T00:00:00.000Z',hasCachedFile:true}
+    store.isKidsMode=true
+    shelf.set('profile-reader',[entry])
+    cachedFiles.set('profile-reader:book-kids-blocked',new File(['fixture bytes'],'book.epub'))
+    await mount('/books?open=book-kids-blocked&openProfile=profile-reader&openEpoch=0')
+    await vi.waitFor(()=>expect(host.querySelector('[data-testid="book-route"]')?.textContent).toBe('/books'))
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(loadCachedBookFile).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('This saved book is not eligible in Kids Mode.')
+  })
+
+  it('keeps an eligible unscoped legacy book route available in Kids Mode',async()=>{
+    const entry={id:'book-kids-safe',title:'Fixture family stories',author:'Reader',format:'epub' as const,
+      addedAt:'2026-12-01T00:00:00.000Z',lastOpenedAt:'2026-12-07T00:00:00.000Z',hasCachedFile:true}
+    store.isKidsMode=true
+    shelf.set('profile-reader',[entry])
+    cachedFiles.set('profile-reader:book-kids-safe',new File(['fixture bytes'],'book.epub'))
+    parseLocalBookFile.mockResolvedValue({id:'epub:kids-safe',title:entry.title,author:entry.author,format:'epub',chapters:[{title:'Chapter 1',content:['Fixture text.']}]})
+    await mount('/books?open=book-kids-safe')
+    await vi.waitFor(()=>expect(host.querySelector('[data-testid="reader"]')?.getAttribute('data-book-id')).toBe('book-kids-safe'))
+  })
+
+  it('consumes stale Discover open intent before a different profile can open its same-ID book', async () => {
+    const origin = {id:'book-same-id',title:'Origin Book',author:'Origin',format:'epub' as const,
+      addedAt:'2026-12-01T00:00:00.000Z',lastOpenedAt:'2026-12-07T00:00:00.000Z',hasCachedFile:true}
+    const peer = {...origin,title:'Peer Book',author:'Peer'}
+    shelf.set('profile-reader',[])
+    await mount('/books?open=book-same-id&openProfile=profile-reader&openEpoch=0')
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+
+    shelf.set('profile-peer',[peer])
+    cachedFiles.set('profile-peer:book-same-id',new File(['peer bytes'],'peer.epub'))
+    store.activeProfile={id:'profile-peer'}
+    ownerEpoch.current++
+    await act(async()=>root.render(<MemoryRouter initialEntries={['/books?open=book-same-id&openProfile=profile-reader&openEpoch=0']}><RouteProbe/><BooksScreen/></MemoryRouter>))
+    await vi.waitFor(()=>expect(host.querySelector('[data-testid="book-route"]')?.textContent).toBe('/books'))
+    expect(host.querySelector('[data-testid="reader"]')).toBeNull()
+    expect(loadCachedBookFile).not.toHaveBeenCalled()
   })
 
   it('opens a Bookshelf search result directly in Reader', async () => {

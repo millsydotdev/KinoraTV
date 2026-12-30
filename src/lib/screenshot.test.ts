@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
+import { getClipboardHostFlight, writeClipboardText } from './clipboard'
 import {
   captureVideoFrame,
   copyFrameToClipboard,
@@ -98,6 +99,35 @@ describe('screenshot engine', () => {
       const success = await copyFrameToClipboard(blob)
 
       expect(success).toBe(false)
+    })
+
+    it('does not start an image write while a text clipboard lease is held, then releases its own lease after settling', async () => {
+      let settleText!: () => void
+      const writeText = vi.fn(() => new Promise<void>((resolve) => { settleText = resolve }))
+      const writeImage = vi.fn().mockResolvedValue(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText, write: writeImage },
+        writable: true,
+        configurable: true,
+      })
+      globalThis.ClipboardItem = class MockClipboardItem {
+        constructor(_data: any) {}
+      } as any
+
+      const textWrite = writeClipboardText('synthetic text fixture')
+      expect(getClipboardHostFlight()).not.toBeNull()
+
+      const blob = new Blob(['image bytes'], { type: 'image/png' })
+      await expect(copyFrameToClipboard(blob)).resolves.toBe(false)
+      expect(writeImage).not.toHaveBeenCalled()
+
+      settleText()
+      await expect(textWrite).resolves.toBe(true)
+      expect(getClipboardHostFlight()).toBeNull()
+
+      await expect(copyFrameToClipboard(blob)).resolves.toBe(true)
+      expect(writeImage).toHaveBeenCalledTimes(1)
+      expect(getClipboardHostFlight()).toBeNull()
     })
   })
 

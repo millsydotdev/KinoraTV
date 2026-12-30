@@ -7,9 +7,12 @@ import {
   isGenericOrPromoGraphic,
   artworkEngine,
   type ArtworkRecord,
+  type EnrichmentCandidate,
+  type EnrichmentProgress,
   type TrackedAuditArtworkType,
 } from './artworkEngine'
-import { DEFAULT_METADATA_CONFIG, saveMetadataConfig } from './metadataProviders'
+import { DEFAULT_METADATA_CONFIG, loadMetadataConfig, saveMetadataConfig } from './metadataProviders'
+import * as metadataProviders from './metadataProviders'
 import * as native from '../lib/native'
 import type { Channel, Programme, XtreamTitle } from './types'
 import { movies as demoMovies, series as demoSeries } from './catalog'
@@ -454,6 +457,484 @@ describe('Content Artwork Engine - Asset Type Separation & Completeness Audit', 
     expect(states.some((state) => state.currentStage.includes('Complete'))).toBe(false)
 
     unsubscribe()
+  })
+
+  it('reports failed artwork enrichment in the terminal feedback instead of plain completion', async () => {
+    const previousConfig = loadMetadataConfig()
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockImplementation(async (title) => {
+      if (title === 'Synthetic Enrichment Failure') throw new Error('Synthetic provider failure')
+      return []
+    })
+    const searchSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockResolvedValue({ results: [], tvmazeFailure: null, retired: false })
+    saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      movieProviderPriority: ['tmdb'],
+      seriesProviderPriority: ['tmdb'],
+    })
+
+    const states: { currentStage: string; failed: number; processed: number }[] = []
+    const unsubscribe = artworkEngine.subscribe((progress) => {
+      states.push({
+        currentStage: progress.currentStage,
+        failed: progress.failed,
+        processed: progress.processed,
+      })
+    })
+
+    try {
+      await artworkEngine.runEnrichment(undefined, [{
+        id: 'movie:synthetic-enrichment-failure',
+        title: 'Synthetic Enrichment Failure',
+        type: 'movie',
+      }])
+
+      expect(states.at(-1)?.failed).toBe(1)
+      expect(states.at(-1)?.processed).toBeGreaterThanOrEqual(1)
+      expect(states.at(-1)?.currentStage).toContain('1 failed')
+      expect(states.at(-1)?.currentStage).toContain('with errors')
+    } finally {
+      unsubscribe()
+      searchMovie.mockRestore()
+      searchSeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('counts source-qualified provider exceptions as failed instead of ambiguous', async () => {
+    const previousConfig = loadMetadataConfig()
+    const searchExact = vi.spyOn(metadataProviders, 'searchExactArtworkMetadata').mockRejectedValue(new Error('Synthetic exact provider failure'))
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockResolvedValue({ results: [], tvmazeFailure: null, retired: false })
+    saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      movieProviderPriority: ['tmdb'],
+      seriesProviderPriority: ['tmdb'],
+    })
+
+    const states: { currentStage: string; failed: number; ambiguous: number; succeeded: number; totalEligible: number }[] = []
+    const unsubscribe = artworkEngine.subscribe((progress) => {
+      states.push({
+        currentStage: progress.currentStage,
+        failed: progress.failed,
+        ambiguous: progress.ambiguous,
+        succeeded: progress.succeeded,
+        totalEligible: progress.totalEligible,
+      })
+    })
+
+    try {
+      await artworkEngine.runEnrichment(undefined, [{
+        id: 'movie:xt:synthetic-source:42',
+        title: 'Synthetic Source Movie',
+        type: 'movie',
+        imdbId: 'tt1234567',
+      }])
+
+      const terminal = states.at(-1)!
+      expect(terminal.failed).toBe(1)
+      expect(terminal.succeeded).toBe(0)
+      expect(terminal.ambiguous).toBe(terminal.totalEligible - 1)
+      expect(terminal.currentStage).toContain('1 failed')
+      expect(terminal.currentStage).toContain('with errors')
+    } finally {
+      unsubscribe()
+      searchExact.mockRestore()
+      searchMovie.mockRestore()
+      searchSeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('keeps source-qualified empty provider results ambiguous rather than failed', async () => {
+    const previousConfig = loadMetadataConfig()
+    const searchExact = vi.spyOn(metadataProviders, 'searchExactArtworkMetadata').mockResolvedValue([])
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockResolvedValue({ results: [], tvmazeFailure: null, retired: false })
+    saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      movieProviderPriority: ['tmdb'],
+      seriesProviderPriority: ['tmdb'],
+    })
+
+    const states: { currentStage: string; failed: number; ambiguous: number; succeeded: number; totalEligible: number }[] = []
+    const unsubscribe = artworkEngine.subscribe((progress) => {
+      states.push({
+        currentStage: progress.currentStage,
+        failed: progress.failed,
+        ambiguous: progress.ambiguous,
+        succeeded: progress.succeeded,
+        totalEligible: progress.totalEligible,
+      })
+    })
+
+    try {
+      await artworkEngine.runEnrichment(undefined, [{
+        id: 'movie:xt:synthetic-source:43',
+        title: 'Synthetic Source No Match',
+        type: 'movie',
+        imdbId: 'tt1234568',
+      }])
+
+      const terminal = states.at(-1)!
+      expect(terminal.failed).toBe(0)
+      expect(terminal.succeeded).toBe(0)
+      expect(terminal.ambiguous).toBe(terminal.totalEligible)
+      expect(terminal.currentStage).toMatch(/^Complete\./)
+      expect(terminal.currentStage).not.toContain('with errors')
+    } finally {
+      unsubscribe()
+      searchExact.mockRestore()
+      searchMovie.mockRestore()
+      searchSeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('reports a TVmaze failure as a warning when fallback artwork succeeds', async () => {
+    const previousConfig = loadMetadataConfig()
+    const title = 'Synthetic fallback series with TVmaze warning'
+    const itemId = 'series:synthetic-fallback-series-warning'
+    const fallback: metadataProviders.MetadataSearchResult = {
+      provider: 'tmdb', providerId: 'fixture-series-44', title, year: 2021,
+      imdbId: 'tt1234580', aspectRatio: '2:3', confidence: 1,
+      artworkType: 'series-poster', posterUrl: 'https://images.example.test/series-44.jpg',
+    }
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchLegacySeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockImplementation(async (candidateTitle) =>
+      candidateTitle === title
+        ? { results: [fallback], tvmazeFailure: { provider: 'tvmaze', operation: 'searchSeries', code: 'request_failed' }, retired: false }
+        : { results: [], tvmazeFailure: null, retired: false })
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      tvmazeEnabled: true,
+      seriesProviderPriority: ['tvmaze', 'tmdb'],
+    })
+
+    const states: { currentStage: string; failed: number; ambiguous: number; succeeded: number; totalEligible: number }[] = []
+    const unsubscribe = artworkEngine.subscribe(progress => states.push({
+      currentStage: progress.currentStage,
+      failed: progress.failed,
+      ambiguous: progress.ambiguous,
+      succeeded: progress.succeeded,
+      totalEligible: progress.totalEligible,
+    }))
+    try {
+      await artworkEngine.runEnrichment(undefined, [{ id: itemId, title, year: 2021, type: 'series' }])
+
+      const terminal = states.at(-1)!
+      expect(searchDetailedSeries).toHaveBeenCalledWith(title, 2021, { imdbId: undefined, thetvdbId: undefined })
+      expect(artworkEngine.getArtwork(itemId, 'series-poster')?.sourceUrl).toBe(fallback.posterUrl)
+      expect(terminal.succeeded).toBe(1)
+      expect(terminal.failed).toBe(0)
+      expect(terminal.currentStage).toContain('with warnings')
+      expect(terminal.currentStage).toContain('1 provider warning')
+    } finally {
+      unsubscribe()
+      searchMovie.mockRestore()
+      searchLegacySeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      await saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('keeps successful empty series results ambiguous without a provider warning', async () => {
+    const previousConfig = loadMetadataConfig()
+    const title = 'Synthetic successful empty series'
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchLegacySeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockResolvedValue({
+      results: [], tvmazeFailure: null, retired: false,
+    })
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      seriesProviderPriority: ['tvmaze'],
+    })
+    const states: { currentStage: string; failed: number; ambiguous: number; totalEligible: number }[] = []
+    const unsubscribe = artworkEngine.subscribe(progress => states.push({
+      currentStage: progress.currentStage, failed: progress.failed,
+      ambiguous: progress.ambiguous, totalEligible: progress.totalEligible,
+    }))
+    try {
+      await artworkEngine.runEnrichment(undefined, [{ id: 'series:synthetic-successful-empty', title, type: 'series' }])
+      const terminal = states.at(-1)!
+      expect(searchDetailedSeries).toHaveBeenCalledWith(title, undefined, { imdbId: undefined, thetvdbId: undefined })
+      expect(terminal.failed).toBe(0)
+      expect(terminal.ambiguous).toBe(terminal.totalEligible)
+      expect(terminal.currentStage).toMatch(/^Complete\./)
+    } finally {
+      unsubscribe()
+      searchMovie.mockRestore()
+      searchLegacySeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      await saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('counts a TVmaze failure without fallback as failed and keeps retirement out of no-match totals', async () => {
+    const previousConfig = loadMetadataConfig()
+    const failureTitle = 'Synthetic failed TVmaze series'
+    const retiredTitle = 'Synthetic retired series request'
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchLegacySeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockImplementation(async title => {
+      if (title === failureTitle) throw new metadataProviders.TvmazeSeriesSearchError({
+        provider: 'tvmaze', operation: 'searchSeries', code: 'request_failed',
+      })
+      if (title === retiredTitle) return { results: [], tvmazeFailure: null, retired: true }
+      return { results: [], tvmazeFailure: null, retired: false }
+    })
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      tvmazeEnabled: true,
+      seriesProviderPriority: ['tvmaze'],
+    })
+    const states: { currentStage: string; failed: number; ambiguous: number; succeeded: number; totalEligible: number; providerWarnings: number; skipped: number }[] = []
+    const unsubscribe = artworkEngine.subscribe(progress => states.push({
+      currentStage: progress.currentStage, failed: progress.failed, ambiguous: progress.ambiguous,
+      succeeded: progress.succeeded, totalEligible: progress.totalEligible,
+      providerWarnings: progress.providerWarnings, skipped: progress.skipped,
+    }))
+    try {
+      await artworkEngine.runEnrichment(undefined, [
+        { id: 'series:synthetic-failed-tvmaze', title: failureTitle, type: 'series' },
+        { id: 'series:synthetic-retired', title: retiredTitle, type: 'series' },
+      ])
+      const terminal = states.at(-1)!
+      expect(terminal.failed).toBe(1)
+      expect(terminal.succeeded).toBe(0)
+      expect(terminal.providerWarnings).toBe(0)
+      expect(terminal.skipped).toBe(1)
+      expect(terminal.ambiguous).toBe(terminal.totalEligible - 2)
+      expect(terminal.currentStage).toContain('1 failed')
+      expect(terminal.currentStage).toContain('1 skipped')
+      expect(terminal.currentStage).not.toContain('Synthetic failed TVmaze series')
+    } finally {
+      unsubscribe()
+      searchMovie.mockRestore()
+      searchLegacySeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      await saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('does not publish a late TVmaze failure after bulk enrichment is cancelled', async () => {
+    const previousConfig = loadMetadataConfig()
+    const title = 'Synthetic cancelled TVmaze series'
+    const engine = artworkEngine as unknown as {
+      queuedCandidates: EnrichmentCandidate[]
+      currentBatchIndex: number
+      cancelRequested: boolean
+      enrichmentState: EnrichmentProgress
+      executeEnrichmentBatches: () => Promise<void>
+    }
+    const previous = {
+      queuedCandidates: engine.queuedCandidates,
+      currentBatchIndex: engine.currentBatchIndex,
+      cancelRequested: engine.cancelRequested,
+      enrichmentState: { ...engine.enrichmentState },
+    }
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchLegacySeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    let rejectSearch!: (error: Error) => void
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockImplementation(() =>
+      new Promise((_resolve, reject) => { rejectSearch = reject }))
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      tvmazeEnabled: true,
+      seriesProviderPriority: ['tvmaze'],
+    })
+    const states: EnrichmentProgress[] = []
+    const unsubscribe = artworkEngine.subscribe(progress => states.push({ ...progress }))
+    let run: Promise<void> | undefined
+    try {
+      engine.queuedCandidates = [{ id: 'series:synthetic-cancelled-tvmaze', title, type: 'series' }]
+      engine.currentBatchIndex = 0
+      engine.cancelRequested = false
+      engine.enrichmentState = {
+        isRunning: true, isPaused: false, totalEligible: 1, processed: 0,
+        succeeded: 0, failed: 0, ambiguous: 0, providerWarnings: 0, skipped: 0,
+        currentStage: `Enriching: ${title}`,
+      }
+      run = engine.executeEnrichmentBatches()
+      await vi.waitFor(() => expect(searchDetailedSeries).toHaveBeenCalled())
+      artworkEngine.cancelEnrichment()
+      rejectSearch(new metadataProviders.TvmazeSeriesSearchError({
+        provider: 'tvmaze', operation: 'searchSeries', code: 'request_failed',
+      }))
+      await run
+
+      const terminal = states.at(-1)!
+      expect(terminal.currentStage).toBe('Enrichment cancelled.')
+      expect(terminal.failed).toBe(0)
+      expect(terminal.providerWarnings).toBe(0)
+      expect(terminal.ambiguous).toBe(0)
+      expect(terminal.processed).toBeGreaterThanOrEqual(1)
+    } finally {
+      if (rejectSearch) rejectSearch(new Error('Synthetic test cleanup'))
+      if (run) await run.catch(() => {})
+      unsubscribe()
+      searchMovie.mockRestore()
+      searchLegacySeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      engine.queuedCandidates = previous.queuedCandidates
+      engine.currentBatchIndex = previous.currentBatchIndex
+      engine.cancelRequested = previous.cancelRequested
+      engine.enrichmentState = previous.enrichmentState
+      await saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('keeps source-qualified persistence refusal ambiguous and rolls back the candidate', async () => {
+    const previousConfig = loadMetadataConfig()
+    const itemId = 'movie:xt:synthetic-source:44'
+    const searchExact = vi.spyOn(metadataProviders, 'searchExactArtworkMetadata').mockResolvedValue([{
+      provider: 'tmdb',
+      providerId: 'synthetic-tmdb-44',
+      title: 'Synthetic Source Persistence Refusal',
+      imdbId: 'tt1234569',
+      aspectRatio: '2:3',
+      confidence: 1,
+      artworkType: 'movie-poster',
+      posterUrl: 'https://images.example.test/synthetic-44.jpg',
+    }])
+    const searchMovie = vi.spyOn(metadataProviders, 'searchMovieMetadata').mockResolvedValue([])
+    const searchSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadata').mockResolvedValue([])
+    const searchDetailedSeries = vi.spyOn(metadataProviders, 'searchSeriesMetadataWithTvmazeStatus').mockResolvedValue({ results: [], tvmazeFailure: null, retired: false })
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true,
+      tmdbApiKey: 'synthetic-test-key',
+      movieProviderPriority: ['tmdb'],
+      seriesProviderPriority: ['tmdb'],
+    })
+
+    const originalSetItem = localStorage.setItem
+    const persistFailure = vi.spyOn(localStorage, 'setItem').mockImplementation(function (key, value) {
+      if (key === 'kinora.artwork_registry.v1') throw new Error('Synthetic storage refusal')
+      return originalSetItem.call(localStorage, key, value)
+    })
+    const states: { currentStage: string; failed: number; ambiguous: number; succeeded: number; totalEligible: number }[] = []
+    const unsubscribe = artworkEngine.subscribe((progress) => {
+      states.push({
+        currentStage: progress.currentStage,
+        failed: progress.failed,
+        ambiguous: progress.ambiguous,
+        succeeded: progress.succeeded,
+        totalEligible: progress.totalEligible,
+      })
+    })
+
+    try {
+      await artworkEngine.runEnrichment(undefined, [{
+        id: itemId,
+        title: 'Synthetic Source Persistence Refusal',
+        type: 'movie',
+        imdbId: 'tt1234569',
+      }])
+
+      const terminal = states.at(-1)!
+      expect(persistFailure).toHaveBeenCalledWith('kinora.artwork_registry.v1', expect.any(String))
+      expect(terminal.failed).toBe(0)
+      expect(terminal.succeeded).toBe(0)
+      expect(terminal.ambiguous).toBe(terminal.totalEligible)
+      expect(terminal.currentStage).toMatch(/^Complete\./)
+      expect(terminal.currentStage).not.toContain('with errors')
+      expect(artworkEngine.getArtwork(itemId, 'movie-poster')).toBeNull()
+    } finally {
+      unsubscribe()
+      persistFailure.mockRestore()
+      searchExact.mockRestore()
+      searchMovie.mockRestore()
+      searchSeries.mockRestore()
+      searchDetailedSeries.mockRestore()
+      await saveMetadataConfig(previousConfig)
+    }
+  })
+
+  it('keeps cancellation feedback terminal when the final in-flight batch settles', async () => {
+    const engine = artworkEngine as unknown as {
+      queuedCandidates: EnrichmentCandidate[]
+      currentBatchIndex: number
+      cancelRequested: boolean
+      enrichmentState: EnrichmentProgress
+      executeEnrichmentBatches: () => Promise<void>
+    }
+    const previous = {
+      queuedCandidates: engine.queuedCandidates,
+      currentBatchIndex: engine.currentBatchIndex,
+      cancelRequested: engine.cancelRequested,
+      enrichmentState: { ...engine.enrichmentState },
+    }
+    const candidate: EnrichmentCandidate = {
+      id: 'movie:xt:synthetic-cancel:45',
+      title: 'Synthetic Cancelled Artwork',
+      type: 'movie',
+      imdbId: 'tt1234570',
+    }
+    let releaseSearch!: (results: Awaited<ReturnType<typeof metadataProviders.searchExactArtworkMetadata>>) => void
+    const searchExact = vi.spyOn(metadataProviders, 'searchExactArtworkMetadata').mockImplementation(() =>
+      new Promise(resolve => { releaseSearch = resolve }))
+    engine.queuedCandidates = [candidate]
+    engine.currentBatchIndex = 0
+    engine.cancelRequested = false
+    engine.enrichmentState = {
+      isRunning: true,
+      isPaused: false,
+      totalEligible: 1,
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      ambiguous: 0,
+      providerWarnings: 0,
+      skipped: 0,
+      currentStage: 'Enriching: Synthetic Cancelled Artwork',
+    }
+
+    let runPromise: Promise<void> | undefined
+    try {
+      runPromise = engine.executeEnrichmentBatches()
+      await vi.waitFor(() => expect(searchExact).toHaveBeenCalledOnce())
+
+      artworkEngine.cancelEnrichment()
+      expect(engine.enrichmentState.currentStage).toBe('Enrichment cancelled.')
+
+      releaseSearch([])
+      await runPromise
+
+      expect(engine.enrichmentState.isRunning).toBe(false)
+      expect(engine.enrichmentState.currentStage).toBe('Enrichment cancelled.')
+      expect(engine.enrichmentState.processed).toBe(1)
+      expect(engine.enrichmentState.ambiguous).toBe(1)
+    } finally {
+      if (releaseSearch) releaseSearch([])
+      if (runPromise) await runPromise.catch(() => {})
+      searchExact.mockRestore()
+      engine.queuedCandidates = previous.queuedCandidates
+      engine.currentBatchIndex = previous.currentBatchIndex
+      engine.cancelRequested = previous.cancelRequested
+      engine.enrichmentState = previous.enrichmentState
+    }
   })
 
   it('performs cross-guide icon propagation and computes dual broadcast/title metrics', () => {

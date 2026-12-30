@@ -1,6 +1,7 @@
 /**
- * OS Media Session controller for Kinora.
- * Connects playback to MPRIS (Linux), SMTC (Windows), and macOS Now Playing media keys.
+ * Browser Media Session API adapter for the current playback owner.
+ * A WebView may forward this state to system UI when supported; this module
+ * does not register native OS media controls.
  */
 
 export interface MediaSessionInfo {
@@ -21,8 +22,20 @@ export interface MediaSessionCallbacks {
   onStop?: () => void
 }
 
+const mediaSessionActions: MediaSessionAction[] = [
+  'play',
+  'pause',
+  'seekforward',
+  'seekbackward',
+  'seekto',
+  'previoustrack',
+  'nexttrack',
+  'stop',
+]
+const activeMediaSessionRegistrations = new WeakMap<MediaSession, symbol>()
+
 /**
- * Updates OS media session metadata (title, artist, artwork).
+ * Updates browser Media Session metadata (title, artist, artwork).
  */
 export function updateMediaSessionMetadata(info: MediaSessionInfo | null): void {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') {
@@ -47,7 +60,7 @@ export function updateMediaSessionMetadata(info: MediaSessionInfo | null): void 
 }
 
 /**
- * Updates OS media playback state (playing, paused, none).
+ * Updates browser Media Session playback state (playing, paused, none).
  */
 export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'none'): void {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
@@ -61,7 +74,7 @@ export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'n
 }
 
 /**
- * Updates OS media position state (duration, playback rate, position).
+ * Updates browser Media Session position state (duration, playback rate, position).
  */
 export function updateMediaSessionPositionState(position: number, duration: number, playbackRate = 1.0): void {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) {
@@ -91,8 +104,8 @@ export function clearMediaSessionPositionState(): void {
 }
 
 /**
- * Registers OS media transport hardware key callbacks.
- * Returns an unbind cleanup function.
+ * Registers supported browser Media Session transport callbacks for one owner.
+ * Returns cleanup that only removes this registration if it remains current.
  */
 export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): () => void {
   if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
@@ -100,6 +113,9 @@ export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): 
   }
 
   const ms = navigator.mediaSession
+  if (!ms || typeof ms.setActionHandler !== 'function') return () => {}
+  const registration = Symbol('media-session-registration')
+  activeMediaSessionRegistrations.set(ms, registration)
 
   const setHandler = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
     try {
@@ -109,48 +125,48 @@ export function registerMediaSessionHandlers(callbacks: MediaSessionCallbacks): 
     }
   }
 
+  const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+    setHandler(action, handler && ((details) => {
+      if (activeMediaSessionRegistrations.get(ms) === registration) handler(details)
+    }))
+  }
+
+  // A new owner replaces the complete global action set. Missing callbacks
+  // must not leave a prior Player or dock command active.
+  for (const action of mediaSessionActions) bind(action, null)
+
   if (callbacks.onPlay) {
-    setHandler('play', () => callbacks.onPlay?.())
+    bind('play', () => callbacks.onPlay?.())
   }
   if (callbacks.onPause) {
-    setHandler('pause', () => callbacks.onPause?.())
+    bind('pause', () => callbacks.onPause?.())
   }
   if (callbacks.onSeekForward) {
-    setHandler('seekforward', (details) => callbacks.onSeekForward?.(details.seekOffset ?? 10))
+    bind('seekforward', (details) => callbacks.onSeekForward?.(details.seekOffset ?? 10))
   }
   if (callbacks.onSeekBackward) {
-    setHandler('seekbackward', (details) => callbacks.onSeekBackward?.(details.seekOffset ?? 10))
+    bind('seekbackward', (details) => callbacks.onSeekBackward?.(details.seekOffset ?? 10))
   }
   if (callbacks.onSeekTo) {
-    setHandler('seekto', (details) => {
+    bind('seekto', (details) => {
       if (typeof details.seekTime === 'number') {
         callbacks.onSeekTo?.(details.seekTime)
       }
     })
   }
   if (callbacks.onPreviousTrack) {
-    setHandler('previoustrack', () => callbacks.onPreviousTrack?.())
+    bind('previoustrack', () => callbacks.onPreviousTrack?.())
   }
   if (callbacks.onNextTrack) {
-    setHandler('nexttrack', () => callbacks.onNextTrack?.())
+    bind('nexttrack', () => callbacks.onNextTrack?.())
   }
   if (callbacks.onStop) {
-    setHandler('stop', () => callbacks.onStop?.())
+    bind('stop', () => callbacks.onStop?.())
   }
 
   return () => {
-    const actions: MediaSessionAction[] = [
-      'play',
-      'pause',
-      'seekforward',
-      'seekbackward',
-      'seekto',
-      'previoustrack',
-      'nexttrack',
-      'stop',
-    ]
-    for (const a of actions) {
-      setHandler(a, null)
-    }
+    if (activeMediaSessionRegistrations.get(ms) !== registration) return
+    activeMediaSessionRegistrations.delete(ms)
+    for (const action of mediaSessionActions) setHandler(action, null)
   }
 }

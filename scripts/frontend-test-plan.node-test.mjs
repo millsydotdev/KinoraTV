@@ -77,12 +77,14 @@ test('observed contention-sensitive screen suites are serialized without omittin
 test('ordinary frontend plans the exact Node suite inventory once, including Reader focus and Notice gesture, outside Vitest discovery', () => {
   const nodeSuites = [
     'scripts/material-role-register.node-test.mjs',
+    'scripts/colour-classifier.node-test.mjs',
     'scripts/generate-changelog.node-test.cjs',
     'scripts/draft-changelog.node-test.cjs',
     'scripts/android-update-verifier.node-test.cjs',
     'scripts/operator-preflight.node-test.mjs',
     'scripts/native-smoke/control-readiness.test.mjs',
     'scripts/staging-artifacts.node-test.cjs',
+    'scripts/generate-sbom.node-test.cjs',
     'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
     'scripts/e2e/fixtures/reader-focus-observer.test.mjs',
     'scripts/e2e/overlay-204-notice-gesture.test.mjs',

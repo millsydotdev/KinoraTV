@@ -31,6 +31,12 @@ function SwitchProfile() {
   return <><button type="button" onClick={() => switchProfileWithPin('guest')}>Switch guest</button>
     <button type="button" onClick={() => switchProfileWithPin('default')}>Switch owner</button></>
 }
+function ActiveAudiobookReceiptProbe() {
+  const { activeProfile } = useProfiles()
+  const { receipt, current } = useFeedAudiobookReceipt(activeProfile.id)
+  const title = receipt.status === 'ready' ? receipt.books[0]?.title ?? 'empty' : 'unavailable'
+  return <output data-testid="active-audiobook-receipt" data-current={current()}>{title}</output>
+}
 const resultLinks = (host: HTMLElement) => [...host.querySelectorAll<HTMLAnchorElement>('[aria-labelledby="group-audiobooks"] a[data-result]')]
 const click = async (host: HTMLElement, label: string) => {
   const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)
@@ -207,6 +213,43 @@ describe('Search saved audiobook edition art and unavailable index', () => {
       expect(resultLinks(host)[0]?.querySelector('img')?.getAttribute('src')).toBe(cover)
       expect(resultLinks(host)[0]?.textContent).not.toContain(sibling.title)
       expect(host.querySelector('.search-audiobook-index-notice')).toBeNull()
+    } finally { await act(async () => root.unmount()) }
+  })
+
+  it('reads the active profile shelf through the real receipt hook and ignores retired-owner storage events', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#335577', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest', name: 'Guest', avatarColor: '#557733', avatarIcon: 'heart', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    saveFeedAudiobooks(localStorage, 'default', [book])
+    saveFeedAudiobooks(localStorage, 'guest', [sibling])
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const render = () => root.render(<ProfileProvider><SwitchProfile /><ActiveAudiobookReceiptProbe /></ProfileProvider>)
+    const probe = () => host.querySelector<HTMLOutputElement>('[data-testid="active-audiobook-receipt"]')!
+    try {
+      await act(async () => render())
+      expect(probe().textContent).toBe(book.title)
+      expect(probe().dataset.current).toBe('true')
+      const initialRender = probe().outerHTML
+
+      await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: shelfKey('guest'), newValue: localStorage.getItem(shelfKey('guest')) })))
+      expect(probe().outerHTML).toBe(initialRender)
+
+      await click(host, 'Switch guest')
+      expect(probe().textContent).toBe(sibling.title)
+      expect(probe().dataset.current).toBe('true')
+      const guestRender = probe().outerHTML
+      await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: shelfKey(), newValue: '{ retired owner bytes' })))
+      expect(probe().outerHTML).toBe(guestRender)
+      expect(probe().textContent).toBe(sibling.title)
+
+      // A receipt is only current while the exact raw bytes read for this owner remain authoritative.
+      localStorage.setItem(shelfKey('guest'), '{ malformed guest shelf')
+      await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: shelfKey('guest'), newValue: '{ malformed guest shelf' })))
+      expect(probe().textContent).toBe('unavailable')
+      expect(probe().dataset.current).toBe('false')
     } finally { await act(async () => root.unmount()) }
   })
 })

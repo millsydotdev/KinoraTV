@@ -499,7 +499,7 @@ function RemoteControlPanel({ onClose }: { onClose: () => void }) {
                         <td role="cell"><span className="audit-cell-label" aria-hidden="true">Time</span><span className="audit-cell-value">{new Date(a.timestamp * 1000).toLocaleTimeString()}</span></td>
                         <td role="cell"><span className="audit-cell-label" aria-hidden="true">Device</span><span className="audit-cell-value">{a.deviceName}</span></td>
                         <td role="cell"><span className="audit-cell-label" aria-hidden="true">Action</span><span className="audit-cell-value">{a.action}</span></td>
-                        <td role="cell" style={{ color: a.status === 'success' || a.status === 'dispatched' ? '#10b981' : '#f59e0b' }}>
+                        <td role="cell" style={{ color: a.status === 'success' ? '#10b981' : '#f59e0b' }}>
                           <span className="audit-cell-label" aria-hidden="true">Status</span><span className="audit-cell-value">{a.status}</span>
                         </td>
                       </tr>

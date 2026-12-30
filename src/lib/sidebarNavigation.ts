@@ -180,25 +180,37 @@ function loadCustomization(profileId: string): SidebarCustomization {
   }
 }
 
-function saveCustomization(profileId: string, value: SidebarCustomization) {
-  try { localStorage.setItem(CUSTOMIZATION_KEY + profileId, JSON.stringify(value)) } catch {}
+function saveCustomization(profileId: string, value: SidebarCustomization): boolean {
+  const serialized = JSON.stringify(value)
+  try {
+    const key = CUSTOMIZATION_KEY + profileId
+    localStorage.setItem(key, serialized)
+    if (localStorage.getItem(key) !== serialized) return false
+  } catch { return false }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:sidebar-customization', { detail: { profileId, value } }))
   }
+  return true
 }
 
 export function useSidebarCustomization(profileId: string) {
   const [state, setState] = useState(() => ({ profileId, value: loadCustomization(profileId) }))
+  const [saveFailed, setSaveFailed] = useState(() => ({ profileId, value: false }))
   const customization = state.profileId === profileId ? state.value : loadCustomization(profileId)
+  const saveWasNotConfirmed = saveFailed.profileId === profileId && saveFailed.value
 
   useEffect(() => {
     const sync = (event: Event) => {
       const detail = (event as CustomEvent<{ profileId: string; value: SidebarCustomization }>).detail
-      if (detail?.profileId === profileId) setState({ profileId, value: detail.value })
+      if (detail?.profileId === profileId) {
+        setState({ profileId, value: detail.value })
+        setSaveFailed({ profileId, value: false })
+      }
     }
     const onStorage = (event: StorageEvent) => {
       if (event.key === CUSTOMIZATION_KEY + profileId) {
         setState({ profileId, value: loadCustomization(profileId) })
+        setSaveFailed({ profileId, value: false })
       }
     }
     window.addEventListener('kinora:sidebar-customization', sync)
@@ -209,10 +221,15 @@ export function useSidebarCustomization(profileId: string) {
     }
   }, [profileId])
 
-  const update = (next: SidebarCustomization) => {
+  const update = (next: SidebarCustomization): boolean => {
+    if (!saveCustomization(profileId, next)) {
+      setSaveFailed({ profileId, value: true })
+      return false
+    }
     setState({ profileId, value: next })
-    saveCustomization(profileId, next)
+    setSaveFailed({ profileId, value: false })
+    return true
   }
 
-  return [customization, update] as const
+  return [customization, update, saveWasNotConfirmed] as const
 }

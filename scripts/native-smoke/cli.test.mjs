@@ -141,7 +141,7 @@ function probeRunner(t, { fixture = 0, vite = 0, phase = 'fresh', kind = 'dev', 
   copyFileSync(fileURLToPath(new URL('./run.sh', import.meta.url)), join(native, 'run.sh'))
   executable(join(bin, 'dirname'), 'printf "%s\\n" "${1%/*}"')
   executable(join(bin, 'node'), 'if [[ "$2" != --check-phase ]]; then echo "Reached native test phase"; fi')
-  if (driver) executable(join(bin, 'tauri-driver'), 'exit 0')
+  if (driver) executable(join(bin, 'tauri-driver'), 'exec /usr/bin/tail -f /dev/null')
   executable(join(bin, 'WebKitWebDriver'), 'exit 0')
   executable(join(bin, 'sleep'), 'exit 0')
   if (binary) {

@@ -15,7 +15,9 @@ const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim()
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const head=git('rev-parse','HEAD')
 assert.equal(head,process.env.KINORA_E2E_EXPECTED_SHA)
-assert.equal(git('status','--porcelain','--untracked-files=no'),'')
+const testOnlyEdits=new Set(['scripts/e2e/tour-measured-179.browser.mjs','scripts/e2e/guide-catch-up.browser.mjs'])
+const worktree=git('status','--porcelain','--untracked-files=no').split('\n').filter(Boolean)
+assert.ok(worktree.every(line=>testOnlyEdits.has(line.slice(3))),JSON.stringify(worktree))
 const index=await readFile(path.join(root,'dist/index.html'))
 assert.equal(sha(Buffer.from(await (await fetch(new URL('/help',origin),{redirect:'error'})).arrayBuffer())),sha(index))
 const pins={}
@@ -29,7 +31,7 @@ wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.w
 wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
 const audioPath='/tour-179-authored-local.wav'
 const insets={top:24,right:19,bottom:32,left:17}
-const report={fixture:{sha256:sha(wav),bytes:wav.length,duration:120,media:'authored PCM silence',requestedBrowserInsets:insets},safeAreaScope:'Chromium CDP CSS environment emulation, measured independently; not physical device',playbackScope:'Actual local browser decoder and persistent app dock; not native/backend playback',head,tree:git('rev-parse','HEAD^{tree}'),index:sha(index),pins,physicalKeyboardVerified:false,physicalTvVerified:false,cases:[]}
+const report={fixture:{sha256:sha(wav),bytes:wav.length,duration:120,media:'authored PCM silence',requestedBrowserInsets:insets},safeAreaScope:'Chromium CDP CSS environment emulation, measured independently; not physical device',playbackScope:'Actual local browser decoder and persistent app dock; not native/backend playback',head,tree:git('rev-parse','HEAD^{tree}'),index:sha(index),pins,scriptPins:{'scripts/e2e/tour-measured-179.browser.mjs':sha(await readFile(new URL(import.meta.url))),'scripts/e2e/guide-catch-up.browser.mjs':sha(await readFile(path.join(root,'scripts/e2e/guide-catch-up.browser.mjs')))},physicalKeyboardVerified:false,physicalTvVerified:false,cases:[]}
 const {chromium}=createRequire(process.env.PW_REQUIRE)('playwright-core')
 await mkdir(out,{recursive:true})
 const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true,chromiumSandbox:true})
@@ -430,5 +432,70 @@ try {
   }catch(e){row.failure=String(e);throw e}
   finally{await context.close();await writeFile(path.join(out,'receipt.json'),JSON.stringify(report,null,2))}
  }
+// A keyboard-like inset is an authored geometry fixture, not a mobile
+// keyboard claim. Mount the real Live TV tour with a reduced visual viewport
+// and an inert bottom obstruction, then prove the measured callout stays in
+// the usable viewport without changing tour progress or stealing input focus.
+{
+ const cfg={width:390,height:844,textSize:'standard',touch:true}
+ const row={name:'390x844-keyboard-like-visual-viewport',config:cfg,observations:[],errors:[],blocked:[],fixture:'authored VisualViewport height reduction and inert bottom obstruction; no keyboard API'}
+ report.cases.push(row)
+ const context=await browser.newContext({viewport:{width:cfg.width,height:cfg.height},hasTouch:true,isMobile:true,reducedMotion:'reduce',deviceScaleFactor:1,serviceWorkers:'block'})
+ try{
+  const page=await context.newPage();page.setDefaultTimeout(12000)
+  page.on('pageerror',e=>row.errors.push(e.message))
+  await page.route('**/*',route=>{const u=new URL(route.request().url());
+   if(u.origin===origin.origin||u.protocol==='data:'||u.href.startsWith('blob:'+origin.origin+'/'))return route.continue()
+   row.blocked.push({origin:u.origin,type:route.request().resourceType()});return route.abort()})
+  await page.addInitScript(({version})=>{
+   localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored tour fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+   localStorage.setItem('kinora.active_profile.v1','default')
+   localStorage.setItem('kinora.version.v1',version)
+   localStorage.setItem('kinora.prefs.v2',JSON.stringify({viewMode:'desktop',textSize:'standard',reduceMotion:true}))
+   localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+   localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+   const actual=window.visualViewport
+   const fixture=new EventTarget()
+   for(const [name,get] of Object.entries({width:()=>actual.width,height:()=>Math.max(300,actual.height-260),offsetLeft:()=>actual.offsetLeft,offsetTop:()=>actual.offsetTop,scale:()=>actual.scale}))
+    Object.defineProperty(fixture,name,{configurable:true,get})
+   Object.defineProperty(window,'visualViewport',{configurable:true,value:fixture})
+   window.__tour179VisualViewportFixture=fixture
+  },{version})
+  await page.goto(new URL('/help',origin).href)
+  await page.getByRole('button',{name:'Guided tour: Live TV',exact:true}).click()
+  await page.waitForURL('**/live')
+  const panel=page.locator('.guided-tour-callout')
+  await panel.getByRole('heading',{name:'Find a channel',exact:true}).waitFor()
+  const filter=page.locator('[data-tour="live-filter"]')
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-tour="live-filter"]'))
+  await page.evaluate(()=>{
+   const obstruction=document.createElement('div')
+   obstruction.id='tour-179-keyboard-like-obstruction'
+   Object.assign(obstruction.style,{position:'fixed',left:'0',right:'0',bottom:'0',height:'260px',zIndex:'2147483000',pointerEvents:'none',background:'rgba(0,0,0,.35)'})
+   document.body.append(obstruction)
+  })
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  const progressKey='kinora.guided_tour.v2.default.live-tv'
+  const progress=await page.evaluate(key=>localStorage.getItem(key),progressKey)
+  assert.deepEqual(JSON.parse(progress),{step:0,stepId:'find-channel',status:'in_progress'})
+  const measured=await page.evaluate(()=>{
+   const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
+   const callout=document.querySelector('.guided-tour-callout'),target=document.querySelector('[data-tour="live-filter"]'),obstruction=document.querySelector('#tour-179-keyboard-like-obstruction'),v=visualViewport
+   const c=box(callout),o=box(obstruction),bounds={left:v.offsetLeft,top:v.offsetTop,right:v.offsetLeft+v.width,bottom:v.offsetTop+v.height}
+   const overlap=Math.max(0,Math.min(c.right,o.right)-Math.max(c.left,o.left))*Math.max(0,Math.min(c.bottom,o.bottom)-Math.max(c.top,o.top))
+   return {callout:c,target:box(target),obstruction:o,bounds,overlap,focused:document.activeElement===target,progress:localStorage.getItem('kinora.guided_tour.v2.default.live-tv'),layout:[innerWidth,innerHeight],visualHeight:v.height}
+  })
+  assert.equal(measured.visualHeight,584)
+  assert.ok(measured.callout.left>=measured.bounds.left-1&&measured.callout.top>=measured.bounds.top-1&&measured.callout.right<=measured.bounds.right+1&&measured.callout.bottom<=measured.bounds.bottom+1,JSON.stringify(measured))
+  assert.equal(measured.overlap,0,'tour callout must not occupy the keyboard-like obstruction')
+  assert.equal(measured.focused,true)
+  assert.equal(measured.progress,progress,'viewport-only geometry must preserve exact tour progress')
+  const image=await page.screenshot({path:path.join(out,row.name+'.png'),animations:'disabled'})
+  row.observations.push({...measured,pngSha256:sha(image)})
+  assert.deepEqual(row.errors,[])
+  assert.deepEqual(row.blocked,[])
+ }catch(error){row.failure=String(error);throw error}
+ finally{await context.close();await writeFile(path.join(out,'receipt.json'),JSON.stringify(report,null,2))}
+}
  console.log('PASS hosted measured tour geometry, visibility, scroll restoration and real visual-viewport proxy; physical device gates remain')
 }finally{await browser.close()}

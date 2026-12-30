@@ -2,6 +2,7 @@
  * Video frame screenshot capture and clipboard exporter for Kinora.
  * Captures clean video frames at native resolution with zero UI chrome.
  */
+import { releaseClipboardHost, tryAcquireClipboardHost } from './clipboard'
 
 export interface ScreenshotOptions {
   format?: 'image/png' | 'image/jpeg'
@@ -85,9 +86,12 @@ export async function captureVideoFrame(
  * Copies a PNG screenshot blob directly to the system clipboard.
  */
 export async function copyFrameToClipboard(blob: Blob): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
+  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.write !== 'function' || typeof ClipboardItem === 'undefined') {
     return false
   }
+
+  const lease = tryAcquireClipboardHost('copy')
+  if (!lease) return false
 
   try {
     const item = new ClipboardItem({ [blob.type || 'image/png']: blob })
@@ -95,6 +99,8 @@ export async function copyFrameToClipboard(blob: Blob): Promise<boolean> {
     return true
   } catch {
     return false
+  } finally {
+    releaseClipboardHost(lease)
   }
 }
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import postcss from 'postcss'
+import { isColorDeclaration } from './colour-classifier.mjs'
 
 const root = process.cwd()
 const destination = path.join(root, 'docs/design/spatial-glass-programme/COLOUR-USAGE-INVENTORY.json')
@@ -43,8 +44,7 @@ for (const file of files.sort()) {
     const tree = postcss.parse(source, { from: file })
     tree.walkDecls((decl) => {
       const prop = decl.prop.toLowerCase()
-      const isColor = /color|background|border|shadow|fill|stroke|outline|caret|accent|filter|mask/.test(prop) || prop === 'color-scheme' || (prop === 'transition' && /color|background|border|shadow|fill|stroke/i.test(decl.value)) || (/^--/.test(prop) && /color|accent|surface|bg|text|line|focus|glass|material|ambient|shadow|scrim|glow|selection|progress|status|border|highlight/i.test(prop))
-      if (isColor) add(file, decl.source?.start?.line ?? 1, decl.parent?.selector ?? '@unknown', prop, decl.value, 'stylesheet declaration')
+      if (isColorDeclaration(prop, decl.value)) add(file, decl.source?.start?.line ?? 1, decl.parent?.selector ?? '@unknown', prop, decl.value, 'stylesheet declaration')
     })
   } else if (/\.(?:tsx?|svg)$/.test(file)) {
     source.split('\n').forEach((line, index) => {

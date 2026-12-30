@@ -145,6 +145,18 @@ test('091 retirement receipt projection keeps only fixed failure stages and bool
         generationCurrent: true,
         capturedOwnerCurrent: false,
         retained: false,
+        sourceRowSnapshotUnique: true,
+        currentSourceRowUnique: true,
+        sourceRowSameIdentity: index === 0,
+        channelCollectionSameIdentity: index === 0,
+        capturedChannelOccurrenceUnique: true,
+        currentChannelOccurrenceUnique: index === 0,
+        sourceSnapshotCurrent: true,
+        sourceRowStateOnlyShape: true,
+        sourceRowLineageCurrent: true,
+        channelSnapshotCurrent: true,
+        pairingAuthorityCurrent: true,
+        sourceMutationKind: index === 0 ? 'selected-row-state-only' : privateValues[0],
         privateLabel: privateValues[0],
         privateNested: { text: privateValues[3] },
       },
@@ -173,6 +185,13 @@ test('091 retirement receipt projection keeps only fixed failure stages and bool
       playlistSnapshotCurrent: null, profileSnapshotCurrent: null, playlistAuthorityCurrent: null,
       profileWriteAllowed: null, targetMatchesChannel: null, resolvedChannelMatches: null,
       admittedPlaylistOccurrenceMatches: null, liveIndexOccurrenceMatches: null, pairingRevisionAbsent: null, retained: false,
+      sourceRowSnapshotUnique: true, currentSourceRowUnique: true, sourceRowSameIdentity: true,
+      channelCollectionSameIdentity: true, capturedChannelOccurrenceUnique: true,
+      currentChannelOccurrenceUnique: true, sourceSnapshotCurrent: true,
+      sourceRowStateOnlyShape: true,
+      sourceRowLineageCurrent: true,
+      channelSnapshotCurrent: true, pairingAuthorityCurrent: true,
+      sourceMutationKind: 'selected-row-state-only',
     },
     decoder: {
       connected: true, readyState: 0, networkState: 3, paused: true, seeking: null, hasCurrentSource: false,
@@ -180,4 +199,5 @@ test('091 retirement receipt projection keeps only fixed failure stages and bool
     },
   })
   assert.equal(receipt.admissionRetirements[1].failedAt, 'other')
+  assert.equal(receipt.admissionRetirements[1].sourceOwner.sourceMutationKind, 'unknown')
 })

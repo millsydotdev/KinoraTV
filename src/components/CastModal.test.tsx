@@ -76,6 +76,42 @@ describe('CastModal component', () => {
     expect(host.querySelector<HTMLButtonElement>('.cast-scan-btn')?.disabled).toBe(false)
   })
 
+  it('keeps an existing cast session reachable when discovery is disabled without offering new receiver actions', async () => {
+    vi.spyOn(native, 'isTauri').mockReturnValue(true)
+    vi.spyOn(native, 'inNativeShell').mockReturnValue(true)
+    const device = {
+      id: 'disabled-feature-receiver', admissionId: '9'.repeat(32), name: 'Fixture receiver', protocol: 'dlna' as const,
+      ip: '192.0.2.14', port: 8080, status: 'available' as const,
+      avTransportUrl: 'http://192.0.2.14:8080/AVTransport',
+    }
+    const receipt = '8'.repeat(32)
+    const source = 'http://kstream.localhost/' + '7'.repeat(32)
+    castingManager.registerDevice(device)
+    vi.spyOn(native, 'castDlnaMedia').mockResolvedValue(receipt)
+    const stop = vi.spyOn(native, 'controlDlnaPlayback').mockResolvedValue(true)
+    const discovery = vi.spyOn(native, 'discoverDlnaRenderers').mockResolvedValue([])
+    await act(async () => {
+      expect(await castingManager.connect(device, { title: 'Fixture session', streamUrl: '', receiverSource: source })).toBe(true)
+    })
+    const scan = vi.spyOn(castingManager, 'startDiscovery')
+
+    await act(async () => root.render(<CastModal open onClose={() => {}} discoveryEnabled={false} />))
+
+    expect(host.textContent).toContain('Active Casting Session')
+    expect(host.textContent).toContain('Fixture receiver')
+    expect(host.textContent).toContain('Receiver discovery and new connections are disabled.')
+    expect(host.querySelector('.cast-device-list')).toBeNull()
+    expect(host.querySelector('.cast-scan-btn')).toBeNull()
+    expect(host.querySelector('[aria-label="Request receiver play"]')).toBeNull()
+    expect(scan).not.toHaveBeenCalled()
+    expect(discovery).not.toHaveBeenCalled()
+
+    const stopButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('Request receiver stop'))!
+    await act(async () => stopButton.click())
+    expect(stop).toHaveBeenCalledWith(device.id, receipt, 'stop', undefined)
+    expect(castingManager.getSession()).toBeNull()
+  })
+
   it('renders device items when genuine devices are registered', async () => {
     castingManager.registerDevice({
       id: 'living-room-bravia',

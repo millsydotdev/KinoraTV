@@ -7,7 +7,7 @@ import { useProfiles } from '../state/profiles'
  * Strictly adheres to project typography standards: zero em-dashes across all code and comments.
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PARENT_GENRES } from '../data/genreTaxonomy'
 import { GENRE_BROWSE_FORMATS, parseGenreBrowseFormat, withGenreBrowseFormat, type GenreBrowseFormat } from '../lib/genreBrowseFormat'
@@ -20,8 +20,8 @@ import { Art } from '../components/ui'
 import { audioCatalogue,ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useFeedAudiobookReceipt } from '../state/useFeedAudiobookReceipt'
 import { isExternalItemKidSafe } from '../lib/kidsMode'
-import { getPodcastEpisodes, getPodcastSubscriptions, podcastEpisodeRoute } from '../state/podcastSubscriptions'
-import { loadBookshelf } from '../state/bookshelf'
+import { capturePodcastEpisodeReceipt, podcastEpisodeRoute, usePodcastSourceReceipt } from '../state/podcastSubscriptions'
+import { getBookshelfStorageKey, readBookshelf, type BookshelfReadResult } from '../state/bookshelf'
 
 import { PageHeader } from '../components/PageHeader'
 import { GenreCard, GenreHeroBanner } from '../components/GenreCard'
@@ -29,7 +29,7 @@ import { ContentRail } from '../components/ContentRail'
 import { PosterCard } from '../components/Tiles'
 import { Icon, type IconName } from '../components/Icon'
 import { Tabs } from '../components/design-system/Tabs'
-import { EmptyState } from '../components/design-system/Feedback'
+import { EmptyState, ErrorState } from '../components/design-system/Feedback'
 import './Browse.css'
 import './MediaStreaming.css'
 
@@ -46,7 +46,12 @@ export function DiscoverScreen() {
   const [params, setParams] = useSearchParams()
   const { demoTitles, isKidsMode, activeProfile, mediaLibrary } = useStore()
   const profileId = activeProfile?.id ?? 'default'
-  const profileEpoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
+  const profileContext=useProfiles()
+  const profileSnapshot=profileContext.getProfileOwnershipSnapshot()
+  const profileStillCurrent=()=>{const now=profileContext.getProfileOwnershipSnapshot();return profileSnapshot?.profileId===profileId&&now?.profileId===profileSnapshot.profileId&&now.epoch===profileSnapshot.epoch&&profileContext.isProfileOwnershipCurrent()}
+  const profileOwnerCurrent=profileStillCurrent()
+  const profileEpoch=profileSnapshot?.profileId===profileId?profileSnapshot.epoch:null
+  const podcastReceipt=usePodcastSourceReceipt(profileId)
   const { catalogue: localCatalogue,libraries:localLibraries,librariesStatus,catalogueStatus } = useLocalMedia()
   const { isGenreVisible, getEffectiveGenreName } = useGenreCustomizations()
   const { countsByGenre, getEntriesForGenre, allEntries } = useGenreCatalogue()
@@ -120,8 +125,22 @@ export function DiscoverScreen() {
     return [...local, ...other]
   }, [activeMediaType, allEntries, demoTitles, isKidsMode, localCatalogue.movies, localCatalogue.series])
 
-  const {receipt:audiobookReceipt}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles&&activeMediaType==='audio')
+  const {receipt:audiobookReceipt,current:audiobookCurrent}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles&&activeMediaType==='audio')
+  const [bookshelfRetry,setBookshelfRetry]=useState(0)
+  useEffect(()=>{
+    const storageChanged=(event:StorageEvent)=>{
+      if(event.key!==null&&event.key!==getBookshelfStorageKey(profileId))return
+      setBookshelfRetry(value=>value+1)
+    }
+    window.addEventListener('storage',storageChanged)
+    return ()=>window.removeEventListener('storage',storageChanged)
+  },[profileEpoch,profileId])
+  const bookshelfReceipt:BookshelfReadResult=useMemo(()=>!demoTitles&&activeMediaType==='books'&&profileOwnerCurrent?readBookshelf(profileId):{status:'unavailable'},[activeMediaType,bookshelfRetry,demoTitles,profileEpoch,profileId,profileOwnerCurrent])
+  const bookshelfCurrent=bookshelfReceipt.status==='ready'&&profileOwnerCurrent&&bookshelfReceipt.isCurrent()
   const ownedEntries: Array<{ id: string; title: string; detail: string; to: string; art?: string; icon: IconName }> = []
+  const podcastEntries: Array<{id:string;title:string;detail:string;to:string;art?:string}> = []
+  let podcastUnavailable=false
+  let audiobookUnavailable=false
   if (!demoTitles && activeMediaType === 'audio') {
     const recordings = (['music', 'audiobook'] as const).flatMap((kind) =>
       audioCatalogue([], mediaLibrary?.mySources ?? [], kind, isKidsMode, catalogueStatus==='ready'&&librariesStatus==='ready'?ownedLocalMusicTracks(localCatalogue.music,localLibraries):[]).map(({ track, routeId, localFile }) => ({
@@ -130,27 +149,39 @@ export function DiscoverScreen() {
         to: localFile?`/music?folder=${encodeURIComponent(localFile.libraryId)}&play=${encodeURIComponent(routeId)}`:`/${kind === 'music' ? 'music' : 'audiobooks'}?play=${encodeURIComponent(routeId)}`,
       })),
     )
-    const audiobooks=audiobookReceipt.status==='ready'?audiobookReceipt.books:[]
+    const audiobooks=audiobookReceipt.status==='ready'&&audiobookCurrent()&&profileStillCurrent()?audiobookReceipt.books:[]
+    audiobookUnavailable=!isKidsMode&&(audiobookReceipt.status!=='ready'||!audiobookCurrent()||!profileStillCurrent())
     for (const book of audiobooks) {
       if (!book.chapters.length) continue
       recordings.push({ id: `audiobook-feed:${book.id}`, title: book.title, detail: 'Saved audiobook',
-        art: book.artworkUrl, icon: 'book', to: `/audiobooks?book=${encodeURIComponent(book.id)}` })
+        art: book.artworkUrl, icon: 'book', to: `/audiobooks?${new URLSearchParams({book:book.id,bookProfile:profileId,bookEpoch:String(profileEpoch)}).toString()}` })
     }
     const episodes = new Map<string, (typeof ownedEntries)[number]>()
-    for (const sub of getPodcastSubscriptions(profileId)) {
-      for (const ep of getPodcastEpisodes(sub.id, profileId)) {
-        if (!ep.audioUrl || (isKidsMode && !isExternalItemKidSafe(ep.title, null, ep.description))) continue
-        episodes.set(JSON.stringify([sub.id,ep.id]), { id: `podcast:${sub.id}:${ep.id}`, title: ep.title, detail: sub.title, art: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
-          icon: 'podcast', to: podcastEpisodeRoute(profileId,sub.id,ep.id,profileEpoch) })
+    if (podcastReceipt.status !== 'ready' || !podcastReceipt.current() || !profileOwnerCurrent) {
+      podcastUnavailable=true
+    } else {
+      for (const sub of podcastReceipt.subscriptions) {
+        const episodeReceipt=capturePodcastEpisodeReceipt(profileId,sub.feedUrl)
+        if(!episodeReceipt || !episodeReceipt.current()) { podcastUnavailable=true; continue }
+        const rows:Array<(typeof ownedEntries)[number]> = []
+        for (const ep of episodeReceipt.episodes) {
+          if (!ep.audioUrl || (isKidsMode && !isExternalItemKidSafe(ep.title, null, ep.description))) continue
+          rows.push({ id: `podcast:${sub.id}:${ep.id}`, title: ep.title, detail: sub.title, art: ep.artworkUrl ?? sub.artworkUrl ?? undefined,
+            icon: 'podcast', to: podcastEpisodeRoute(profileId,sub.id,ep.id,profileEpoch) })
+        }
+        if(episodeReceipt.current())for(const row of rows)episodes.set(JSON.stringify([sub.id,row.id]),row)
+        else podcastUnavailable=true
       }
+      if(!podcastReceipt.current()||!profileStillCurrent()) { podcastUnavailable=true; episodes.clear() }
     }
+    podcastEntries.push(...[...episodes.values()])
     ownedEntries.push(...recordings.slice(0, episodes.size ? 5 : 10))
     ownedEntries.push(...[...episodes.values()].slice(0, 10 - ownedEntries.length))
-  } else if (!demoTitles && activeMediaType === 'books') {
-    for (const book of loadBookshelf(profileId)) {
+  } else if (!demoTitles && activeMediaType === 'books' && bookshelfCurrent) {
+    for (const book of bookshelfReceipt.entries) {
       if (!book.hasCachedFile || (isKidsMode && !isExternalItemKidSafe(book.title, null, book.author))) continue
       ownedEntries.push({ id: `book:${book.id}`, title: book.title, detail: [book.author, book.format.toUpperCase()].filter(Boolean).join(' · '),
-        icon: 'book', art: book.shelfCover, to: `/books?open=${encodeURIComponent(book.id)}` })
+        icon: 'book', art: book.shelfCover, to: `/books?${new URLSearchParams({open:book.id,openProfile:profileId,openEpoch:String(profileEpoch)}).toString()}` })
       if (ownedEntries.length === 10) break
     }
   }
@@ -190,11 +221,37 @@ export function DiscoverScreen() {
           />
         )}
 
+        {!demoTitles && activeMediaType === 'audio' && audiobookUnavailable && (
+          <ErrorState title="Audiobook library unavailable" description="Saved audiobook records could not be read for the current profile. This does not confirm that the library is empty."
+            className="discover-audiobooks-unavailable" />
+        )}
+        {!demoTitles && !isKidsMode && activeMediaType === 'audio' && !audiobookUnavailable && audiobookReceipt.status==='ready' && audiobookReceipt.books.length===0 && (
+          <EmptyState icon="book" title="No saved audiobooks" description="Audiobooks saved from a feed will appear here."
+            action={<Link to="/audiobooks" className="btn btn-secondary btn-small">Open Audiobooks</Link>} className="discover-audiobooks-empty" />
+        )}
+        {!demoTitles && activeMediaType === 'audio' && podcastUnavailable && (
+          <ErrorState title="Podcast library unavailable" description="Saved podcast subscriptions or episode records could not be read for the current profile."
+            className="discover-podcast-unavailable" />
+        )}
+        {!demoTitles && activeMediaType === 'audio' && !podcastUnavailable && podcastEntries.length===0 && (
+          <EmptyState icon="podcast" title="No podcast episodes available in this view"
+            description="Saved podcast episodes will appear here when their audio is available for the current profile."
+            action={<Link to="/podcasts" className="btn btn-secondary btn-small">Open Podcasts</Link>} className="discover-podcast-empty" />
+        )}
+        {!demoTitles && activeMediaType === 'books' && !bookshelfCurrent && (
+          <ErrorState title="Bookshelf unavailable" description="Saved book data could not be read for the current profile. This does not confirm that your Bookshelf is empty."
+            retryLabel="Retry Bookshelf" onRetry={()=>setBookshelfRetry(value=>value+1)} className="discover-bookshelf-unavailable" />
+        )}
+        {!demoTitles && activeMediaType === 'books' && bookshelfCurrent && ownedEntries.length === 0 && (
+          <EmptyState icon="book" title={bookshelfReceipt.entries.length===0?"Your Bookshelf is empty":"No books are available to open in this view"}
+            description={bookshelfReceipt.entries.length===0?"Books you save for offline reading will appear here.":"Saved book records exist, but none are currently eligible to open from this view."}
+            action={<Link to="/books" className="btn btn-secondary btn-small">Open Bookshelf</Link>} className="discover-bookshelf-empty" />
+        )}
         {ownedEntries.length > 0 && (
           <ContentRail id="discover-owned-media"
             icon={activeMediaType === 'books' ? 'book' : 'audio'}
             title={activeMediaType === 'books' ? 'From your Bookshelf' : 'From your audio library'}
-            sub={activeMediaType === 'books' ? 'Open an available saved book' : 'Play indexed music, saved audio or podcast episodes'}
+            sub={activeMediaType === 'books' ? `Showing ${ownedEntries.length} saved ${ownedEntries.length === 1 ? 'book' : 'books'}` : 'Play indexed music, saved audio or podcast episodes'}
             layout="poster"
           >
             {ownedEntries.map((item) => (

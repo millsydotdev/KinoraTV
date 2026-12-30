@@ -42,7 +42,11 @@ function isValidMinisign(sig) {
 
 function findOptionalAssetAndSig(patterns) {
   for (const pattern of patterns) {
-    const asset = files.find(f => pattern.test(f) && !f.endsWith('.sig'));
+    const candidates = files.filter(f => pattern.test(f) && !f.endsWith('.sig'));
+    if (candidates.length > 1) {
+      throw new Error(`Ambiguous updater assets matching ${pattern}: ${candidates.length} candidates.`);
+    }
+    const asset = candidates[0];
     if (asset) {
       const assetPath = path.join(distDir, asset);
       if (fs.statSync(assetPath).size === 0) {
@@ -130,7 +134,11 @@ function sha256File(filePath) {
 
 function findOptionalAndroidApk(patterns) {
   for (const pattern of patterns) {
-    const asset = files.find((f) => pattern.test(f) && f.toLowerCase().endsWith('.apk'));
+    const candidates = files.filter((f) => pattern.test(f) && f.toLowerCase().endsWith('.apk'));
+    if (candidates.length > 1) {
+      throw new Error(`Ambiguous Android updater assets matching ${pattern}: ${candidates.length} candidates.`);
+    }
+    const asset = candidates[0];
     if (!asset) continue;
     const assetPath = path.join(distDir, asset);
     if (fs.statSync(assetPath).size === 0) {

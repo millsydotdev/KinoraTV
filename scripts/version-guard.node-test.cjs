@@ -101,8 +101,11 @@ test('staging development and build select their own frontend mode and isolated 
   assert.equal(staging.build.beforeBuildCommand, 'npm run build:staging');
   assert.match(pkg.scripts['build:staging'], /vite build --mode staging$/);
   assert.deepEqual(production.plugins.updater.endpoints, ['https://github.com/millsydotdev/KinoraTV/releases/latest/download/latest.json']);
-  assert.deepEqual(staging.plugins.updater.endpoints, ['https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json']);
+  assert.deepEqual(staging.plugins.updater.endpoints, []);
   assert.equal(staging.plugins.updater.requireSignedVersion, true);
+  assert.equal(production.bundle.createUpdaterArtifacts, true);
+  assert.equal(staging.bundle.createUpdaterArtifacts, true);
+  assert.deepEqual(staging.plugins.updater.endpoints, []);
 });
 
 test('staging browser title matches the native main window in dev and build without relabelling production', async () => {

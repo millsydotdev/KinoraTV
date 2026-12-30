@@ -175,7 +175,7 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   })
   assert.ok(ui.text.includes('v'+version+' (release) ['+def.environment+']'))
   assert.ok(ui.text.includes(def.name))
-  if(lane==='staging'){assert.equal(ui.channel,null);assert.ok(ui.text.includes('Staging channel (isolated from production)'))}
+  if(lane==='staging'){assert.equal(ui.channel,null);assert.ok(ui.text.includes('Staging updates are disabled until a signed staging manifest is available.'))}
   else assert.equal(ui.channel,'stable')
   const windowId=await until(()=>{
    const ids=exec('xdotool',['search','--onlyvisible','--name','^'+def.title.replace(/[\[\]]/g,'\\$&')+'$'],env).split(/\s+/).filter(Boolean)

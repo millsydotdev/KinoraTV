@@ -37,7 +37,7 @@ import {
 } from '../../lib/updaterState'
 import { useStore } from '../../state/store'
 import { TASK_FEEDBACK_LABELS, TASK_FEEDBACK_LEVELS, type TaskFeedbackDetail } from '../../lib/taskFeedback'
-import { useOptionalUpdater } from '../../state/updater'
+import { STAGING_UPDATES_DISABLED_MESSAGE, useOptionalUpdater } from '../../state/updater'
 import { Group, Row } from './SettingsPrimitives'
 
 type DesktopAlertPermission = NotificationPermission | 'unsupported'
@@ -329,7 +329,7 @@ function BuildRow({ state }: { state: BuildInfoState }) {
           : <Row title={appDisplayName} hint={`Running in web browser (${envLabel}). Release maturity: ${getBundledBuildMaturity(APP_VERSION, 'preview')}. App updates are unavailable in a browser preview. Native revision and data directory are not available here.`}>
               <span className="muted tnum">v{APP_VERSION} ({envLabel} Preview)</span>
             </Row>
-        : <Row title={info.name || appDisplayName} hint={`Native shell: Tauri ${info.tauriVersion} on ${info.os} (${info.arch}). Release maturity: ${getBundledBuildMaturity(info.version, info.profile)}.${info.commitHash ? ` Commit: ${info.commitHash.slice(0, 7)}.` : ' Commit: unavailable.'} Build mode: ${envLabel}.`}>
+        : <Row title={info.name || appDisplayName} hint={`Native shell: Tauri ${info.tauriVersion} on ${info.os} (${info.arch}). Release maturity: ${getBundledBuildMaturity(info.version, info.profile)}.${info.commitHash ? ` Commit short ID: ${info.commitHash.slice(0, 8)}.` : ' Commit short ID: unavailable.'} Build mode: ${envLabel}.`}>
             <span className="muted tnum">v{info.version} ({info.profile}) [{envLabel}]{info.profile === 'debug' ? ' [Source / Development Build]' : ''}</span>
           </Row>
   // Native information can arrive after a search opens this route. Keep
@@ -361,11 +361,19 @@ function formatLastChecked(iso: string | null): string {
   })
 }
 
-function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
+export function UpdatesRow({ onOpenWhatsNew }: { onOpenWhatsNew?: () => void }) {
   const sharedUpdater = useOptionalUpdater()
   const [localUpd, setLocalUpd] = useState<UpdaterState>(() => createInitialUpdaterState(APP_VERSION))
   const clientSync = useClientSync()
   const toast = useToast()
+
+  if (isStaging()) {
+    return (
+      <Row id="set-updates" title="Software updates" hint={STAGING_UPDATES_DISABLED_MESSAGE}>
+        <span className="muted" role="status">{STAGING_UPDATES_DISABLED_MESSAGE}</span>
+      </Row>
+    )
+  }
 
   const upd = sharedUpdater ? sharedUpdater.state : localUpd
   const androidUpdates = !isStaging() && typeof window !== 'undefined' ? (window as Window & { KinoraAndroidUpdates?: { isStoreManaged: () => boolean; check: (manual: boolean) => void } }).KinoraAndroidUpdates : undefined

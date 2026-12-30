@@ -19,6 +19,9 @@ const { chromium } = require('playwright-core')
 const bundled = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
 const binary = bundled?.default ?? bundled
 const onlyScene = process.env.KINORA_GUIDE_E2E_SCENE ?? 'all'
+const materialWitness=process.env.KINORA_149_MATERIAL_WITNESS??''
+assert.ok(['','full','lightweight','solid','reduced-transparency','forced-colors'].includes(materialWitness))
+if(materialWitness)assert.equal(onlyScene,'catch-up','Material consumer witness is isolated to the real Catch-up/Player route')
 const onlyWidth = Number(process.env.KINORA_GUIDE_E2E_WIDTH ?? 0)
 const profileNegative = process.env.KINORA_GUIDE_PROFILE_NEGATIVE === '1'
 if (profileNegative) assert.ok(['mini-guide-midnight-077','guide-mixed-080'].includes(onlyScene),'Run the explicit unavailable-profile witness as a separate Guide scene')
@@ -199,7 +202,7 @@ await new Promise((resolve, reject) => {
 const origin = 'http://127.0.0.1:' + server.address().port
 
 // Transferred as code into a new disposable browser context; no Store mutation or injected UI.
-function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly }) {
+function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView, spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly, materialWitness }) {
   if(logo157){
     window.logo157=logo157
     window.logo157Errors=[]
@@ -336,6 +339,10 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   if ((!customTime || !localStorage.getItem('kinora.prefs.v2')) && (!spacingAudit || !sessionStorage.getItem('kinora.p156-spaces-boot')) && (!['broadcast-hub-layout-077','interface-sound-level-220'].includes(scene) || !localStorage.getItem('kinora.prefs.v2'))) localStorage.setItem('kinora.prefs.v2', JSON.stringify({
     demoMode: false, viewMode: scene === 'interface-feedback-burst-220' || ((sportsCatalogue || guideRecordingBadges || scene === 'broadcast-hub-layout-077') && fixtureView === 'tv') ? 'tv' : 'desktop',
     layoutMode: 'standard', refreshSchedule: 'manual',
+    ...(materialWitness ? {
+      reduceTransparency: materialWitness==='reduced-transparency',
+      material: {preset:'spatial',values:{tier:['full','lightweight','solid'].includes(materialWitness)?materialWitness:'full'},surfaces:{}},
+    } : {}),
     ...(guideRoleOpacity ? { material: {preset:'smoked',surfaces:{channelDrawer:{opacity:guideRoleOpacity},drawer:{opacity:.72}}} } : {}),
     ...(scene === 'artwork-232' ? { guideArt: true } : {}),
     ...(noRange ? { contextualGuidance:false, soundFeedback:false } : {}),
@@ -962,6 +969,29 @@ async function checkGuideRecordingBadges({ page, hit, capture }) {
   assert.equal(await future.getAttribute('aria-selected'),'true')
   assert.doesNotMatch(await future.getAttribute('aria-label'),/scheduled now|currently playing/)
   await details.getByRole('button',{name:'Cancel Recording',exact:true}).waitFor()
+  // Measure the mounted programme dialog through narrow, intermediate and
+  // original remaining-viewport widths while it owns the interaction.
+  const originalViewport=page.viewportSize()
+  const panelLayouts=[]
+  for(const width of [...new Set([390,1024,originalViewport.width])]){
+    await page.setViewportSize({width,height:originalViewport.height})
+    await page.waitForFunction(()=>{
+      const dialog=document.querySelector('dialog[open][data-input-scope="live-guide-programme"]')
+      return dialog&&dialog.getBoundingClientRect().width>0
+    })
+    const geometry=await details.evaluate(dialog=>{
+      const box=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}}
+      const panel=box(dialog),close=[...dialog.querySelectorAll('button')].find(e=>e.getAttribute('aria-label')==='Close'||e.textContent.trim()==='Close')
+      const viewport={left:0,top:0,right:innerWidth,bottom:innerHeight}
+      const contained=panel.left>=viewport.left-1&&panel.top>=viewport.top-1&&panel.right<=viewport.right+1&&panel.bottom<=viewport.bottom+1
+      const control=close?box(close):null
+      const closeHit=!!close&&control.width>0&&control.height>0&&close.contains(document.elementFromPoint(control.left+control.width/2,control.top+control.height/2))
+      return {viewport,panel,contained,close:control,closeHit,modal:dialog.matches(':modal'),scroll:{client:dialog.clientHeight,scroll:dialog.scrollHeight}}
+    })
+    assert.ok(geometry.contained&&geometry.modal&&geometry.closeHit,JSON.stringify({width,geometry}))
+    panelLayouts.push({width,...geometry})
+  }
+  await page.setViewportSize(originalViewport)
   await hit(details.getByRole('button',{name:'Remind me',exact:true}))
   await details.getByRole('button',{name:'Reminder set',exact:true}).waitFor()
   await page.keyboard.press('Escape')
@@ -1024,7 +1054,7 @@ async function checkGuideRecordingBadges({ page, hit, capture }) {
     assert.deepEqual(await tones(),[],'A fresh document inside the alert window never plays a startup tone.')
     return {measures,visuallyDelivered:true,exactTones:reminderCue==='enabled'?1:0,masterOptOut:reminderCue==='master-off',startupSilent:true}
   }
-  return { measures, selectedFutureSeparate:true, recordingAndReminder:true, noAdmission:true }
+  return { measures, panelLayouts, selectedFutureSeparate:true, recordingAndReminder:true, noAdmission:true }
 }
 
 async function checkRecordingAdmission({ page, hit, capture }) {
@@ -2844,6 +2874,24 @@ async function checkCatchUp({ page, touch, hit, capture }) {
     return dialog
   }
   const dialog = await open()
+  let materialScrim=null
+  if(materialWitness){
+    materialScrim=await page.locator('.catchup-modal-backdrop').evaluate(backdrop=>{
+      const root=document.documentElement,rootStyle=getComputedStyle(root),style=getComputedStyle(backdrop)
+      return {tier:root.dataset.materialTier,capability:root.dataset.materialCapability,accessibility:root.dataset.materialAccessibilityFallback,transparency:root.dataset.transparency,
+        requestedTier:rootStyle.getPropertyValue('--material-tier').trim(),scrimToken:rootStyle.getPropertyValue('--glass-blur-scrim').trim(),filter:style.backdropFilter||style.webkitBackdropFilter}
+    })
+    const expectedTier=['full','lightweight','solid'].includes(materialWitness)?materialWitness:'solid'
+    assert.equal(materialScrim.tier,expectedTier,JSON.stringify(materialScrim))
+    if(expectedTier==='full')assert.equal(materialScrim.capability,'backdrop',JSON.stringify(materialScrim))
+    if(expectedTier==='full')assert.match(materialScrim.filter,/blur\(8px\)/,JSON.stringify(materialScrim))
+    else {
+      assert.equal(materialScrim.scrimToken,'0px',JSON.stringify(materialScrim))
+      assert.ok(materialScrim.filter==='none'||/blur\(0(?:\.0+)?px\)/.test(materialScrim.filter),JSON.stringify(materialScrim))
+    }
+    if(materialWitness==='reduced-transparency')assert.deepEqual([materialScrim.accessibility,materialScrim.transparency],['active','reduced'])
+    if(materialWitness==='forced-colors')assert.equal(materialScrim.accessibility,'active')
+  }
   const today = dialog.getByRole('tab', { name: /^Today\b/ })
   const yesterday = dialog.getByRole('tab', { name: /^Yesterday\b/ })
   await today.focus()
@@ -2942,17 +2990,83 @@ async function checkCatchUp({ page, touch, hit, capture }) {
 
   const readVideo = () => {
     const video = [...document.querySelectorAll('video')].find((element) => element.videoWidth === 640 && element.readyState >= 2)
-    return video ? { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames } : null
+    if(!video)return null
+    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=18
+    const context=canvas.getContext('2d');context.drawImage(video,0,0,32,18)
+    return { time: video.currentTime, frames: video.getVideoPlaybackQuality().totalVideoFrames,pixels:[...context.getImageData(0,0,32,18).data] }
   }
   await page.waitForFunction(() => [...document.querySelectorAll('video')].some((video) =>
     video.currentTime > 0.45 && video.videoWidth === 640 && video.videoHeight === 360 && !video.paused))
   const first = await page.evaluate(readVideo)
   assert.ok(first?.frames > 0)
+  let videoDockMaterial=null,movingBackdropClip=null,movingBackdropRasterA=null
+  const videoDock=materialWitness?page.locator('.player-dock.material-surface[data-material-surface="videoDock"]'):null
+  const revealMaterialDock=async()=>{
+    const stage=page.locator('.player')
+    if(touch){
+      if(await stage.evaluate(el=>el.classList.contains('controls-hidden')))
+        await stage.tap({position:{x:Math.floor(viewport.width/2),y:Math.floor(viewport.height*.65)}})
+    }else await page.mouse.move(viewport.width*.45,viewport.height*.65)
+    await page.waitForFunction(()=>!document.querySelector('.player')?.classList.contains('controls-hidden'))
+  }
+  if(videoDock){
+    await videoDock.waitFor()
+    await revealMaterialDock()
+    movingBackdropClip=await videoDock.evaluate(panel=>{
+      const r=panel.getBoundingClientRect(),video=[...document.querySelectorAll('video')].find(e=>e.videoWidth===640&&e.readyState>=2)
+      if(!video)return null
+      const b=video.getBoundingClientRect(),fit=getComputedStyle(video).objectFit
+      let content={left:b.left,top:b.top,right:b.right,bottom:b.bottom}
+      if(fit==='contain'||fit==='cover'){
+        const scale=fit==='contain'?Math.min(b.width/video.videoWidth,b.height/video.videoHeight):Math.max(b.width/video.videoWidth,b.height/video.videoHeight)
+        const contentWidth=video.videoWidth*scale,contentHeight=video.videoHeight*scale
+        content={left:b.left+(b.width-contentWidth)/2,top:b.top+(b.height-contentHeight)/2,right:b.left+(b.width+contentWidth)/2,bottom:b.top+(b.height+contentHeight)/2}
+      }
+      // Sample the dock's own top padding, away from labels and controls, over
+      // the decoded picture. The ROI lies on the actual production material.
+      const x=Math.ceil(Math.max(r.left+24,content.left,0)),y=Math.ceil(Math.max(r.top+3,content.top,0))
+      const right=Math.min(r.right-8,content.right,innerWidth),bottom=Math.min(r.top+9,content.bottom,innerHeight)
+      return {x,y,width:Math.max(0,Math.floor(Math.min(64,right-x))),height:Math.max(0,Math.floor(bottom-y)),content,fit}
+    })
+    if(viewport.width>=1000){
+      assert.ok(movingBackdropClip&&movingBackdropClip.width>=32&&movingBackdropClip.height>=3,JSON.stringify(movingBackdropClip))
+      if(materialWitness==='full')movingBackdropRasterA=sha(await page.screenshot({clip:movingBackdropClip,animations:'disabled'}))
+    }
+  }
   await page.waitForFunction((before) => [...document.querySelectorAll('video')].some((video) =>
     !video.paused && video.videoWidth === 640 && video.currentTime > before.time + 0.35 &&
     video.getVideoPlaybackQuality().totalVideoFrames > before.frames), first)
   const after = await page.evaluate(readVideo)
   assert.ok(after.time > first.time && after.frames > first.frames)
+  assert.notDeepEqual(after.pixels,first.pixels,'the actual local decoder must render moving picture frames')
+  if(materialWitness){
+    const overlap=await videoDock.evaluate((panel)=>{
+      const video=[...document.querySelectorAll('video')].find(e=>e.videoWidth===640&&e.readyState>=2)
+      const a=panel.getBoundingClientRect(),b=video?.getBoundingClientRect(),s=getComputedStyle(panel)
+      if(!video||!b)return null
+      return {filter:s.backdropFilter||s.webkitBackdropFilter,role:panel.dataset.materialSurface,
+        fill:s.backgroundColor,border:{top:s.borderTopWidth,right:s.borderRightWidth,bottom:s.borderBottomWidth,left:s.borderLeftWidth,color:s.borderTopColor},
+        radius:s.borderRadius,shadow:s.boxShadow,blurToken:s.getPropertyValue('--material-blur-effective').trim(),
+        depthToken:s.getPropertyValue('--material-depth-effective').trim(),elevationToken:s.getPropertyValue('--material-elevation-effective').trim(),
+        panel:{left:a.left,top:a.top,right:a.right,bottom:a.bottom,width:a.width,height:a.height},
+        video:{left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width,height:b.height},
+        intersection:{width:Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left)),height:Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top))}}
+    })
+    assert.ok(overlap&&overlap.intersection.width>0&&overlap.intersection.height>0,JSON.stringify(overlap))
+    assert.equal(overlap.role,'videoDock')
+    assert.ok(overlap.panel.width>0&&overlap.panel.height>0&&parseFloat(overlap.border.top)>=1&&parseFloat(overlap.radius)>0&&overlap.shadow!=='none',JSON.stringify(overlap))
+    if(materialWitness==='full')assert.match(overlap.filter,/blur\([1-9]/,JSON.stringify(overlap))
+    else assert.equal(overlap.filter,'none',JSON.stringify(overlap))
+    await revealMaterialDock()
+    let movingBackdropRasterB=null
+    if(materialWitness==='full'&&viewport.width>=1000){
+      movingBackdropRasterB=sha(await page.screenshot({clip:movingBackdropClip,animations:'disabled'}))
+      assert.notEqual(movingBackdropRasterA,movingBackdropRasterB,'the real optical videoDock raster over displayed video content must respond while decoded frames change')
+    }
+    videoDockMaterial={...overlap,decodedFrames:[first.frames,after.frames],decodedTimes:[first.time,after.time],changedVideoPixels:true,
+      frameSha256:[sha(Buffer.from(first.pixels)),sha(Buffer.from(after.pixels))],movingBackdropClip,
+      movingBackdropRasterSha256:[movingBackdropRasterA,movingBackdropRasterB]}
+  }
   assert.ok(mediaRequests.slice(requestCount).includes('GET'), 'owned clip must really be served')
   assert.ok(new URL(page.url()).pathname.startsWith('/watch/'))
   const played = await receipt(page)
@@ -2963,7 +3077,7 @@ async function checkCatchUp({ page, touch, hit, capture }) {
   assert.equal(admission.startTimestamp, (played.target + 4 * 60 * 60 * 1000) / 1000)
   assert.equal(admission.stopTimestamp, admission.startTimestamp + 1200)
   await capture('decoded-owned-replay')
-  return { trace: played, measures, overflow, decoder: { first, after } }
+  return { trace: played, measures, overflow, materialScrim, videoDockMaterial, decoder: { first, after } }
 }
 
 async function checkTourTarget({ page, touch, hit, capture }) {
@@ -4015,7 +4129,7 @@ try {
       const touch = width < 600
       const context = await browser.newContext({
         viewport: { width, height }, hasTouch: touch, timezoneId: 'Europe/London',
-        reducedMotion: 'reduce', serviceWorkers: 'block',
+        reducedMotion: 'reduce', forcedColors:materialWitness==='forced-colors'?'active':'none', serviceWorkers: 'block',
       })
       const page = await context.newPage()
       const faults = []
@@ -4084,7 +4198,7 @@ try {
         const guideRoleOpacity=guideRole ? (touch ? .94 : .88) : null
         const logo157=process.env.KINORA_157_GUIDE_LOGO==='1' && scene==='artwork-232' ? ['data:image/png;base64,bm90IGEgcG5n','data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNIKl4KRAwQCgAoWgXpgxIHoAAAAABJRU5ErkJggg=='] : null
         if(logo157) assert.equal(sha(await fs.readFile(path.join(dist,'index.html'))),report.distIndexSha256)
-        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly })
+        await context.addInitScript(seedGuide, { version, videoRoute, tuneBRoute, scene, fixtureClock, longGuideGroup, fixtureView: width === 1920 ? 'tv' : 'desktop', spacingAudit, miniRetry, channelWideLogo, reminderCue, guideRoleOpacity, nonseekHandle, logo157, profileNegative, cornerCountOnly, materialWitness })
         page.setDefaultTimeout(12_000)
         const hit = (target) => touch ? target.tap() : target.click()
         const initialDocument = await page.goto(origin + (scene === sportsCatalogueScene ? '/sports' : scene === 'tour-target' ? '/help' : scene === interfaceLevelScene ? '/settings/audio' : timeCases[scene]?.startRoute ?? '/live'))

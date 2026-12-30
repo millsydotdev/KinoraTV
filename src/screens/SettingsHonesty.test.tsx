@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { act, StrictMode } from 'react'
+import { act, StrictMode, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { ProfilePreferenceFeedback } from '../components/ProfilePreferenceFeedback'
-import { StoreProvider, sanitizePrefs, defaultPrefs } from '../state/store'
+import { StoreProvider, useStore, sanitizePrefs, defaultPrefs } from '../state/store'
 import { createSource } from '../state/playlists'
 import { appearanceLookSettings, saveAppearanceLooks } from '../lib/appearanceLooks'
 import { classicMaterial, materialPresetValues, readMaterialEnvironment, resolveMaterial } from '../lib/material'
@@ -13,16 +13,17 @@ import { applyThemeTokensToElement, resolveAppearance } from '../lib/theme'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { LocalMediaProvider } from '../state/localMedia'
 import { Settings, SETTING_DIRECT_LINKS } from './Settings'
+import { Setup } from './Setup'
 import { Sources } from './Sources'
 import { LocalMediaTab } from './LocalMediaTab'
 import * as native from '../lib/native'
 import { clientSyncManager } from '../lib/clientSync'
-import { UPDATE_PENDING_VERSION_KEY } from '../lib/updaterState'
 import { handleRemoteBack } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
 import { AI_VOICE_CONFIG_STORAGE_KEY, DEFAULT_AI_VOICE_CONFIG, useVoiceAndAgentOwner, voiceAndAgentManager } from '../lib/voiceAndAgent'
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
+import { encryptBackupPayload, type KinoraBackupPayload } from '../lib/encryptedBackup'
 
 vi.mock('../lib/native', async (original) => {
   const actual = await original<typeof import('../lib/native')>()
@@ -243,6 +244,8 @@ async function renderSettingsLocalMediaFlow(initialPath: string, bindVoiceOwner 
                 <SettingsLocationProbe />
                 <Routes>
                   <Route path="/settings/:section" element={<Settings />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/setup" element={<Setup />} />
                   <Route path="/library" element={<LocalMediaTab />} />
         <Route path="/sources" element={<LocalMediaTab manageFolders />} />
                 </Routes>
@@ -377,7 +380,8 @@ const currentUserRatings = () => (window as typeof window & {
 
 function SettingsLocationProbe() {
   const location = useLocation()
-  return <output data-testid="settings-location">{location.pathname}{location.search}</output>
+  const store = useStore()
+  return <><output data-testid="settings-location">{location.pathname}{location.search}</output><output data-testid="settings-profile-owner">{store.activeProfile.id}</output></>
 }
 
 describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
@@ -738,6 +742,36 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.querySelector('.settings-media-volume-label')?.textContent).toBe('Media Storage')
     expect(document.querySelector('.settings-local-folder-path')?.textContent).toBe('/media/films')
     expect(document.querySelector('[data-testid="settings-add-media-folder"]')?.textContent).toContain('Add folder')
+  })
+
+  it('does not call an unavailable browser media index empty', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(false)
+    vi.mocked(native.getStorageVolumesInfo).mockResolvedValue(null)
+    await renderSettingsLocalMediaFlow('/settings/storage')
+    const row = document.querySelector('#set-media-indexed-by-kinora')
+    expect(row?.textContent).toContain('Available in the desktop app')
+    expect(row?.textContent).not.toContain('No local files indexed yet')
+  })
+
+  it('distinguishes unavailable native storage from confirmed empty and retries the read', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.getLocalLibraries).mockResolvedValue([])
+    vi.mocked(native.getStorageVolumesInfo).mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
+        percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+      })
+    await renderSettingsLocalMediaFlow('/settings/storage')
+    const indexed = document.querySelector('#set-media-indexed-by-kinora')
+    expect(indexed?.textContent).toContain('Media index is unavailable')
+    expect(indexed?.textContent).not.toContain('No local files indexed yet')
+    const retry = document.querySelector<HTMLButtonElement>('.settings-media-refresh')
+    expect(retry?.textContent).toContain('Retry storage check')
+    await act(async () => { retry?.click() })
+    await settle()
+    expect(indexed?.textContent).toContain('No local files indexed yet')
+    expect(native.getStorageVolumesInfo).toHaveBeenCalledTimes(2)
   })
 
   it('refreshes unavailable storage volumes without removing configured media folders', async () => {
@@ -1712,6 +1746,60 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(preReloadPrefs)
   }, 30_000)
 
+  it('retires the prior profile appearance draft before the next profile commits', async () => {
+    const primary = { ...defaultPrefs, theme: 'dark' as const, themeMode: 'dark' as const }
+    const sibling = { ...defaultPrefs, theme: 'light' as const, themeMode: 'light' as const }
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'sibling-fixture', name: 'Sibling', avatarColor: '#123456', avatarIcon: 'star', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify(primary))
+    localStorage.setItem('kinora.prefs.v2.sibling-fixture', JSON.stringify(sibling))
+    const observed: Array<[string, string | undefined]> = []
+    function ProfileCommitProbe() {
+      const { activeProfile } = useProfiles()
+      useLayoutEffect(() => {
+        observed.push([activeProfile.id, document.documentElement.dataset.theme])
+      }, [activeProfile.id])
+      return null
+    }
+    function SwitchControl() {
+      const profiles = useProfiles()
+      return <button type="button" onClick={() => profiles.switchProfile('sibling-fixture')}>Switch appearance fixture</button>
+    }
+
+    await act(async () => root!.render(
+      <MemoryRouter initialEntries={['/settings/appearance']}>
+        <ProfileProvider>
+          <ToastProvider>
+            <StoreProvider>
+              <SwitchControl />
+              <Routes><Route path="/settings/:section" element={<Settings />} /></Routes>
+              <ProfileCommitProbe />
+            </StoreProvider>
+          </ToastProvider>
+        </ProfileProvider>
+      </MemoryRouter>,
+    ))
+    await settle()
+    const spatial = document.querySelector<HTMLButtonElement>('.appearance-product-preset.is-spatial')!
+    await act(async () => spatial.click())
+    expect(document.documentElement.dataset.theme).toBe('slate')
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Switch appearance fixture')!.click())
+
+    expect(observed.at(-1)).toEqual(['sibling-fixture', 'light'])
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2.sibling-fixture')!).theme).toBe('light')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).theme).toBe('dark')
+
+    const darkMode = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      .find((button) => button.textContent?.includes('Dark'))!
+    await act(async () => darkMode.click())
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2.sibling-fixture')!).theme).toBe('light')
+  }, 20_000)
+
   it('exports saved media choices but not configured source addresses or playback headers', async () => {
     const sourceUrl = 'https://playlist.invalid/list?token=fixture-only'
     const playbackUrl = 'https://media-address.invalid/owned-audio?key=authored-fixture'
@@ -2149,6 +2237,8 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     await query('parental lockout')
     const returned = ownResults()[0]!
     expect(returned.getAttribute('aria-label')).toBe('Parental Lock PIN')
+    expect(returned.getAttribute('aria-description')).not.toContain('No PIN configured')
+    expect(returned.getAttribute('aria-description')).toContain('Search does not display or change the PIN.')
     expect(returned.getAttribute('aria-selected')).toBe('false')
     expect(input!.getAttribute('aria-activedescendant')).toBeNull()
     await press('ArrowUp')
@@ -2597,7 +2687,7 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(target.textContent).toContain('Reading data directory')
     const before=localStorage.getItem('kinora.prefs.v2')
     await act(async()=>{
-      if(outcome==='resolved') finish({name:'Kinora',version:'0.6.0',profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0',commitHash:'test-commit',dataDir:'/test/fixture-only'})
+      if(outcome==='resolved') finish({name:'Kinora',version:'0.6.0',profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0',commitHash:'abcdef12',dataDir:'/test/fixture-only'})
       else refuse(new Error('Build information unavailable'))
     })
     await settle()
@@ -2605,9 +2695,26 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.activeElement).toBe(target)
     expect(target.textContent).toContain(outcome==='resolved'?'/test/fixture-only':'Unavailable')
     expect(target.textContent).not.toContain('Reading data directory')
+    if (outcome === 'resolved') expect(document.querySelector('.settings-center-col')?.textContent).toContain('Commit short ID: abcdef12')
     expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe(route)
     expect(document.querySelector('.settings-center-col [data-settings-requested]')).toBeNull()
     expect(localStorage.getItem('kinora.prefs.v2')).toBe(before)
+  })
+
+  it('labels the diagnostic revision as an eight-character short ID', async () => {
+    vi.mocked(native.getAppInfo).mockResolvedValue({
+      name: 'Kinora', version: '0.7.0', profile: 'release', os: 'linux', arch: 'x86_64',
+      tauriVersion: '2.0.0', commitHash: 'abcdef12', dataDir: '/test/fixture-only',
+    })
+    await renderSettingsLocalMediaFlow('/settings/data?highlight=set-diagnostic-report')
+    const review = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Review report'))
+    expect(review).toBeDefined()
+    await act(async () => { review?.click() })
+    await settle()
+    const report = document.querySelector('pre[aria-label="Exact diagnostic report contents"]')?.textContent ?? ''
+    expect(report).toContain('"commitShortId": "abcdef12"')
+    expect(report).not.toContain('"commitHash"')
   })
 
   it.each(['resolved', 'refused'] as const)('keeps the native disk-usage deep link when its read is %s', async (outcome) => {
@@ -2913,43 +3020,22 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     }
   }, 20_000)
 
-  it('binds the standalone staging About install to its exact checked version, commit and lane, not a progress event', async () => {
+  it('disables staging updates until a signed staging manifest is available', async () => {
     vi.mocked(native.inNativeShell).mockReturnValue(true)
     const mode = vi.spyOn(native,'isStaging').mockReturnValue(true)
-    const endpoint='https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json'
-    const offer:native.UpdateCheckResult={status:'available',currentVersion:'0.7.0',latestVersion:'0.7.1',buildCommit:'abcdef12',
-      manifestUrl:endpoint,releaseDate:null,releaseNotes:null,downloadUrl:'https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/Kinora.AppImage',
-      hasSignature:true,platformKey:'linux-x86_64',platformSupported:true,error:null}
-    const check=vi.spyOn(native,'checkForUpdates').mockResolvedValue(offer)
-    let complete!:(receipt:native.UpdateInstallResult)=>void
-    const install=vi.spyOn(native,'installUpdate').mockImplementation(onProgress=>{
-      onProgress?.({stage:'restartRequired'})
-      return new Promise(resolve=>{complete=resolve})
-    })
+    const check=vi.spyOn(native,'checkForUpdates')
+    const install=vi.spyOn(native,'installUpdate')
     try {
       await act(async()=>root!.render(<MemoryRouter initialEntries={['/settings/about']}><ToastProvider><StoreProvider>
         <Routes><Route path="/settings/:section" element={<Settings/>}/></Routes>
       </StoreProvider></ToastProvider></MemoryRouter>))
       await settle()
-      const button=(name:string)=>Array.from(host!.querySelectorAll<HTMLButtonElement>('button')).find(b=>b.textContent?.trim()===name)!
-      expect(host?.textContent).toContain('Staging channel (isolated from production)')
+      const updates=host?.querySelector('#set-updates')
+      expect(updates?.textContent).toContain('Staging updates are disabled until a signed staging manifest is available.')
+      expect(updates?.querySelector('button')).toBeNull()
       expect(host?.querySelector('[aria-label="Update release channel"]')).toBeNull()
-      await act(async()=>button('Check for updates').click())
-      expect(check).toHaveBeenCalledWith(null,true,true)
-      await act(async()=>button('Download & Install').click())
-      expect(install).toHaveBeenCalledWith(expect.any(Function),endpoint,'0.7.1','abcdef12',true)
-      expect(host?.textContent).toContain('Waiting for the exact native installation receipt')
-      expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
-      expect(button('Restart Now to Apply')).toBeUndefined()
-      await act(async()=>complete({success:true,restartRequired:true,installedVersion:'0.7.1',installedBuildCommit:'deadbeef'}))
-      expect(host?.textContent).toContain('Installation receipt did not match the selected release')
-      expect(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)).toBeNull()
-      expect(button('Restart Now to Apply')).toBeUndefined()
-      await act(async()=>button('Retry check').click())
-      await act(async()=>button('Download & Install').click())
-      await act(async()=>complete({success:true,restartRequired:true,installedVersion:'0.7.1',installedBuildCommit:'abcdef12'}))
-      expect(button('Restart Now to Apply')).toBeDefined()
-      expect(JSON.parse(localStorage.getItem(UPDATE_PENDING_VERSION_KEY)!)).toMatchObject({version:'0.7.1',commit:'abcdef12'})
+      expect(check).not.toHaveBeenCalled()
+      expect(install).not.toHaveBeenCalled()
     } finally { mode.mockRestore();check.mockRestore();install.mockRestore() }
   })
 
@@ -2976,9 +3062,39 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(bodyText).not.toContain('All Rights Reserved')
   })
 
+  it('shows the complete eight-character native build revision in About', async () => {
+    vi.mocked(native.getAppInfo).mockResolvedValueOnce({
+      name: 'Kinora',
+      version: '0.7.0',
+      profile: 'release',
+      os: 'linux',
+      arch: 'x86_64',
+      tauriVersion: '2.0.0',
+      commitHash: 'abcdef12',
+      dataDir: '/test/data',
+    })
+
+    await act(async () => {
+      root!.render(
+        <MemoryRouter initialEntries={['/settings/about']}>
+          <ToastProvider>
+            <StoreProvider>
+              <Routes>
+                <Route path="/settings/:section" element={<Settings />} />
+              </Routes>
+            </StoreProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    })
+    await settle()
+
+    expect(document.body.textContent).toContain('Commit short ID: abcdef12.')
+  })
+
   it('does not replace setup checkpoints or unreadable setup records when opening setup', async () => {
     const checkpoint = JSON.stringify({
-      version: 2, status: 'paused', step: 'appearance', path: 'advanced', interests: ['live-tv'],
+      version: 2, status: 'paused', step: 'appearance', path: 'advanced', interests: ['tv'],
       completedSteps: ['channels'], unresolvedRequirements: [], pendingOperations: [],
     })
     for (const [payload, label] of [[checkpoint, 'Resume setup'], ['{unreadable', 'Review setup recovery']] as const) {
@@ -2989,7 +3105,14 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
       const before = localStorage.getItem('kinora.onboarding.v2')
       await act(async () => resume.click())
       expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
-      expect(localStorage.getItem('kinora.onboarding.v2')).toBe(before)
+      if (label === 'Resume setup') {
+        expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+          status: 'in_progress', step: 'appearance', path: 'advanced', interests: ['tv'],
+          completedSteps: ['channels'], unresolvedRequirements: [],
+        })
+      } else {
+        expect(localStorage.getItem('kinora.onboarding.v2')).toBe(before)
+      }
       await act(async () => root!.unmount())
       root = createRoot(host!)
     }
@@ -3011,6 +3134,158 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(document.body.textContent).toContain('Restore Encrypted Backup (.kinorabackup)')
     expect(document.body.textContent).toContain('Select Backup File')
     expect(document.body.textContent).toContain('Inspect Backup & Continue')
+  })
+
+  it('opens the direct Setup restore link for the active non-default profile and resumes only its checkpoint', async () => {
+    const profiles = [
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'restore_owner', name: 'Restore Owner', avatarColor: '#2580cb', avatarIcon: 'user', isKids: false, createdAt: 2 },
+    ]
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+    localStorage.setItem('kinora.active_profile.v1', 'restore_owner')
+    const checkpoint = {
+      version: 2, status: 'in_progress', step: 'welcome', path: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], unresolvedRequirements: ['guide'], pendingOperations: [],
+      startedAt: 10, updatedAt: 20, completedAt: null, legacyConfigured: false,
+    }
+    const defaultCheckpoint = { ...checkpoint, status: 'not_started', step: 'welcome', interests: [] }
+    const ownerKey = 'kinora.onboarding.v2.restore_owner'
+    localStorage.setItem(ownerKey, JSON.stringify(checkpoint))
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify(defaultCheckpoint))
+
+    await renderSettingsLocalMediaFlow('/setup')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    expect(document.querySelector<HTMLAnchorElement>('a[href="/settings/data?restore=encrypted"]')).not.toBeNull()
+    const restoreLink = document.querySelector<HTMLAnchorElement>('a[href="/settings/data?restore=encrypted"]')!
+    await act(async () => restoreLink.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/data?restore=encrypted')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(document.body.textContent).toContain('Restore Encrypted Backup (.kinorabackup)')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    expect(JSON.parse(localStorage.getItem(ownerKey) ?? '{}')).toMatchObject({ status: 'paused', step: 'welcome', path: 'advanced', interests: ['tv'] })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(JSON.stringify(defaultCheckpoint))
+
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Cancel')!
+    await act(async () => cancel.click())
+    await settle()
+    const resume = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(link => link.textContent?.trim() === 'Resume setup')!
+    await act(async () => resume.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    expect(JSON.parse(localStorage.getItem(ownerKey) ?? '{}')).toMatchObject({ status: 'in_progress', step: 'welcome', path: 'advanced', interests: ['tv'] })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(JSON.stringify(defaultCheckpoint))
+  })
+
+  it('returns to the exact paused Studio checkpoint after an encrypted restore refusal', async () => {
+    const checkpoint = {
+      version: 2, status: 'paused', step: 'appearance', path: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], unresolvedRequirements: ['guide'], pendingOperations: [],
+      startedAt: 10, updatedAt: 20, completedAt: null, legacyConfigured: false,
+    }
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify(checkpoint))
+    await renderSettingsLocalMediaFlow('/setup')
+
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    const profileBefore = document.querySelector('[data-testid="settings-profile-owner"]')?.textContent
+    const profileStorageBefore = localStorage.getItem('kinora.active_profile.v1')
+    const libraryStorageKey = profileBefore === 'default' ? 'kinora.library.v2' : `kinora.library.v2.${profileBefore}`
+
+    const settingsLink = document.querySelector<HTMLAnchorElement>('a[href="/settings/appearance"]')!
+    await act(async () => settingsLink.click())
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/appearance')
+    const pausedCheckpoint = localStorage.getItem('kinora.onboarding.v2')
+    expect(JSON.parse(pausedCheckpoint ?? '{}')).toMatchObject({ status: 'paused', step: 'appearance', path: 'advanced', interests: ['tv'] })
+    const advanced = [...document.querySelectorAll<HTMLButtonElement>('.settings-nav-btn')]
+      .find((button) => button.textContent?.includes('Advanced'))!
+    await act(async () => advanced.click())
+    await settle()
+    const restore = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Restore Encrypted'))!
+    await act(async () => restore.click())
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][accept^=".kinorabackup"]')!
+    const malformed = new File(['not an encrypted backup'], 'fixture.kinorabackup', { type: 'application/octet-stream' })
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [malformed] })
+    await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })))
+    const password = document.querySelector<HTMLInputElement>('#restore-pass')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(password, 'fixture-passphrase')
+      password.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const inspect = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Inspect Backup & Continue'))!
+    await act(async () => inspect.click())
+    await settle()
+    expect(document.querySelector('.enc-backup-error')?.textContent).toMatch(/invalid|unable|decrypt/i)
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(pausedCheckpoint)
+
+    const cancelRestore = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Cancel')!
+    await act(async () => cancelRestore.click())
+    await settle()
+
+    const restoreAgain = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Restore Encrypted'))!
+    await act(async () => restoreAgain.click())
+    const restorePayload: KinoraBackupPayload = {
+      app: 'Kinora', version: 3, exportedAt: '2026-12-28T00:00:00Z', prefs: {},
+      library: {
+        favourites: [], watchlist: ['movie:encrypted-fixture'], progress: {}, watched: [],
+        history: [], collections: [], reminders: [], recentSearches: [],
+      },
+    }
+    const validBackup = await encryptBackupPayload(restorePayload, 'fixture-passphrase')
+    const validFileInput = document.querySelector<HTMLInputElement>('input[type="file"][accept^=".kinorabackup"]')!
+    const validFile = new File([validBackup], 'valid-fixture.kinorabackup', { type: 'application/octet-stream' })
+    Object.defineProperty(validFileInput, 'files', { configurable: true, value: [validFile] })
+    await act(async () => validFileInput.dispatchEvent(new Event('change', { bubbles: true })))
+    const validPassword = document.querySelector<HTMLInputElement>('#restore-pass')!
+    const setRestorePassword = async (value: string) => await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(validPassword, value)
+      validPassword.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const inspectValid = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Inspect Backup & Continue'))!
+    await setRestorePassword('wrong-fixture-passphrase')
+    await act(async () => inspectValid.click())
+    await vi.waitFor(() => expect(document.querySelector('.enc-backup-error')?.textContent).toMatch(/passphrase|decrypt|unlock/i))
+    expect(JSON.parse(localStorage.getItem(libraryStorageKey) ?? '{}').watchlist ?? []).not.toContain('movie:encrypted-fixture')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(pausedCheckpoint)
+    await setRestorePassword('fixture-passphrase')
+    await act(async () => inspectValid.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Step 2 of 2: Pre-Flight Review & Migration'))
+    const restoreLibrary = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      .find((input) => input.closest('label')?.textContent?.includes('Personal Library (Favourites, Watchlist, Watch Progress)'))!
+    await act(async () => restoreLibrary.click())
+    const applyRestore = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Apply Restoration & Migrate'))!
+    await act(async () => applyRestore.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Encrypted backup restored and migrated successfully.'))
+    expect(JSON.parse(localStorage.getItem(libraryStorageKey) ?? '{}').watchlist).toContain('movie:encrypted-fixture')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(pausedCheckpoint)
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe(profileBefore)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe(profileStorageBefore)
+
+    const resume = [...document.querySelectorAll<HTMLAnchorElement>('a')]
+      .find((link) => link.textContent?.trim() === 'Resume setup')!
+    expect(resume).toBeDefined()
+    await act(async () => resume.click())
+    await settle()
+
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+    expect(document.querySelector('h1')?.textContent).toBe('Make Kinora yours')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe(profileBefore)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe(profileStorageBefore)
+    expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({
+      status: 'in_progress', step: 'appearance', path: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], unresolvedRequirements: ['guide'], pendingOperations: [],
+    })
   })
 
   it('supports Appearance Studio live stage scenes, duplicate looks, revert preview, and reset to defaults', async () => {

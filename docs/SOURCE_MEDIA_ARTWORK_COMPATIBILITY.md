@@ -40,7 +40,7 @@ The source capability matrix is defined in [src/data/sourceCompatibility.ts](../
 | **Local Media** | Filesystem sidecars (NFO/JPG) | Movies, Series, Music, Audiobooks | All local roles: `movie-poster`, `series-backdrop`, `album-art`, `disc-art`, `book-cover`, `lyrics` | Filesystem Permissions |
 | **Media Server** | Plex, Emby, Jellyfin API | Movies, Series, Music, Home Videos | All server roles: `movie-poster`, `series-backdrop`, `artist-banner`, `album-art`, `track-thumb` | Server API Key, User Token |
 | **Metadata Services** | TMDb, TVMaze, TheTVDB, Fanart.tv | Movies, Series, Anime, Documentaries | `movie-poster`, `movie-backdrop`, `movie-logo`, `series-poster`, `series-backdrop`, `series-logo`, `season-poster`, `episode-still` | Vault-stored API Keys |
-| **Discovery Catalogue** | Fixed GitHub index | Live TV playlists | `channel-logo`, `catalogue-preview` | None (Fixed Policy HTTPS) |
+| **User-Supplied Source Index** | User-supplied public HTTP/HTTPS index: GitHub repository/blob, Markdown or HTML table/list, JSON manifest, or plain playlist/guide URL list | Playlist and guide candidates; explicit import uses the ordinary playlist/guide paths | `channel-logo`, `channel-icon`, `radio-station-artwork` | No built-in provider endpoint; validate each supplied URL; no automatic startup fetch |
 | **RSS / Podcast Feed** | RSS 2.0 / iTunes XML | Podcasts | `podcast-cover`, `episode-thumb` | None, HTTP Basic |
 | **OPDS Library** | OPDS / Atom XML | Books, Audiobooks, Comics | `book-cover`, `audiobook-cover`, `comic-page` | None, HTTP Basic |
 

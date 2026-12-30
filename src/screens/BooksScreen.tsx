@@ -27,6 +27,7 @@ import { cachedFileMatchesEdition, readBookProgress, parseLocalBookFile, type Pa
 import { getDownloads, inNativeShell, type DownloadItem } from '../lib/native'
 import { getOfflinePlaybackUrl, downloadCleanupPending, statusLabel } from '../lib/downloader'
 import { useStore } from '../state/store'
+import { isExternalItemKidSafe } from '../lib/kidsMode'
 import './Bookshelf.css'
 
 const BOOKSHELF_PAGE_SIZE = 8
@@ -399,6 +400,10 @@ export function BooksScreen() {
   }
 
   const handleReopenBookshelfItem = async (entry: BookshelfEntry, fromRetry = false) => {
+    if(store.isKidsMode&&!isExternalItemKidSafe(entry.title,null,entry.author)){
+      toast('This saved book is not eligible in Kids Mode.')
+      return
+    }
     if (removalRef.current?.profileId === profileId) return
     const request = beginReaderOpen()
     if (!request) return
@@ -600,6 +605,20 @@ export function BooksScreen() {
       openedBookQueryRef.current = null
       return
     }
+    const originProfile = searchParams.get('openProfile')
+    const originEpoch = searchParams.get('openEpoch')
+    if (originProfile !== null || originEpoch !== null) {
+      const originIsCurrent = originProfile === profileId && originEpoch === String(renderedEpoch) && ownerCurrent()
+      if (!originIsCurrent) {
+        openedBookQueryRef.current = null
+        const next = new URLSearchParams(searchParams)
+        next.delete('open')
+        next.delete('openProfile')
+        next.delete('openEpoch')
+        setSearchParams(next, { replace: true })
+        return
+      }
+    }
     if (openedBookQueryRef.current === id) return
     const receipt = readBookshelf(profileId)
     const entry = receipt.status === 'ready' ? receipt.entries.find((book) => book.id === id) : undefined
@@ -608,8 +627,10 @@ export function BooksScreen() {
     void handleReopenBookshelfItem(entry)
     const next = new URLSearchParams(searchParams)
     next.delete('open')
+    next.delete('openProfile')
+    next.delete('openEpoch')
     setSearchParams(next, { replace: true })
-  }, [profileId, searchParams, setSearchParams])
+  }, [profileId, renderedEpoch, searchParams, setSearchParams])
 
   const handleOpenOpdsBook = async (book: ParsedBook, sourceFile: File | undefined, catalogueName: string | undefined, recovery: typeof recoveryTargetRef.current) => {
     if (removalRef.current?.profileId === profileId) { toast('Wait until the bookshelf removal finishes before opening a book.'); return }

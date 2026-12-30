@@ -35,6 +35,7 @@ export interface PlayerControlHubProps {
   onChangePictureSettings: (next: PictureCalibrationSettings) => void
   // Audio & 5-Band EQ
   isAudioEnhancerEnabled: boolean
+  audioEnhancerApplication?: 'inactive' | 'requested' | 'graph-applied' | 'unavailable' | 'error'
   audioTracks: { id: number; label: string }[]
   activeAudioTrackId: number
   onSelectAudioTrack: (id: number) => void
@@ -137,6 +138,14 @@ interface CategoryDef {
 const SUB_COLORS = ['#ffffff', '#fde047', '#67e8f9', '#86efac']
 
 export function PlayerControlHub(props: PlayerControlHubProps) {
+  const audioApplication = props.audioEnhancerApplication ?? 'inactive'
+  const hasRequestedAudioSettings = props.dialogueBoost || props.nightMode || props.autoLoudness || props.volumeBoost > 1 || props.audioDelayMs > 0 ||
+    props.eqPreset !== 'flat' || Object.values(props.eqBands).some((gain) => gain !== 0)
+  const audioApplicationLabel = audioApplication === 'graph-applied' ? 'Web Audio graph applied' :
+    audioApplication === 'unavailable' ? 'Web Audio unavailable; preferences kept' :
+    audioApplication === 'error' ? 'Web Audio application failed; preferences kept' :
+    audioApplication === 'requested' || (audioApplication === 'inactive' && hasRequestedAudioSettings)
+      ? 'Requested; application unconfirmed' : 'Off'
   const { activeCategory: requestedCategory, onSelectCategory, onClose } = props
   const showRecording = props.isLive && Boolean(props.isRecording || props.onToggleRecord)
   const activeCategory = (requestedCategory === 'livetv' && !props.isLive) ||
@@ -400,6 +409,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
             {props.isAudioEnhancerEnabled ? (
               <>
                 <div className="pch-group-label">5-Band Graphic Equaliser: {EQ_PRESET_LABELS[props.eqPreset]}</div>
+                <p className="pch-note" role="status">{audioApplicationLabel}. This reports graph application only, not audible output.</p>
                 <p className="pch-note">Requested band gains (illustrative, not measured)</p>
                 <div className="pch-card-box pch-eq-console">
                   <svg className="pch-eq-svg" data-testid="pch-eq-curve" viewBox="0 0 344 76" aria-hidden="true">
@@ -458,9 +468,9 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 </div>
 
                 <div className="pch-grid-2">
-                  <button type="button" className={`pch-opt-btn ${props.dialogueBoost ? 'is-active' : ''}`} onClick={props.onToggleDialogueBoost}>Dialogue Boost: {props.dialogueBoost ? 'On' : 'Off'}</button>
-                  <button type="button" className={`pch-opt-btn ${props.nightMode ? 'is-active' : ''}`} onClick={props.onToggleNightMode}>Night Mode: {props.nightMode ? 'On' : 'Off'}</button>
-                  <button type="button" className={`pch-opt-btn ${props.autoLoudness ? 'is-active' : ''}`} onClick={props.onToggleAutoLoudness}>EBU R128: {props.autoLoudness ? 'On' : 'Off'}</button>
+                  <button type="button" className={`pch-opt-btn ${props.dialogueBoost ? 'is-active' : ''}`} onClick={props.onToggleDialogueBoost}>Dialogue Boost: {props.dialogueBoost ? audioApplicationLabel : 'Off'}</button>
+                  <button type="button" className={`pch-opt-btn ${props.nightMode ? 'is-active' : ''}`} onClick={props.onToggleNightMode}>Night Mode: {props.nightMode ? audioApplicationLabel : 'Off'}</button>
+                  <button type="button" className={`pch-opt-btn ${props.autoLoudness ? 'is-active' : ''}`} onClick={props.onToggleAutoLoudness}>Dynamic-range compression: {props.autoLoudness ? audioApplicationLabel : 'Off'}</button>
                   <button
                     type="button"
                     className={`pch-opt-btn tnum ${props.volumeBoost > 1 ? 'is-active' : ''}`}

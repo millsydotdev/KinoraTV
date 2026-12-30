@@ -132,10 +132,18 @@ export function Sources() {
   const removeIdRef = useRef(removeId)
   removeIdRef.current = removeId
   const [sourceRemoveFailure, setSourceRemoveFailure] = useState<{ id: string; message: string; retired?:boolean } | null>(null)
+  const [sourceRemovalConfirmation, setSourceRemovalConfirmation] = useState<{
+    id: string; profileCurrent: () => boolean
+  } | null>(null)
   const [providerRemovalConfirmation,setProviderRemovalConfirmation]=useState<{
     id:string;name:string;profileCurrent:()=>boolean;sourceCurrent:()=>boolean
   }|null>(null)
   useLayoutEffect(()=>{
+    if(sourceRemovalConfirmation&&!sourceRemovalConfirmation.profileCurrent()){
+      setSourceRemovalConfirmation(null)
+      setRemoveId(current=>current===sourceRemovalConfirmation.id?null:current)
+      setSourceRemoveFailure(null)
+    }
     if(providerRemovalConfirmation&&!providerRemovalConfirmation.profileCurrent()){
       setProviderRemovalConfirmation(null)
       setRemoveId(current=>current===providerRemovalConfirmation.id?null:current)
@@ -145,6 +153,7 @@ export function Sources() {
   const closeRemove = () => {
     if(inFlightRemove.current)return
     setRemoveId(null)
+    setSourceRemovalConfirmation(null)
     setProviderRemovalConfirmation(null)
     setSourceRemoveFailure(null)
   }
@@ -174,11 +183,20 @@ export function Sources() {
     const target = playlistToRemove ?? guideToRemove
     if (target) {
       if (inFlightRemove.current) return
+      const ownerCurrent = sourceRemovalConfirmation?.id === target.id
+        ? sourceRemovalConfirmation.profileCurrent
+        : null
+      if (!ownerCurrent || !ownerCurrent()) {
+        setRemoveId(current => current === target.id ? null : current)
+        setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
+        return
+      }
       const isPlaylist = Boolean(playlistToRemove)
       inFlightRemove.current = true
       setRemovingSource(true)
       setSourceRemoveFailure(null)
       const reportFailure = () => {
+        if (!ownerCurrent() || removeIdRef.current !== target.id) return
         const message = isPlaylist
           ? 'Could not save the removal. The playlist and saved items are unchanged.'
           : 'Could not save the removal. The guide and saved listings are unchanged.'
@@ -187,12 +205,19 @@ export function Sources() {
       }
       const request = isPlaylist ? store.removePlaylist(target.id) : store.removeGuide(target.id)
       void request.then((result) => {
+        if (!ownerCurrent() || removeIdRef.current !== target.id) {
+          setRemoveId(current => current === target.id ? null : current)
+          setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
+          return
+        }
         if (result === 'failed') {
           reportFailure()
           return
         }
         if (result === 'uncertain') {
-          setSourceRemoveFailure({id:target.id,message:'Guide removal could not be confirmed. Restart Kinora before retrying.'})
+          if (ownerCurrent() && removeIdRef.current === target.id) {
+            setSourceRemoveFailure({id:target.id,message:'Guide removal could not be confirmed. Restart Kinora before retrying.'})
+          }
           return
         }
         if (result === 'saved') {
@@ -205,6 +230,7 @@ export function Sources() {
             : `Hidden ${target.name} for this session. Saved listings were not changed.`)
         }
         setRemoveId((current) => current === target.id ? null : current)
+        setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
       }, reportFailure).finally(() => {
         inFlightRemove.current = false
         setRemovingSource(false)
@@ -254,6 +280,7 @@ export function Sources() {
   const unavailableCounts=[...(savedSourceCountUnavailable?['Saved playlist, guide and IPTV provider count unavailable']:[]),...(podcastCount===null?['Podcast feed count unavailable']:[]),...(audiobookCount===null?['Audiobook feed count unavailable']:[]),...(opdsCount===null?['OPDS catalogue count unavailable']:[]),...(publisherCount===null?['Publisher feed count unavailable']:[])]
   const configuredCount=unavailableCounts.length?null:knownSourceCount
   const sampleCount = store.sources.length
+  const showHeaderAddSource = !(tab === 'active' && !focusedSourceSettings && configuredCount === 0 && sampleCount === 0)
   const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
     { id: 'active', label: 'Active Sources' },
@@ -277,12 +304,12 @@ export function Sources() {
         title="Sources"
         tabs={tabs}
         search={false}
-        actions={
+        actions={showHeaderAddSource && (
           <Link to={savedSourceCountUnavailable ? '/sources/add?kind=podcast' : '/sources/add'} className="btn btn-primary btn-small sources-add-header" aria-label={savedSourceCountUnavailable ? "Add a feed or personal resource" : "Add a source"} data-tour="source-add">
             <Icon name="plus" size={16} />
             <span>{savedSourceCountUnavailable ? 'Add feed or resource' : 'Add Source'}</span>
           </Link>
-        }
+        )}
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
         {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || podcastSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
@@ -555,8 +582,8 @@ export function Sources() {
         </div>
 
         <Dialog open={!!detail || !!playlistDetail || !!guideDetail || !!xtreamDetail} onClose={() => setDetailId(null)} title={playlistDetail?.name ?? guideDetail?.name ?? xtreamDetail?.name ?? detail?.name ?? ''} variant="sheet">
-          {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { setDetailId(null); setRemoveId(playlistDetail.id) }} />}
-          {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { setDetailId(null); setRemoveId(guideDetail.id) }} />}
+          {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { const profileCurrent=captureRemovalOwner(); setSourceRemovalConfirmation({id:playlistDetail.id,profileCurrent}); setDetailId(null); setRemoveId(playlistDetail.id) }} />}
+          {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { const profileCurrent=captureRemovalOwner(); setSourceRemovalConfirmation({id:guideDetail.id,profileCurrent}); setDetailId(null); setRemoveId(guideDetail.id) }} />}
           {xtreamDetail && <XtreamDetail key={xtreamDetail.id} source={xtreamDetail} onRemove={() => {
             const profileCurrent=captureRemovalOwner()
             const sourceCurrent=store.captureXtreamRemovalOwner(xtreamDetail.id)
@@ -2269,7 +2296,13 @@ function AddSourceFlow() {
             if(!summary)throw new Error('Missing bundled guide summary.')
             const result=await store.addCheckedGuide(bundledGuideId,{name:guideName,origin:'url',url:bundledUrl,label:addressLabel(bundledUrl),playlists:[receipt.id]},summary,current)
             preserveCache=result.status!=='failed'
-            if(current())toast(result.status==='saved'?`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`:'Saved playlist, but the bundled XMLTV guide could not be saved.')
+            if(current()){
+              if(result.status==='saved')toast(`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`)
+              else if(result.status==='uncertain')toast('Saved playlist, but Kinora could not verify whether its bundled XMLTV guide was saved. Restart Kinora before retrying.')
+              else toast(result.reason==='guide-preview-stale'
+                ?'Saved playlist, but its bundled XMLTV guide preview expired. Read the guide again before importing it.'
+                :'Saved playlist, but the bundled XMLTV guide could not be saved.')
+            }
           }catch{
             if(current())toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
           }finally{

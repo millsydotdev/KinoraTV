@@ -16,6 +16,18 @@ function TrapHarness({ canHandleTab }: { canHandleTab?: () => boolean }) {
       </button>
       {open && (
         <div ref={dialogRef} role="dialog" aria-modal="true" data-testid="modal">
+          <div aria-hidden="true">
+            <button autoFocus type="button" data-autofocus="true" data-testid="hidden-ancestor-control">Unavailable</button>
+          </div>
+          <div style={{ display: 'none' }}>
+            <button type="button" data-testid="hidden-display-control">Unavailable</button>
+          </div>
+          <div inert>
+            <button type="button" data-testid="inert-ancestor-control">Unavailable</button>
+          </div>
+          <div hidden>
+            <button type="button" data-testid="hidden-attribute-control">Unavailable</button>
+          </div>
           <button type="button" data-testid="first">First</button>
           <button type="button" data-testid="last" onClick={() => setOpen(false)}>Close</button>
         </div>
@@ -41,8 +53,16 @@ describe('useFocusTrap', () => {
         trigger.click()
       })
       const first = host.querySelector<HTMLButtonElement>('[data-testid="first"]')!
+      const hiddenAncestorControl = host.querySelector<HTMLButtonElement>('[data-testid="hidden-ancestor-control"]')!
+      const hiddenDisplayControl = host.querySelector<HTMLButtonElement>('[data-testid="hidden-display-control"]')!
+      const inertAncestorControl = host.querySelector<HTMLButtonElement>('[data-testid="inert-ancestor-control"]')!
+      const hiddenAttributeControl = host.querySelector<HTMLButtonElement>('[data-testid="hidden-attribute-control"]')!
       const last = host.querySelector<HTMLButtonElement>('[data-testid="last"]')!
       expect(document.activeElement).toBe(first)
+      expect(document.activeElement).not.toBe(hiddenAncestorControl)
+      expect(document.activeElement).not.toBe(hiddenDisplayControl)
+      expect(document.activeElement).not.toBe(inertAncestorControl)
+      expect(document.activeElement).not.toBe(hiddenAttributeControl)
 
       // Shift+Tab on first wraps to last
       await act(async () => {
@@ -56,11 +76,17 @@ describe('useFocusTrap', () => {
       })
       expect(document.activeElement).toBe(first)
 
-      // Closing restores focus back to trigger
+      // An outside focus escape while open must not replace the original opener.
+      const escaped = host.appendChild(document.createElement('button'))
+      escaped.focus()
+      expect(document.activeElement).toBe(escaped)
+
+      // Closing restores focus back to trigger, not the escaped outside node.
       await act(async () => {
         last.click()
       })
       expect(document.activeElement).toBe(trigger)
+      escaped.remove()
     } finally {
       await act(async () => {
         root.unmount()

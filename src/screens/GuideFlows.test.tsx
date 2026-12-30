@@ -42,7 +42,7 @@ const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(), removeSavedGuide: vi.fn(),
-  beginSeriesEvaluation: vi.fn(), retireSeriesEvaluation: vi.fn(), dvrGetRecordings: vi.fn(), dvrEvaluateSeriesRules: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(),
+  beginSeriesEvaluation: vi.fn(), retireSeriesEvaluation: vi.fn(), dvrGetRecordings: vi.fn(), dvrEvaluateSeriesRules: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(), dvrProtectRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
 vi.mock('@tauri-apps/api/window', () => ({
@@ -163,6 +163,7 @@ async function mount(path: string, withProfile = false, withTasks = false, initi
               <Route path="/live" element={<LiveTV />} />
               <Route path="/reminder-fixture" element={<NotificationProvider><ReminderProbe /></NotificationProvider>} />
               <Route path="/live/whats-on" element={<WhatsOn />} />
+              <Route path="/live/now-next" element={<WhatsOn nowNext />} />
               <Route path="/search" element={<Search />} />
               <Route path="/watch/:ref" element={<Player />} />
               <Route path="/settings/:section" element={<Settings />} />
@@ -615,6 +616,43 @@ describe('scoped Guide requests through StoreProvider', () => {
     expect(destination.searchParams.get('channel')).toBe(oneId)
   })
 
+  it('distinguishes repeated autumn EPG times on What’s On while preserving UTC instants', async () => {
+    vi.setSystemTime(Date.UTC(2026, 9, 25, 0, 35))
+    now = Date.now()
+    const firstStart = Date.UTC(2026, 9, 25, 0, 30)
+    const firstStop = Date.UTC(2026, 9, 25, 0, 45)
+    const secondStart = Date.UTC(2026, 9, 25, 1, 30)
+    const secondStop = Date.UTC(2026, 9, 25, 1, 45)
+    listings = { 'one.uk': { id: 'One.uk', programmes: [
+      show('First repeated-hour programme', 0, 0, { start: firstStart, stop: firstStop }),
+      show('Second repeated-hour programme', 0, 0, { start: secondStart, stop: secondStop }),
+    ] } }
+
+    await mount('/live/whats-on')
+    await settle()
+    const programmeRow = (title: string) => [...document.querySelectorAll<HTMLElement>('.whats-on-item')]
+      .find(item => item.textContent?.includes(title))!
+    const firstTimes = [...programmeRow('First repeated-hour programme').querySelectorAll('time')]
+    const secondTimes = [...programmeRow('Second repeated-hour programme').querySelectorAll('time')]
+    expect(firstTimes.map(time => time.textContent)).toEqual(['01:30 UTC+1', '01:45 UTC+1'])
+    expect(secondTimes.map(time => time.textContent)).toEqual(['01:30 UTC+0', '01:45 UTC+0'])
+    expect(firstTimes.map(time => time.dateTime)).toEqual([
+      '2026-10-25T00:30:00.000Z', '2026-10-25T00:45:00.000Z',
+    ])
+    expect(secondTimes.map(time => time.dateTime)).toEqual([
+      '2026-10-25T01:30:00.000Z', '2026-10-25T01:45:00.000Z',
+    ])
+
+    await unmount()
+    await mount('/live/now-next')
+    await settle()
+    const nowNextTimes = [...document.querySelectorAll<HTMLTimeElement>('.now-next-list time')]
+    expect(nowNextTimes.map(time => time.textContent)).toEqual(['01:30 UTC+1', '01:30 UTC+0'])
+    expect(nowNextTimes.map(time => time.dateTime)).toEqual([
+      '2026-10-25T00:30:00.000Z', '2026-10-25T01:30:00.000Z',
+    ])
+  })
+
   it('keeps What’s On details through a sibling remap but retires them when the selected member changes owner', async () => {
     await mount('/live/whats-on')
     const current = [...document.querySelectorAll('.whats-on-details')]
@@ -628,6 +666,49 @@ describe('scoped Guide requests through StoreProvider', () => {
     await settle()
     expect(document.querySelector('dialog[open] .panel-title')).toBeNull()
     expect(document.querySelector('.whats-on-list')?.textContent).toContain('Current Show')
+  })
+
+  it('routes now-next through current and tomorrow guide coverage and keeps current listings visible on a tomorrow read failure', async () => {
+    const today = new Date(now)
+    today.setHours(0, 0, 0, 0)
+    const tomorrow = new Date(today)
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    const todayStart = today.getTime()
+    const tomorrowStart = tomorrow.getTime()
+    listings['one.uk'] = { id: 'One.uk', programmes: [
+      show('Current Show', -30, 30),
+      show('Tomorrow Show', 780, 810),
+    ] }
+    let allowTomorrowRead = false
+    native.guideProgrammes.mockImplementation((queries: GuideQuery[], from: number, to: number) => {
+      if (from === tomorrowStart && !allowTomorrowRead) return Promise.reject(new Error('Synthetic tomorrow guide refusal'))
+      return Promise.resolve(answerWith((programme) => programme.title)(queries, from, to))
+    })
+
+    await mount('/live/now-next')
+
+    const requests = native.guideProgrammes.mock.calls as [GuideQuery[], number, number][]
+    expect(requests.some(([, from]) => from === todayStart)).toBe(true)
+    expect(requests.some(([, from]) => from === tomorrowStart)).toBe(true)
+    expect(host.querySelector('.page.now-next')).not.toBeNull()
+    expect(host.querySelector('h2')?.textContent).toBe('On now and coming up')
+    const station = host.querySelector<HTMLElement>('.now-next-station')!
+    expect(station.textContent).toContain('On now')
+    expect(station.textContent).toContain('Current Show')
+    expect(station.textContent).toContain('Next')
+    expect(station.textContent).toContain('Could not check this listing')
+    expect(host.querySelector('[data-testid="whats-on-listing-status"]')?.textContent).toContain('Could not confirm the next listing for some channels.')
+    const retry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry listings')
+    expect(retry).toBeDefined()
+    expect(retry?.disabled).toBe(false)
+
+    const beforeRetry = native.guideProgrammes.mock.calls.filter(([, from]) => from === tomorrowStart).length
+    allowTomorrowRead = true
+    await click(retry!)
+    const afterRetry = native.guideProgrammes.mock.calls.filter(([, from]) => from === tomorrowStart).length
+    expect(afterRetry).toBeGreaterThan(beforeRetry)
+    expect(host.querySelector('.now-next-station')?.textContent).toContain('Tomorrow Show')
+    expect(host.querySelector('[data-testid="whats-on-listing-status"]')?.textContent).not.toContain('Could not confirm the next listing for some channels.')
   })
 
   it.each(['profile cycle', 'date navigation', 'publication replacement'] as const)(
@@ -3307,6 +3388,111 @@ describe('adding a guide', () => {
     expect(locationKey).toBe('/sources')
     expect(text()).not.toContain('Guide read:')
   })
+
+  it('preserves a confirmed guide after leaving setup without announcing a new Add', async () => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!, GUIDE_URL)
+    await click(button('Scan & Validate'))
+    const [id] = native.fetchGuide.mock.calls[0]!
+    await click(button('Continue'))
+    const pending = deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    const attempted = lastState()
+    expect(attempted.guides).toEqual([expect.objectContaining({ id })])
+    await navigate('/sources')
+    await act(async () => pending.resolve())
+    await settle()
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(text()).not.toContain('Added ')
+    expect(text()).not.toContain('The source save could not be verified.')
+  })
+
+  it.each(['guide', 'playlist'] as const)('fences a late confirmed %s when the profile owner cycled', async kind => {
+    const user={avatarColor:'#123abc',avatarIcon:'user',isKids:false,createdAt:now}
+    localStorage.setItem('kinora.profiles.v1',JSON.stringify([{...user,id:'default',name:'Owner'},{...user,id:'guest',name:'Guest',createdAt:now+1}]))
+    localStorage.setItem('kinora.active_profile.v1','default')
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add',true)
+    if (kind === 'guide') await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!,
+      kind === 'guide' ? GUIDE_URL : 'https://fixture.example/lineup.m3u')
+    await click(button('Scan & Validate'))
+    await click(button('Continue'))
+    const pending = deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    const attempted = lastState()
+    expect((kind === 'guide' ? attempted.guides : attempted.sources).length).toBeGreaterThan(0)
+    await click(document.querySelector('[data-recording-owner-cycle]')!)
+    await act(async () => pending.resolve())
+    await settle()
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(text()).not.toContain('Added ')
+    expect(text()).toContain('The source save could not be verified.')
+  })
+
+  it.each(['guide', 'playlist'] as const)('preserves a confirmed %s after same-owner route exit', async kind => {
+    native.loadSources.mockResolvedValue(loaded([]))
+    await mount('/sources/add')
+    if (kind === 'guide') await chooseGuideType()
+    await typeInto(document.querySelector<HTMLInputElement>('input[type=url]')!,
+      kind === 'guide' ? GUIDE_URL : 'https://fixture.example/lineup.m3u')
+    await click(button('Scan & Validate'))
+    await click(button('Continue'))
+    const pending = deferred<void>()
+    native.saveSources.mockReturnValueOnce(pending.promise)
+    await click(button('Add Source'))
+    const attempted = lastState()
+    expect((kind === 'guide' ? attempted.guides : attempted.sources).length).toBeGreaterThan(0)
+    await navigate('/sources')
+    await act(async () => pending.resolve())
+    await settle()
+    expect(native.removeGuide).not.toHaveBeenCalled()
+    expect(text()).not.toContain('The source save could not be verified.')
+    const savedId = kind === 'guide' ? attempted.guides.at(-1)!.id : attempted.sources.at(-1)!.id
+    const visible = kind === 'guide' ? activeStore.guides : activeStore.playlists
+    expect(visible.some(row => row.id === savedId)).toBe(true)
+    expect(native.saveSources.mock.calls.some(([saved]) => saved === attempted)).toBe(true)
+  })
+
+  it.each(['changed', 'failed', 'superseded', 'other-owner', 'ack-replaced'] as const)(
+    'does not confirm protection with %s readback', async mode => {
+      const before: Recording = {
+        id:'protect-owner',channelId:'source-owned',channelName:'Authored',channelLogo:null,programmeId:'same',title:'Authored',description:null,
+        startTime:1800000000,endTime:1800003600,durationSecs:71,paddingStartMins:0,paddingEndMins:0,
+        scheduledCapture:true,status:'completed',errorMessage:null,filePath:'/fixture/playlist.m3u8',
+        fileSizeBytes:100,isProtected:false,seriesRuleId:null,createdAt:1799999999,
+      }
+      const changed = { ...before, isProtected: true }
+      native.dvrGetRecordings.mockResolvedValue([before])
+      await mount('/recordings')
+      if (mode === 'ack-replaced') native.dvrProtectRecording.mockResolvedValueOnce(changed)
+      else native.dvrProtectRecording.mockRejectedValueOnce(new Error('Authored lost reply'))
+      if (mode === 'failed') native.dvrGetRecordings.mockRejectedValueOnce(new Error('Authored read failure'))
+      else if (mode === 'other-owner' || mode === 'ack-replaced') native.dvrGetRecordings.mockResolvedValueOnce([{ ...changed, createdAt: 42 }])
+      else if (mode === 'superseded') {
+        const held = deferred<Recording[]>()
+        native.dvrGetRecordings.mockReturnValueOnce(held.promise).mockResolvedValue([changed])
+        let result!: Promise<Recording | null>
+        await act(async () => { result = activeStore.protectRecording(before.id, true) })
+        expect(activeStore.recordingScheduleChangeIds.has(before.id)).toBe(true)
+        await act(async () => { await expect(activeStore.protectRecording(before.id, true)).rejects.toThrow('already pending') })
+        await act(async () => { await activeStore.refreshDvrState(); held.resolve([changed]); expect(await result).toBeNull() })
+        expect(native.dvrProtectRecording).toHaveBeenCalledOnce()
+        return
+      } else native.dvrGetRecordings.mockResolvedValueOnce([changed])
+      await act(async () => { expect(await activeStore.protectRecording(before.id, true)).toBeNull() })
+      expect(native.dvrProtectRecording).toHaveBeenCalledExactlyOnceWith(before.id, true)
+      if (mode === 'failed') expect(activeStore.dvrAvailability).toBe('unavailable')
+      else {
+        expect(activeStore.recordings[0]?.isProtected).toBe(true)
+        expect(activeStore.recordings[0]?.createdAt).toBe(mode === 'other-owner' || mode === 'ack-replaced' ? 42 : before.createdAt)
+      }
+    },
+  )
 
   it('retains the exact guide cache and fences further source writes after route exit and an uncertain checked commit', async () => {
     native.loadSources.mockResolvedValue(loaded([]))

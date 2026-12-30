@@ -210,6 +210,76 @@ describe('a new user', () => {
     expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
   })
 
+  it('keeps a focused setup field visible when the mobile visual viewport resizes without rotating', async () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+    const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 360, width: 390, scale: 1 })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+    try {
+      await mount('/setup')
+      await click('TV')
+      await click('Easy Setup')
+      const field = document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/channels.m3u"]')!
+      field.focus()
+      const scrollIntoView = vi.fn()
+      field.scrollIntoView = scrollIntoView
+      vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({
+        x: 0, y: 420, top: 420, right: 300, bottom: 460, left: 0, width: 300, height: 40,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        viewport.height = 250
+        viewport.dispatchEvent(new Event('resize'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+
+      expect(document.activeElement).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+    } finally {
+      if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth)
+      else Reflect.deleteProperty(window, 'innerWidth')
+      if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport)
+      else Reflect.deleteProperty(window, 'visualViewport')
+    }
+  })
+
+  it('keeps a focused setup field visible when the mobile visual viewport scrolls without rotating', async () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+    const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 360, width: 390, scale: 1 })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+    try {
+      await mount('/setup')
+      await click('TV')
+      await click('Easy Setup')
+      const field = document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/channels.m3u"]')!
+      field.focus()
+      const scrollIntoView = vi.fn()
+      field.scrollIntoView = scrollIntoView
+      vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({
+        x: 0, y: 420, top: 420, right: 300, bottom: 460, left: 0, width: 300, height: 40,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        viewport.offsetTop = 500
+        viewport.dispatchEvent(new Event('scroll'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+
+      expect(document.activeElement).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+    } finally {
+      if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth)
+      else Reflect.deleteProperty(window, 'innerWidth')
+      if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport)
+      else Reflect.deleteProperty(window, 'visualViewport')
+    }
+  })
+
   it('puts paths before optional interests on a phone and restores desktop order on resize', async () => {
     const original = window.matchMedia.bind(window)
     const compact = Object.assign(new EventTarget(), { matches: true })

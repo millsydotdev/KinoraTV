@@ -16,6 +16,13 @@ import { NATIVE_HLS_STARTUP_SEEK_GRACE_MS } from '../lib/nativeHlsStartupSeek'
 
 const native = vi.hoisted(() => ({ openStream: vi.fn(), closeStream: vi.fn(), isTauri: vi.fn(() => false), dvrGetRecordings: vi.fn(), dvrGetConfig: vi.fn(), dvrStartRecording: vi.fn() }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
+const screenshot = vi.hoisted(() => ({ capture: vi.fn(), copy: vi.fn(), download: vi.fn(), filename: vi.fn() }))
+vi.mock('../lib/screenshot', () => ({
+  captureVideoFrame: screenshot.capture,
+  copyFrameToClipboard: screenshot.copy,
+  downloadFrame: screenshot.download,
+  generateScreenshotFilename: screenshot.filename,
+}))
 const shellWindow = vi.hoisted(() => ({ isFullscreen: vi.fn(), setFullscreen: vi.fn(), onResized: vi.fn() }))
 const windowApi = vi.hoisted(() => ({ getCurrentWindow: vi.fn() }))
 vi.mock('@tauri-apps/api/window', () => windowApi)
@@ -196,11 +203,104 @@ beforeEach(() => {
   windowApi.getCurrentWindow.mockReturnValue(shellWindow)
   native.closeStream.mockResolvedValue(undefined)
   native.openStream.mockResolvedValue(opened(1))
+  screenshot.capture.mockReset().mockResolvedValue({ blob: new Blob(['frame'], { type: 'image/png' }), dataUrl: 'data:image/png;base64,fixture', width: 16, height: 9 })
+  screenshot.copy.mockReset().mockResolvedValue(false)
+  screenshot.download.mockReset()
+  screenshot.filename.mockReset().mockReturnValue('Kinora_Channel_One_00-00-00.png')
   vi.spyOn(HTMLMediaElement.prototype,'currentSrc','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')??''})
   vi.spyOn(HTMLMediaElement.prototype,'readyState','get').mockImplementation(function(this:HTMLMediaElement){return this.getAttribute('src')?4:0})
   vi.spyOn(HTMLMediaElement.prototype,'paused','get').mockImplementation(function(this:HTMLMediaElement){return decoderPaused.get(this)??true})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+})
+
+it('does not claim a captured frame was saved when only browser download initiation was observed', async () => {
+  const capturedFrame = new Blob(['frame'], { type: 'image/png' })
+  screenshot.capture.mockResolvedValueOnce({ blob: capturedFrame, dataUrl: 'data:image/png;base64,fixture', width: 16, height: 9 })
+  await mount(watch(one.id))
+  await media('playing')
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', altKey: true, bubbles: true }))
+    await Promise.resolve()
+  })
+
+  expect(screenshot.capture).toHaveBeenCalledExactlyOnceWith(video())
+  expect(screenshot.copy).toHaveBeenCalledExactlyOnceWith(capturedFrame)
+  expect(screenshot.download).toHaveBeenCalledExactlyOnceWith(capturedFrame, 'Kinora_Channel_One_00-00-00.png')
+  expect(text()).toContain('Snapshot download requested: Kinora_Channel_One_00-00-00.png')
+  expect(text()).not.toContain('Snapshot saved:')
+})
+
+it('does not apply a pending screenshot after the player changes channels', async () => {
+  const blob = new Blob(['synthetic pending frame'], { type: 'image/png' })
+  let resolveCapture!: (result: { blob: Blob; dataUrl: string; width: number; height: number }) => void
+  screenshot.capture.mockImplementationOnce(() => new Promise((resolve) => { resolveCapture = resolve }))
+  screenshot.copy.mockResolvedValueOnce(true)
+  await mount(watch(one.id))
+  const capturedVideo = video()
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', altKey: true, bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(screenshot.capture).toHaveBeenCalledWith(capturedVideo)
+
+  await act(async () => go(watch(two.id)))
+  await settle()
+  await act(async () => {
+    resolveCapture({ blob, dataUrl: 'data:image/png;base64,c3ludGhldGlj', width: 640, height: 360 })
+    await Promise.resolve()
+  })
+  await settle()
+
+  expect(screenshot.copy).not.toHaveBeenCalled()
+  expect(screenshot.download).not.toHaveBeenCalled()
+  expect(text()).not.toContain('Frame copied to clipboard')
+  expect(text()).not.toContain('Snapshot download requested:')
+})
+
+it('suppresses screenshot fallback and feedback when a pending clipboard result retires', async () => {
+  const blob = new Blob(['synthetic post-copy frame'], { type: 'image/png' })
+  let resolveCopy!: (copied: boolean) => void
+  screenshot.capture.mockResolvedValueOnce({ blob, dataUrl: 'data:image/png;base64,c3ludGhldGlj', width: 640, height: 360 })
+  screenshot.copy.mockImplementationOnce(() => new Promise((resolve) => { resolveCopy = resolve }))
+  await mount(watch(one.id))
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', altKey: true, bubbles: true }))
+  })
+  await settle()
+  expect(screenshot.copy).toHaveBeenCalledWith(blob)
+
+  // The clipboard write has already been dispatched and cannot be recalled.
+  await act(async () => go(watch(two.id)))
+  await settle()
+  await act(async () => {
+    resolveCopy(false)
+    await Promise.resolve()
+  })
+  await settle()
+
+  expect(screenshot.download).not.toHaveBeenCalled()
+  expect(text()).not.toContain('Snapshot download requested:')
+  expect(text()).not.toContain('Could not capture frame from video')
+})
+
+it('does not show a capture failure after the player owner changes', async () => {
+  let rejectCapture!: (reason: Error) => void
+  screenshot.capture.mockImplementationOnce(() => new Promise((_, reject) => { rejectCapture = reject }))
+  await mount(watch(one.id))
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', altKey: true, bubbles: true }))
+    await Promise.resolve()
+  })
+  await act(async () => go(watch(two.id)))
+  await settle()
+  await act(async () => {
+    rejectCapture(new Error('synthetic capture failure'))
+    await Promise.resolve()
+  })
+  await settle()
+  expect(text()).not.toContain('Could not capture frame from video')
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -1167,6 +1267,64 @@ it('keeps requested HLS audio separate from observed group and attempt ownership
   expect(tracks().activeAudioId).toBe(-1)
 })
 
+it('ignores retained track commands after the decoder attempt is replaced', async () => {
+  let playback: Playback | undefined
+  function TrackProbe({ url }: { url: string }) {
+    const ref = useRef<HTMLVideoElement>(null)
+    playback = useStreamPlayback(url, ref)
+    return <video ref={ref} />
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  const render = async (url: string) => {
+    await act(async () => { root.render(<TrackProbe url={url} />) })
+    await settle()
+  }
+
+  await render(UPSTREAM)
+  const first = latest()
+  const staleSelectAudio = playback!.setAudioTrack
+  const staleSelectSubtitle = playback!.setSubtitleTrack
+  const staleSelectLevel = playback!.setLevel
+
+  await render('https://alternate.example/replacement.m3u8')
+  const second = latest()
+  second.audioTracks = [{ id: 0, lang: 'en', name: 'English' }]
+  second.subtitleTracks = [{ id: 0, lang: 'en', name: 'English captions' }]
+  second.levels = [{ height: 720 }]
+  await act(async () => {
+    second.emit('a', { audioTracks: second.audioTracks })
+    second.emit('s', { subtitleTracks: second.subtitleTracks })
+  })
+  const currentTracks = {
+    audioTrack: second.audioTrack,
+    subtitleTrack: second.subtitleTrack,
+    nextLevel: second.nextLevel,
+  }
+  const currentReportTracks = { ...playback!.tracks }
+
+  await act(async () => {
+    staleSelectAudio(0)
+    staleSelectSubtitle(0)
+    staleSelectLevel(0)
+  })
+  expect(second.audioTrack).toBe(currentTracks.audioTrack)
+  expect(second.subtitleTrack).toBe(currentTracks.subtitleTrack)
+  expect(second.nextLevel).toBe(currentTracks.nextLevel)
+  expect(playback!.tracks).toEqual(currentReportTracks)
+
+  await act(async () => {
+    playback!.setAudioTrack(0)
+    playback!.setSubtitleTrack(0)
+    playback!.setLevel(0)
+  })
+  expect(second.audioTrack).toBe(0)
+  expect(second.subtitleTrack).toBe(0)
+  expect(second.nextLevel).toBe(0)
+  expect(first.destroyed).toBe(true)
+})
+
 describe('starting playback', () => {
   it('hands the channel’s address to Rust and only the opaque address to hls.js, with workers off', async () => {
     await mount(watch(one.id))
@@ -1592,11 +1750,23 @@ describe('nothing waits forever', () => {
     expect(native.openStream).toHaveBeenCalledTimes(1)
     expect(text()).toContain('The stream server did not answer in time.')
 
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      window.dispatchEvent(new CustomEvent('kinora:network-online'))
+      await Promise.resolve()
+    })
+    expect(native.openStream).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('The stream server did not answer in time.')
+
     await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Retry')!)
     await settle()
     expect(native.openStream).toHaveBeenCalledTimes(2)
     expect(latest().source).toBe(opened(2).url)
-    await media('playing')
+    await act(async () => {
+      latest().emit('hlsError', { fatal: true, type: 'networkError', details: 'manifestLoadError', response: { code: 504, text: '' } })
+    })
+    expect(text()).toContain('Retrying in 1s')
+    await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel Recovery')!)
     await later(3_000)
     expect(text()).not.toContain('Retrying in')
     expect(native.openStream).toHaveBeenCalledTimes(2)
@@ -1791,6 +1961,46 @@ describe('direct media playback', () => {
     expect(allocate).not.toHaveBeenCalled()
     expect(native.closeStream.mock.calls).toEqual([[42]])
     expect(latest().source).toBe(opened(43).url)
+  })
+
+  it('closes a native HLS session when the video element reports a terminal decoder error', async () => {
+    native.openStream.mockResolvedValueOnce(opened(52))
+    await mount(watch(one.id))
+    const engine = latest()
+    expect(engine.destroyed).toBe(false)
+    Object.defineProperty(video(), 'error', { configurable: true, get: () => ({ code: 3 }) })
+
+    await media('error')
+
+    expect(text()).toContain('This stream could not be decoded.')
+    expect(engine.destroyed).toBe(true)
+    expect(native.closeStream.mock.calls.filter(([session]) => session === 52)).toEqual([[52]])
+    await media('error')
+    expect(native.closeStream.mock.calls.filter(([session]) => session === 52)).toEqual([[52]])
+  })
+
+  it('closes the current native direct session on decoder error and ignores late playback events', async () => {
+    native.openStream.mockResolvedValueOnce({ url: directUrl, session: 42, format: 'direct' })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(new Uint8Array([0, 1, 2]), {
+      headers: { 'Content-Type': 'video/mp4' },
+    }))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:kinora-direct-error')
+
+    await mount(watch(one.id))
+    await settle()
+    const v = video()
+    Object.defineProperty(v, 'error', { configurable: true, get: () => ({ code: 3 }) })
+    await media('loadedmetadata')
+    await media('error')
+
+    expect(text()).toContain('This stream could not be decoded.')
+    expect(native.closeStream.mock.calls.filter(([session]) => session === 42)).toEqual([[42]])
+    const play = vi.mocked(HTMLMediaElement.prototype.play)
+    const playCalls = play.mock.calls.length
+    await media('playing')
+    expect(text()).toContain('This stream could not be decoded.')
+    expect(play.mock.calls).toHaveLength(playCalls)
+    expect(native.closeStream.mock.calls.filter(([session]) => session === 42)).toEqual([[42]])
   })
 
   it('plays guarded direct media through a blob URL and revokes it when the channel changes', async () => {
@@ -2009,4 +2219,99 @@ describe('VOD seekability', () => {
     ;(window as unknown as { __kinoraPlayback: { seek: (to: number) => void } }).__kinoraPlayback.seek(30)
     expect(currentTime).toBe(30)
   })
+})
+
+it('retires local subtitle A before showing the distinct subtitle owned by media B', async () => {
+  // Happy DOM currently constructs a fresh TextTrack for every .track read.
+  // Browsers keep one associated TextTrack per HTMLTrackElement, so model that
+  // persistent identity here to verify the real disable-and-detach contract.
+  const getTrack = Object.getOwnPropertyDescriptor(HTMLTrackElement.prototype, 'track')?.get
+  expect(getTrack).toBeDefined()
+  const tracks = new WeakMap<HTMLTrackElement, TextTrack>()
+  vi.spyOn(HTMLTrackElement.prototype, 'track', 'get').mockImplementation(function (this: HTMLTrackElement) {
+    let track = tracks.get(this)
+    if (!track) {
+      track = getTrack!.call(this) as TextTrack
+      tracks.set(this, track)
+    }
+    return track
+  })
+  const blobs = new Map<string, Blob | MediaSource>()
+  let blobSequence = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    const url = `blob:https://fixture.invalid/local-subtitle-${++blobSequence}`
+    blobs.set(url, blob)
+    return url
+  })
+  const blobText = async (url: string) => {
+    const blob = blobs.get(url)
+    expect(blob).toBeInstanceOf(Blob)
+    if (!(blob instanceof Blob)) throw new Error('Expected selected subtitles to create VTT Blob data.')
+    return blob.text()
+  }
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const chooseLocalSubtitle = async (name: string, cue: string) => {
+    const menu = control('Subtitles')
+    expect(menu).not.toBeNull()
+    await click(menu as HTMLButtonElement)
+    const load = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Load Local Subtitles (.srt, .vtt)'))
+    expect(load).not.toBeUndefined()
+    await click(load!)
+    const input = document.querySelector<HTMLInputElement>('input[type="file"][accept=".srt,.vtt"]')
+    expect(input).not.toBeNull()
+    const file = new File([`1\n00:00:01,000 --> 00:00:03,000\n${cue}\n`], name, { type: 'text/plain' })
+    Object.defineProperty(input!, 'files', { configurable: true, value: [file] })
+    const originalRead = FileReader.prototype.readAsText
+    let terminal: Promise<void> | undefined
+    const reader = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader, selected, encoding) {
+      if (terminal) throw new Error('Expected one selected subtitle file read')
+      terminal = new Promise<void>((resolve) => this.addEventListener('loadend', () => resolve(), { once: true }))
+      originalRead.call(this, selected, encoding)
+    })
+    try {
+      await act(async () => {
+        input!.dispatchEvent(new Event('change', { bubbles: true }))
+        expect(terminal).toBeDefined()
+        await terminal
+      })
+    } finally {
+      reader.mockRestore()
+    }
+    await settle()
+    return document.querySelector<HTMLTrackElement>('video.player-video > track[kind="subtitles"]')
+  }
+
+  await mount(watch(one.id))
+  const firstDecoder = latest()
+  firstDecoder.subtitleTracks = [{ id: 0, lang: 'en', name: 'Stream captions' }]
+  await act(async () => firstDecoder.emit('s', { subtitleTracks: firstDecoder.subtitleTracks }))
+
+  const oldTrack = await chooseLocalSubtitle('media-a.srt', 'Caption owned by media A')
+  expect(oldTrack).not.toBeNull()
+  expect(oldTrack!.isConnected).toBe(true)
+  expect(oldTrack!.track.mode).toBe('showing')
+  const oldUrl = oldTrack!.src
+  expect(await blobText(oldUrl)).toContain('Caption owned by media A')
+
+  await act(async () => go(watch(two.id)))
+  await settle()
+  const secondDecoder = latest()
+  expect(secondDecoder).not.toBe(firstDecoder)
+  expect(oldTrack!.isConnected).toBe(false)
+  expect(oldTrack!.track.mode).toBe('disabled')
+  expect(revokeUrl).toHaveBeenCalledWith(oldUrl)
+  expect(document.querySelector('video.player-video > track[kind="subtitles"]')).toBeNull()
+
+  secondDecoder.subtitleTracks = [{ id: 0, lang: 'en', name: 'Stream captions B' }]
+  await act(async () => secondDecoder.emit('s', { subtitleTracks: secondDecoder.subtitleTracks }))
+  const newTrack = await chooseLocalSubtitle('media-b.srt', 'Caption owned by media B')
+  expect(newTrack).not.toBeNull()
+  expect(newTrack).not.toBe(oldTrack)
+  expect(newTrack!.isConnected).toBe(true)
+  expect(newTrack!.track.mode).toBe('showing')
+  expect(await blobText(newTrack!.src)).toContain('Caption owned by media B')
+  expect(await blobText(newTrack!.src)).not.toContain('Caption owned by media A')
+  expect(oldTrack!.isConnected).toBe(false)
+  expect(oldTrack!.track.mode).toBe('disabled')
 })

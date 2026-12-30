@@ -8,6 +8,72 @@ import type { TaskFeedbackDetail } from '../lib/taskFeedback'
 import { ProfileProvider, useProfiles } from '../state/profiles'
 import { BackgroundTaskProvider, BackgroundTaskTrigger, useBackgroundTasks } from './BackgroundTaskCenter'
 
+it('names each running task progress bar by its visible operation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  function Fixture() {
+    const { startTask } = useBackgroundTasks()
+    return <>
+      <button type="button" id="start-task-progress" onClick={() => {
+        startTask('Playlist refresh', 'Downloading playlist…', 25)
+        startTask('Guide update', 'Reading listings…', 70)
+      }}>Start tasks</button>
+      <BackgroundTaskTrigger />
+    </>
+  }
+  try {
+    await act(async () => root.render(<BackgroundTaskProvider><Fixture /></BackgroundTaskProvider>))
+    await act(async () => host.querySelector<HTMLButtonElement>('#start-task-progress')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+    const progress = [...host.querySelectorAll<HTMLElement>('.ds-task-item [role="progressbar"]')]
+    expect(progress.map((bar) => bar.getAttribute('aria-label'))).toEqual([
+      'Progress for Guide update: Reading listings…',
+      'Progress for Playlist refresh: Downloading playlist…',
+    ])
+    expect(progress.map((bar) => bar.getAttribute('aria-valuenow'))).toEqual(['70', '25'])
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('distinguishes duplicate task names by the visible running stage', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  function Fixture() {
+    const { startTask } = useBackgroundTasks()
+    return <>
+      <button type="button" id="start-duplicate-task-progress" onClick={() => {
+        startTask('Catalogue update', 'Refreshing guide…', 25)
+        startTask('Catalogue update', 'Refreshing playlist…', 70)
+      }}>Start duplicate tasks</button>
+      <BackgroundTaskTrigger detail="detailed" />
+    </>
+  }
+  try {
+    await act(async () => root.render(<BackgroundTaskProvider><Fixture /></BackgroundTaskProvider>))
+    await act(async () => host.querySelector<HTMLButtonElement>('#start-duplicate-task-progress')!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+    const progress = [...host.querySelectorAll<HTMLElement>('.ds-task-item [role="progressbar"]')]
+    expect(progress.map((bar) => bar.getAttribute('aria-label'))).toEqual([
+      'Progress for Catalogue update: Refreshing playlist…',
+      'Progress for Catalogue update: Refreshing guide…',
+    ])
+    expect(progress.map((bar) => bar.getAttribute('aria-valuenow'))).toEqual(['70', '25'])
+    expect(host.textContent).toContain('Refreshing playlist…')
+    expect(host.textContent).toContain('Refreshing guide…')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('restores the opener on Back and never resurrects cleared background task history', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

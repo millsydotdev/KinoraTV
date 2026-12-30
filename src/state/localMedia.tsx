@@ -40,6 +40,7 @@ export interface LocalMediaState {
   librariesRevision: number
   isIndexReceiptCurrent: (catalogueRevision: number, librariesRevision: number) => boolean
   storageSummary: StorageVolumesSummary | null
+  storageStatus: 'checking' | 'available' | 'unavailable'
   scanning: Record<string, boolean>
   lastScanResult: LocalScanResult | null
   scanReceipts?: Record<string,LocalScanResult|null>
@@ -73,6 +74,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const [librariesStatus, setLibrariesStatus] = useState<CatalogueStatus>('checking')
   const [librariesRevision, setLibrariesRevision] = useState(0)
   const [storageSummary, setStorageSummary] = useState<StorageVolumesSummary | null>(null)
+  const [storageStatus, setStorageStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
   const [scanning, setScanning] = useState<Record<string, boolean>>({})
   const [lastScanResult, setLastScanResult] = useState<LocalScanResult | null>(null)
   const [scanReceipts,setScanReceipts]=useState<Record<string,LocalScanResult|null>>({})
@@ -128,13 +130,19 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
   const refreshStorage = useCallback(async () => {
     if (!mounted.current) return
     const generation = ++storageGeneration.current
+    setStorageStatus('checking')
     try {
       const summary = await getStorageVolumesInfo()
-      if (mounted.current && generation === storageGeneration.current && summary) {
-        setStorageSummary(summary)
+      if (mounted.current && generation === storageGeneration.current) {
+        if (summary) {
+          setStorageSummary(summary)
+          setStorageStatus('available')
+        } else {
+          setStorageStatus('unavailable')
+        }
       }
     } catch {
-      // Storage inspection fallback
+      if (mounted.current && generation === storageGeneration.current) setStorageStatus('unavailable')
     }
   }, [])
 
@@ -368,6 +376,7 @@ export function LocalMediaProvider({ children }: { children: ReactNode }) {
     librariesRevision,
     isIndexReceiptCurrent,
     storageSummary,
+    storageStatus,
     scanning,
     lastScanResult,
     scanReceipts,
@@ -396,6 +405,7 @@ const defaultLocalMediaState: LocalMediaState = {
   librariesRevision: 0,
   isIndexReceiptCurrent: () => false,
   storageSummary: null,
+  storageStatus: 'unavailable',
   scanning: {},
   lastScanResult: null,
   loading: false,

@@ -100,6 +100,12 @@ describe('mediaSession', () => {
   })
 
   describe('registerMediaSessionHandlers', () => {
+    it('returns an inert cleanup when the WebView has no Media Session API', () => {
+      Reflect.deleteProperty(navigator, 'mediaSession')
+      const cleanup = registerMediaSessionHandlers({ onPlay: vi.fn() })
+      expect(() => cleanup()).not.toThrow()
+    })
+
     it('registers action handlers and invokes callbacks', () => {
       const onPlay = vi.fn()
       const onPause = vi.fn()
@@ -132,6 +138,30 @@ describe('mediaSession', () => {
       cleanup()
       expect(navigator.mediaSession.setActionHandler).toHaveBeenCalledWith('play', null)
       expect(navigator.mediaSession.setActionHandler).toHaveBeenCalledWith('pause', null)
+    })
+
+    it('keeps replacement handlers when an older owner cleans up and ignores its stale callback', () => {
+      const oldPlay = vi.fn()
+      const oldPause = vi.fn()
+      const cleanupOld = registerMediaSessionHandlers({ onPlay: oldPlay, onPause: oldPause })
+      const queuedOldPlay = mockActionHandlers['play']
+      const nextPlay = vi.fn()
+      const cleanupNext = registerMediaSessionHandlers({ onPlay: nextPlay })
+      const currentPlay = mockActionHandlers['play']
+
+      expect(currentPlay).not.toBeNull()
+      expect(mockActionHandlers['pause']).toBeNull()
+      cleanupOld()
+      expect(mockActionHandlers['play']).toBe(currentPlay)
+
+      queuedOldPlay!()
+      expect(oldPlay).not.toHaveBeenCalled()
+      mockActionHandlers['play']!()
+      expect(nextPlay).toHaveBeenCalledOnce()
+
+      cleanupNext()
+      expect(mockActionHandlers['play']).toBeNull()
+      expect(mockActionHandlers['pause']).toBeNull()
     })
   })
 })

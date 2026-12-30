@@ -421,6 +421,12 @@ mod desktop {
         remote_mgr: tauri::State<'_, remote_server::RemoteServerManager>,
         app: tauri::AppHandle,
     ) -> Result<updater::UpdateCheckResult, ingest::IngestError> {
+        if !updater::UpdateBundleLane::from_identifier(&app.config().identifier).updates_enabled() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Blocked,
+                "Staging updates are disabled until a signed staging manifest is available.",
+            ));
+        }
         let current_version = app.package_info().version.to_string();
         let result = updater::check_for_updates_in_lane(
             &cache,
@@ -466,6 +472,13 @@ mod desktop {
     ) -> Result<UpdateInstallOutcome, ingest::IngestError> {
         use tauri::Emitter;
         use tauri_plugin_updater::UpdaterExt;
+
+        if !updater::UpdateBundleLane::from_identifier(&app.config().identifier).updates_enabled() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Blocked,
+                "Staging updates are disabled until a signed staging manifest is available.",
+            ));
+        }
 
         let allow_loopback = cfg!(dev) && cfg!(feature = "loopback-fixtures");
         let caps = updater::current_install_capabilities();
