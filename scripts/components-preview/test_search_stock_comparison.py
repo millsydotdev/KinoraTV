@@ -24,6 +24,17 @@ class SearchStockContractTests(unittest.TestCase):
         for witness in ("press_sequentially(\"n\")", "event.isTrusted", "missingPinnedResults", "document.fonts.ready", "ArrowDown", "Enter", "Escape", "sha256", "full_page=False"):
             self.assertIn(witness, source)
 
+    def test_result_contract_respects_official_demo_limit_and_uses_actual_input(self):
+        source = Path(__file__).with_name("search-stock-comparison.py").read_text()
+        self.assertEqual(module.EXPECTED_RESULTS["official"],
+                         ("Notes", "Nawawi forty hadith.pdf", "New note"))
+        self.assertIn("page.get_by_role(\"combobox\", name=\"Search\", exact=True)", source)
+        self.assertIn("fourth matching action", source)
+        self.assertNotIn('("Notes", "Night mode", "Nawawi forty hadith.pdf")', source)
+        observed = ["NotesApps", "Nawawi forty hadith.pdfDocumentsFiles", "New noteActions"]
+        self.assertEqual(module.missing_results(module.EXPECTED_RESULTS["official"], observed), [])
+        self.assertFalse(any("Night mode" in label for label in observed))
+
 
 if __name__ == "__main__":
     unittest.main()

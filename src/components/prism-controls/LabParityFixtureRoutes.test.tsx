@@ -76,6 +76,23 @@ it('mounts the stock Button fixture in the requested theme without saved-prefere
   expect(storageWrite).not.toHaveBeenCalled()
 })
 
+it('mounts the actual first-party Slide control as a distinct pinned-demo comparison specimen', () => {
+  const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
+  const host = mount('family=button&specimen=glass-slide-to-confirm-compact&theme=light')
+  const route = host.querySelector<HTMLElement>('[data-parity-component-family="slide-to-confirm"]')!
+  const control = host.querySelector<HTMLButtonElement>('.kitTrack > .kitHandle')!
+  expect(route.dataset.parityFamily).toBe('button')
+  expect(route.dataset.paritySpecimen).toBe('glass-slide-to-confirm-compact')
+  expect(route.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(route.dataset.parityQualification).toBe('first-party-interactive-candidate')
+  expect(control.getAttribute('aria-label')).toBe('Send')
+  expect(control.disabled).toBe(false)
+  expect(host.querySelector('.kp-slide-reference')).toBeNull()
+  expect(host.querySelector('input[type="range"]')).toBeNull()
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(storageWrite).not.toHaveBeenCalled()
+})
+
 it('mounts the dedicated Search fixture in its route-selected theme without saved-preference writes', () => {
   const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
   const host = mount('family=search&theme=light')

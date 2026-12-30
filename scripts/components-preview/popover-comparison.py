@@ -23,6 +23,7 @@ KNOWN_EXTERNAL={
   'https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap':'upstream font CSS; system fallback',
   'https://v.akalan.dev/_v/s.js':'upstream telemetry; blocked',
   'https://api.github.com/repos/bilalgursen/liquid-glass':'upstream stars widget; blocked',
+  'https://avatars.githubusercontent.com/f?s=64':'pinned individual backer avatar; blocked by capture policy',
 }
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def expected_pngs():

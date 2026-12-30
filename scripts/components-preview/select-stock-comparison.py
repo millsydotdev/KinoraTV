@@ -8,7 +8,7 @@ import subprocess
 import sys
 import traceback
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageChops
 
@@ -44,6 +44,23 @@ def save_capture(page, out, side, state, viewport):
         assert image.size == tuple(viewport), f"full viewport changed: {image.size}"
         image.load()
     return {"path": path.name, "sha256": digest(path), "width": viewport[0], "height": viewport[1]}
+
+
+def popup_diagnostic(page, trigger):
+    """Read the actual post-click Select ownership and visibility on failure."""
+    return page.evaluate("""trigger=>{
+      const box=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
+      const shown=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return e.isConnected&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)>0&&r.width>0&&r.height>0};
+      const id=trigger.getAttribute('aria-controls'),controlled=id?document.getElementById(id):null;
+      const describe=e=>({tag:e.tagName,id:e.id||null,role:e.getAttribute('role'),expanded:e.getAttribute('aria-expanded'),controls:e.getAttribute('aria-controls'),
+        hidden:e.hidden,ariaHidden:e.getAttribute('aria-hidden'),display:getComputedStyle(e).display,visibility:getComputedStyle(e).visibility,
+        opacity:getComputedStyle(e).opacity,visible:shown(e),rect:box(e)});
+      const hit=(()=>{const r=trigger.getBoundingClientRect(),e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return e?{tag:e.tagName,id:e.id||null,role:e.getAttribute('role'),insideTrigger:e===trigger||trigger.contains(e)}:null})();
+      return {trigger:describe(trigger),active:{tag:document.activeElement?.tagName,id:document.activeElement?.id||null,role:document.activeElement?.getAttribute('role')||null},
+        controlled:controlled?describe(controlled):null,visibleListboxes:[...document.querySelectorAll('[role="listbox"]')].filter(shown).map(e=>({id:e.id||null,rect:box(e)})),
+        visibleOptions:[...document.querySelectorAll('[role="option"]')].filter(shown).map(e=>({text:e.innerText?.trim()||'',id:e.id||null,disabled:e.getAttribute('aria-disabled'),rect:box(e)})),
+        hit,scroll:[scrollX,scrollY],viewport:[innerWidth,innerHeight]};
+    }""", trigger)
 
 
 def select_side(browser, out, side, scheme, width, motion, run_id, attempt):
@@ -93,7 +110,14 @@ def select_side(browser, out, side, scheme, width, motion, run_id, attempt):
 
         trigger.click()
         listbox = page.get_by_role("listbox")
-        listbox.wait_for(state="visible", timeout=12000)
+        try:
+            listbox.wait_for(state="visible", timeout=12000)
+        except Exception:
+            try:
+                row["openDiagnostic"] = popup_diagnostic(page, trigger)
+            except Exception as diagnostic_error:
+                row["openDiagnosticError"] = repr(diagnostic_error)
+            raise
         assert listbox.count() == 1, "expected one current Select listbox"
         options = listbox.get_by_role("option")
         options.first.wait_for(state="visible", timeout=12000)

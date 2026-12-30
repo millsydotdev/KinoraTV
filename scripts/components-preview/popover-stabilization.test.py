@@ -71,6 +71,10 @@ class SettleTest(unittest.TestCase):
         self.assertIn("receipt(false,'owner-or-probe-error')",op.PROBE)
         self.assertIn('const key=JSON.stringify(value)',op.PROBE)
 
+    def test_exact_pinned_backer_avatar_is_recorded_as_blocked(self):
+        self.assertEqual(op.KNOWN_EXTERNAL.get('https://avatars.githubusercontent.com/f?s=64'),
+                         'pinned individual backer avatar; blocked by capture policy')
+
 
 if __name__=='__main__':
     unittest.main()

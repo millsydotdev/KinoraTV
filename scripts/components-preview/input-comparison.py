@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw
-from input_receipt_policy import box, exact_crop, same_rect, stable_snapshot, focus_edge_witness, verify_png_inventory, png_dimensions, verify_lab_view_receipt
+from input_receipt_policy import box, exact_crop, same_rect, stable_snapshot, paint_geometry, focus_edge_witness, verify_png_inventory, png_dimensions, verify_lab_view_receipt
 from input_native_tab import advance_native_tab_to_target
 from playwright.sync_api import sync_playwright
 
@@ -25,6 +25,7 @@ KNOWN_BLOCKED = {
     "https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap",
     "https://v.akalan.dev/_v/s.js",
     "https://api.github.com/repos/bilalgursen/liquid-glass",
+    "https://avatars.githubusercontent.com/f?s=64",
 }
 SAMPLE = r"""({node,form,host,label,submit})=>{
   const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
@@ -331,6 +332,7 @@ def main():
                 # direction is checked independently above.
                 expected_field_direction="ltr" if side=="official" and node.type=="email" else ("rtl" if rtl else "ltr")
                 assert s["visible"] and s["fieldStyle"]["direction"]==expected_field_direction,s
+                s["paintGeometry"]=paint_geometry(s["paint"])
                 for key in ("field","host","label","submit"):assert_box(s[key],key,44 if key in ("field","submit") else 1,44 if key in ("field","submit") else 1)
                 assert s["inputHit"] and s["submitHit"] and s["labelHit"],s
                 assert s["label"]["bottom"]<=s["field"]["top"]+.01,s
@@ -339,7 +341,7 @@ def main():
             RECT_KEYS=("field","host","label","submit","form")
             STATE_KEYS=("owner","appearance","bodyWidth","documentWidth","documentClientWidth","viewport","scroll","value","valid","missing","mismatch",
               "focused","focusVisible","ariaInvalid","descriptions","submitText","inputHit","submitHit","labelHit","materialTokens",
-              "paint","fieldStyle","hostStyle","labelStyle","canvasPresent","canvasVisible","canvasCurrent")
+              "paintGeometry","fieldStyle","hostStyle","labelStyle","canvasPresent","canvasVisible","canvasCurrent")
             error_find="""({form,message,node,submit,exact})=>{
               const items=exact?[exact]:[...form.querySelectorAll('*')].filter(e=>e.textContent.trim()===message&&![...e.children].some(c=>c.textContent.trim()===message));
               const bounds=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
@@ -508,7 +510,24 @@ def main():
                     def read_clear():
                         row=clearer()
                         assert row["value"]==value and bool(row["button"])==button and row["focused"]==focused,row
-                        for k in ("field","host"):assert same_rect(row[k],clear_baseline[k]),{"state":state,"baseline":clear_baseline,"current":row}
+                        assert same_rect(row["host"],clear_baseline["host"]),{"state":state,"baseline":clear_baseline,"current":row}
+                        if not button:
+                            assert same_rect(row["field"],clear_baseline["field"]),{"state":state,"baseline":clear_baseline,"current":row}
+                        else:
+                            base,current=clear_baseline["field"],row["field"]
+                            target=row["button"]
+                            assert current["height"]>=44 and current["bottom"]-current["top"]>=44
+                            assert abs(current["top"]-base["top"])<=.25 and abs(current["bottom"]-base["bottom"])<=.25
+                            if rtl:
+                                assert abs(current["right"]-base["right"])<=.25 and current["left"]>base["left"]
+                            else:
+                                assert abs(current["left"]-base["left"])<=.25 and current["right"]<base["right"]
+                            assert current["width"]>=44
+                            assert target["left"]>=row["host"]["left"]-.25 and target["right"]<=row["host"]["right"]+.25
+                            assert target["top"]>=row["host"]["top"]-.25 and target["bottom"]<=row["host"]["bottom"]+.25
+                            assert abs((target["top"]+target["bottom"])/2-(current["top"]+current["bottom"])/2)<=2
+                            assert min(current["right"],target["right"])-max(current["left"],target["left"])<=.5
+                            assert min(current["bottom"],target["bottom"])-max(current["top"],target["top"])<=.5
                         if button:
                             assert exact_button is not None and page.evaluate("({scope,button})=>button.isConnected&&scope.querySelector(\'button[aria-label=\"Clear input\"]\')===button",arg={"scope":clear_owner,"button":exact_button}),"exact current Clear button retired"
                             assert row["hit"],row

@@ -46,6 +46,9 @@
   block-size: 340px;
   z-index: 1;
 }
+[data-card-parity-benchmark][data-parity-component-family="slide-to-confirm"] .kp-parity-slide-to-confirm {
+  inline-size: min(100%, 256px);
+}
 [data-card-parity-benchmark] .kp-parity-card {
   inline-size: 240px;
   block-size: 160px;

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from input_receipt_policy import box, exact_crop, stable_snapshot, focus_edge_witness, verify_png_inventory, sha, verify_lab_view_receipt, verify_ordinary_lab_order
+from input_receipt_policy import box, exact_crop, stable_snapshot, paint_geometry, focus_edge_witness, verify_png_inventory, sha, verify_lab_view_receipt, verify_ordinary_lab_order
 
 def rect(l,t,r,b):return {"left":l,"top":t,"right":r,"bottom":b,"width":r-l,"height":b-t}
 
@@ -22,6 +22,16 @@ class InputReceiptPolicy(unittest.TestCase):
         for b in ({**a,"owner":False},{**a,"value":"other"},{**a,"paint":{"hash":6}},
                   {**a,"field":rect(4.3,8,80.3,52)},{**a,"error":rect(4,55.3,60,74.3)}):
             self.assertFalse(stable_snapshot(a,b,**opts))
+
+    def test_live_canvas_pixels_do_not_define_stability_but_canvas_geometry_does(self):
+        a={"owner":True,"paintGeometry":paint_geometry({"pixels":100,"hash":11,"width":80,"height":40,
+          "expectedWidth":80,"expectedHeight":40,"rect":rect(10,20,90,60)})}
+        b={"owner":True,"paintGeometry":paint_geometry({"pixels":103,"hash":22,"width":80,"height":40,
+          "expectedWidth":80,"expectedHeight":40,"rect":rect(10,20,90,60)})}
+        self.assertTrue(stable_snapshot(a,b,rect_keys=(),state_keys=("owner","paintGeometry")))
+        changed={"owner":True,"paintGeometry":paint_geometry({"pixels":100,"hash":11,"width":81,"height":40,
+          "expectedWidth":81,"expectedHeight":40,"rect":rect(10,20,91,60)})}
+        self.assertFalse(stable_snapshot(a,changed,rect_keys=(),state_keys=("owner","paintGeometry")))
 
     def test_focus_requires_contiguous_edge_and_static_adjacent_backing(self):
         before=Image.new("RGB",(120,100),(42,42,42))

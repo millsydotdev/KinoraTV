@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { PrismCard, PrismButton } from './PrismControls'
+import { PrismSlideToConfirm } from './PrismSlideToConfirm'
 import { PrismSettingSwitch } from './PrismSettingSwitch'
 import { LabParitySwitchLens } from './LabParitySwitchLens'
 import { GlassCardWidgetGlyph } from './GlassCardWidgetGlyph'
@@ -211,19 +212,20 @@ export function LabParityBenchmark() {
   const requestedSpecimen = params.get('specimen')
   const specimen = requestedSpecimen ?? (family === 'card' ? 'glass-card-basic' : null)
   const buttonProps = family === 'button' && specimen === 'glass-button-props'
+  const slideToConfirm = family === 'button' && specimen === 'glass-slide-to-confirm-compact'
   const dateReel = (family === 'button' || dateReelRoute) && specimen === 'glass-date-reel-basic'
   const buttonPropsDisabled = params.get('state') === 'disabled'
   const basicCard = family === 'card' && specimen === 'glass-card-basic'
   const batteryCard = family === 'card' && specimen === 'glass-card-batteries'
   const widgetsCard = family === 'card' && specimen === 'glass-card-widgets'
-  const pattern = buttonProps || dateReel ? 'solid' : cardParityScenePattern(basicCard, batteryCard, widgetsCard, params.get('scene'))
+  const pattern = buttonProps || dateReel || slideToConfirm ? 'solid' : cardParityScenePattern(basicCard, batteryCard, widgetsCard, params.get('scene'))
   const motion = basicCard || (pattern === 'stripes' && params.get('motion') === '1')
   const [fixtureOwner,setFixtureOwner] = useState<HTMLElement | null>(null)
   const [checked, setChecked] = useState(params.get('checked') !== '0')
   const [actions, setActions] = useState(0)
   const [dateReelState, setDateReelState] = useState('default')
   const { canvas, scene } = useOwnedScene(pattern, light, motion,
-    buttonProps || dateReel ? (light ? '#fbfbfc' : '#08090a') : undefined)
+    buttonProps || dateReel || slideToConfirm ? (light ? '#fbfbfc' : '#08090a') : undefined)
   // Keep the global upstream capability gate unchanged. Explicit parity
   // fixtures may admit coarse pointer optics only from this owned scene and
   // only while the effective material/accessibility role is valid.
@@ -246,11 +248,13 @@ export function LabParityBenchmark() {
   const tintAmount = tintText !== null ? Number(tintText) : undefined
   const optical = { benchmarkFixture: true, benchmarkCoarse: params.get('coarse-optics') === '1', scene: params.get('fallback') === '1' || (motion && !basicCard) ? null : scene, material, tint,
     tintAmount: tintAmount !== undefined && Number.isFinite(tintAmount) ? tintAmount : undefined, light: light ? 'light' as const : 'dark' as const }
+  const slideOptical = { ...optical, material: 'hybrid' as const, tint: [50, 145, 255] as const, edgeFamily: 'slider' as const, profile: 'slide-thumb-dark' as const, role: 'content' as const }
+  const confirmSlide = useCallback(() => new Promise<void>(resolve => { window.setTimeout(resolve, 1400) }), [])
   const size = params.get('size') === 'small' ? 'small' : params.get('size') === 'medium' ? 'medium' : 'large'
   const icon = params.get('icon')
   const disabled = params.get('disabled') === '1'
   const cardToday = new Date()
-  return <main ref={setFixtureOwner} data-card-parity-benchmark="" data-parity-route={fixtureRoute} data-parity-accent={accent} data-parity-qualification={dateReel ? params.get('fallback') === '1' ? "fallback-diagnostic-no-optics" : "source-operator-candidate" : basicCard || widgetsCard || buttonProps ? "live-owned-scene-candidate" : motion ? "motion-diagnostic-no-optics" : "static-comparison-candidate"} data-parity-family={dateReel ? 'date-reel' : family} data-parity-component-family={dateReel ? 'date-reel' : undefined} data-parity-theme={light ? 'light' : 'dark'} data-parity-actions={actions} data-parity-state={dateReel ? dateReelState : buttonProps ? (buttonPropsDisabled ? 'disabled' : 'default') : undefined} data-parity-specimen={dateReel ? 'glass-date-reel-basic' : buttonProps ? 'glass-button-props' : basicCard ? 'glass-card-basic' : batteryCard ? 'glass-card-batteries' : widgetsCard ? 'glass-card-widgets' : undefined} data-parity-reference={basicCard || widgetsCard || buttonProps || dateReel ? '38ed8b9b2792e80cc6878230f395318a9c1d4d61' : undefined} data-parity-art-source={dateReel || buttonProps ? 'pinned-demo-specification' : basicCard || widgetsCard ? 'pinned-mit-demo-source' : 'kinora-diagnostic'} data-parity-scene-source={dateReel ? 'owned-solid-reference-page-background' : undefined}>
+  return <main ref={setFixtureOwner} data-card-parity-benchmark="" data-parity-route={fixtureRoute} data-parity-accent={accent} data-parity-qualification={slideToConfirm ? 'first-party-interactive-candidate' : dateReel ? params.get('fallback') === '1' ? "fallback-diagnostic-no-optics" : "source-operator-candidate" : basicCard || widgetsCard || buttonProps ? "live-owned-scene-candidate" : motion ? "motion-diagnostic-no-optics" : "static-comparison-candidate"} data-parity-family={dateReel ? 'date-reel' : family} data-parity-component-family={slideToConfirm ? 'slide-to-confirm' : dateReel ? 'date-reel' : undefined} data-parity-theme={light ? 'light' : 'dark'} data-parity-actions={actions} data-parity-state={dateReel ? dateReelState : buttonProps ? (buttonPropsDisabled ? 'disabled' : 'default') : undefined} data-parity-specimen={slideToConfirm ? 'glass-slide-to-confirm-compact' : dateReel ? 'glass-date-reel-basic' : buttonProps ? 'glass-button-props' : basicCard ? 'glass-card-basic' : batteryCard ? 'glass-card-batteries' : widgetsCard ? 'glass-card-widgets' : undefined} data-parity-reference={basicCard || widgetsCard || buttonProps || dateReel || slideToConfirm ? '38ed8b9b2792e80cc6878230f395318a9c1d4d61' : undefined} data-parity-art-source={slideToConfirm || dateReel || buttonProps ? 'pinned-demo-specification' : basicCard || widgetsCard ? 'pinned-mit-demo-source' : 'kinora-diagnostic'} data-parity-scene-source={dateReel || slideToConfirm ? 'owned-solid-reference-page-background' : undefined}>
     <canvas ref={canvas} className="kp-parity-owned-backdrop" aria-hidden="true" />
     <div className="kp-parity-specimen">
       {basicCard && <div className="kp-parity-card-basic-stage">
@@ -310,6 +314,11 @@ export function LabParityBenchmark() {
         </PrismCard>
       </div>}
       {dateReel && <LabDateReelParityFixture optical={{ ...optical, role: 'content' }} onStateChange={value => { setDateReelState(value); setActions(count => count + 1) }} />}
+      {slideToConfirm && <section className="kp-parity-slide-to-confirm" aria-label="First-party Slide to Confirm specimen">
+        <span id="kp-slide-to-confirm-parity-hint" hidden>Drag to confirm. Press Enter twice to confirm or Escape to cancel.</span>
+        <PrismSlideToConfirm hintId="kp-slide-to-confirm-parity-hint" label="Send" confirmLabel="Confirm send" slideLabel="Send" releaseLabel="Release"
+          pendingLabel="Sending" successLabel="Sent" optical={slideOptical} onConfirm={confirmSlide} />
+      </section>}
       {buttonProps && <section className="kp-parity-button-props" aria-label="Glass Button material specimen">
         <span className="kp-parity-button-props-label">material</span>
         <div className="kp-parity-button-props-actions">

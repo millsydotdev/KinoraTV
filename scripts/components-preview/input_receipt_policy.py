@@ -26,6 +26,11 @@ def exact_crop(rects,width,height):
 def same_rect(a,b,tolerance=.25):
     return all(abs(a[k]-b[k])<=tolerance for k in BOX_KEYS)
 
+def paint_geometry(paint):
+    """Stable canvas identity/geometry, excluding its intentionally live pixels."""
+    if paint is None:return None
+    return {key:paint[key] for key in ("width","height","expectedWidth","expectedHeight","rect")}
+
 def stable_snapshot(a,b,*,rect_keys,state_keys):
     """Both sides of the real screenshot must be the exact same admitted state."""
     return all(k in a and k in b and a[k]==b[k] for k in state_keys) and all(same_rect(a[k],b[k]) for k in rect_keys)

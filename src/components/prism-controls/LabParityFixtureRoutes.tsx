@@ -118,6 +118,7 @@ export function LabParityFixtureRoutes() {
   }
   if (family === 'slide-to-confirm') return <SlideToConfirmParityRoute light={params.get('theme') === 'light'} />
   if (family === 'dialog') return <DialogParityRoute light={params.get('theme') === 'light'} />
+  if (family === 'button' && params.get('specimen') === 'glass-slide-to-confirm-compact') return <LabParityBenchmark />
   if (family === 'button') return <StockControlRoute family="button" specimen="glass-button-props" state="rest" theme={params.get('theme') === 'light' ? 'light' : 'kinora-default'}>
     <LabButtonParityFixture />
   </StockControlRoute>

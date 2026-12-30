@@ -23,6 +23,7 @@ KNOWN_BLOCKED={
  "https://fonts.googleapis.com/css2?family=Cal+Sans&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap",
  "https://v.akalan.dev/_v/s.js",
  "https://api.github.com/repos/bilalgursen/liquid-glass",
+ "https://avatars.githubusercontent.com/f?s=64",
 }
 SOURCE={"official":{"route":"/docs/accordion","demo":"glass-accordion-basic.tsx","root":"[data-glass-accordion]","card":"[data-glass-accordion-item]","header":"[data-glass-accordion-heading] button",
   "labels":["Shahada","Salah","Zakat","Sawm","Hajj"],"keys":["shahada","salah","zakat","sawm","hajj"],"disabled":[],"controls":["Previous pillar","Next pillar","Close"],
@@ -377,13 +378,6 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
         cards=root.query_selector_all(spec["card"]);assert len(cards)==len(spec["keys"])
         headers=[c.query_selector(spec["header"]) for c in cards];assert all(headers)
         canvases=[c.query_selector(":scope > canvas") for c in cards]
-        if side=="official" and not forced:
-            try:
-                page.wait_for_function("cards=>cards.every(c=>c.hasAttribute('data-glass-ready'))",arg=cards,timeout=12000)
-            except Exception as exc:
-                row["rendererReadinessDiagnostic"]={"state":"closed","failure":type(exc).__name__,"cards":readiness_diagnostic(page,cards)}
-                retain_diagnostic_screenshot(page,out,row,side,"closed-renderer-readiness");checkpoint()
-                raise
         output=stage_owner.query_selector('output[aria-label="Selected media accordion item"]') if side=="kinora" else None
         owner=admit(page,[stage_owner,root,*cards,*headers,*[c for c in canvases if c],*([output] if output else []),*[n for n in (themeSelect,tierSelect,treatment) if n]])
         common={"side":side,"stage":stage_owner,"rootSelector":spec["root"],"cardSelector":spec["card"],"headerSelector":spec["header"],"labels":spec["labels"],"keys":spec["keys"],"controlLabels":spec["controls"],"cards":cards,"headers":headers,"canvases":canvases,"output":output,"owner":owner,"themeSelect":themeSelect,"tierSelect":tierSelect,"treatment":treatment}
@@ -413,6 +407,19 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
             return {**common,"panel":panel,"panelImages":images,"controls":controls,"controlCanvases":controlCanvases,"activeOwner":token}
         def take(state,index,args):
             assert active_for(side,state)==index
+            # Keep the complete comparison component in the real viewport. The
+            # docs page otherwise leaves the expanded card below the fold and
+            # the official glass renderer correctly defers offscreen canvases.
+            framing=page.evaluate("""(e,t)=>{window.scrollBy(0,e.getBoundingClientRect().top-t);const r=e.getBoundingClientRect();
+              return {top:r.top,bottom:r.bottom,height:innerHeight}}""",root,120)
+            assert framing["top"]>=0 and framing["bottom"]<=framing["height"],{"state":state,"rootViewport":framing}
+            if side=="official" and not forced:
+                try:
+                    page.wait_for_function("cards=>cards.every(c=>c.hasAttribute('data-glass-ready'))",arg=cards,timeout=12000)
+                except Exception as exc:
+                    row["rendererReadinessDiagnostic"]={"state":state,"failure":type(exc).__name__,"cards":readiness_diagnostic(page,cards)}
+                    retain_diagnostic_screenshot(page,out,row,side,state+"-renderer-readiness");checkpoint()
+                    raise
             s=capture(page,out,row,side,state,root,args,viewport,index,forced,scheme);checkpoint();return s
         closed=scope(None);take("closed",None,closed)
         first=headers[0]

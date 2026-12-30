@@ -23,6 +23,18 @@ class SelectStockComparisonContracts(unittest.TestCase):
         self.assertIn('"observedMedia"', source)
         self.assertIn("unexpected official route", source)
         self.assertIn('query.get("family") == ["select"]', source)
+        self.assertEqual(m.parse_qs("family=select&theme=light&state="),
+                         {"family": ["select"], "theme": ["light"]})
+
+    def test_listbox_timeout_records_actual_popup_state_without_relaxing_role_gate(self):
+        source = Path(__file__).with_name("select-stock-comparison.py").read_text()
+        self.assertIn('listbox = page.get_by_role("listbox")', source)
+        self.assertIn('listbox.wait_for(state="visible", timeout=12000)', source)
+        self.assertIn('row["openDiagnostic"] = popup_diagnostic(page, trigger)', source)
+        self.assertIn('getAttribute(\'aria-expanded\')', source)
+        self.assertIn('getAttribute(\'aria-controls\')', source)
+        self.assertIn('visibleListboxes:', source)
+        self.assertIn('visibleOptions:', source)
 
 
 if __name__ == "__main__":

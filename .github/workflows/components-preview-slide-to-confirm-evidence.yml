@@ -1,0 +1,96 @@
+name: Components Preview Slide to Confirm Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-slide-to-confirm-evidence.yml'
+      - 'scripts/components-preview/slide-to-confirm-comparison.py'
+      - 'scripts/components-preview/test_slide_to_confirm_comparison.py'
+      - 'src/components/prism-controls/LabParityBenchmark.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.test.tsx'
+      - 'src/components/prism-controls/PrismSlideToConfirm.tsx'
+      - 'src/components/prism-controls/PrismSlideToConfirm.css'
+      - 'src/components/prism-controls/PrismControls.tsx'
+      - 'src/components/prism-controls/PrismControls.css'
+      - 'src/components/prism-controls/PrismSceneDecoration.tsx'
+      - 'src/components/prism-controls/components-parity-lab.css'
+      - 'src/card-parity-benchmark.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-slide-to-confirm-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-slide-to-confirm:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies without lifecycle scripts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          npm ci --ignore-scripts
+          (cd .comparison-reference && corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts)
+      - name: Install bounded browser capture dependencies
+        run: |
+          set -euo pipefail
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version
+          "$python" -m venv "$RUNNER_TEMP/slide-review"
+          "$RUNNER_TEMP/slide-review/bin/pip" install playwright==1.62.0
+          "$RUNNER_TEMP/slide-review/bin/playwright" install --with-deps chromium
+      - name: Check capture source and route contracts
+        run: |
+          set -euo pipefail
+          cd scripts/components-preview
+          "$RUNNER_TEMP/slide-review/bin/python" -m unittest test_slide_to_confirm_comparison.py
+          cd ../..
+          npx vitest run src/components/prism-controls/LabParityFixtureRoutes.test.tsx
+      - name: Capture actual official and first-party states
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-slide.log" 2>&1 & kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-slide.log" 2>&1 & official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/docs/slide-to-confirm >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/slide-review/bin/python" scripts/components-preview/slide-to-confirm-comparison.py \
+            --reference-checkout .comparison-reference --kinora-checkout . --kinora-sha "$GITHUB_SHA" \
+            --reference-base http://127.0.0.1:4202 --kinora-base http://127.0.0.1:4201 \
+            --output "$RUNNER_TEMP/slide-to-confirm-evidence"
+      - name: Retain actual comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: slide-to-confirm-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/slide-to-confirm-evidence/
+            ${{ runner.temp }}/kinora-slide.log
+            ${{ runner.temp }}/official-slide.log
+          retention-days: 7
+          if-no-files-found: error

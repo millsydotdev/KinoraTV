@@ -35,6 +35,13 @@ class AccordionEvidenceMath(unittest.TestCase):
         with self.assertRaises(AssertionError):m.clip_contains(r,[{"x":True,"y":False,"rect":{"left":11,"top":0,"right":40,"bottom":40}}])
         self.assertFalse(m.overlap(r,{"left":30,"top":10,"right":40,"bottom":30}))
         self.assertTrue(m.overlap(r,{"left":20,"top":20,"right":40,"bottom":40}))
+    def test_capture_aligns_whole_component_before_offscreen_glass_readiness(self):
+        source=Path(__file__).with_name("accordion-comparison.py").read_text()
+        take=source.split("        def take(state,index,args):",1)[1].split("        closed=scope(None)",1)[0]
+        self.assertIn('window.scrollBy(0,e.getBoundingClientRect().top-t)',take)
+        self.assertIn('return {top:r.top,bottom:r.bottom,height:innerHeight}',take)
+        self.assertIn('framing["top"]>=0 and framing["bottom"]<=framing["height"]',take)
+        self.assertLess(take.index("window.scrollBy"),take.index("cards=>cards.every"))
     def test_required_node_clipping_is_not_just_center_hit(self):
         owner={"left":0,"top":0,"right":100,"bottom":100}
         node={"rect":{"left":10,"top":10,"right":90,"bottom":90},"clips":[{"x":True,"y":True,"rect":owner}]}

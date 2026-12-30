@@ -12,6 +12,13 @@ from PIL import Image, ImageChops
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 ORIGINS = {"official": "http://127.0.0.1:4202", "kinora": "http://127.0.0.1:4201"}
+EXPECTED_RESULTS = {
+    # The pinned official demo sets limit=3. For "n", its ranked visible
+    # results are Notes, Nawawi forty hadith.pdf, and New note. Night mode is
+    # a fourth matching action and is correctly outside the rendered limit.
+    "official": ("Notes", "Nawawi forty hadith.pdf", "New note"),
+    "kinora": ("Night Lines", "Night mode", "Night listening list"),
+}
 
 
 def digest(path):
@@ -31,6 +38,10 @@ def positive_rect(rect, width, height):
     return (rect and all(isinstance(rect.get(key), (int, float)) for key in ("x", "y", "width", "height"))
             and rect["x"] >= 0 and rect["y"] >= 0 and rect["width"] > 0 and rect["height"] > 0
             and rect["x"] + rect["width"] <= width and rect["y"] + rect["height"] <= height)
+
+
+def missing_results(expected, labels):
+    return [needle for needle in expected if not any(needle in label for label in labels)]
 
 
 def changed_pixels(before, after, bounds):
@@ -74,7 +85,8 @@ def compare_side(browser, out, side, scheme, width, motion):
             query = parse_qs(parsed_final.query)
             assert parsed_final.path.rstrip("/").endswith("/prism-controls-lab.html") and query.get("family") == ["search"], page.url
         page.evaluate("document.fonts.ready")
-        field = page.get_by_label("Search", exact=True)
+        field = (page.get_by_role("combobox", name="Search", exact=True) if side == "kinora"
+                 else page.get_by_label("Search", exact=True))
         field.wait_for(state="visible", timeout=30000)
         assert field.count() == 1
         field.evaluate("e=>e.dataset.stockCaptureSearch='true'")
@@ -94,8 +106,8 @@ def compare_side(browser, out, side, scheme, width, motion):
         page.wait_for_timeout(800)
         labels = [text.strip() for text in options.all_text_contents()]
         assert labels, "query produced no searchable options"
-        expected = ("Notes", "Night mode", "Nawawi forty hadith.pdf") if side == "official" else ("Night Lines", "Night mode", "Night listening list")
-        missing = [needle for needle in expected if not any(needle in label for label in labels)]
+        expected = EXPECTED_RESULTS[side]
+        missing = missing_results(expected, labels)
         assert not missing, {"missingPinnedResults": missing, "visibleOptions": labels}
         input_events = field.evaluate("()=>globalThis.__searchCaptureInputEvents||[]")
         assert any(event["trusted"] and event["value"] == "n" for event in input_events), input_events
