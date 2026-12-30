@@ -8,6 +8,7 @@ import { LabRangeSliderParityFixture } from './LabRangeSliderParityFixture'
 import { PrismCarouselComparison } from './PrismCarouselComparison'
 import { ToastTypesParityFixture, type ToastCaptureState } from './ToastTypesParityFixture'
 import { ToastBasicParityFixture } from './ToastBasicParityFixture'
+import { SlideToConfirmStockReference } from './SlideToConfirmStockReference'
 import { labCustomDefaults, resolveLabAppearance } from './labAppearance'
 
 const toastStates = new Set<ToastCaptureState>(['success', 'info', 'warning', 'error'])
@@ -64,6 +65,26 @@ function CarouselParityRoute({ orientation, state, light }: { orientation: 'hori
   </main>
 }
 
+function SlideToConfirmParityRoute({ light }: { light: boolean }) {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const previous = new Map(Array.from(root.attributes, attribute => [attribute.name, attribute.value]))
+    root.dataset.mode = 'desktop'
+    resolveLabAppearance(root, light ? 'light' : 'kinora-default', 'full', false, labCustomDefaults, true)
+    return () => {
+      for (const attribute of Array.from(root.attributes)) if (!previous.has(attribute.name)) root.removeAttribute(attribute.name)
+      for (const [name, value] of previous) root.setAttribute(name, value)
+    }
+  }, [light])
+  if (!import.meta.env.DEV) return null
+  return <main className="kp-slide-reference-page" data-parity-family="slide-to-confirm"
+    data-parity-specimen="glass-slide-to-confirm-compact" data-parity-state="idle"
+    data-parity-reference="38ed8b9b2792e80cc6878230f395318a9c1d4d61"
+    data-parity-art-source="pinned-demo-specification" data-optical-readiness="flat-fallback">
+    <SlideToConfirmStockReference />
+  </main>
+}
+
 /** Real DEV-only route owner for comparison fixtures that used to exist only
  * in test mounts. Ordinary Controls Lab routes remain the existing Lab. */
 export function LabParityFixtureRoutes() {
@@ -76,6 +97,7 @@ export function LabParityFixtureRoutes() {
     const state = params.get('state') === 'next' ? 'next' : 'default'
     return <CarouselParityRoute orientation={orientation} state={state} light={params.get('theme') === 'light'} />
   }
+  if (family === 'slide-to-confirm') return <SlideToConfirmParityRoute light={params.get('theme') === 'light'} />
   if (family === 'dialog') return <DialogParityRoute light={params.get('theme') === 'light'} />
   if (family === 'popover') return <PrismPopoverParityStudy open={params.get('state') === 'open'} />
   if (family === 'checkbox') {

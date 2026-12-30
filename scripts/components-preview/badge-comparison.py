@@ -452,11 +452,16 @@ def promote_verified(report,verify):
     verify(candidate)
     report["complete"]=report["passed"]=True
 
+def expected_group_names(commit,attempt):
+    return {f"badge-comparison-{commit}-{scheme}-{width}-{specimen}-attempt-{attempt}"
+            for scheme in ("light","dark","forced") for width in (390,1440) for specimen in ("live","new")}
 
-def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
+
+def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None,expected_specimen=None):
     viewport=(width,844 if width==390 else 900);forced=scheme=="forced";required=expected_files(forced)
     r=json.loads((root/"badge-comparison-report.json").read_text()) if candidate is None else candidate
     specimen=r.get("kinoraSpecimen","live");kinora=kinora_source(specimen)
+    if expected_specimen is not None:assert specimen==expected_specimen
     assert (r["kinoraSha"],r["officialSha"],r["runId"],r["runAttempt"],r["scheme"],r["viewport"])==(commit,UPSTREAM,run_id,attempt,scheme,list(viewport))
     assert r["complete"] is r["passed"] is r["executionComplete"] is True and not r["failures"] and r["requiredFiles"]==required
     assert set(r["artifactSha256"])==set(required)=={p.name for p in root.glob("*.png")} and set(r["cases"])==set(SIDES)
@@ -524,15 +529,16 @@ def verify_group(root,commit,run_id,attempt,scheme,width,candidate=None):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--output");p.add_argument("--official-sha");p.add_argument("--kinora-sha",required=True);p.add_argument("--run-id",required=True);p.add_argument("--run-attempt",required=True);p.add_argument("--scheme",choices=("light","dark","forced"));p.add_argument("--width",type=int,choices=(390,1440));p.add_argument("--verify-aggregate");p.add_argument("--kinora-specimen",choices=("live","new"),default="live");a=p.parse_args()
     assert len(a.kinora_sha)==40 and all(c in "0123456789abcdef" for c in a.kinora_sha) and a.run_id.isdecimal() and a.run_attempt.isdecimal()
-    group=lambda s,w:f"badge-comparison-{a.kinora_sha}-{s}-{w}-attempt-{a.run_attempt}"
+    group=lambda s,w,specimen:f"badge-comparison-{a.kinora_sha}-{s}-{w}-{specimen}-attempt-{a.run_attempt}"
     if a.verify_aggregate:
-        base=Path(a.verify_aggregate);assert {d.name for d in base.iterdir()}=={group(s,w) for s in ("light","dark","forced") for w in (390,1440)}
+        base=Path(a.verify_aggregate);assert {d.name for d in base.iterdir()}==expected_group_names(a.kinora_sha,a.run_attempt)
         for s in ("light","dark","forced"):
             for w in (390,1440):
-                d=base/group(s,w);reports=list(d.rglob("badge-comparison-report.json"));assert len(reports)==1
-                assert {p.resolve() for p in d.rglob("*.png")}=={(reports[0].parent/f).resolve() for f in expected_files(s=="forced")}
-                verify_group(reports[0].parent,a.kinora_sha,a.run_id,a.run_attempt,s,w)
-        print("Six exact Badge original-scene artifact groups verified");return
+                for specimen in ("live","new"):
+                    d=base/group(s,w,specimen);reports=list(d.rglob("badge-comparison-report.json"));assert len(reports)==1
+                    assert {p.resolve() for p in d.rglob("*.png")}=={(reports[0].parent/f).resolve() for f in expected_files(s=="forced")}
+                    verify_group(reports[0].parent,a.kinora_sha,a.run_id,a.run_attempt,s,w,expected_specimen=specimen)
+        print("Twelve exact Badge live/New original-scene artifact groups verified");return
     assert a.output and a.official_sha==UPSTREAM and a.scheme and a.width
     clean(".",a.kinora_sha);clean(".comparison-reference",UPSTREAM)
     out=Path(a.output);out.mkdir(parents=True,exist_ok=False);viewport=(a.width,844 if a.width==390 else 900);forced=a.scheme=="forced";required=expected_files(forced)

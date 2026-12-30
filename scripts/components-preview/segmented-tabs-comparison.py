@@ -83,7 +83,10 @@ def wait_selected(page, group, side, want):
         assert item.evaluate("""e=>{const p=document.getElementById(e.getAttribute('aria-controls'));return p&&p.getAttribute('aria-labelledby')===e.id&&!p.hidden&&p.textContent.includes(e.textContent.trim().toLowerCase())}""")
         assert group.evaluate("""e=>[...e.parentElement.querySelectorAll(':scope > [role=tabpanel]')].filter(x=>!x.hidden).length===1""")
     else:
-        page.get_by_text("Distance this " + want.lower(),exact=True).wait_for(state="visible",timeout=5000)
+        # The reference demo is a sibling of the radiogroup inside one
+        # dedicated wrapper. Keep this content witness under that exact
+        # owner; page-global text can resolve a different same-copy node.
+        group.locator("xpath=..").get_by_text("Distance this " + want.lower(),exact=True).wait_for(state="visible",timeout=5000)
 
 
 def qualified(sample, side, want, held, forced):

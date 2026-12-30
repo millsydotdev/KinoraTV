@@ -39,6 +39,7 @@ jobs:
       matrix:
         scheme: [light, dark, forced]
         width: [390, 1440]
+        kinora_specimen: [live, new]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -93,12 +94,12 @@ jobs:
             sleep 1
           done
           test "$ready" = true
-          "$RUNNER_TEMP/badge-review/bin/python" -B scripts/components-preview/badge-comparison.py --output "$RUNNER_TEMP/badge-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --scheme "${{ matrix.scheme }}" --width "${{ matrix.width }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          "$RUNNER_TEMP/badge-review/bin/python" -B scripts/components-preview/badge-comparison.py --output "$RUNNER_TEMP/badge-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --scheme "${{ matrix.scheme }}" --width "${{ matrix.width }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --kinora-specimen "${{ matrix.kinora_specimen }}"
       - name: Retain actual comparison evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: badge-comparison-${{ github.sha }}-${{ matrix.scheme }}-${{ matrix.width }}-attempt-${{ github.run_attempt }}
+          name: badge-comparison-${{ github.sha }}-${{ matrix.scheme }}-${{ matrix.width }}-${{ matrix.kinora_specimen }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/badge-preflight/
             ${{ runner.temp }}/badge-evidence/
@@ -113,7 +114,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - name: Require all six independent comparison groups
+      - name: Require all twelve independent comparison groups
         env:
           MATRIX_RESULT: ${{ needs.compare-badge-scheme.result }}
         run: test "$MATRIX_RESULT" = success

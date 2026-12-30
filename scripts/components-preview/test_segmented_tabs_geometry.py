@@ -1,7 +1,10 @@
 """Precise native-target admission without weakening the visual pill bounds."""
 import unittest
+from pathlib import Path
 
 from segmented_tabs_geometry import contained_kinora_tab_targets
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def tab(left, label):
@@ -73,6 +76,29 @@ class SegmentedTabsGeometryTests(unittest.TestCase):
                 item = tab(100, "Week")
                 item[key] = value
                 self.assertFalse(contained_kinora_tab_targets(self.group, [item]))
+
+    def test_reference_panel_content_witness_is_scoped_to_the_radiogroup_owner(self):
+        source = (Path(__file__).parent / "segmented-tabs-comparison.py").read_text()
+        self.assertIn('group.locator("xpath=..").get_by_text(', source)
+        self.assertNotIn('page.get_by_text("Distance this "', source)
+
+    def test_stock_label_ellipsis_has_vertical_room_for_its_line_box(self):
+        css = (ROOT / "src/components/prism-controls/prism-segmented-tabs.css").read_text()
+        rule = next(line for line in css.splitlines() if ".kp-segment-visible > span:last-child" in line)
+        self.assertIn("overflow:hidden", rule)
+        self.assertIn("text-overflow:ellipsis", rule)
+        self.assertIn("padding-block:1px", rule)
+        lines = css.splitlines()
+        def block(selector):
+            start = next(i for i, line in enumerate(lines) if selector in line)
+            end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "}")
+            return " ".join(lines[start:end])
+
+        visible = block(".kp-stock-tab .kp-segment-visible {")
+        target = block(".kp-stock-segments > button.kp-stock-tab {")
+        self.assertIn("block-size:var(--kp-segment-height)", visible)
+        compact_target = "".join(target.split())
+        self.assertIn("min-block-size:44px;block-size:44px", compact_target)
 
 
 if __name__ == "__main__":

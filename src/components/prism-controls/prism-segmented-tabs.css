@@ -42,7 +42,7 @@
   font-size:var(--kp-segment-font);font-weight:600;line-height:1.2;
   color:inherit;
 }
-.kp-tabs.kp-stock-tabs .kp-segment-visible > span:last-child {overflow:hidden;text-overflow:ellipsis}
+.kp-tabs.kp-stock-tabs .kp-segment-visible > span:last-child {overflow:hidden;text-overflow:ellipsis;padding-block:1px}
 .kp-tabs.kp-stock-tabs .kp-segment-icon {display:grid;place-items:center;flex:none}
 .kp-tabs.kp-stock-tabs .kp-stock-tab[aria-selected="true"] .kp-segment-visible {background:var(--kp-segment-lens)}
 .kp-tabs.kp-stock-tabs .kp-stock-tab:enabled:active .kp-segment-visible {background:var(--surface-elevated)}

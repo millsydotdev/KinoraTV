@@ -4,6 +4,7 @@ import argparse
 from datetime import date
 import base64
 import hashlib
+from io import BytesIO
 import json
 import math
 import subprocess
@@ -226,7 +227,17 @@ def settle(page,stage,args,moving):
 
 
 def capture(page,out,row,side,state,stage,args,vp,forced,moving,scheme):
-    before=settle(page,stage,args,moving);box=validate(before,vp,side,forced,moving,scheme)
+    before=settle(page,stage,args,moving)
+    try:
+        box=validate(before,vp,side,forced,moving,scheme)
+    except AssertionError as error:
+        if "actual alpha outside" in str(error):
+            try:
+                row.setdefault("clipBoundaryProbes",[]).append({"state":state,
+                    "validationFailure":str(error),**composed_clip_edges(page,before)})
+            except Exception as probe_error:
+                row.setdefault("clipBoundaryProbeErrors",[]).append(repr(probe_error))
+        raise
     full=out/f"{side}-{state}-viewport.png";detail=out/f"{side}-{state}.png"
     page.screenshot(path=str(full),animations="allow")
     after=snap(stage,args);assert (geometry(before)==geometry(after) if moving else before==after)
@@ -245,11 +256,60 @@ def contrast(a,b):
 def all_labels(s):return [v for c in s["cards"] if c["visible"] for v in c["labels"]]
 
 
-def glyph_witness(actual,backing,black,white,restored,labels):
+def pixel_delta(actual,reference,mask):
+    assert actual.size==reference.size==mask.size
+    a=actual.convert("RGB");b=reference.convert("RGB");m=mask.convert("L")
+    ap=a.load();bp=b.load();mp=m.load();w,h=a.size
+    bins={"all":[0,None],"withinLabels":[0,None],"outsideLabels":[0,None]}
+    for y in range(h):
+        for x in range(w):
+            if ap[x,y]==bp[x,y]:continue
+            key="withinLabels" if mp[x,y] else "outsideLabels"
+            for name in ("all",key):
+                item=bins[name];item[0]+=1
+                if item[1] is None:item[1]=[x,y,x+1,y+1]
+                else:
+                    q=item[1];q[0]=min(q[0],x);q[1]=min(q[1],y);q[2]=max(q[2],x+1);q[3]=max(q[3],y+1)
+    return {name:{"changedPixels":count,"bounds":bounds} for name,(count,bounds) in bins.items()}
+
+
+def clip_edge_rects(clip,viewport,image_size,margin=3):
+    sx=image_size[0]/viewport[0];sy=image_size[1]/viewport[1]
+    l,t,r,b=(clip[k] for k in ("left","top","right","bottom"))
+    left=math.floor(l*sx);top=math.floor(t*sy);right=math.ceil(r*sx);bottom=math.ceil(b*sy)
+    mx=max(1,math.ceil(margin*sx));my=max(1,math.ceil(margin*sy));w,h=image_size
+    clamp=lambda x,limit:max(0,min(limit,x))
+    rects={"left":[clamp(left-mx,w),clamp(top,h),clamp(left+mx,w),clamp(bottom,h)],
+           "right":[clamp(right-mx,w),clamp(top,h),clamp(right+mx,w),clamp(bottom,h)],
+           "top":[clamp(left,w),clamp(top-my,h),clamp(right,w),clamp(top+my,h)],
+           "bottom":[clamp(left,w),clamp(bottom-my,h),clamp(right,w),clamp(bottom+my,h)]}
+    return {name:rect for name,rect in rects.items() if rect[2]>rect[0] and rect[3]>rect[1]}
+
+
+def composed_clip_edges(page,snapshot,margin=3):
+    raw=page.screenshot(animations="allow")
+    with Image.open(BytesIO(raw)) as shot:image=shot.convert("RGB")
+    viewport=(snapshot["viewport"]["width"],snapshot["viewport"]["height"]);edges=[]
+    for card_index,card in enumerate(snapshot["cards"]):
+        if not card["visible"]:continue
+        for clip_index,clip in enumerate(card["clips"]):
+            bands={}
+            for edge,box in clip_edge_rects(clip["rect"],viewport,image.size,margin).items():
+                crop=image.crop(box);stream=BytesIO();crop.save(stream,format="PNG");png=stream.getvalue()
+                bands[edge]={"pixelRect":box,"size":list(crop.size),"pngSha256":hashlib.sha256(png).hexdigest(),
+                             "pngBase64":base64.b64encode(png).decode("ascii")}
+            edges.append({"cardIndex":card_index,"clipIndex":clip_index,"owner":clip["owner"],
+                          "overflowX":clip["overflowX"],"overflowY":clip["overflowY"],
+                          "outerRect":clip["outerRect"],"clientBox":clip["clientBox"],
+                          "cssClientRect":clip["rect"],"bands":bands})
+    return {"viewport":list(image.size),"viewportPngSha256":hashlib.sha256(raw).hexdigest(),
+            "edgeMarginCssPx":margin,"edges":edges}
+
+
+def glyph_witness(actual,backing,black,white,restored,labels,receipt=None):
     from PIL import ImageDraw
     ims=[im.convert("RGB") for im in (actual,backing,black,white,restored)]
     a,b,k,w,r=ims;assert all(im.size==a.size for im in ims)
-    assert a.tobytes()==r.tobytes(),"full original viewport not restored"
     mask=Image.new("1",a.size);draw=ImageDraw.Draw(mask);scores=[]
     for label in labels:
         locs=set()
@@ -257,6 +317,15 @@ def glyph_witness(actual,backing,black,white,restored,labels):
             l,t,d,f=math.floor(q["left"]),math.floor(q["top"]),math.ceil(q["right"]),math.ceil(q["bottom"])
             assert 0<=l<d<=a.width and 0<=t<f<=a.height
             draw.rectangle((l,t,d-1,f-1),fill=1);locs.update((x,y) for x in range(l,d) for y in range(t,f))
+    restored_delta=pixel_delta(a,r,mask)
+    if receipt is not None:receipt["originalVsRestored"]=restored_delta
+    assert restored_delta["all"]["changedPixels"]==0,f"full original viewport not restored: {restored_delta}"
+    phase_deltas={name:pixel_delta(a,im,mask) for name,im in (("backing",b),("black",k),("white",w))}
+    if receipt is not None:receipt["originalVsProbePhases"]=phase_deltas
+    for label in labels:
+        locs={(x,y) for q in label["rects"]
+              for x in range(math.floor(q["left"]),math.ceil(q["right"]))
+              for y in range(math.floor(q["top"]),math.ceil(q["bottom"]))}
         # No need to invent opaque paint for a deliberately 80%-opaque native
         # label: independent opposite fills expose its actual effective-alpha
         # full core. Keep the actual unmodified original/backing contrast.
@@ -264,13 +333,15 @@ def glyph_witness(actual,backing,black,white,restored,labels):
         values=[contrast(a.getpixel(p),b.getpixel(p)) for p in locs if all(abs((hi-lo)-expected)<=8 for lo,hi in zip(k.getpixel(p),w.getpixel(p)))]
         assert values,f"no independently exposed actual glyph core: {label['text']}"
         scores.append({"text":label["text"],"corePixels":len(values),"worst":min(values),"below4_5":sum(v<4.5 for v in values)})
-    outside=ImageChops.invert(mask.convert("L")).convert("RGB")
-    for im in (b,k,w):assert ImageChops.multiply(ImageChops.difference(a,im),outside).getbbox() is None,"non-glyph scene changed"
+    for name,delta in phase_deltas.items():
+        assert delta["outsideLabels"]["changedPixels"]==0,f"non-glyph scene changed during {name}: {delta}"
     return scores
 
 
-def diagnostics(page,out,side,stage,args,cap,forced):
+def diagnostics(page,out,side,stage,args,cap,forced,record):
     before=cap["before"];nodes=[n for c,ls in zip(before["cards"],args["labels"]) if c["visible"] for n in ls];labels=all_labels(before)
+    record["contrastProbeGeometry"]={"baseline":geometry(before),"phases":{},"restored":None}
+    assert snap(stage,args)==before,"contrast probe baseline geometry differs from captured original"
     originals=[n.get_attribute("style") for n in nodes];last=list(originals);files=[]
     try:
         for phase,paint in zip(PHASES[:3],("transparent","#000000","#ffffff")):
@@ -278,19 +349,33 @@ def diagnostics(page,out,side,stage,args,cap,forced):
                 last[i]=n.evaluate("""(e,p)=>{if(e.getAttribute('style')!==p.expected)throw Error('actual label style changed');if(p.forced){e.style.setProperty('forced-color-adjust','none','important');e.style.setProperty('color',p.css.color,'important');e.style.setProperty('background-color',p.css.background,'important');e.style.setProperty('border-color',p.css.border,'important')}e.style.setProperty('-webkit-text-fill-color',p.paint,'important');return e.getAttribute('style')}""",{"expected":last[i],"forced":forced,"css":labels[i],"paint":paint})
             expected=before
             if forced:expected={**before,"cards":[{**c,"labels":[{**v,"forcedAdjust":"none"} for v in c["labels"]]} for c in before["cards"]]}
-            assert snap(stage,args)==expected
+            phase_snapshot=snap(stage,args)
+            record["contrastProbeGeometry"]["phases"][phase]={"expected":geometry(expected),
+                "observed":geometry(phase_snapshot),"exact":phase_snapshot==expected}
+            assert phase_snapshot==expected
             f=out/f"{side}-reduced-contrast-{phase}.png";page.screenshot(path=str(f),animations="allow");files.append(f)
-            assert snap(stage,args)==expected
+            record["contrastProbeGeometry"]["phases"][phase]["screenshotSha256"]=sha(f)
+            phase_after=snap(stage,args)
+            record["contrastProbeGeometry"]["phases"][phase]["afterScreenshotExact"]=phase_after==expected
+            assert phase_after==expected
     finally:
         for n,orig,expected in zip(nodes,originals,last):
             n.evaluate("""(e,p)=>{if(e.getAttribute('style')!==p.expected)throw Error('actual label style changed before restore');if(p.orig===null)e.removeAttribute('style');else e.setAttribute('style',p.orig)}""",{"orig":orig,"expected":expected})
-    assert snap(stage,args)==before
+    restored_snapshot=snap(stage,args)
+    record["contrastProbeGeometry"]["restored"]={"observed":geometry(restored_snapshot),
+        "exact":restored_snapshot==before}
+    assert restored_snapshot==before
     f=out/f"{side}-reduced-contrast-restored.png";page.screenshot(path=str(f),animations="allow");files.append(f)
-    assert snap(stage,args)==before
+    restored_after=snap(stage,args)
+    record["contrastProbeGeometry"]["restored"]["screenshotSha256"]=sha(f)
+    record["contrastProbeGeometry"]["restored"]["afterScreenshotExact"]=restored_after==before
+    assert restored_after==before
     from contextlib import ExitStack
     with ExitStack() as stack:
         images=[stack.enter_context(Image.open(p)) for p in [out/f"{side}-reduced-viewport.png",*files]]
-        witness=glyph_witness(*images,labels)
+        pixel_receipt={}
+        record["contrastProbePixels"]=pixel_receipt
+        witness=glyph_witness(*images,labels,pixel_receipt)
     # Reference failures are retained honestly for comparison; the first-party
     # native Card must satisfy every actual sampled label, not the median.
     if side=="kinora":assert all(x["below4_5"]==0 for x in witness),"Kinora Card actual glyph contrast failed"
@@ -375,7 +460,7 @@ def run_case(browser,out,report,checkpoint,side,vp,scheme,forced):
             page.mouse.move(1,1);page.emulate_media(reduced_motion="reduce")
         cap=capture(page,out,row,side,"reduced",stage,args,vp,forced,False,scheme);checkpoint()
         assert cap["before"]["reduced"];page.wait_for_timeout(400);assert snap(stage,args)==cap["after"]
-        row["contrast"]=diagnostics(page,out,side,stage,args,cap,forced);row["functional"]=True
+        row["contrast"]=diagnostics(page,out,side,stage,args,cap,forced,row);row["functional"]=True
     except Exception as err:
         row["failure"]=repr(err);row["traceback"]=traceback.format_exc(limit=6);report["failures"].append({"side":side,"failure":repr(err)})
     finally:

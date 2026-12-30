@@ -8,6 +8,18 @@ spec=importlib.util.spec_from_file_location("badge_comparison",Path(__file__).wi
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class BadgeEvidenceMath(unittest.TestCase):
+    def test_live_and_stock_new_are_both_required_matrix_groups(self):
+        groups=m.expected_group_names("a"*40,"7")
+        self.assertEqual(len(groups),12)
+        for scheme in ("light","dark","forced"):
+            for width in (390,1440):
+                self.assertIn(f"badge-comparison-{'a'*40}-{scheme}-{width}-live-attempt-7",groups)
+                self.assertIn(f"badge-comparison-{'a'*40}-{scheme}-{width}-new-attempt-7",groups)
+        workflow=(Path(__file__).resolve().parents[2]/".github/workflows/components-preview-badge-evidence.yml").read_text()
+        self.assertIn("kinora_specimen: [live, new]",workflow)
+        self.assertIn('--kinora-specimen "${{ matrix.kinora_specimen }}"',workflow)
+        self.assertIn("-${{ matrix.kinora_specimen }}-attempt-",workflow)
+
     def test_positive_receipt_promotion_is_in_memory_until_independent_verification(self):
         report={"executionComplete":True,"complete":False,"passed":False,"failures":[],"files":{"test.png":"digest"}}
         def reject(candidate):

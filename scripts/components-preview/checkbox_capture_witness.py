@@ -1,5 +1,38 @@
 """Explain exact Checkbox capture-witness differences without relaxing the gate."""
 
+MAX_READ_EVIDENCE = 64
+
+
+def read_evidence(phase, index, started, ended, bounds):
+    """Build a passive timing/owner receipt separate from the capture gate."""
+    source = bounds.get("opaqueSource") or {}
+    owner = bounds.get("ownerState") or {}
+    return {
+        "phase": phase,
+        "index": index,
+        "startedMonotonic": started,
+        "endedMonotonic": ended,
+        "durationMs": max(0.0, (ended - started) * 1000),
+        "ownerState": dict(owner),
+        "frameSha256": source.get("frameSha256"),
+        "sourceRect": dict(source["rect"]) if source.get("rect") else None,
+        "sourceSize": [source.get("width"), source.get("height")]
+        if source
+        else None,
+    }
+
+
+def append_read_evidence(rows, entry, limit=MAX_READ_EVIDENCE):
+    """Keep the first receipt and most recent bounded tail, without gate use."""
+    if limit <= 0:
+        return
+    if len(rows) < limit:
+        rows.append(entry)
+    elif limit == 1:
+        rows[0] = entry
+    else:
+        rows[-1] = entry
+
 
 def changed_fields(before, after, path=""):
     """Return deterministic field paths whose values differ in two receipts."""

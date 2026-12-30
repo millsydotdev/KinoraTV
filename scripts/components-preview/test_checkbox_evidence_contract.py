@@ -1,10 +1,11 @@
 """Regression tests for matched Checkbox capture content."""
 import unittest
 import sys
+import copy
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checkbox_evidence_contract import EXPECTED_LABEL, labels_are_matched, require_expected_checkbox_label
-from checkbox_capture_witness import capture_difference
+from checkbox_capture_witness import append_read_evidence, capture_difference, read_evidence
 
 
 class CheckboxEvidenceContractTests(unittest.TestCase):
@@ -49,6 +50,41 @@ class CheckboxEvidenceContractTests(unittest.TestCase):
         base_alpha = {"opaqueSource": {"frameSha256": "a" * 64, "rows": ["0110"], "width": 4},
                       "alpha": {"left": 0}, "ownerState": {"checked": False}, "wrapperRect": {"width": 44}}
         self.assertEqual(capture_difference(base_alpha, changed_alpha)["kind"], "optical-footprint-or-mask")
+
+    def test_read_timing_is_separate_from_the_qualifying_capture_sample(self):
+        receipt = {
+            "opaqueSource": {
+                "frameSha256": "a" * 64,
+                "rect": {"left": 1, "top": 2, "width": 4, "height": 5},
+                "width": 4,
+                "height": 5,
+                "rows": ["0110"],
+            },
+            "ownerState": {"checked": False, "pressSource": None},
+            "wrapperRect": {"width": 44},
+        }
+        before = copy.deepcopy(receipt)
+        after = copy.deepcopy(receipt)
+        after["opaqueSource"]["frameSha256"] = "b" * 64
+        expected_gate = capture_difference(before, after)
+        diagnostic = read_evidence("after-screenshot", 3, 10.0, 10.025, receipt)
+        self.assertAlmostEqual(diagnostic["durationMs"], 25.0)
+        self.assertEqual(diagnostic["ownerState"], receipt["ownerState"])
+        self.assertEqual(diagnostic["frameSha256"], receipt["opaqueSource"]["frameSha256"])
+        self.assertEqual(diagnostic["sourceSize"], [4, 5])
+        self.assertEqual(capture_difference(before, after), expected_gate)
+        self.assertEqual(receipt, before)
+        self.assertEqual(capture_difference(receipt, receipt),
+                         {"identical": True, "kind": "identical", "changedFields": []})
+        self.assertEqual(receipt["opaqueSource"]["rows"], ["0110"])
+
+    def test_read_trace_is_bounded_and_retains_first_and_latest_receipt(self):
+        rows = []
+        for index in range(5):
+            append_read_evidence(rows, {"index": index}, limit=3)
+        self.assertEqual(rows, [{"index": 0}, {"index": 1}, {"index": 4}])
+        append_read_evidence(rows, {"index": 5}, limit=3)
+        self.assertEqual(rows, [{"index": 0}, {"index": 1}, {"index": 5}])
 
 
 if __name__ == "__main__":

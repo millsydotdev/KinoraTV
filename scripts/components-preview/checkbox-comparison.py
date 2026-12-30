@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, TimeoutError
 from checkbox_evidence_contract import EXPECTED_LABEL, require_expected_checkbox_label
-from checkbox_capture_witness import capture_difference
+from checkbox_capture_witness import append_read_evidence, capture_difference, read_evidence
 
 parser=argparse.ArgumentParser();parser.add_argument('--output',required=True);parser.add_argument('--official-sha',required=True);parser.add_argument('--kinora-sha',required=True);args=parser.parse_args()
 assert args.official_sha=='38ed8b9b2792e80cc6878230f395318a9c1d4d61'
@@ -54,7 +54,7 @@ def assert_cap_inside_label(capture, state, xs, ys):
             f'{state} opaque cap outside native label on {axis}: {low}..{high} vs {label}')
 
 
-def crop_actual(page,wrapper,name,press=None):
+def crop_actual(page,wrapper,name,press=None,diagnostics=None):
     page.wait_for_timeout(250)
     wrapper.scroll_into_view_if_needed()
     pinned=wrapper.element_handle()
@@ -129,7 +129,10 @@ def crop_actual(page,wrapper,name,press=None):
             assert receipt and receipt['active'] and receipt['down'] and receipt['down']['trusted'] and receipt['down']['inside'] and not receipt['up'] and not receipt['cancelled'], 'actual current trusted press receipt lost'
         if kinora and state=='pressed':assert owner['pressSource']=='pointer', f'capture lost actual primary pointer: {owner}'
         elif kinora and state in ('unchecked','checked','focus'):assert owner['pressSource'] is None, f'capture retained an unrelated press: {owner}'
-    def read_bounds():
+    read_index=0
+    def read_bounds(phase):
+        nonlocal read_index
+        started=time.monotonic()
         bounds=pinned.evaluate(measure,pin)
         check_owner(bounds)
         source=bounds['opaqueSource']
@@ -139,21 +142,26 @@ def crop_actual(page,wrapper,name,press=None):
             raw=base64.b64decode(encoded,validate=True)
             assert len(raw)==source['width']*source['height']*4, 'actual current RGBA dimensions changed'
             source['frameSha256']=hashlib.sha256(raw).hexdigest()
+        ended=time.monotonic()
+        if diagnostics is not None:
+            append_read_evidence(diagnostics.setdefault('reads',[]),read_evidence(phase,read_index,started,ended,bounds))
+        read_index+=1
         return bounds
-    bounds=read_bounds()
+    bounds=read_bounds('initial')
     bound_to_frame=state in ('unchecked','checked','pressed','focus') and bounds['opaqueSource'] is not None
     if bound_to_frame:
         # Wait for actual consecutive identical current optical frames, not
         # an arbitrary extra delay. Take exactly one screenshot, after the
         # single current source frame settles; its post-witness must match.
         deadline=time.monotonic()+2.5
+        if diagnostics is not None:diagnostics['settleDeadlineMonotonic']=deadline
         stable=0
         observations=0
         last_difference={'identical':True,'kind':'identical','changedFields':[]}
         while stable<2:
             assert time.monotonic()<deadline, 'current optical frame did not settle before capture'
             page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(resolve))')
-            current=read_bounds()
+            current=read_bounds(f'frame-observation-{observations+1}')
             last_difference=capture_difference(bounds,current)
             observations+=1
             assert time.monotonic()<deadline, f'current optical frame settled after deadline; observations={observations}; last-difference={last_difference}'
@@ -168,11 +176,13 @@ def crop_actual(page,wrapper,name,press=None):
     if bounds['painted']:areas.append(bounds['painted'])
     # Union the actual control, visible outline and painted canvas. No
     # surplus vertical margin that captures an unrelated neighboring row.
-    full=out/(name+'-viewport.png');page.screenshot(path=str(full),animations='allow')
+    full=out/(name+'-viewport.png')
+    screenshot_started=time.monotonic();page.screenshot(path=str(full),animations='allow');screenshot_ended=time.monotonic()
+    if diagnostics is not None:diagnostics['screenshot']={'startedMonotonic':screenshot_started,'endedMonotonic':screenshot_ended,'durationMs':max(0.0,(screenshot_ended-screenshot_started)*1000)}
     # The single actual screenshot must be bracketed by identical current
     # owner, full RGBA frame, alpha/opaque mask, wrapper and face. No stale
     # resting mask can support a held footprint or held radial probe.
-    current=read_bounds()
+    current=read_bounds('after-screenshot')
     if bound_to_frame:
         difference=capture_difference(bounds,current)
         assert difference['identical'], f'{state} optical frame or owner changed across actual screenshot; witness-difference={difference}'
@@ -303,7 +313,7 @@ def optical_receipt(page,which,control,wrapper,forced):
     return receipt
 
 def case(browser,scheme,forced,which):
-    name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'expectedBlockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{}}
+    name=scheme+('-forced' if forced else '')+'-'+which;record={'blockedExternal':[],'expectedBlockedExternal':[],'pageErrors':[],'consoleErrors':[],'captures':{},'captureDiagnostics':{}}
     report['cases'][name]=record
     context=browser.new_context(viewport={'width':1440,'height':900},device_scale_factor=1,color_scheme=scheme,forced_colors='active' if forced else 'none',reduced_motion='no-preference',service_workers='block')
     def route(rt):
@@ -375,11 +385,17 @@ def case(browser,scheme,forced,which):
             record['normalizedBackdrop']={'requested':neutral,**stage.evaluate(observe)}
             assert record['normalizedBackdrop']['background']==rgb and record['normalizedBackdrop']['glassSurface']==neutral, 'normalized stage must actually settle'
         record['backdrop']=wrapper.evaluate("e=>{const a=[];for(let p=e;p&&a.length<5;p=p.parentElement){const s=getComputedStyle(p);a.push({tag:p.tagName,background:s.backgroundColor,backgroundImageKind:s.backgroundImage==='none'?'none':s.backgroundImage.startsWith('url(')?'url':'gradient-or-other'})}return a}")
+        def capture(capture_name, state, press=None):
+            diagnostic={'state':state,'reads':[]}
+            record['captureDiagnostics'][capture_name]=diagnostic
+            image=crop_actual(page,wrapper,name+'-'+state,press,diagnostic)
+            record['captures'][capture_name]=image
+            return image
         if checked(control):
             # Preserve actual initial checked rendering before any transition.
-            record['captures']['initial-checked']=crop_actual(page,wrapper,name+'-initial-checked')
+            capture('initial-checked','initial-checked')
             (wrapper if which=='kinora' else control).click();wait_checked(page,control,False,'initial real click')
-        record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['unchecked']=crop_actual(page,wrapper,name+'-unchecked')
+        record['opticalUnchecked']=optical_receipt(page,which,control,wrapper,forced);capture('unchecked','unchecked')
         if which=='kinora':
             hit=record['captures']['unchecked']['wrapper'];face=record['opticalUnchecked']['face']
             assert hit['width']>=44 and hit['height']>=44, f'native hit target too small: {hit}'
@@ -392,7 +408,7 @@ def case(browser,scheme,forced,which):
             if control.evaluate('e=>e===document.activeElement'):break
             page.keyboard.press('Tab')
         assert control.evaluate('e=>e===document.activeElement'), 'checkbox not reached in native Tab sequence'
-        record['captures']['focus']=crop_actual(page,wrapper,name+'-focus')
+        capture('focus','focus')
         if which=='kinora':
             label=record['captures']['focus']['wrapper']
             ring=record['captures']['focus']['face']
@@ -401,7 +417,7 @@ def case(browser,scheme,forced,which):
         record['focusVisible']=control.evaluate("e=>{const face=e instanceof HTMLInputElement?e.parentElement?.querySelector('.ds-checkbox-box'):e;const s=face&&getComputedStyle(face);return {matches:e.matches(':focus-visible'),outline:s?.outlineStyle??null,width:s?.outlineWidth??null,color:s?.outlineColor??null,shadow:s?.boxShadow??null}}")
         assert record['focusVisible']['matches'] and record['focusVisible']['outline']!='none' and float((record['focusVisible']['width'] or '0px').removesuffix('px'))>=2, 'actual visible focus outline missing'
         page.keyboard.press('Space');wait_checked(page,control,True,'Space check')
-        record['opticalChecked']=optical_receipt(page,which,control,wrapper,forced);record['captures']['checked']=crop_actual(page,wrapper,name+'-checked')
+        record['opticalChecked']=optical_receipt(page,which,control,wrapper,forced);capture('checked','checked')
         page.keyboard.press('Space');wait_checked(page,control,False,'Space uncheck')
         click_target=wrapper if which=='kinora' else control
         click_target.scroll_into_view_if_needed();rect=click_target.bounding_box();assert rect
@@ -429,7 +445,7 @@ def case(browser,scheme,forced,which):
         page.mouse.move(x,y);page.mouse.down();assert not checked(control),'pointer press prematurely toggled'
         if which=='kinora':assert wrapper.get_attribute('data-kp-press-source')=='pointer','actual primary pointer hold not owned'
         record['opticalPressed']=optical_receipt(page,which,control,wrapper,forced)
-        record['captures']['pressed']=crop_actual(page,wrapper,name+'-pressed',press)
+        capture('pressed','pressed',press)
         page.mouse.up();wait_checked(page,control,True,'actual pointer release')
         record['trustedPress']=press.evaluate('p=>{const result=p.snapshot();p.stop();return result}')
         held_receipt=record['captures']['pressed']['ownerState']['pressReceipt']
