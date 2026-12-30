@@ -803,6 +803,10 @@ pub struct ServerUpdateSummary {
     pub same_version_refresh: Option<bool>,
 }
 
+type SseRevocationCompletion = Option<Result<(), String>>;
+type SseRevocationReceiver = watch::Receiver<SseRevocationCompletion>;
+type SseRevocationEntry = (u64, SseRevocationReceiver);
+
 struct ServerInner {
     data_dir: Option<PathBuf>,
     running: bool,
@@ -840,7 +844,7 @@ struct ServerInner {
     // time. General remote-control SSE remains device-scoped as before.
     sse_client_sync_principals: HashMap<u64, ClientSyncPrincipal>,
     sse_controls: HashMap<u64, SseControl>,
-    sse_revocations: HashMap<String, (u64, watch::Receiver<Option<Result<(), String>>>)>,
+    sse_revocations: HashMap<String, SseRevocationEntry>,
     next_sse_revocation_id: u64,
     next_sse_id: u64,
     shutdown_tx: Option<oneshot::Sender<()>>,
@@ -2983,20 +2987,6 @@ fn record_audit_action(
     }
 }
 
-fn broadcast_sse_envelope(state: &mut ServerInner, event_type: &str, data: serde_json::Value) {
-    let envelope = serde_json::json!({
-        "type": event_type,
-        "data": data,
-        "timestamp": now_unix_secs()
-    });
-    if let Ok(json) = serde_json::to_string(&envelope) {
-        let msg = format!("data: {json}\n\n");
-        state
-            .sse_senders
-            .retain(|(_, _, sender)| sender.try_send(msg.clone()).is_ok());
-    }
-}
-
 fn persist_platform_config(state: &ServerInner) {
     if let Some(ref dir) = state.data_dir {
         let cfg = PlatformConfig {
@@ -3119,7 +3109,7 @@ fn load_client_sync_scope_registry(data_dir: &Path) -> (ClientSyncScopeRegistry,
                 })
                 && registry.libraries.values().all(|library| {
                     serde_json::to_vec(library)
-                        .map_or(false, |bytes| bytes.len() <= MAX_CLIENT_SYNC_PROFILE_BYTES)
+                        .is_ok_and(|bytes| bytes.len() <= MAX_CLIENT_SYNC_PROFILE_BYTES)
                 }) =>
         {
             // Persisted bindings cannot prove they were not rolled back as a

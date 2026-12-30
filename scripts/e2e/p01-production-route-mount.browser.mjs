@@ -84,6 +84,17 @@ try{
   await page.goto(new URL(state.path,origin).href,{waitUntil:'domcontentloaded'})
   const section=page.getByRole('region',{name:state.label,exact:true});await section.waitFor({state:'visible'})
   const title=section.locator('h2.settings-header-title');await title.waitFor({state:'visible'});assert.equal((await title.textContent()).trim(),state.label)
+  for(const disclosure of state.open_disclosures??[]){
+   assert.ok(state.module_sources.includes(disclosure.source),`${state.label}: disclosure owner must be in the exact static source map`)
+   const details=section.locator(disclosure.selector)
+   assert.equal(await details.count(),1,`${state.label}: ${disclosure.selector} must resolve to exactly one native disclosure`)
+   const summary=details.locator(':scope > summary')
+   assert.equal(await summary.count(),1,`${state.label}: disclosure must have exactly one direct summary`)
+   await summary.waitFor({state:'visible'})
+   assert.equal((await summary.textContent()).trim(),disclosure.summary,`${state.label}: disclosure summary must match its source-backed label`)
+   if(!await details.evaluate(node=>node instanceof HTMLDetailsElement&&node.open))await summary.click()
+   assert.equal(await details.evaluate(node=>node instanceof HTMLDetailsElement&&node.open),true,`${state.label}: disclosure must be opened through its visible summary`)
+  }
   const mountChecks=[]
   for(const check of state.mount_checks){
    assert.ok(state.module_sources.includes(check.source),`${state.label}: consumer source must be in the exact static source map`)

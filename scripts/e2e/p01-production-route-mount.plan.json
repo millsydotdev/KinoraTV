@@ -1008,7 +1008,8 @@
       "label": "Appearance",
       "module_sources": [
         "src/screens/settings/SettingsThemeChoices.tsx",
-        "src/screens/settings/SidebarCustomizationSettings.tsx"
+        "src/screens/settings/SidebarCustomizationSettings.tsx",
+        "src/screens/Settings.tsx"
       ],
       "mount_checks": [
         {
@@ -1024,6 +1025,13 @@
           "source": "src/screens/settings/SidebarCustomizationSettings.tsx",
           "role": "group",
           "name": "Navigation customization"
+        }
+      ],
+      "open_disclosures": [
+        {
+          "selector": "details.appearance-customize",
+          "summary": "Fine-tune colours, surfaces, type, motion and layout",
+          "source": "src/screens/Settings.tsx"
         }
       ]
     },

@@ -235,7 +235,69 @@ try {
     await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
     await observeEntrance('.pch-head [data-autofocus]', '.player-drawer')
     await key('Enter', 'Enter', 13)
-    await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub"]\')'), `Control Hub open at ${viewport.label}`)
+    try {
+      await waitFor(() => evaluate('!!document.querySelector(\'[data-testid="player-control-hub"]\')'), `Control Hub open at ${viewport.label}`)
+    } catch (error) {
+      let diagnostic = null
+      let diagnosticError = null
+      try {
+        diagnostic = await evaluate(`(() => {
+          const trigger = document.querySelector('[data-testid="player-control-hub-btn"]')
+          const hub = document.querySelector('[data-testid="player-control-hub"]')
+          const drawer = document.querySelector('.player-drawer')
+          const active = document.activeElement
+          const describe = (element) => element ? {
+            tag: element.tagName,
+            testId: element.getAttribute('data-testid'),
+            role: element.getAttribute('role'),
+            label: element.getAttribute('aria-label'),
+            text: (element.innerText || element.textContent || '').trim().slice(0, 160),
+            className: typeof element.className === 'string' ? element.className : '',
+            connected: element.isConnected,
+          } : null
+          const rect = (element) => {
+            if (!element) return null
+            const r = element.getBoundingClientRect()
+            return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }
+          }
+          return {
+            href: location.href,
+            title: document.title,
+            readyState: document.readyState,
+            activeElement: describe(active),
+            trigger: describe(trigger),
+            triggerDisabled: trigger?.disabled ?? null,
+            triggerExpanded: trigger?.getAttribute('aria-expanded') ?? null,
+            triggerRect: rect(trigger),
+            hub: describe(hub),
+            drawer: describe(drawer),
+            drawerRect: rect(drawer),
+            firstPanelFocus: window.firstPanelFocus ?? null,
+            trustedInput: (window.overlay204TrustedInput ?? []).slice(-30),
+          }
+        })()`)
+      } catch (captureError) {
+        diagnosticError = String(captureError)
+      }
+      const screenshotName = `player-control-hub-open-failure-${viewport.label}.png`
+      let screenshotError = null
+      try {
+        await screenshot(screenshotName)
+      } catch (captureError) {
+        screenshotError = String(captureError)
+      }
+      console.error(JSON.stringify({
+        overlayFamily: 'player-control-hub-open-failure',
+        viewport: viewport.label,
+        waitError: String(error),
+        diagnostic,
+        diagnosticError,
+        runtimeErrors: errors.slice(-40),
+        screenshot: screenshotError ? null : screenshotName,
+        screenshotError,
+      }))
+      throw error
+    }
     const trustedOpen = await evaluate(`window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='keydown'&&e.key==='Enter'&&e.testId==='player-control-hub-btn')&&window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click'&&e.testId==='player-control-hub-btn')`)
     assert.equal(trustedOpen, true, `${viewport.label}: trusted Enter must open the exact player drawer trigger`)
     await checkEntrance('Controls ' + viewport.label)

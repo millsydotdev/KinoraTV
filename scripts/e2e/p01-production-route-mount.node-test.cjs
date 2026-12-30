@@ -98,6 +98,15 @@ test('scoped Settings markers settle visibly before exact runtime uniqueness che
   assert.match(browserOperatorSource, /assert\.equal\(await marker\.count\(\),1/)
 })
 
+test('Appearance Theme witness opens the source-backed native disclosure before checking its region', () => {
+  const appearance = plan.settings_state_cases.find((state) => state.label === 'Appearance')
+  assert.ok(appearance.module_sources.includes('src/screens/Settings.tsx'))
+  assert.deepEqual(appearance.open_disclosures, [{ selector: 'details.appearance-customize', summary: 'Fine-tune colours, surfaces, type, motion and layout', source: 'src/screens/Settings.tsx' }])
+  const clickAt = browserOperatorSource.indexOf('await summary.click()')
+  const nativeOpenAt = browserOperatorSource.indexOf('node instanceof HTMLDetailsElement&&node.open),true')
+  assert.ok(clickAt >= 0 && nativeOpenAt > clickAt, 'the actual summary click must open native details before asserting it open')
+})
+
 test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {
   const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
   const inventory = buildProductionInventory()
