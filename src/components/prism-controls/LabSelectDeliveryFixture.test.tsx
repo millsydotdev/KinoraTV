@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { ComponentsParityLab, readFamily } from './ComponentsParityLab'
 import { LabSelectDeliveryFixture } from './LabSelectDeliveryFixture'
+import { resolveSelectFaceFrost, resolveSelectFaceOptics } from './PrismReferenceSelect'
 import { SELECT_OWNED_SCENE } from './PrismPopoverOwnedScene'
 import { opticalRasterSize, opticalSamplePlan, resolveOpticalSettings } from './prismOpticalSurfaceMath'
 
@@ -17,6 +18,19 @@ afterEach(() => {
     host.remove()
   }
   window.history.replaceState(null, '', '/')
+})
+
+it('keeps the pinned stock Select trigger unfrosted and preserves custom materials', () => {
+  expect(resolveSelectFaceOptics(true, 'trigger')).toEqual({
+    material: 'hybrid', edgeFamily: 'input', profile: 'select-trigger-dark', tint: [0, 0, 0], tintAmount: .6,
+  })
+  expect(resolveSelectFaceOptics(true, 'menu')).toEqual({
+    material: 'frosted', edgeFamily: 'panel', profile: 'smoke-panel-dark', tint: [0, 0, 0], tintAmount: .6,
+  })
+  expect(resolveSelectFaceOptics(false, 'trigger')).toEqual({ material: 'hybrid' })
+  expect(resolveSelectFaceFrost(true, 'trigger', 8)).toBe(0)
+  expect(resolveSelectFaceFrost(true, 'menu', 12)).toBe(10.25)
+  expect(resolveSelectFaceFrost(false, 'trigger', 8)).toBe(.2)
 })
 
 it('routes the dedicated Delivery Select family without changing the existing default family', () => {

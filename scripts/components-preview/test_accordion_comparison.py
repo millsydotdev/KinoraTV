@@ -7,6 +7,11 @@ spec=importlib.util.spec_from_file_location("accordion_comparison",Path(__file__
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 class AccordionEvidenceMath(unittest.TestCase):
+    def test_official_mobile_fixture_is_qualified_by_rendered_controls(self):
+        source=Path(__file__).with_name("accordion-comparison.py").read_text()
+        self.assertNotIn('assert one(page.get_by_text(spec["demo"],exact=True))',source)
+        self.assertIn('stage=page.get_by_role("tabpanel").filter(has=page.get_by_role("button",name=spec["labels"][0],exact=True))',source)
+
     def test_inventory_and_distinct_enabled_order(self):
         self.assertEqual(len(m.files()),45);self.assertEqual(len(set(m.files())),45)
         self.assertEqual(m.active_for("official","third-open"),2)

@@ -16,7 +16,7 @@ class SliderComparisonContractTests(unittest.TestCase):
     def test_everyday_slider_copy_and_percent_text_remain(self):
         lab = (ROOT / "src/components/prism-controls/lab.tsx").read_text()
         self.assertIn("sliderEvidence ? 'Brightness' : 'Subtitle opacity'", lab)
-        self.assertIn('sliderEvidence ? String(opacity) : `${opacity}%`', lab)
+        self.assertIn('sliderEvidence ? String(brightness) : `${opacity}%`', lab)
         self.assertIn("label=\"Subtitle opacity\"", lab)
 
 

@@ -307,7 +307,9 @@ def run_case(browser,out,report,checkpoint,side,viewport,scheme,forced):
     try:
         page.goto(ORIGINS[side]+spec["route"],wait_until="domcontentloaded",timeout=60000)
         if side=="official":
-            assert one(page.get_by_text(spec["demo"],exact=True))
+            # The docs UI hides its source-filename badge at mobile widths.
+            # The pinned demo blob is verified by clean() before launch; qualify
+            # the visible fixture through its actual tabpanel and native labels.
             stage=page.get_by_role("tabpanel").filter(has=page.get_by_role("button",name=spec["labels"][0],exact=True))
             stage_owner=one(stage)
         else:

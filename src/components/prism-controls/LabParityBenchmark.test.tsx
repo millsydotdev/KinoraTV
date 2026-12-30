@@ -181,6 +181,7 @@ it('renders the licensed Card widget glyph identities, geometry, and accessible 
   expect(host.querySelector('[data-card-role="now-playing"]')?.textContent).toContain('Slow Liquid')
   const css = readFileSync('src/card-parity-benchmark.css', 'utf8')
   expect(css).toMatch(/kp-parity-activity-flame\s*\{[^}]*inline-size:\s*16px;[^}]*block-size:\s*16px/s)
+  expect(css).toMatch(/kp-parity-activity-flame\s*\{[^}]*color:\s*#ff375f/s)
   expect(css).toMatch(/@media \(min-width:\s*640px\)[\s\S]*kp-parity-activity-flame\s*\{[^}]*inline-size:\s*20px;[^}]*block-size:\s*20px/s)
 })
 

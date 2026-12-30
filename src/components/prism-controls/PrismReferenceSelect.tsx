@@ -3,8 +3,24 @@ import { stockOverlay } from './PrismNeutralOpticalProfile'
 import { useLayoutEffect, useState } from 'react'
 import { DropdownSelect, type DropdownSelectProps } from '../design-system/DropdownSelect'
 import { PrismOpticalSurface, type PrismOpticalScene } from './PrismOpticalSurface'
+import type { OpticalSettings } from './prismOpticalSurfaceMath'
 
 type SelectFaceRole = 'content' | 'menu'
+type SelectFace = 'trigger' | 'menu'
+
+/** Pinned Liquid Glass popup values: the closed GlassButton keeps its own tint
+ * with no frost; the open popup uses the neutral frosted panel. */
+export function resolveSelectFaceOptics(stock: boolean, face: SelectFace): OpticalSettings {
+  if (!stock) return { material: 'hybrid' }
+  return face === 'menu'
+    ? { material: 'frosted', edgeFamily: 'panel', profile: 'smoke-panel-dark', tint: [0, 0, 0], tintAmount: .6 }
+    : { material: 'hybrid', edgeFamily: 'input', profile: 'select-trigger-dark', tint: [0, 0, 0], tintAmount: .6 }
+}
+
+export function resolveSelectFaceFrost(stock: boolean, face: SelectFace, blur: number): number {
+  return stock ? (face === 'menu' ? Math.min(10.25, blur) : 0) : Math.max(0, Math.min(1, blur / 40))
+}
+
 export interface PrismReferenceSelectProps extends Omit<DropdownSelectProps, 'reference'> {
   label: string
   /** Exact visible, origin-readable scene supplied by its real owner. No synthetic DOM capture. */
@@ -32,7 +48,7 @@ function sceneCurrent(scene: PrismOpticalScene) {
 /** Native owner never depends on the renderer. Retire a lease before any policy
  * replacement, including same-batch root policy withdrawal and restoration. */
 function SelectSceneFace({ scene, role, face }: {
-  scene: PrismOpticalScene; role: SelectFaceRole; face: 'trigger' | 'menu'
+  scene: PrismOpticalScene; role: SelectFaceRole; face: SelectFace
 }) {
   const [element,setElement]=useState<HTMLSpanElement|null>(null)
   const [admitted, setAdmitted] = useState<{ owner: PrismOpticalScene; scene: PrismOpticalScene; radius: number; light: 'dark' | 'light'; frost: number; stock:boolean } | null>(null)
@@ -55,7 +71,7 @@ function SelectSceneFace({ scene, role, face }: {
       if (touch.matches && !stock) { setAdmitted(null); return }
       // The effective blur is already in CSS pixels. Attenuate the incident
       // light after diffusion instead of shrinking the sampling kernel.
-      const frost = stock ? Math.min(face==='menu'?10.25:3.5,blur) : Math.max(0,Math.min(1,blur/40))
+      const frost = resolveSelectFaceFrost(stock, face, blur)
       const exact = new AbortController()
       lease = exact
       setAdmitted({ owner: scene, radius, light: theme, frost, stock, scene: { ...scene, signal: exact.signal, isCurrent: () =>
@@ -76,10 +92,7 @@ function SelectSceneFace({ scene, role, face }: {
   // A removed/replaced publication cannot be shown until its new lease exists.
   const current = admitted && admitted.owner === scene &&
     !admitted.scene.signal.aborted && sceneCurrent(scene) ? admitted : null
-  const optics=current?.stock ? face==='menu'
-    ? {material:'frosted' as const,edgeFamily:'panel' as const,profile:'smoke-panel-dark' as const,tint:[0,0,0] as const,tintAmount:.6}
-    : {material:'hybrid' as const,edgeFamily:'input' as const,profile:'select-trigger-dark' as const,tint:[52,57,65] as const,tintAmount:.7426}
-    : {material:'hybrid' as const}
+  const optics = resolveSelectFaceOptics(current?.stock === true, face)
   return <span ref={setElement} style={{position:'absolute',inset:0,borderRadius:'inherit'}} data-stock-smoke={current?.stock||undefined}>
     {current&&<PrismOpticalSurface scene={current.scene} radius={current.radius} {...optics} light={current.light} frost={current.frost}/>}
   </span>
