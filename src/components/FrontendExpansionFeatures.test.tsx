@@ -191,8 +191,8 @@ describe('Kinora Frontend Expansion Features Suite', () => {
     expect(container.textContent).toContain('The Odyssey')
     expect(container.textContent).toContain('Section 1 of 3')
 
-    // Navigate to next page
-    const nextBtn = container.querySelector('button[aria-label="Next page"]') as HTMLButtonElement
+    // Navigate to next section
+    const nextBtn = container.querySelector('button[aria-label="Next section"]') as HTMLButtonElement
     expect(nextBtn).not.toBeNull()
     await act(async () => {
       nextBtn.click()

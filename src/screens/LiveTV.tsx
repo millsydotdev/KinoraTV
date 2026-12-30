@@ -657,10 +657,10 @@ export function LiveTV() {
     if (!needle) return baseVisible
     return baseVisible.filter((c) => {
       // Channel identity/title/number hits need no programme projection.
-      if (c.id === focusedChannelParam || c.name.toLowerCase().includes(needle) || String(c.number).includes(needle)) return true
+      if (c.name.toLowerCase().includes(needle) || String(c.number).includes(needle)) return true
       return programmeAt(c, now)?.title.toLowerCase().includes(needle) ?? false
     })
-  }, [baseVisible, filterQuery, focusedChannelParam, programmeAt, now])
+  }, [baseVisible, filterQuery, programmeAt, now])
 
   const visible = useMemo(() => {
     if (view === 'guide' && sortMode === 'default' && group !== 'Recently Watched') {

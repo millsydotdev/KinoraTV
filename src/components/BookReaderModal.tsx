@@ -963,7 +963,7 @@ export function BookReaderModal({
             className="book-reader-tool-btn"
             onClick={() => goToSection(Math.max(0, currentPage - 1))}
             disabled={currentPage === 0}
-            aria-label="Previous page"
+            aria-label={isComicMode ? 'Previous page' : 'Previous section'}
           >
             <Icon name="left" size={16} />
             <span>Previous</span>
@@ -983,7 +983,7 @@ export function BookReaderModal({
             className="book-reader-tool-btn"
             onClick={() => goToSection(Math.min(totalPages - 1, currentPage + 1))}
             disabled={currentPage === totalPages - 1}
-            aria-label="Next page"
+            aria-label={isComicMode ? 'Next page' : 'Next section'}
           >
             <span>Next</span>
             <Icon name="right" size={16} />

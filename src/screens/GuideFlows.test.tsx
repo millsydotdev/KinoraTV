@@ -966,6 +966,27 @@ describe('scoped Guide requests through StoreProvider', () => {
 })
 
 describe('Live TV with a guide', () => {
+  it('keeps deep-link focus available but lets Guide search produce and clear a true no-match state', async () => {
+    const channel = channelId('tvg:one')
+    await mount('/live?guideDay=0&focusChannel=' + encodeURIComponent(channel))
+    expect(document.getElementById('guide-row-' + channel)).not.toBeNull()
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(3)
+
+    const filter = document.querySelector<HTMLInputElement>('[aria-label="Filter channels or programmes"]')!
+    await act(async () => filter.focus())
+    await typeInto(filter, 'no-such-guide-result')
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(0)
+    expect(document.querySelector('.live-empty-state')?.textContent ?? document.body.textContent).toContain('No matching channels')
+    expect(document.activeElement).toBe(filter)
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('focusChannel')).toBe(channel)
+
+    await typeInto(filter, '')
+    expect(document.querySelectorAll('.guide-row')).toHaveLength(3)
+    expect(document.getElementById('guide-row-' + channel)).not.toBeNull()
+    expect(document.activeElement).toBe(filter)
+    expect(new URLSearchParams(locationKey.split('?')[1]).get('focusChannel')).toBe(channel)
+  })
+
   it('projects local favourites onto the exact current merged primary without writing another alias or tuning', async () => {
     const second = {...playlist,id:'pl-mirror',name:'Mirror lineup'}
     const firstId = channelId('tvg:one'), secondId='pl-mirror~tvg_3a_one'

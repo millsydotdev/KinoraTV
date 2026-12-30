@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {Window} from 'happy-dom'
-import {ownedControlReadySource,nativeControlActionableSource} from './control-readiness.mjs'
+import {ownedControlReadySource,nativeControlActionableSource,sourceRefreshPreferenceReceiptSource} from './control-readiness.mjs'
 test('090 authored feed region can mount before exact retry control; only the one enabled owned episode advances',async()=>{
   const window=new Window(),document=window.document
   try{
@@ -54,4 +54,30 @@ test('250 exact native enabled audio range needs explicit admission; ordinary co
     range.setAttribute('aria-label','Volume');assert.equal(ready(range,{nativeRange:true}),false);range.setAttribute('aria-label','Seek audio position')
     assert.equal(ready(range,{nativeRange:true}),true)
   }finally{await window.happyDOM.abort()}
+})
+test('091 only the exact Sources refresh schedule select gets explicit native admission',async()=>{
+  const window=new Window(),document=window.document
+  try{
+    document.body.innerHTML='<select aria-label="Automatic refresh schedule"><option value="manual">Manual only</option></select><select aria-label="Other schedule"></select><button>Save</button>'
+    const schedule=document.querySelector('[aria-label="Automatic refresh schedule"]'),other=document.querySelector('[aria-label="Other schedule"]'),button=document.querySelector('button')
+    const ready=(element,options={})=>Function('element','options','return ('+nativeControlActionableSource+')(element,options)')(element,options)
+    assert.equal(ready(schedule),false,'native select stays refused without an explicit per-call admission')
+    assert.equal(ready(schedule,{nativeRefreshSelect:true}),false,'the exact /settings/sources route remains required')
+    assert.equal(ready(schedule,{nativeRefreshSelect:true,route:'/settings'}),false,'other Settings routes cannot admit the select')
+    assert.equal(ready(other,{nativeRefreshSelect:true,route:'/settings/sources'}),false,'the opt-in cannot admit another select')
+    assert.equal(ready(button,{nativeRefreshSelect:true,route:'/settings/sources'}),true,'ordinary buttons retain their contract')
+    assert.equal(ready(schedule,{nativeRefreshSelect:'true',route:'/settings/sources'}),false,'admission is boolean and explicit')
+    assert.equal(ready(schedule,{nativeRefreshSelect:true,route:'/settings/sources'}),true)
+    schedule.disabled=true;assert.equal(ready(schedule,{nativeRefreshSelect:true,route:'/settings/sources'}),false)
+    schedule.disabled=false;schedule.setAttribute('aria-disabled','true');assert.equal(ready(schedule,{nativeRefreshSelect:true,route:'/settings/sources'}),false)
+    schedule.removeAttribute('aria-disabled');schedule.closest('body').setAttribute('inert','');assert.equal(ready(schedule,{nativeRefreshSelect:true,route:'/settings/sources'}),false)
+  }finally{await window.happyDOM.abort()}
+})
+test('091 preference receipt waits for the visible control, active store and exact profile storage to agree',()=>{
+  const receipt=(control,store,persisted)=>Function('control','store','persisted','return ('+sourceRefreshPreferenceReceiptSource+')(control,store,persisted)')(control,store,persisted)
+  assert.equal(receipt('manual','automatic','manual'),null)
+  assert.equal(receipt('manual','manual','automatic'),null)
+  assert.equal(receipt('automatic','manual','manual'),null)
+  assert.equal(receipt('manual','manual',null),null)
+  assert.deepEqual(receipt('manual','manual','manual'),{controlMatches:true,storeMatches:true,persistedMatches:true})
 })

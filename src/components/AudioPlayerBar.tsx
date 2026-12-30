@@ -1172,7 +1172,7 @@ export function AudioPlayerBar({
           if (opened) {
             if (opened.session > 0) sessionRef.current = opened.session
             src = opened.url
-            transport = opened.format ?? (transport === 'dash' ? 'dash' : 'direct')
+            transport = opened.format ?? transport
             directAudioBridge = native && /\bLinux\b/i.test(navigator.userAgent) && opened.format === 'direct'
               && (currentTrack.mediaType === 'podcast' || currentTrack.mediaType === 'audiobook' || (currentTrack.mediaType === 'music' && !localTrack))
           }

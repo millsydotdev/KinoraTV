@@ -371,7 +371,7 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     await vi.waitFor(() => expect(host.textContent).toContain('The harbour lights faded behind the stern'))
 
     // 6. Advance to Chapter 2 and add a bookmark
-    const nextChapterBtn = host.querySelector<HTMLButtonElement>('dialog.book-reader-overlay[open] button[aria-label="Next page"]')
+    const nextChapterBtn = host.querySelector<HTMLButtonElement>('dialog.book-reader-overlay[open] button[aria-label="Next section"]')
     expect(nextChapterBtn).not.toBeNull()
     expect(nextChapterBtn?.disabled).toBe(false)
     await act(async () => {

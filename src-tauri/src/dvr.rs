@@ -11830,6 +11830,109 @@ mod tests {
     }
 
     #[test]
+    fn dvr_075_series_retention_then_quota_preserves_exact_protected_owners_after_restart() {
+        let temp = TempDir::new("dvr-075-retention-quota-restart");
+        let engine = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut config = engine.get_config();
+        config.auto_delete_unprotected = true;
+        config.retention_days = 0;
+        config.max_storage_bytes = CLEANUP_BYTES * 3;
+        config.min_free_disk_space_bytes = 0;
+        engine.save_config(config).unwrap();
+
+        let now = now_secs();
+        let rule = SeriesRule {
+            id: "dvr-075-series".into(),
+            title: "Authored DVR series".into(),
+            channel_id: None,
+            record_type: "all_episodes".into(),
+            padding_start_mins: 1,
+            padding_end_mins: 1,
+            retention_days: None,
+            keep_max_episodes: Some(1),
+            is_active: true,
+            created_at: now,
+        };
+        engine.save_rule(rule.clone()).unwrap();
+
+        let mut series_old = owned_cleanup_fixture(&engine, "series-old", "Series old", now - 300);
+        series_old.series_rule_id = Some(rule.id.clone());
+        let mut series_new = owned_cleanup_fixture(&engine, "series-new", "Series new", now - 100);
+        series_new.series_rule_id = Some(rule.id.clone());
+        let mut series_protected =
+            owned_cleanup_fixture(&engine, "series-protected", "Series protected", now - 200);
+        series_protected.series_rule_id = Some(rule.id.clone());
+        series_protected.is_protected = true;
+        let quota_old = owned_cleanup_fixture(&engine, "quota-old", "Quota old", now - 400);
+        let quota_new = owned_cleanup_fixture(&engine, "quota-new", "Quota new", now - 50);
+        let path_for = |row: &Recording| PathBuf::from(row.file_path.as_deref().unwrap());
+        let series_old_path = path_for(&series_old);
+        let series_new_path = path_for(&series_new);
+        let series_protected_path = path_for(&series_protected);
+        let quota_old_path = path_for(&quota_old);
+        let quota_new_path = path_for(&quota_new);
+        *engine.recordings.lock().unwrap() =
+            vec![series_old, series_new, series_protected, quota_old, quota_new];
+        engine.save_recordings_internal().unwrap();
+
+        let retention = engine.evaluate_series_rules_with_recording_sources(
+            Vec::new(),
+            &crate::sources::Store::new(Some(temp.path().join("sources"))),
+        );
+        assert!(retention.retention_changed);
+        assert!(!retention.retention_pending);
+        assert!(!series_old_path.exists());
+        assert!(series_new_path.is_file());
+        assert!(series_protected_path.is_file());
+        assert!(quota_old_path.is_file());
+        assert!(quota_new_path.is_file());
+        let mut after_rule = engine.get_recordings();
+        after_rule.sort_by(|left, right| left.id.cmp(&right.id));
+        assert_eq!(
+            after_rule.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["quota-new", "quota-old", "series-new", "series-protected"]
+        );
+
+        let cold = DvrEngine::new(Some(temp.path().to_path_buf()));
+        assert!(cold
+            .get_recordings()
+            .iter()
+            .all(|row| row.id != "series-old"));
+        assert!(cold
+            .get_recordings()
+            .iter()
+            .any(|row| row.id == "quota-old"));
+        let removed = cold.check_storage_and_cleanup().unwrap();
+        assert_eq!(removed, 1);
+        assert!(!quota_old_path.exists());
+        assert!(series_new_path.is_file());
+        assert!(series_protected_path.is_file());
+        assert!(quota_new_path.is_file());
+
+        let mut after_quota = cold.get_recordings();
+        after_quota.sort_by(|left, right| left.id.cmp(&right.id));
+        assert_eq!(
+            after_quota.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["quota-new", "series-new", "series-protected"]
+        );
+        assert!(after_quota
+            .iter()
+            .find(|row| row.id == "series-protected")
+            .is_some_and(|row| row.is_protected));
+        let restarted = DvrEngine::new(Some(temp.path().to_path_buf()));
+        let mut persisted = restarted.get_recordings();
+        persisted.sort_by(|left, right| left.id.cmp(&right.id));
+        assert_eq!(
+            persisted.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["quota-new", "series-new", "series-protected"]
+        );
+        assert!(persisted
+            .iter()
+            .find(|row| row.id == "series-protected")
+            .is_some_and(|row| row.is_protected));
+    }
+
+    #[test]
     fn cleanup_persistence_failure_keeps_recording_and_media_file() {
         let temp = TempDir::new("cleanup_persist_failure");
         let engine = DvrEngine::new(Some(temp.path().to_path_buf()));

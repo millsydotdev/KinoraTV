@@ -8,7 +8,7 @@ import { IngestError } from '../lib/native'
 import { mediaServerManager } from '../lib/mediaServer'
 import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { deleteCustomArtwork, saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
@@ -1414,6 +1414,23 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(toggle).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves HLS routing when the guarded stream bridge omits its optional format', async () => {
+    const nativeUrl = `kstream://localhost/${'a'.repeat(32)}`
+    native.openStream.mockResolvedValueOnce({ url: nativeUrl, session: 61 })
+    const attach = vi.spyOn(playback, 'attachHlsMedia').mockResolvedValue(() => {})
+    const track = { ...sampleTrack, streamUrl: 'https://radio.example.com/live.m3u8?fixture=1' }
+
+    await act(async () => root.render(
+      <AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await settle()
+
+    const media = host.querySelector('audio')!
+    expect(native.openStream).toHaveBeenCalledWith(track.streamUrl)
+    expect(attach).toHaveBeenCalledWith(media, nativeUrl, expect.any(Function), expect.any(AbortSignal))
+    expect(media.getAttribute('src')).not.toBe(nativeUrl)
+  })
+
   it('clears play intent after a fatal HLS error while keeping the engine message', async () => {
     let failHls: ((message: string) => void) | undefined
     native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-hls-handle', session: 43, format: 'hls' })
@@ -1617,6 +1634,69 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(native.closeStream).toHaveBeenCalledWith(42)
     expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('retires the mounted audio owner before video opens a replacement stream', async () => {
+    const ctxBox: { current: UniversalPlaybackContextValue | null } = { current: null }
+    const storeBox: { current: ReturnType<typeof useStore> | null } = { current: null }
+
+    function Harness() {
+      const ctx = useUniversalPlayback()
+      const store = useStore()
+      useEffect(() => {
+        ctxBox.current = ctx
+        storeBox.current = store
+      })
+      const audio = store.mediaLibrary
+      return (
+        <>
+          <video ref={ctx.videoRef} />
+          <AudioPlayerBar
+            track={audio.currentAudio}
+            profileId={store.activeProfile.id}
+            isPlaying={audio.isAudioPlaying}
+            volume={audio.audioVolume}
+            onTogglePlay={audio.toggleAudioPlay}
+            onStop={audio.stopAudio}
+            onVolumeChange={audio.setAudioVolume}
+          />
+        </>
+      )
+    }
+
+    native.openStream
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-owner', session: 42, format: 'direct' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/video-owner', session: 43, format: 'direct' })
+
+    await act(async () => root.render(
+      <StoreProvider>
+        <PlaybackProvider>
+          <Harness />
+        </PlaybackProvider>
+      </StoreProvider>,
+    ))
+    await settle()
+
+    await act(async () => storeBox.current?.mediaLibrary.playAudio(sampleTrack))
+    await settle()
+    expect(storeBox.current?.mediaLibrary.currentAudio).toEqual(sampleTrack)
+    expect(native.openStream).toHaveBeenNthCalledWith(1, sampleTrack.streamUrl)
+    expect(document.querySelector('audio')).not.toBeNull()
+
+    await act(async () => ctxBox.current?.playStream({
+      ref: 'channel:replacement-tv',
+      streamUrl: 'https://video.example.com/replacement.m3u8',
+      title: 'Replacement TV',
+      isLive: true,
+    }))
+    await settle()
+
+    expect(storeBox.current?.mediaLibrary.currentAudio).toBeNull()
+    expect(ctxBox.current?.activeStream?.title).toBe('Replacement TV')
+    expect(native.closeStream).toHaveBeenCalledWith(42)
+    expect(native.openStream).toHaveBeenNthCalledWith(2, 'https://video.example.com/replacement.m3u8')
+    expect(native.closeStream.mock.invocationCallOrder[0]).toBeLessThan(native.openStream.mock.invocationCallOrder[1]!)
+    expect(document.querySelector('audio')).toBeNull()
   })
 
   it('exposes skip, speed, seek, and auto-advance transport controls for podcast tracks', async () => {
