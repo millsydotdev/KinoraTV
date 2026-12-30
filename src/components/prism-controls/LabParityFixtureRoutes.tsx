@@ -3,6 +3,8 @@ import { LabParityBenchmark } from './LabParityBenchmark'
 import { LabReferenceDialogStudy } from './LabReferenceDialogStudy'
 import { PrismPopoverParityStudy } from './PrismPopoverParityStudy'
 import { LabSelectParityRoute } from './LabSelectDeliveryFixture'
+import { LabSearchParityFixture } from './LabSearchParityFixture'
+import { LabButtonParityFixture } from './LabButtonParityFixture'
 import { LabCheckboxParityFixture, type CheckboxParityState } from './LabCheckboxParityFixture'
 import { LabRangeSliderParityFixture } from './LabRangeSliderParityFixture'
 import { PrismCarouselComparison } from './PrismCarouselComparison'
@@ -13,19 +15,19 @@ import { labCustomDefaults, resolveLabAppearance } from './labAppearance'
 
 const toastStates = new Set<ToastCaptureState>(['success', 'info', 'warning', 'error'])
 
-function StockControlRoute({ family, specimen, state, children }: {
-  family: 'checkbox' | 'slider'; specimen: string; state: string; children: ReactNode
+function StockControlRoute({ family, specimen, state, children, theme = 'kinora-default' }: {
+  family: 'button' | 'checkbox' | 'slider'; specimen: string; state: string; children: ReactNode; theme?: 'light' | 'kinora-default'
 }) {
   useLayoutEffect(() => {
     const root = document.documentElement
     const previous = new Map(Array.from(root.attributes, attribute => [attribute.name, attribute.value]))
     root.dataset.mode = 'desktop'
-    resolveLabAppearance(root, 'kinora-default', 'full', false, labCustomDefaults, true)
+    resolveLabAppearance(root, theme, 'full', false, labCustomDefaults, true)
     return () => {
       for (const attribute of Array.from(root.attributes)) if (!previous.has(attribute.name)) root.removeAttribute(attribute.name)
       for (const [name, value] of previous) root.setAttribute(name, value)
     }
-  }, [])
+  }, [theme])
   return <main data-parity-family={family} data-parity-specimen={specimen} data-parity-state={state}
     data-parity-reference="38ed8b9b2792e80cc6878230f395318a9c1d4d61">{children}</main>
 }
@@ -44,6 +46,22 @@ function DialogParityRoute({ light }: { light: boolean }) {
   }, [light])
   if (!import.meta.env.DEV) return null
   return <main data-parity-family="dialog" data-parity-route="rename-board"><LabReferenceDialogStudy /></main>
+}
+
+function SearchParityRoute({ light }: { light: boolean }) {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const previous = new Map(Array.from(root.attributes, attribute => [attribute.name, attribute.value]))
+    root.dataset.mode = 'desktop'
+    resolveLabAppearance(root, light ? 'light' : 'kinora-default', 'full', false, labCustomDefaults, true)
+    return () => {
+      for (const attribute of Array.from(root.attributes)) if (!previous.has(attribute.name)) root.removeAttribute(attribute.name)
+      for (const [name, value] of previous) root.setAttribute(name, value)
+    }
+  }, [light])
+  if (!import.meta.env.DEV) return null
+  return <main data-parity-family="search" data-parity-specimen="glass-search-basic"
+    data-parity-reference="38ed8b9b2792e80cc6878230f395318a9c1d4d61"><LabSearchParityFixture /></main>
 }
 
 function CarouselParityRoute({ orientation, state, light }: { orientation: 'horizontal' | 'vertical'; state: 'default' | 'next'; light: boolean }) {
@@ -99,6 +117,9 @@ export function LabParityFixtureRoutes() {
   }
   if (family === 'slide-to-confirm') return <SlideToConfirmParityRoute light={params.get('theme') === 'light'} />
   if (family === 'dialog') return <DialogParityRoute light={params.get('theme') === 'light'} />
+  if (family === 'button') return <StockControlRoute family="button" specimen="glass-button-props" state="rest" theme={params.get('theme') === 'light' ? 'light' : 'kinora-default'}>
+    <LabButtonParityFixture />
+  </StockControlRoute>
   if (family === 'popover') return <PrismPopoverParityStudy open={params.get('state') === 'open'} />
   if (family === 'checkbox') {
     const state: CheckboxParityState = params.get('state') === 'unchecked' ? 'unchecked' : 'checked'
@@ -117,8 +138,9 @@ export function LabParityFixtureRoutes() {
     const allowed = new Set(['', 'standard', 'express', 'same-day'])
     const requested = params.get('state') ?? ''
     const initialValue = allowed.has(requested) ? requested : ''
-    return <LabSelectParityRoute initialValue={initialValue} />
+    return <LabSelectParityRoute initialValue={initialValue} light={params.get('theme') === 'light'} />
   }
+  if (family === 'search') return <SearchParityRoute light={params.get('theme') === 'light'} />
   if (family === 'toast') {
     if (params.get('specimen') === 'glass-toast-basic') {
       return <ToastBasicParityFixture initialIndex={Number(params.get('state') ?? 0)} />

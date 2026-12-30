@@ -1,0 +1,106 @@
+name: Components Preview Button Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-button-evidence.yml'
+      - 'scripts/components-preview/button-comparison.py'
+      - 'scripts/components-preview/test_button_comparison_contract.py'
+      - 'src/components/prism-controls/**'
+      - 'src/components/PrismButton*'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+      - 'src/lib/theme.ts'
+      - 'src/lib/material.ts'
+      - 'src/styles/**'
+      - 'src/index.css'
+      - 'src/App.css'
+      - 'prism-controls-lab.html'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-button-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  capture-button:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [light, dark, forced, reduced]
+        width: [390, 1440]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies without install scripts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test -z "$(git -C .comparison-reference status --porcelain --untracked-files=no)"
+          npm ci --ignore-scripts
+          cd .comparison-reference
+          test "$(git rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          test "$(corepack pnpm@10.8.1 --version)" = 10.8.1
+          corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts
+      - name: Install bounded browser capture dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/button-preflight"
+          python="$RUNNER_TOOL_CACHE/Python/3.12.16/x64/bin/python3.12"
+          "$python" --version 2>&1 | tee "$RUNNER_TEMP/button-preflight/python-version.txt"
+          "$python" -m venv "$RUNNER_TEMP/button-review"
+          "$RUNNER_TEMP/button-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0 2>&1 | tee "$RUNNER_TEMP/button-preflight/python-install.log"
+          "$RUNNER_TEMP/button-review/bin/playwright" install --with-deps chromium 2>&1 | tee "$RUNNER_TEMP/button-preflight/browser-install.log"
+      - name: Verify Button capture contract
+        run: |
+          cd scripts/components-preview
+          "$RUNNER_TEMP/button-review/bin/python" -B -m unittest test_button_comparison_contract.py
+      - name: Capture exact official and first-party Button specimen
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-button.log" 2>&1 &
+          kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-button.log" 2>&1 &
+          official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/light-lab >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          kinora_theme_query="&theme=light"
+          if [ "${{ matrix.mode }}" = dark ]; then kinora_theme_query=""; fi
+          "$RUNNER_TEMP/button-review/bin/python" scripts/components-preview/button-comparison.py \
+            --official-url http://127.0.0.1:4202/docs/button \
+            --kinora-url "http://127.0.0.1:4201/prism-controls-lab.html?study=component-parity&family=button${kinora_theme_query}" \
+            --out "$RUNNER_TEMP/button-evidence" --viewport "${{ matrix.width }}" --mode "${{ matrix.mode }}"
+      - name: Retain actual Button capture evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: button-capture-${{ github.sha }}-${{ matrix.mode }}-${{ matrix.width }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/button-preflight/
+            ${{ runner.temp }}/button-evidence/
+            ${{ runner.temp }}/kinora-button.log
+            ${{ runner.temp }}/official-button.log
+          retention-days: 7
+          if-no-files-found: error

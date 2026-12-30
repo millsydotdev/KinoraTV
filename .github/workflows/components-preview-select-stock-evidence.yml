@@ -1,0 +1,102 @@
+name: Components Preview Select Stock Evidence
+on:
+  push:
+    branches: [components-preview]
+    paths:
+      - '.github/workflows/components-preview-select-stock-evidence.yml'
+      - 'scripts/components-preview/select-stock-comparison.py'
+      - 'scripts/components-preview/test_select_stock_comparison.py'
+      - 'src/components/prism-controls/LabSelectDeliveryFixture.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.tsx'
+      - 'src/components/prism-controls/LabParityFixtureRoutes.test.tsx'
+      - 'src/components/prism-controls/PrismReferenceSelect.tsx'
+      - 'src/components/design-system/DropdownSelect.tsx'
+      - 'src/components/design-system/DropdownSelectReference.css'
+      - 'src/components/prism-controls/PrismPopoverOwnedScene.ts'
+      - 'src/components/prism-controls/components-parity-lab.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - 'vite.config.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: components-preview-select-stock-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare-select:
+    if: github.ref == 'refs/heads/components-preview'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        scheme: [light, dark, forced]
+        width: [390, 1440]
+        motion: [normal, reduce]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bilalgursen/liquid-glass
+          ref: 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          path: .comparison-reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Install exact source dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C .comparison-reference rev-parse HEAD)" = 38ed8b9b2792e80cc6878230f395318a9c1d4d61
+          npm ci --ignore-scripts
+          (cd .comparison-reference && corepack pnpm@10.8.1 install --frozen-lockfile --ignore-scripts)
+      - name: Install bounded hosted browser dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/select-review"
+          "$RUNNER_TEMP/select-review/bin/pip" install playwright==1.62.0 Pillow==13.0.0
+          "$RUNNER_TEMP/select-review/bin/playwright" install --with-deps chromium
+      - name: Verify Select capture contracts
+        run: |
+          cd scripts/components-preview
+          "$RUNNER_TEMP/select-review/bin/python" -B -m unittest test_select_stock_comparison.py
+      - name: Capture trusted stock and first-party Select states
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --host 127.0.0.1 --port 4201 --strictPort > "$RUNNER_TEMP/kinora-select.log" 2>&1 & kinora=$!
+          (cd .comparison-reference && corepack pnpm@10.8.1 dev --host 127.0.0.1 --port 4202 --strictPort) > "$RUNNER_TEMP/official-select.log" 2>&1 & official=$!
+          trap 'kill "$kinora" "$official" 2>/dev/null || true' EXIT
+          ready=false
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4201/prism-controls-lab.html >/dev/null && curl -fsS http://127.0.0.1:4202/docs/select >/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          test "$ready" = true
+          "$RUNNER_TEMP/select-review/bin/python" scripts/components-preview/select-stock-comparison.py --output "$RUNNER_TEMP/select-stock-evidence" --official-sha 38ed8b9b2792e80cc6878230f395318a9c1d4d61 --kinora-sha "$GITHUB_SHA" --scheme "${{ matrix.scheme }}" --width "${{ matrix.width }}" --motion "${{ matrix.motion }}" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - name: Retain actual Select evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: select-stock-${{ github.sha }}-${{ matrix.scheme }}-${{ matrix.width }}-${{ matrix.motion }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/select-stock-evidence/
+            ${{ runner.temp }}/kinora-select.log
+            ${{ runner.temp }}/official-select.log
+          retention-days: 7
+          if-no-files-found: error
+  compare-select-required:
+    if: always() && github.ref == 'refs/heads/components-preview'
+    needs: compare-select
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require all twelve Select evidence groups
+        env:
+          MATRIX_RESULT: ${{ needs.compare-select.result }}
+        run: test "$MATRIX_RESULT" = success

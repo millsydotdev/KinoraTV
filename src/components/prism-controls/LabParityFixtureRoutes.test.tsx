@@ -63,6 +63,29 @@ it('mounts the Select route with its visible source canvas and pinned Delivery o
   ])
 })
 
+it('mounts the stock Button fixture in the requested theme without saved-preference writes', () => {
+  const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
+  const host = mount('family=button&theme=light')
+  const route = host.querySelector<HTMLElement>('[data-parity-family="button"][data-parity-specimen="glass-button-props"]')!
+  const button = host.querySelector<HTMLButtonElement>('[data-parity-control="button"]')!
+  expect(route.dataset.parityReference).toBe('38ed8b9b2792e80cc6878230f395318a9c1d4d61')
+  expect(route.dataset.parityState).toBe('rest')
+  expect(button.textContent?.trim()).toBe('Clear')
+  expect(button.disabled).toBe(false)
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(storageWrite).not.toHaveBeenCalled()
+})
+
+it('mounts the dedicated Search fixture in its route-selected theme without saved-preference writes', () => {
+  const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
+  const host = mount('family=search&theme=light')
+  expect(host.querySelector('[data-parity-family="search"][data-parity-specimen="glass-search-basic"]')).toBeTruthy()
+  expect(host.querySelector('[role="search"][aria-label="Search"]')).toBeTruthy()
+  expect(host.textContent).not.toContain('Night listening list')
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(storageWrite).not.toHaveBeenCalled()
+})
+
 it('mounts checked and unchecked native Checkbox states from the exact route', () => {
   const checked = mount('family=checkbox&state=checked')
   const checkedRoute = checked.querySelector<HTMLElement>('[data-parity-family="checkbox"]')!
@@ -101,6 +124,17 @@ it('keeps the requested Select value settled and visible before opening the menu
   expect(host.querySelector('[data-parity-selected-value="express"]')).toBeTruthy()
   expect(trigger.textContent).toContain('Express')
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('sets the dedicated Select fixture theme from its exact stock-capture route without touching saved preferences', () => {
+  const storageWrite = vi.spyOn(Storage.prototype, 'setItem')
+  const host = mount('family=select&theme=light&state=express')
+  const route = host.querySelector<HTMLElement>('[data-parity-family="select"]')!
+  const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!
+  expect(route.dataset.parityState).toBe('express')
+  expect(trigger.textContent).toContain('Express')
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(storageWrite).not.toHaveBeenCalled()
 })
 
 it('mounts a stable visible Toast Types capture state on the bottom/end stack', () => {

@@ -34,18 +34,18 @@ export function LabSelectDeliveryFixture({ initialValue = '' }: { initialValue?:
 }
 
 /** Dedicated DEV capture route: exact stock palette, no saved-preference I/O. */
-export function LabSelectParityRoute({ initialValue = '' }: { initialValue?: string }) {
+export function LabSelectParityRoute({ initialValue = '', light = false }: { initialValue?: string; light?: boolean }) {
   useLayoutEffect(() => {
     if (!import.meta.env.DEV) return
     const root = document.documentElement
     const previous = new Map(Array.from(root.attributes, attribute => [attribute.name, attribute.value]))
     root.dataset.mode = 'desktop'
-    resolveLabAppearance(root, 'kinora-default', 'full', false, labCustomDefaults, true)
+    resolveLabAppearance(root, light ? 'light' : 'kinora-default', 'full', false, labCustomDefaults, true)
     return () => {
       for (const attribute of Array.from(root.attributes)) if (!previous.has(attribute.name)) root.removeAttribute(attribute.name)
       for (const [name, value] of previous) root.setAttribute(name, value)
     }
-  }, [])
+  }, [light])
   if (!import.meta.env.DEV) return null
   return <main className="kp-select-parity-route" data-parity-family="select" data-parity-specimen="glass-select-basic"
     data-parity-reference="38ed8b9b2792e80cc6878230f395318a9c1d4d61"
