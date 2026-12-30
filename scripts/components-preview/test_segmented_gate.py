@@ -41,6 +41,12 @@ class SegmentedGateContractTests(unittest.TestCase):
         self.assertIn('[class~="dark:text-neutral-400"]', GATE.PROBE)
         self.assertIn("variant_content", GATE_PATH.read_text())
 
+    def test_basic_metric_uses_accessible_counter_value_and_separate_unit(self):
+        self.assertIn("metric?.querySelector('.sr-only')?.textContent?.trim()", GATE.PROBE)
+        self.assertIn("metric?.firstChild?.textContent?.trim()", GATE.PROBE)
+        self.assertIn("content={metric:value&&unit?`${value} ${unit}`:null,value,unit", GATE.PROBE)
+        self.assertNotIn("metric?.innerText", GATE.PROBE)
+
     def test_exact_upstream_tooling_is_enforced(self):
         self.assertEqual(GATE.UPSTREAM_LOCK_SHA256, "51f170397f43fab52961677eb168f26cf3fc68092ba579f0965fce5e02689893")
         self.assertEqual(GATE.PINNED_PLAYWRIGHT, "1.62.0")

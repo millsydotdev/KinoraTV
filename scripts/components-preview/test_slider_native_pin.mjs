@@ -6,7 +6,7 @@ import { Window } from 'happy-dom'
 const pin = Function(`return (${readFileSync(new URL('./slider_native_pin.js', import.meta.url),'utf8')})`)()
 function fixture(which='kinora') {
   const window=new Window(),document=window.document
-  const scope=which==='kinora'?'div':'section',title=which==='kinora'?'Selection controls':'Brightness',label=which==='kinora'?'Subtitle opacity':'Brightness'
+  const scope=which==='kinora'?'div':'section',title=which==='kinora'?'Selection controls':'Brightness',label='Brightness'
   document.body.innerHTML=`<main><div id="ancestor"><${scope} class="kp-card" id="scope"><h2>${title}</h2><div class="kp-slider"><label for="native">${label}</label><div class="kp-slider-control"><input type="range" id="native" min="0" max="100" value="40"></div></div></${scope}></div></main>`
   const section=document.querySelector('#scope'),wrapper=section.querySelector('.kp-slider'),track=wrapper.querySelector('.kp-slider-control'),node=track.querySelector('input')
   assert.equal(pin({key:'fixturePin',node,section,wrapper,track,which}),true)
@@ -51,6 +51,17 @@ test('official exact section title is independently checked, and distinct unrela
   assert.equal(owner.current(),true)
   const copy=section.cloneNode(true);document.body.append(copy);copy.remove()
   assert.equal(owner.current(),false);assert.match(owner.reason(),/matching-scope/)
+})
+
+test('Kinora comparison pin admits the source-owned Brightness label and rejects the everyday Subtitle opacity label',()=>{
+  const {node,owner}=fixture('kinora')
+  assert.equal(node.labels[0].textContent,'Brightness')
+  assert.equal(owner.current(),true)
+  const window=new Window(),document=window.document
+  document.body.innerHTML='<main><div class="kp-card"><h2>Selection controls</h2><div class="kp-slider"><label for="native">Subtitle opacity</label><div class="kp-slider-control"><input type="range" id="native" min="0" max="100" value="40"></div></div></div></main>'
+  const section=document.querySelector('.kp-card'),wrapper=section.querySelector('.kp-slider'),track=section.querySelector('.kp-slider-control'),wrongNode=track.querySelector('input')
+  assert.equal(pin({key:'wrongLabelPin',node:wrongNode,section,wrapper,track,which:'kinora'}),false)
+  assert.equal(Object.hasOwn(window,'wrongLabelPin'),false)
 })
 
 test('transient duplicates whose title/input are dismantled before the poll still retire via historical records',()=>{

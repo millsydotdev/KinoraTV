@@ -33,7 +33,10 @@
   const initialName=nativeName(),initialLabels=nativeLabelElements(),titles=titleNodes(section);
   const fixedAttrs=Object.fromEntries(['id','type','role','aria-label','aria-labelledby'].map(name=>[name,node.getAttribute(name)]));
   const namedOwnerAttrs=new Map([...new Set([...titles,...initialLabels])].map(e=>[e,Object.fromEntries(['id','for','role','aria-label','aria-labelledby'].map(name=>[name,e.getAttribute(name)]))]));
-  if(which==='kinora'&&initialName!=='Subtitle opacity')return false;
+  // The comparison-only slider-evidence route has a real source-owned
+  // Brightness label, matching the pinned upstream RangeSlider demo. Do not
+  // relabel the accessible input after pinning it.
+  if(which==='kinora'&&initialName!=='Brightness')return false;
   const namesEqual=()=>{const now=nativeLabelElements();return now.length===initialLabels.length&&now.every((e,i)=>e===initialLabels[i])};
   const validate=()=>{
     const scopes=matchingScopes(),candidates=[...section.querySelectorAll(nativeSelector)];

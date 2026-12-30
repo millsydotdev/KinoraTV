@@ -42,6 +42,20 @@
   padding-block: 12px;
 }
 .kp-lab-stage[data-sample='setting-switch'] .kp-setting-switch { justify-self: center; }
+/* Pinned Switch comparison fixture. Tokens and typography stay local to this
+   DEV specimen; existing product and everyday Lab switches keep their roles. */
+@media (forced-colors: none) {
+  .kp-lab-stock-switch .kp-setting-switch {
+    --switch-track-off: #34353b;
+    --role-primary-action: #3291ff;
+    --role-primary-action-ink: #fff;
+    --focus-color: #3291ff;
+  }
+  :root[data-theme='light'] .kp-lab-stock-switch .kp-setting-switch { --switch-track-off: #c6c5c9; }
+  .kp-lab-stock-switch .kp-setting-switch-label { gap: 0; line-height: 1.5; }
+  .kp-lab-stock-switch .kp-setting-switch-label > span:first-child { font-size: 13px; font-weight: 500; }
+  .kp-lab-stock-switch .kp-setting-switch-label > span + span { font-size: 12px; font-weight: 400; }
+}
 .kp-lab h1, .kp-lab h2 { font-family: var(--font-brand, var(--font)); }
 .kp-lab-settings { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
 .kp-lab-settings select {

@@ -18,6 +18,9 @@ class SliderComparisonContractTests(unittest.TestCase):
         self.assertIn("sliderEvidence ? 'Brightness' : 'Subtitle opacity'", lab)
         self.assertIn('sliderEvidence ? String(brightness) : `${opacity}%`', lab)
         self.assertIn("label=\"Subtitle opacity\"", lab)
+        pin = (ROOT / "scripts/components-preview/slider_native_pin.js").read_text()
+        self.assertIn("initialName!=='Brightness'", pin)
+        self.assertNotIn("initialName!=='Subtitle opacity'", pin)
 
 
 if __name__ == "__main__":

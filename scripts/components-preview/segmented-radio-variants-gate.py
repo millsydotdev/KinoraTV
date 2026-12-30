@@ -125,8 +125,15 @@ PROBE = r"""({side, variant}) => {
  if (variant==='basic') {
    const metric=root?.querySelector(side==='official'?'.text-6xl .tabular-nums, .text-6xl':'.segment-value');
    const caption=root?.querySelector(side==='official'?'.text-sm.text-neutral-600, [class~="dark:text-neutral-400"]':'.segment-caption');
+   // GlassCounter's visible reel is aria-hidden and may contain rolling digit
+   // columns. Read its real formatted value from the sr-only owner, then pair
+   // it with the visible unit. Kinora's static fixture keeps value and unit in
+   // separate DOM owners as well; raw innerText would count decorative reels.
+   const value=side==='official'?metric?.querySelector('.sr-only')?.textContent?.trim():metric?.firstChild?.textContent?.trim();
+   const unitNode=[...(metric?.children||[])].find(node=>node.tagName==='SPAN'&&!node.querySelector('.sr-only'));
+   const unit=unitNode?.textContent?.trim();
    target=metric;
-   content={metric:metric?.innerText.trim().replace(/\s+/g,' '),caption:caption?.innerText.trim()};
+   content={metric:value&&unit?`${value} ${unit}`:null,value,unit,caption:caption?.innerText.trim()};
  } else if (variant==='icons') {
    target=root?.querySelector(side==='official'?'[aria-hidden="true"].grid':'.segment-preview');
    const style=target?getComputedStyle(target):null;

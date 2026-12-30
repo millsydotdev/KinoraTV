@@ -444,8 +444,39 @@ def main(args):
                         receipt["initialStatus"]=current_status(stage,side)
                         if side=="kinora":assert receipt["initialStatus"]=="Event not saved"
                         trigger.click()
+                        clicked_at=time.monotonic()
                         locator=page.get_by_role("button",name="Undo",exact=True)
-                        locator.wait_for(state="visible",timeout=4000);assert locator.count()==1
+                        try:
+                            locator.wait_for(state="visible",timeout=4000)
+                        except Exception:
+                            # Keep the exact accessible-name/visibility gate. Capture the real
+                            # post-click DOM so a failure distinguishes missing toast, missing
+                            # action, hidden action, and accessible-name mismatch.
+                            receipt["undoTimeout"]={
+                              "elapsedMs":round((time.monotonic()-clicked_at)*1000),
+                              "url":page.url,
+                              "candidates":page.evaluate("""()=>{
+                                const visible=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();
+                                  return s.display!=='none'&&s.visibility==='visible'&&Number(s.opacity)>0&&r.width>0&&r.height>0};
+                                const describe=e=>{const r=e.getBoundingClientRect(),h=e.closest('[data-glass-toast],.ds-toast,[data-glass-host]');
+                                  return {tag:e.tagName,role:e.getAttribute('role'),text:(e.innerText||e.textContent||'').trim(),
+                                    ariaLabel:e.getAttribute('aria-label'),ariaLabelledBy:e.getAttribute('aria-labelledby'),
+                                    hidden:e.hidden,disabled:!!e.disabled,visible:visible(e),
+                                    rect:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},
+                                    host:h?{tag:h.tagName,className:typeof h.className==='string'?h.className:null,
+                                      text:(h.innerText||h.textContent||'').trim()}:null};};
+                                const controls=[...document.querySelectorAll('button,[role="button"],a')]
+                                  .filter(e=>/undo|event created|friday, june 12 at 10:00/i.test(
+                                    [e.innerText,e.textContent,e.getAttribute('aria-label')].join(' ')))
+                                  .map(describe);
+                                const hosts=[...document.querySelectorAll('[data-glass-toast],.ds-toast,[data-glass-host]')]
+                                  .map(describe);
+                                return {controls,hosts};
+                              }""")
+                            }
+                            checkpoint()
+                            raise
+                        assert locator.count()==1
                         action=locator.element_handle();host=action.evaluate_handle("a=>a.closest('[data-glass-host]')").as_element()
                         assert host and host.evaluate("(h,a)=>h.contains(a)&&h.textContent.includes('Event created')&&h.textContent.includes('Friday, June 12 at 10:00')",action)
                         if side=="kinora":assert action.evaluate("a=>a.hasAttribute('data-glass-skip')")

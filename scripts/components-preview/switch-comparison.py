@@ -33,7 +33,7 @@ out.mkdir(parents=True, exist_ok=False)
 origins = {"official": "http://127.0.0.1:4202", "kinora": "http://127.0.0.1:4201"}
 scheme, forced = ("light", True) if args.scheme == "forced" else (args.scheme, False)
 case_prefix = scheme + ("-forced" if forced else "")
-required_cases = [f"{case_prefix}-official", f"{case_prefix}-kinora", f"{case_prefix}-kinora-compact"]
+required_cases = [f"{case_prefix}-official", f"{case_prefix}-kinora", f"{case_prefix}-kinora-compact", f"{case_prefix}-kinora-stock"]
 required_states = ["unchecked", "checked", "focus", "keyboard", "pressed"]
 # Compact unchecked is the real initial/keyboard capture, as in the original
 # operator. The two setting samples have distinct checked/unchecked frames.
@@ -44,6 +44,7 @@ required_artifacts = [
                   else ["initial", *required_states])
     for suffix in ("", "-viewport")
 ] + [f"{case_prefix}-{state}-side-by-side.png" for state in required_states]
+required_artifacts += [f"{case_prefix}-stock-{state}-side-by-side.png" for state in required_states]
 if forced:
     required_artifacts += [
         f"{case}-{state}-system-palette.png"
@@ -70,6 +71,7 @@ report = {
         "official": ["Notifications", "Banners and sounds"],
         "kinoraSetting": ["Subtitles", "Captions and audio descriptions"],
         "compactKinora": ["Subtitles", None],
+        "kinoraStock": ["Notifications", "Banners and sounds"],
     },
     "cases": {},
     "failures": [],
@@ -532,7 +534,8 @@ def focus_check(control):
 
 def run_case(browser, scheme, forced, side, kind="setting"):
     suffix = "-forced" if forced else ""
-    name = f"{scheme}{suffix}-{side}" + ("-compact" if kind == "compact" else "")
+    kind_suffix = "-compact" if kind == "compact" else "-stock" if kind == "stock" else ""
+    name = f"{scheme}{suffix}-{side}{kind_suffix}"
     record = {"captures": {}, "blockedExternal": [], "expectedBlockedExternal": [],
               "pageErrors": [], "functional": False}
     report["cases"][name] = record
@@ -571,15 +574,16 @@ def run_case(browser, scheme, forced, side, kind="setting"):
             theme="light" if scheme=="light" else "spatial-glass"
             page.get_by_label("Lab theme").select_option(theme)
             page.get_by_label("Material tier").select_option("full")
-            if not forced and kind=='setting': page.wait_for_function(
+            if not forced and kind in ('setting','stock'): page.wait_for_function(
                 """()=>{const r=document.documentElement,s=getComputedStyle(r);
                 return r.dataset.prismAppearanceChoice&&r.dataset.materialStyle==='optical'&&
                   s.getPropertyValue('--material-playbackControls-tier-effective').trim()==='full'&&
                   s.getPropertyValue('--material-playbackControls-filter-effective').trim()!=='none'}""",
                 timeout=10000)
-            sample=page.locator('[data-sample="switch"]' if kind=="compact"
-                                else '[data-sample="setting-switch"]')
-            role_name="Subtitles"
+            sample=page.locator('[data-sample="switch"]' if kind=="compact" else
+                                '[data-sample="stock-setting-switch"]' if kind=="stock" else
+                                '[data-sample="setting-switch"]')
+            role_name="Notifications" if kind=="stock" else "Subtitles"
         else:
             # The real upstream Switch label includes both Notifications and
             # Banners and sounds. Select its unique original demo section and
@@ -610,11 +614,11 @@ def run_case(browser, scheme, forced, side, kind="setting"):
             wrapper=sample.locator(".kp-setting-switch")
             stage=sample
         assert wrapper.count()==1
-        optical=not forced and kind=="setting"
+        optical=not forced and kind in ("setting","stock")
         wrapper.scroll_into_view_if_needed()
-        if side=='kinora' and kind=='setting':
+        if side=='kinora' and kind in ('setting','stock'):
             hit=control.bounding_box();assert hit and hit['width']>=44 and hit['height']>=44,f'setting switch hit target too small: {hit}'
-        expected_initial=(kind=="setting")
+        expected_initial=kind in ("setting","stock")
         record["initialOptical"]=ready_receipt(page,side,kind,control,wrapper,forced)
         record["initialChecked"]=checked(control)
         assert record["initialChecked"] is expected_initial, (
@@ -624,7 +628,7 @@ def run_case(browser, scheme, forced, side, kind="setting"):
         record['typography']=wrapper.evaluate("e=>({fontFamily:getComputedStyle(e).fontFamily,faces:[...document.fonts].map(f=>({family:f.family,status:f.status}))})")
         record["theme"]=page.evaluate("()=>({scheme:getComputedStyle(document.documentElement).colorScheme,forced:matchMedia('(forced-colors: active)').matches,theme:document.documentElement.dataset.theme,material:document.documentElement.dataset.materialStyle})")
         assert record['theme']['forced'] is forced
-        if not forced and kind=="setting":
+        if not forced and kind in ("setting","stock"):
             stage.evaluate("""(e,c)=>{e.style.setProperty('background',c,'important');
               e.style.setProperty('--glass-surface',c);window.dispatchEvent(new Event('resize'))}""",
               "#e7e9ee" if scheme=="light" else "#20242a")
@@ -692,7 +696,7 @@ def run_case(browser, scheme, forced, side, kind="setting"):
         page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
         page.mouse.down()
         assert checked(control) is (not expected_initial),"pointer down toggled early"
-        if side=='kinora' and kind=='setting':
+        if side=='kinora' and kind in ('setting','stock'):
             assert control.get_attribute('data-held')=='true','real setting switch did not own held pointer'
         record['opticalPressed']=ready_receipt(page,side,kind,control,wrapper,forced)
         page.wait_for_timeout(250)
@@ -715,10 +719,10 @@ def run_case(browser, scheme, forced, side, kind="setting"):
         context.close()
 
 
-def compose(scheme,forced,state):
+def compose(scheme,forced,state,kinora_case="kinora"):
     suffix="-forced" if forced else ""
     a=out/f"{scheme}{suffix}-official-{state}.png"
-    b=out/f"{scheme}{suffix}-kinora-{state}.png"
+    b=out/f"{scheme}{suffix}-{kinora_case}-{state}.png"
     if not a.is_file() or not b.is_file():
         report['failures'].append({'missingPair':[str(a.name),str(b.name)]});return
     with Image.open(a).convert("RGB") as left, Image.open(b).convert("RGB") as right:
@@ -726,22 +730,24 @@ def compose(scheme,forced,state):
         image=Image.new("RGB",(2*w+48,h+60),"#20242a")
         draw=ImageDraw.Draw(image)
         draw.text((16,12),"Liquid Glass (reference)",fill="white")
-        draw.text((w+32,12),"Kinora setting switch",fill="white")
+        draw.text((w+32,12),"Kinora stock Switch" if kinora_case=="kinora-stock" else "Kinora setting switch",fill="white")
         image.paste(left,(16+(w-left.width)//2,38))
         image.paste(right,(w+32+(w-right.width)//2,38))
-        image.save(out/f"{scheme}{suffix}-{state}-side-by-side.png")
+        comp_suffix="-stock" if kinora_case=="kinora-stock" else ""
+        image.save(out/f"{scheme}{suffix}{comp_suffix}-{state}-side-by-side.png")
 
 
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True,chromium_sandbox=True,timeout=25000)
         report["browserVersion"]=browser.version
-        for (side, kind), case_name in zip((("official", "setting"), ("kinora", "setting"), ("kinora", "compact")), required_cases, strict=True):
+        for (side, kind), case_name in zip((("official", "setting"), ("kinora", "setting"), ("kinora", "compact"), ("kinora", "stock")), required_cases, strict=True):
             run_case(browser, scheme, forced, side, kind)
             report["completedCases"].append(case_name)
             checkpoint()
         for state in required_states:
             compose(scheme, forced, state)
+            compose(scheme, forced, state, "kinora-stock")
             report["completedComparisons"].append(state)
             checkpoint()
         browser.close()

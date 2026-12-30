@@ -29,6 +29,7 @@ import { LabPlaybackMark } from './labPlaybackMarks'
 import { LabOpticalScene } from './labOpticalScene'
 import { LabSwitchLens } from './labSwitchLens'
 import { PrismSettingSwitch } from './PrismSettingSwitch'
+import { LabStockSwitchFixture } from './LabStockSwitchFixture'
 import { useOpticalLayerSettings } from '../OpticalSearchLayer'
 import { OpticalSettingSwitchLens } from './OpticalSettingSwitchLens'
 import { LabMediaScene } from './labMediaScene'
@@ -202,6 +203,7 @@ function Lab() {
             renderLens={settingOptics ? (state) => <OpticalSettingSwitchLens {...state} tint={settingOptics.tint} blur={settingOptics.blur} /> : undefined}
           />
         </div>
+        <LabStockSwitchFixture renderLens={settingOptics ? (state) => <OpticalSettingSwitchLens {...state} tint={settingOptics.tint} blur={settingOptics.blur} /> : undefined} />
         <div className="kp-lab-stage kp-lab-floating-tabbar-stage" dir={floatingDirection} data-sample="floating-tab-bar" data-optical-stage={opticalStage}>
           {mediaStage && <div className="kp-lab-floating-tabbar-scene" aria-hidden="true"><LabMediaScene kind={opticalStage} syncPresented refract={false} motion={artMoves && allowMediaOptics && !window.matchMedia('(prefers-reduced-motion: reduce)').matches} /></div>}
           <PrismFloatingTabBar

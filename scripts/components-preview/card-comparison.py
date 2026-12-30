@@ -56,10 +56,17 @@ def inside(a,b,tol=.01):
 
 
 def clips(r,items):
-    for item in items:
+    for index,item in enumerate(items):
         b=rect(item["rect"])
-        if item["x"]:assert r["left"]>=b["left"]-.01 and r["right"]<=b["right"]+.01
-        if item["y"]:assert r["top"]>=b["top"]-.01 and r["bottom"]<=b["bottom"]+.01
+        detail=(f"clipIndex={index} owner={item.get('owner')} "
+                f"overflowX={item.get('overflowX')} overflowY={item.get('overflowY')} "
+                f"alphaBounds={r!r} clipClientRect={b!r} "
+                f"ownerOuterRect={item.get('outerRect')} "
+                f"clientBox={item.get('clientBox')}")
+        if item["x"]:
+            assert r["left"]>=b["left"]-.01 and r["right"]<=b["right"]+.01, f"actual alpha outside x clip: {detail}"
+        if item["y"]:
+            assert r["top"]>=b["top"]-.01 and r["bottom"]<=b["bottom"]+.01, f"actual alpha outside y clip: {detail}"
 
 
 def overlap(a,b):
@@ -156,9 +163,11 @@ SNAP=r"""(stage,p)=>{
  const clips=n=>{const out=[];for(let a=n.parentElement;a;a=a.parentElement){const s=getComputedStyle(a),x=['hidden','clip','scroll','auto'].includes(s.overflowX),y=['hidden','clip','scroll','auto'].includes(s.overflowY);
    if(s.clipPath!=='none'||s.maskImage!=='none'||s.contain.split(' ').some(v=>['paint','strict','content'].includes(v)))throw Error('unqualified clipped ancestor');
    if(!x&&!y)continue;
-   if(a===document.scrollingElement){out.push({x,y,rect:{left:0,top:0,right:document.documentElement.clientWidth,bottom:document.documentElement.clientHeight}});continue}
+   const owner={tag:a.tagName.toLowerCase(),id:a.id||null,className:typeof a.className==='string'?a.className:null};
+   const clientBox={left:a.clientLeft,top:a.clientTop,width:a.clientWidth,height:a.clientHeight};
+   if(a===document.scrollingElement){out.push({x,y,owner,overflowX:s.overflowX,overflowY:s.overflowY,outerRect:rect(a),clientBox,rect:{left:0,top:0,right:document.documentElement.clientWidth,bottom:document.documentElement.clientHeight}});continue}
    const q=a.getBoundingClientRect();if(!a.offsetWidth||!a.offsetHeight)throw Error('empty clipping ancestor');const sx=q.width/a.offsetWidth,sy=q.height/a.offsetHeight;
-   out.push({x,y,rect:{left:q.left+a.clientLeft*sx,top:q.top+a.clientTop*sy,right:q.left+(a.clientLeft+a.clientWidth)*sx,bottom:q.top+(a.clientTop+a.clientHeight)*sy}})}
+   out.push({x,y,owner,overflowX:s.overflowX,overflowY:s.overflowY,outerRect:rect(a),clientBox,rect:{left:q.left+a.clientLeft*sx,top:q.top+a.clientTop*sy,right:q.left+(a.clientLeft+a.clientWidth)*sx,bottom:q.top+(a.clientTop+a.clientHeight)*sy}})}
    return out};
  const textNodes=n=>[...n.childNodes].filter(x=>x.nodeType===Node.TEXT_NODE&&x.textContent.trim());
  const labelsFor=c=>[...c.querySelectorAll(p.side==='official'?'p,li span':'h2,p,.tech-badge')].filter(n=>textNodes(n).length);

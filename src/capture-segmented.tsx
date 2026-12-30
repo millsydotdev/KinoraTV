@@ -77,7 +77,7 @@ export function SegmentedRadioFixture({ variant = 'basic', disabledValue }: { va
         {variant === 'icons' ? <div className={`segment-preview segment-preview--${selected}`} aria-hidden="true">
           {Array.from({ length: selected === 'list' ? 4 : selected === 'grid' ? 6 : 2 }, (_, i) => <span key={i} />)}
         </div> : <div className="segment-measure">
-          <p className="segment-value">{({ day: '8.4', week: '52.1', month: '214', year: '2480' } as Record<string, string>)[selected]} <span>km</span></p>
+          <p className="segment-value">{({ day: '8.4', week: '52.1', month: '214', year: '2480' } as Record<string, string>)[selected]}<span>km</span></p>
           {variant === 'basic' && <p className="segment-caption" aria-live="polite">{caption}</p>}
         </div>}
         <form onSubmit={event => {

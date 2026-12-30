@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 from component_evidence_receipts import actual_crop, png_receipt, inventory_complete, atomic_checkpoint, contained_items, reciprocal_forced_selection, forced_focus_witness
+from segmented_tabs_geometry import contained_kinora_tab_targets
 
 UPSTREAM = "38ed8b9b2792e80cc6878230f395318a9c1d4d61"
 LABELS = ["Day", "Week", "Month", "Year"]
@@ -27,6 +28,11 @@ KNOWN_BLOCKED = {
 SAMPLE = r"""e=>{
  const bounds=n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
  const visible=n=>{for(let p=n;p instanceof Element;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility!=='visible'||Number(s.opacity)===0)return false}return true};
+ const clipped=(n,rect=n.getBoundingClientRect())=>{for(let p=n;p instanceof Element;p=p.parentElement){const s=getComputedStyle(p),b=p.getBoundingClientRect(),left=b.left+p.clientLeft,top=b.top+p.clientTop;
+  if(s.clipPath&&s.clipPath!=='none'||s.maskImage&&s.maskImage!=='none'||s.clip&&s.clip!=='auto')return true;
+  const x=s.overflowX&&s.overflowX!=='visible',y=s.overflowY&&s.overflowY!=='visible';
+  if(x&&(rect.left<left-.5||rect.right>left+p.clientWidth+.5)||y&&(rect.top<top-.5||rect.bottom>top+p.clientHeight+.5))return true;
+ }return false};
  const role=e.getAttribute('role')==='radiogroup'?'radio':'tab', attr=role==='radio'?'aria-checked':'aria-selected';
  const items=[...e.querySelectorAll(':scope > [role='+role+']')];
  const labels=n=>{
@@ -34,7 +40,7 @@ SAMPLE = r"""e=>{
   for(let text=walker.nextNode();text;text=walker.nextNode()){
    if(!text.textContent.trim()||!visible(text.parentElement))continue;
    const range=document.createRange();range.selectNodeContents(text);
-   for(const r of range.getClientRects())if(r.width>0&&r.height>0)result.push({left:r.left,top:r.top,right:r.right,bottom:r.bottom});
+    for(const r of range.getClientRects())if(r.width>0&&r.height>0)result.push({left:r.left,top:r.top,right:r.right,bottom:r.bottom,clipped:clipped(text.parentElement,r)});
   }
   return result;
  };
@@ -56,7 +62,7 @@ SAMPLE = r"""e=>{
   return {visible:visible(c),exact,z:s.zIndex,paint,rect:bounds(c)}
  });
  return {role,direction:getComputedStyle(e).direction,rect:bounds(e),selected:items.filter(n=>n.getAttribute(attr)==='true').map(n=>n.textContent.trim()),
-  items:items.map(n=>({label:n.textContent.trim(),tabIndex:n.tabIndex,disabled:n.disabled||n.getAttribute('aria-disabled')==='true',rect:bounds(n),labels:labels(n),visible:visible(n),active:n.matches(':active'),hover:n.matches(':hover')})),
+  items:items.map(n=>({label:n.textContent.trim(),tabIndex:n.tabIndex,disabled:n.disabled||n.getAttribute('aria-disabled')==='true',rect:bounds(n),labels:labels(n),visible:visible(n),clipped:clipped(n),active:n.matches(':active'),hover:n.matches(':hover')})),
   focus:active?{label:active.textContent.trim(),visible:active.matches(':focus-visible'),outline:style.outlineStyle,width:parseFloat(style.outlineWidth)||0,offset:parseFloat(style.outlineOffset)||0,shadow:style.boxShadow,rect:bounds(active)}:null,
   highlights:highlights.map(n=>({owner:n.parentElement.textContent.trim(),visible:visible(n),rect:bounds(n),opacity:getComputedStyle(n).opacity})),
   moving:e.hasAttribute('data-glass-moving'),canvases};
@@ -76,7 +82,9 @@ def wait_selected(page, group, side, want):
 
 
 def qualified(sample, side, want, held, forced):
-    if sample["selected"] != [want] or not all(item["visible"] for item in sample["items"]) or not contained_items(sample["rect"],sample["items"]):
+    geometry_ok = (contained_kinora_tab_targets(sample["rect"],sample["items"]) if side == "kinora"
+                   else contained_items(sample["rect"],sample["items"]))
+    if sample["selected"] != [want] or not all(item["visible"] for item in sample["items"]) or not geometry_ok:
         return False
     if side == "kinora":
         if sum(item["tabIndex"] == 0 for item in sample["items"]) != 1:
