@@ -583,10 +583,10 @@
 .player-drawer {
   position: absolute;
   top: calc(var(--measured-top-hud-h, 76px) + 8px);
-  right: 16px;
+  right: max(16px, var(--safe-right, 0px));
   bottom: calc(var(--measured-bottom-hud-h, 114px) + 12px);
   width: 392px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - max(16px, var(--safe-left, 0px)) - max(16px, var(--safe-right, 0px)));
   background: color-mix(in srgb, var(--material-local-tint) var(--material-opacity-effective), transparent);
   backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));
   -webkit-backdrop-filter: saturate(var(--material-saturation-effective, var(--glass-saturation, 1))) blur(var(--material-blur-effective, var(--material-blur-effective-global)));

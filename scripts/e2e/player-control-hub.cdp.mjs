@@ -33,6 +33,7 @@ const VIEWPORTS = [
   { label: '720x450', width: 720, height: 450, dpr: 2 },
   { label: '375x812', width: 375, height: 812, dpr: 2 },
   { label: '375x812-safe-area', width: 375, height: 812, dpr: 2, safeInsets: { top: 42, right: 18, bottom: 28, left: 12 } },
+  { label: '375x812-asymmetric-safe-area', width: 375, height: 812, dpr: 2, safeInsets: { top: 42, right: 28, bottom: 28, left: 24 } },
 ]
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 }
 
