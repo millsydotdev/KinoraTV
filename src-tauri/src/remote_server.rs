@@ -9923,13 +9923,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn device_command_admission_rechecks_revocation_after_queue_wait() {
         use std::future::Future;
-        use std::sync::Arc;
-        use std::task::{Context, Poll, Wake, Waker};
-
-        struct NoopWake;
-        impl Wake for NoopWake {
-            fn wake(self: Arc<Self>) {}
-        }
+        use std::task::{Context, Poll, Waker};
 
         let manager = RemoteServerManager::new(None);
         let pin = manager.inner.lock().await.pairing_pin.clone();
@@ -9952,8 +9946,7 @@ mod tests {
         let write_guard = dispatch_lock.write_owned().await;
         let mut admission =
             Box::pin(manager.admit_device_command(&snapshot.id, Some(&paired.token), &required));
-        let waker = Waker::from(Arc::new(NoopWake));
-        let mut context = Context::from_waker(&waker);
+        let mut context = Context::from_waker(Waker::noop());
         assert!(
             matches!(admission.as_mut().poll(&mut context), Poll::Pending),
             "valid admission passes preflight and waits on the held write fence"
