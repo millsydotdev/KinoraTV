@@ -2147,11 +2147,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         return
       }
 
-      showControls()
       const t = e.target as HTMLElement | null
       if (t && (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable)) {
         if (e.key !== 'Escape') return
       }
+
+      // Let focused native controls, especially range inputs, complete their
+      // own keydown/change cycle before changing player HUD state. Dispatching
+      // SHOW_HUD here can rerender the overlay between Home and ArrowRight and
+      // lose the slider's real focus.
+      showControls()
 
       if (e.key === 'Escape') {
         e.preventDefault()

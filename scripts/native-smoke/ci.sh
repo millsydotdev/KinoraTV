@@ -15,6 +15,7 @@ E="$KINORA_SMOKE_DIR/evidence"
 test -x src-tauri/target/debug/kinora
 node --test scripts/native-smoke/podcast-seek-250.test.mjs > "$E/podcast-250-receipt-validator.log" 2>&1
 node --test scripts/native-smoke/initial-playback-trace.test.mjs > "$E/initial-playback-trace-operator-tests.log" 2>&1
+node --test scripts/native-smoke/dvr-075-receipt.test.mjs > "$E/dvr-075-receipt-validator.log" 2>&1
 {
   printf 'Commit: %s\n' "$GITHUB_SHA"
   printf 'Scope: Linux WebKitGTK native development binary, local fixtures only\n'
@@ -27,12 +28,16 @@ bash scripts/native-smoke/make-fixtures.sh > "$E/fixture-build.log" 2>&1
 python3 scripts/native-smoke/server.py "$KINORA_SMOKE_DIR/fx" 18765 "$KINORA_SMOKE_DIR/fixture.log" > "$E/server.log" 2>&1 &
 fixture_pid=$!
 pulse_pid=
+pulse_socket_dir=
 vite_lifecycle="$E/host-vite-lifecycle.txt"
 source scripts/native-smoke/vite-owned-session.sh
 cleanup() {
   if [ -n "$pulse_pid" ]; then
     kill "$pulse_pid" 2>/dev/null || true
     wait "$pulse_pid" 2>/dev/null || true
+  fi
+  if [[ "$pulse_socket_dir" == /tmp/kinora-pulse-* ]] && [ -d "$pulse_socket_dir" ] && [ -O "$pulse_socket_dir" ]; then
+    rm -rf -- "$pulse_socket_dir"
   fi
   stop_owned_vite final-cleanup || true
   kill "$fixture_pid" 2>/dev/null || true
@@ -82,9 +87,23 @@ export KINORA_250_AUTHORED_MEDIA="$KINORA_SMOKE_DIR/fx/podcast-251-ci.m4a"
 # Do not configure global audio, expose a TCP endpoint, or leave a daemon.
 setup_251_audio() {
   local audio_dir="$KINORA_SMOKE_DIR/runtime/audio-251"
-  local socket="$audio_dir/runtime/native" cookie="$audio_dir/cookie" client="$audio_dir/client.conf"
+  local socket cookie client socket_mode socket_owner
   mkdir -m 700 "$audio_dir" || return 1
   mkdir -m 700 "$audio_dir"/{home,config,data,state,cache,runtime} || return 1
+  # Linux sun_path is 108 bytes including NUL. Keep the Pulse socket under a
+  # short, private, atomically-created /tmp directory instead of the deeply
+  # nested evidence path. Cookie/config and XDG state stay under this run.
+  pulse_socket_dir=$(mktemp -d /tmp/kinora-pulse-XXXXXXXX) || return 1
+  socket="$pulse_socket_dir/native"
+  cookie="$audio_dir/cookie"
+  client="$audio_dir/client.conf"
+  socket_mode=$(stat -c '%a' "$pulse_socket_dir") || return 1
+  socket_owner=$(stat -c '%u' "$pulse_socket_dir") || return 1
+  if [ "$socket_mode" != 700 ] || [ "$socket_owner" != "$(id -u)" ] || [ "${#socket}" -ge 104 ]; then
+    printf 'FAIL: private Pulse socket directory or path validation failed\n' > "$E/audio-251-socket-preflight.txt"
+    return 1
+  fi
+  printf 'private_directory_mode=%s\nprivate_directory_owner=effective-uid\nsocket_path_bytes=%s\n' "$socket_mode" "${#socket}" > "$E/audio-251-socket-preflight.txt"
   (umask 077; head -c 256 /dev/urandom > "$cookie") || return 1
   # Explicit client configuration prevents any client from starting an
   # ambient daemon or falling through to a desktop/default server.
@@ -217,7 +236,12 @@ download_090_status=0
 # namespaced. Retire only our previous exact host session before the isolated
 # Vite starts; its own normal shutdown releases the command lock.
 if stop_owned_vite before-download-090; then
-  bash scripts/native-smoke/run-download-090-isolated.sh || download_090_status=$?
+  if [ "$audio_251_status" -ne 0 ]; then
+    download_090_status=1
+    printf '%s\n' 'download-090 NOT RUN (private PulseAudio prerequisite failed)' | tee "$E/download-090-status.txt"
+  else
+    bash scripts/native-smoke/run-download-090-isolated.sh || download_090_status=$?
+  fi
 else
   download_090_status=1
   printf '%s\n' 'download-090 NOT RUN (owned host Vite session did not retire)' | tee "$E/download-090-status.txt"
@@ -252,9 +276,7 @@ if [ -z "$vite_pid" ] && [ "$isolated_vite_retired" = true ] && start_owned_vite
     printf 'FAIL: no fresh native driver log for %s\n' "$phase" >&2
     phase_status=1
   fi
-  # The dedicated operator has seven product acceptance checks plus native
-  # startup and CSP. A missing/early/partial summary must not earn a receipt.
-  awk '/^PASS  \[dev:dvr-075\] dvr075 / { products++ } /^9\/9 checks passed$/ { summary++ } END { exit !(products==7 && summary==1) }' "$E/$phase.log" || phase_status=1
+node scripts/native-smoke/validate-dvr-075-receipt.mjs "$E/$phase.log" || phase_status=1
   printf '%s exit=%s\n' "$phase" "$phase_status" | tee -a "$E/product-phase-status.txt"
   if [ "$phase_status" -ne 0 ]; then new_status=1; fi
   # A successful run must also be able to retire our fresh host session.
