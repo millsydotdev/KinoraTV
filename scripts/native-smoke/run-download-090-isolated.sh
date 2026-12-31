@@ -15,38 +15,14 @@ D=$(realpath "$KINORA_SMOKE_DIR")
 E="$D/evidence"
 test -d "$E"
 
-validate_private_audio() {
-  local audio_dir="$KINORA_SMOKE_DIR/runtime/audio-251"
-  local socket socket_dir cookie client dir_meta socket_owner cookie_meta client_meta
-  : "${PULSE_SERVER:?Run-owned private PulseAudio socket required}"
-  : "${PULSE_COOKIE:?Run-owned private PulseAudio cookie required}"
-  : "${PULSE_CLIENTCONFIG:?Run-owned no-autospawn PulseAudio config required}"
-  case "$PULSE_SERVER" in
-    unix:/tmp/kinora-pulse-*/native) ;;
-    *) return 1 ;;
-  esac
-  socket="${PULSE_SERVER#unix:}"
-  socket_dir="${socket%/native}"
-  cookie="$audio_dir/cookie"
-  client="$audio_dir/client.conf"
-  [ "$PULSE_COOKIE" = "$cookie" ] || return 1
-  [ "$PULSE_CLIENTCONFIG" = "$client" ] || return 1
-  [[ "$socket" =~ ^/tmp/kinora-pulse-[[:alnum:]]+/native$ ]] || return 1
-  [ "${#socket}" -lt 104 ] || return 1
-  [ -d "$socket_dir" ] && [ ! -L "$socket_dir" ] && [ -O "$socket_dir" ] || return 1
-  [ -S "$socket" ] && [ ! -L "$socket" ] || return 1
-  dir_meta=$(stat -c '%a:%u' "$socket_dir") || return 1
-  socket_owner=$(stat -c '%u' "$socket") || return 1
-  cookie_meta=$(stat -c '%a:%u' "$cookie") || return 1
-  client_meta=$(stat -c '%a:%u' "$client") || return 1
-  [ "$dir_meta" = "700:$(id -u)" ] || return 1
-  [ "$socket_owner" = "$(id -u)" ] || return 1
-  [ "$cookie_meta" = "600:$(id -u)" ] || return 1
-  [ "$client_meta" = "600:$(id -u)" ] || return 1
-  [ ! -L "$cookie" ] && [ ! -L "$client" ] || return 1
-  printf 'autospawn = no\ndefault-server = unix:%s\ncookie-file = %s\n' "$socket" "$cookie" | cmp -s - "$client" || return 1
-}
-validate_private_audio || { printf '%s\n' 'FAIL: run-owned private PulseAudio configuration is invalid' >&2; exit 1; }
+source scripts/native-smoke/private-audio-config.sh
+validate_private_audio_config "$KINORA_SMOKE_DIR/runtime/audio-251" \
+  "${PULSE_SERVER:?Run-owned private PulseAudio socket required}" \
+  "${PULSE_COOKIE:?Run-owned private PulseAudio cookie required}" \
+  "${PULSE_CLIENTCONFIG:?Run-owned no-autospawn PulseAudio config required}" || {
+    printf '%s\n' 'FAIL: run-owned private PulseAudio configuration is invalid' >&2
+    exit 1
+  }
 
 if [ "${1:-}" = --inner ]; then
   test "${KINORA_090_ISOLATED:-}" = 1
@@ -99,7 +75,11 @@ test "$#" -eq 0
 : "${PULSE_SERVER:?Run-owned private PulseAudio socket required}"
 : "${PULSE_COOKIE:?Run-owned private PulseAudio cookie required}"
 : "${PULSE_CLIENTCONFIG:?Run-owned no-autospawn PulseAudio config required}"
-validate_private_audio || { printf '%s\n' 'FAIL: run-owned private PulseAudio configuration is invalid before namespace entry' >&2; exit 1; }
+validate_private_audio_config "$KINORA_SMOKE_DIR/runtime/audio-251" \
+  "$PULSE_SERVER" "$PULSE_COOKIE" "$PULSE_CLIENTCONFIG" || {
+    printf '%s\n' 'FAIL: run-owned private PulseAudio configuration is invalid before namespace entry' >&2
+    exit 1
+  }
 test -f "$XAUTHORITY"
 test ! -e "$D/download-090-home"
 mkdir -m 700 "$D/download-090-home"

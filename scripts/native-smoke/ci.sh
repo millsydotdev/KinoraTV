@@ -16,6 +16,7 @@ test -x src-tauri/target/debug/kinora
 node --test scripts/native-smoke/podcast-seek-250.test.mjs > "$E/podcast-250-receipt-validator.log" 2>&1
 node --test scripts/native-smoke/initial-playback-trace.test.mjs > "$E/initial-playback-trace-operator-tests.log" 2>&1
 node --test scripts/native-smoke/dvr-075-receipt.test.mjs > "$E/dvr-075-receipt-validator.log" 2>&1
+node --test scripts/native-smoke/private-audio-config.test.mjs > "$E/private-audio-config-tests.log" 2>&1
 {
   printf 'Commit: %s\n' "$GITHUB_SHA"
   printf 'Scope: Linux WebKitGTK native development binary, local fixtures only\n'
@@ -104,10 +105,10 @@ setup_251_audio() {
     return 1
   fi
   printf 'private_directory_mode=%s\nprivate_directory_owner=effective-uid\nsocket_path_bytes=%s\n' "$socket_mode" "${#socket}" > "$E/audio-251-socket-preflight.txt"
-  (umask 077; head -c 256 /dev/urandom > "$cookie") || return 1
-  # Explicit client configuration prevents any client from starting an
-  # ambient daemon or falling through to a desktop/default server.
-  (umask 077; printf 'autospawn = no\ndefault-server = unix:%s\ncookie-file = %s\n' "$socket" "$cookie" > "$client") || return 1
+  # The shared producer/consumer contract explicitly creates mode 0600 files;
+  # redirection alone was observed to create mode 0646 despite umask 077.
+  source scripts/native-smoke/private-audio-config.sh
+  prepare_private_audio_config "$audio_dir" "$socket" || return 1
   local -a isolated=(
     "PATH=$PATH" "LANG=C" "LC_ALL=C"
     "HOME=$audio_dir/home" "XDG_CONFIG_HOME=$audio_dir/config"

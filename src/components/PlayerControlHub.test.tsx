@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PICTURE_SETTINGS, DEFAULT_AB_LOOP } from '../lib/videoGeometry'
 import { DEFAULT_SUBTITLE_STYLES } from '../lib/subtitles'
+import { initGlobalRemoteNav } from '../lib/remoteNav'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import { PlayerControlHub, type PlayerControlHubProps } from './PlayerControlHub'
 
@@ -132,6 +133,59 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(button('Monochrome').getAttribute('aria-pressed')).toBe('true')
     expect(button('Standard').getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelector<HTMLElement>('.pch-cal-swatch')!.style.filter).toContain('saturate(0)')
+  })
+
+  it('leaves Home and ArrowRight on the focused caption range for native handling', () => {
+    const previousMode = document.documentElement.dataset.mode
+    document.documentElement.dataset.mode = 'tv'
+    const cleanup = initGlobalRemoteNav()
+    try {
+      host.id = 'main'
+      function ControlledHub() {
+        const [subStyles, setSubStyles] = useState(DEFAULT_SUBTITLE_STYLES)
+        return <PlayerControlHub {...baseProps('subtitles')} subStyles={subStyles}
+          onChangeSubStyles={(next) => setSubStyles(previous => ({
+            ...previous,
+            fontSizePercent: next.fontSizePercent,
+            outline: next.outline,
+          }))} />
+      }
+      act(() => root.render(<ControlledHub />))
+      const row = [...host.querySelectorAll('label.pch-slider-row')]
+        .find(label => label.textContent?.includes('Font Size'))
+      const slider = row?.querySelector<HTMLInputElement>('input[type="range"]')
+      expect(slider).not.toBeNull()
+      expect(slider?.getAttribute('data-native-range-keys')).toBe('true')
+      expect(slider?.getAttribute('min')).toBe('75')
+      expect(slider?.getAttribute('max')).toBe('175')
+      expect(slider?.getAttribute('step')).toBe('5')
+
+      const next = document.createElement('button')
+      next.textContent = 'Following focus target'
+      host.appendChild(next)
+      vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({left:10,right:110,top:10,bottom:50,width:100,height:40} as DOMRect)
+      vi.spyOn(next, 'getBoundingClientRect').mockReturnValue({left:130,right:230,top:10,bottom:50,width:100,height:40} as DOMRect)
+      slider!.focus()
+      expect(document.activeElement).toBe(slider)
+      const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      expect(valueSetter).toBeTypeOf('function')
+      for (const [key, nativeValue] of [['Home', '75'], ['ArrowRight', '80']]) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        slider!.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(slider)
+        act(() => {
+          valueSetter!.call(slider, nativeValue)
+          slider!.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(slider!.value).toBe(nativeValue)
+        expect(document.activeElement).toBe(slider)
+      }
+    } finally {
+      cleanup()
+      if (previousMode === undefined) delete document.documentElement.dataset.mode
+      else document.documentElement.dataset.mode = previousMode
+    }
   })
 
   it('announces the session telemetry toggle without changing its label', () => {

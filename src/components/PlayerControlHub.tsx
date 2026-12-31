@@ -579,6 +579,7 @@ export function PlayerControlHub(props: PlayerControlHubProps) {
                 <span>Font Size</span>
                 <input
                   type="range"
+                  data-native-range-keys="true"
                   min={75}
                   max={175}
                   step={5}
