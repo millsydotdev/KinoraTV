@@ -322,6 +322,9 @@ try {
       return {
         drawer: rect(drawer),
         dock: rect(dock),
+        dockVisibility: getComputedStyle(dock).visibility,
+        dockPointerEvents: getComputedStyle(dock).pointerEvents,
+        compactDrawerPolicy: matchMedia('(max-width: 360px) and (orientation: portrait), (max-height: 500px) and (max-width: 960px)').matches,
         hub: rect(hub),
         body: { clientHeight: body.clientHeight, scrollHeight: body.scrollHeight },
         viewport: { width: window.innerWidth, height: window.innerHeight, scrollWidth: document.documentElement.scrollWidth },
@@ -341,11 +344,21 @@ try {
       `${viewport.label}: drawer must remain inside actual horizontal safe area ${JSON.stringify(geometry)}`)
     assert.ok(geometry.drawer.top >= geometry.safeInsets.top - 0.5 && geometry.dock.bottom <= geometry.viewport.height - geometry.safeInsets.bottom + 0.5,
       `${viewport.label}: drawer and playback dock must clear actual top/bottom safe areas ${JSON.stringify(geometry)}`)
-    assert.ok(geometry.drawer.bottom <= geometry.dock.top + 0.5, `${viewport.label}: drawer must not overlap the playback dock`)
+    assert.ok(geometry.drawer.bottom <= geometry.viewport.height - geometry.safeInsets.bottom + 0.5,
+      `${viewport.label}: drawer must clear the actual bottom safe area ${JSON.stringify(geometry)}`)
+    if (geometry.compactDrawerPolicy) {
+      assert.equal(geometry.dockVisibility, 'hidden',
+        `${viewport.label}: the compact drawer policy may use dock space only while the dock is visually hidden`)
+      assert.equal(geometry.dockPointerEvents, 'none',
+        `${viewport.label}: the hidden playback dock must not intercept input while the compact drawer is open`)
+    } else {
+      assert.equal(geometry.dockVisibility, 'visible', `${viewport.label}: playback dock remains visible outside the compact drawer policy`)
+      assert.ok(geometry.drawer.bottom <= geometry.dock.top + 0.5, `${viewport.label}: drawer must not overlap the visible playback dock`)
+    }
     assert.ok(geometry.drawer.height >= 150, `${viewport.label}: drawer keeps a usable height (${geometry.drawer.height})`)
     assert.ok(geometry.viewport.scrollWidth <= geometry.viewport.width, `${viewport.label}: no horizontal page overflow`)
     assert.ok(geometry.body.scrollHeight >= geometry.body.clientHeight, `${viewport.label}: hub body reports its scroll extent`)
-    console.log(`MEASURE ${viewport.label}: envInsets=${JSON.stringify(measuredInsets)} drawer ${Math.round(geometry.drawer.width)}x${Math.round(geometry.drawer.height)} at (${Math.round(geometry.drawer.left)}, ${Math.round(geometry.drawer.top)}); dock top ${Math.round(geometry.dock.top)}; clear gap ${(geometry.dock.top - geometry.drawer.bottom).toFixed(1)}px; hub body ${geometry.body.clientHeight}/${geometry.body.scrollHeight}px; page ${geometry.viewport.scrollWidth}/${geometry.viewport.width}px`)
+    console.log(`MEASURE ${viewport.label}: envInsets=${JSON.stringify(measuredInsets)} drawer ${Math.round(geometry.drawer.width)}x${Math.round(geometry.drawer.height)} at (${Math.round(geometry.drawer.left)}, ${Math.round(geometry.drawer.top)}); dock ${geometry.dockVisibility} at ${Math.round(geometry.dock.top)}; clear gap ${(geometry.dock.top - geometry.drawer.bottom).toFixed(1)}px; hub body ${geometry.body.clientHeight}/${geometry.body.scrollHeight}px; page ${geometry.viewport.scrollWidth}/${geometry.viewport.width}px`)
 
     // Real Tab from the last drawer control must wrap to the first drawer control
     const tabProbe = await evaluate(`(() => {

@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const stamp=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 assert.equal(stamp,process.env.KINORA_E2E_EXPECTED_SHA)
+const routeCensus=JSON.parse(execFileSync(process.execPath,[path.join(root,'scripts/p01-route-census.mjs')],{cwd:root,encoding:'utf8'}))
 const origin=new URL(process.env.KINORA_ORIGIN).origin
 assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)
 const index=await readFile(path.resolve(root,process.env.KINORA_226_DIST_INDEX??'dist/index.html'))
@@ -220,7 +221,7 @@ try{
  }
 } finally {
  await browser.close()
- const result={stamp,indexSha256:hash(index),authoredManifestSha256:hash(fixture.get('A-master.m3u8')),reports,failures}
+  const result={stamp,staticRouteEntryCount:routeCensus.routeDeclarationCount,indexSha256:hash(index),authoredManifestSha256:hash(fixture.get('A-master.m3u8')),reports,failures}
  await writeFile(path.join(output,'226-education-language.json'),JSON.stringify(result,null,2)+'\n')
  console.log(JSON.stringify(result))
 }

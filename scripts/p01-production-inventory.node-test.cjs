@@ -1,8 +1,11 @@
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const test = require('node:test')
 
 const operator = import('./p01-production-inventory.mjs')
 const receiptFields = { staticRouteEntryCount: 45, indexSha256: 'a'.repeat(64), authoredManifestSha256: 'b'.repeat(64) }
+const specialistOperatorSource = fs.readFileSync(path.join(__dirname, 'e2e/specialist-education-language.browser.mjs'), 'utf8')
 const runtimeResult = (route, index = 0) => ({
   routePattern: route.path,
   component: route.component,
@@ -45,6 +48,14 @@ test('production inventory reuses the exact route operator and inventories track
     assert.equal(route.visualAcceptance, 'awaiting_acceptance')
     assert.equal(route.nativeAcceptance, 'awaiting_acceptance')
   }
+})
+
+test('#226 browser receipt includes the exact static route census count', async () => {
+  const { buildProductionInventory } = await operator
+  const inventory = buildProductionInventory()
+  assert.match(specialistOperatorSource, /const routeCensus\s*=\s*JSON\.parse\(execFileSync\(process\.execPath,\s*\[path\.join\(root,\s*'scripts\/p01-route-census\.mjs'\)\]/)
+  assert.match(specialistOperatorSource, /staticRouteEntryCount:\s*routeCensus\.routeDeclarationCount/)
+  assert.equal(inventory.routeCounts.declarations, 45)
 })
 
 test('#226 report joins only the two existing routes and only on exact SHA with complete scenarios', async () => {
