@@ -6,6 +6,7 @@ import type { CastSession } from '../../lib/casting/types'
 
 const fixture = vi.hoisted(() => ({
   enabled: false,
+  native: true,
   scan: vi.fn(),
   disconnect: vi.fn(),
   play: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('../../lib/featureFlags', () => ({
   setFeatureFlag: vi.fn(),
   useFeatureFlag: () => fixture.enabled,
 }))
-vi.mock('../../lib/native', () => ({ isTauri: () => true }))
+vi.mock('../../lib/native', () => ({ isTauri: () => fixture.native }))
 vi.mock('./SettingsPrimitives', () => ({
   Group: ({ title, children }: { title: string; children: ReactNode }) => <section><h2>{title}</h2>{children}</section>,
   Row: ({ title, children }: { title: string; children: ReactNode }) => <div><span>{title}</span>{children}</div>,
@@ -50,6 +51,7 @@ describe('CastingSettings feature availability', () => {
 
   beforeEach(() => {
     fixture.enabled = false
+    fixture.native = true
     fixture.scan.mockReset()
     fixture.disconnect.mockReset()
     fixture.play.mockReset()
@@ -76,6 +78,36 @@ describe('CastingSettings feature availability', () => {
     act(() => root.unmount())
     host.remove()
     vi.restoreAllMocks()
+  })
+
+  it('offers one exact stop control at the searchable target and blocks it during a pending command', async () => {
+    fixture.enabled = true
+    fixture.session = { ...fixture.session!, commandPending: true }
+    await act(async () => root.render(<CastingSettings />))
+    const stopControls = () => [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .filter(b => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === 'Request receiver stop')
+    expect(stopControls()).toHaveLength(1)
+    const stop = host.querySelector<HTMLButtonElement>('#setting-cast-disconnect button')!
+    expect(stopControls()[0]).toBe(stop)
+    expect(stop.disabled).toBe(true)
+    await act(async () => stop.click())
+    expect(fixture.disconnect).not.toHaveBeenCalled()
+    fixture.session = { ...fixture.session, commandPending: false }
+    await act(async () => root.render(<CastingSettings />))
+    expect(stop.disabled).toBe(false)
+    await act(async () => stop.click())
+    expect(fixture.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('does not advertise Google Cast playback as available in a browser', async () => {
+    fixture.enabled = true
+    fixture.native = false
+    fixture.session = null
+    await act(async () => root.render(<CastingSettings />))
+    const google = [...host.querySelectorAll('span')].find(el => el.textContent === 'Google Cast (Chromecast)')!.parentElement!
+    expect(google.textContent).toContain('Unavailable in this browser')
+    expect(google.textContent).not.toContain('HLS video')
+    expect(host.querySelector<HTMLButtonElement>('#setting-cast-scan button')?.disabled).toBe(true)
   })
 
   it('keeps an active session stoppable but blocks discovery and other receiver controls when casting is off', async () => {

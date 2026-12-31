@@ -20,6 +20,7 @@ function verifyCapture(filename, expectedHash, root, label) {
 
 export function verifyP01RouteMountReceipt(inventory, report, report226 = null, captureDirs = {}, receiptPlan = plan) {
   assert.equal(report.schema, receiptPlan.schema, 'receipt schema must match the authored route plan')
+  assert.ok(inventory.snapshot.commit, 'a clean checked-out source SHA is required')
   assert.equal(report.commit, inventory.snapshot.commit, 'route receipt must match the checked-out source SHA')
   assert.equal(report.staticRouteEntryCount, inventory.routeCounts.declarations, 'receipt must report all static declarations')
   const specialistRoutes = report226 ? ['/education', '/language'] : []
@@ -59,7 +60,13 @@ export function verifyP01RouteMountReceipt(inventory, report, report226 = null, 
     assert.deepEqual(result.moduleSources, state.module_sources, `${state.label}: source module map must match the plan`)
     assert.deepEqual(result.mountChecks, state.mount_checks.map((check) => ({ ...check, count: 1, mounted: true })), `${state.label}: unique source-backed nested module markers must be mounted`)
   }
-  assert.notEqual(report.actions?.moviesSort?.before, report.actions?.moviesSort?.after, 'Movies Sort must change state')
+  const sort = report.actions?.moviesSort
+  const options = new Set(['title', 'newest', 'oldest']) // src/screens/Movies.tsx
+  assert.ok(options.has(sort?.before), 'Movies Sort must report a supported prior option')
+  assert.ok(options.has(sort.selected), 'Movies Sort must identify a supported selected option')
+  assert.notEqual(sort.before, sort.selected, 'Movies Sort must change state')
+  assert.equal(sort.after, sort.selected, 'Movies Sort DOM must match the selected option')
+  assert.equal(sort.urlAfter, sort.selected, 'Movies Sort URL must match the selected option')
   assert.equal(report.actions?.homeHub?.closed, true, 'Live & Library panel must open and close')
   assert.equal(report.actions?.commandPalette?.close, 'Escape')
   assert.equal(report.actions?.shortcuts?.close, 'Escape')

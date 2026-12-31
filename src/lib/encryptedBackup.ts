@@ -18,6 +18,8 @@ import {
   readLocalMusicPlaylists, writeLocalMusicPlaylists, type LocalMusicPlaylist,
 } from './localMusicPlaylists'
 import { reloadPodcastProfile } from '../state/podcastSubscriptions'
+import { parseCustomArtworkRecords } from '../state/customArtwork'
+import { OPDS_CATALOGS_STORAGE_KEY, parseOpdsCatalogues } from '../state/opdsCatalogs'
 import { calibrationStorageKey, parseCalibrationDocument, readCalibration, type CalibrationDocument } from './playerCalibration'
 import { readSubtitleAppearance, subtitleAppearanceKey, parseSubtitleAppearanceDocument as parseBackupSubtitleAppearance, type SubtitleAppearanceDocument as BackupSubtitleAppearance } from './subtitleAppearance'
 
@@ -735,6 +737,17 @@ export async function executeTransactionalRestore<
     providerModel:typeof incomingVoice.providerModel==='string'&&incomingVoice.providerModel.length<=256?incomingVoice.providerModel:'',
   }):null
 
+  // Admit the exact serialized bytes with the same parsers used on the next
+  // launch. A successful storage readback alone cannot prove a usable restore.
+  const artworkRaw = options.restoreCustomArtwork !== false && payload.customArtwork != null
+    ? JSON.stringify(payload.customArtwork) : null
+  if (artworkRaw !== null && (!storage || !parseCustomArtworkRecords(JSON.parse(artworkRaw))))
+    throw new Error('The selected custom artwork is invalid or storage is unavailable. No changes were made.')
+  const opdsRaw = options.restoreOpds !== false && payload.opdsCatalogs != null
+    ? JSON.stringify(payload.opdsCatalogs) : null
+  if (opdsRaw !== null && (!storage || !parseOpdsCatalogues(opdsRaw)))
+    throw new Error('The selected OPDS catalogues are invalid or storage is unavailable. No changes were made.')
+
   const restoreProgress = options.restoreOpds !== false && payload.readingProgress !== undefined
   if (restoreProgress && (!storage || progressStorageKey !== readingProgressStorageKey(profileId)))
     throw new Error('Current profile reading progress storage could not be verified. No changes were made.')
@@ -770,7 +783,7 @@ export async function executeTransactionalRestore<
     'kinora.media_servers.v1',
     podcastStorageKey(PODCAST_SUBSCRIPTIONS_STORAGE_KEY, profileId),
     podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId),
-    'kinora.opds.catalogs.v1',
+    OPDS_CATALOGS_STORAGE_KEY,
     progressStorageKey,
     'kinora.stalker.portals.v1',
     'kinora.platform.mode.v1',
@@ -976,8 +989,8 @@ export async function executeTransactionalRestore<
       trackedStorage!.setItem(getSmartCollectionStorageKey(profileId), JSON.stringify(restoredSmartCollections))
     }
 
-    if (options.restoreCustomArtwork !== false && payload.customArtwork && storage) {
-      trackedStorage!.setItem('kinora.custom_artwork.v1', JSON.stringify(payload.customArtwork))
+    if (artworkRaw !== null) {
+      trackedStorage!.setItem('kinora.custom_artwork.v1', artworkRaw)
     }
 
     if (willTouchSources) {
@@ -1092,8 +1105,8 @@ export async function executeTransactionalRestore<
     if (mergedPlaylists && storage) writeLocalMusicPlaylists(trackedStorage!, profileId, mergedPlaylists)
 
     if (options.restoreOpds !== false && storage) {
-      if (payload.opdsCatalogs) {
-        trackedStorage!.setItem('kinora.opds.catalogs.v1', JSON.stringify(payload.opdsCatalogs))
+      if (opdsRaw !== null) {
+        trackedStorage!.setItem(OPDS_CATALOGS_STORAGE_KEY, opdsRaw)
       }
       if (progressPlan?.status === 'ready' && progressPlan.raw !== progressBaseline && progressPlan.raw !== null) {
         trackedStorage!.setItem(progressStorageKey, progressPlan.raw)
@@ -1144,6 +1157,11 @@ export async function executeTransactionalRestore<
       throw new Error('Restored playback calibrations changed before completion.')
     if(restoredSubtitleAppearance&&storage?.getItem(subtitleKey)!==JSON.stringify(restoredSubtitleAppearance))
       throw new Error('Restored subtitle appearance changed before completion.')
+    if (artworkRaw !== null && storage?.getItem('kinora.custom_artwork.v1') !== artworkRaw)
+      throw new Error('Restored artwork changed before completion.')
+    if (opdsRaw !== null && storage?.getItem(OPDS_CATALOGS_STORAGE_KEY) !== opdsRaw)
+      throw new Error('Restored OPDS catalogues changed before completion.')
+    assertMutationOwner()
     if (userPreferencesAttempted && !adapters.userPreferenceRestore!.verifyAndPublish()) throw Error('User preference restoration could not be verified.')
     if (progressPlan?.status === 'ready') {
       assertMutationOwner()

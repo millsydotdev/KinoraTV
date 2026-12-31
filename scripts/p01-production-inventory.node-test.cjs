@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 const test = require('node:test')
 
@@ -50,6 +51,29 @@ test('production inventory reuses the exact route operator and inventories track
   }
 })
 
+test('inventory identifies current component bytes and refuses exact-SHA joins for changed checkouts', async () => {
+  const { buildProductionInventory, merge226Evidence, mergeRouteMountEvidence } = await operator
+  const inventory = buildProductionInventory()
+  const git = (...args) => execFileSync('git', args, { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' }).trim()
+  const components = inventory.sharedComponents
+  const current = git('hash-object', '--', ...components.map((item) => item.source)).split('\n')
+  assert.deepEqual(components.map((item) => item.sourceBlob), current)
+  const head = git('rev-parse', 'HEAD')
+  if (git('diff', '--name-only', 'HEAD') || git('ls-files', '--others', '--exclude-standard', '--', 'src/')) {
+    assert.equal(inventory.snapshot.commit, null)
+    assert.equal(inventory.snapshot.tree, null)
+    assert.equal(inventory.snapshot.baseCommit, head)
+  } else {
+    assert.equal(inventory.snapshot.commit, head)
+    assert.equal(inventory.snapshot.tree, git('rev-parse', 'HEAD^{tree}'))
+  }
+  const dirty = { ...inventory, snapshot: { commit: null, tree: null, baseCommit: head } }
+  for (const sha of [null, head]) {
+    assert.equal(merge226Evidence(dirty, { stamp: sha })['/education'].status, 'stale')
+    assert.equal(mergeRouteMountEvidence(dirty, { commit: sha }).evidence['/movies'].status, 'stale')
+  }
+})
+
 test('#226 browser receipt includes the exact static route census count', async () => {
   const { buildProductionInventory } = await operator
   const inventory = buildProductionInventory()
@@ -61,6 +85,7 @@ test('#226 browser receipt includes the exact static route census count', async 
 test('#226 report joins only the two existing routes and only on exact SHA with complete scenarios', async () => {
   const { buildProductionInventory, merge226Evidence } = await operator
   const inventory = buildProductionInventory()
+  inventory.snapshot.commit = 'a'.repeat(40) // synthetic receipt fixture
   const absent = merge226Evidence(inventory, null)
   assert.equal(absent['/education'].status, 'pending')
   assert.equal(absent['/language'].status, 'pending')
@@ -94,6 +119,7 @@ test('#226 report joins only the two existing routes and only on exact SHA with 
 test('general route witness joins 42 routes when #226 owns Education and Language', async () => {
   const { buildProductionInventory, merge226Evidence, mergeRouteMountEvidence } = await operator
   const inventory = buildProductionInventory()
+  inventory.snapshot.commit = 'a'.repeat(40) // synthetic receipt fixture
   const lesson = { stamp: inventory.snapshot.commit, failures: [], reports: [
     { width: 1440, profile: 'owner', language: true, captures: [{ filename: 'owned.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
     { width: 390, profile: 'owner', language: true, captures: [{ filename: 'owned.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
@@ -150,6 +176,7 @@ test('general route witness joins 42 routes when #226 owns Education and Languag
 test('general route witness can cover Education and Language when no complete #226 receipt exists', async () => {
   const { buildProductionInventory, mergeRouteMountEvidence } = await operator
   const inventory = buildProductionInventory()
+  inventory.snapshot.commit = 'a'.repeat(40) // synthetic receipt fixture
   const expected = inventory.routes.filter((route) => route.kind !== 'development')
   const report = {
     commit: inventory.snapshot.commit,
@@ -165,4 +192,18 @@ test('general route witness can cover Education and Language when no complete #2
   assert.equal(merged.expectedRouteCount, 44)
   assert.equal(merged.evidence['/education'].status, 'observed')
   assert.equal(merged.evidence['/language'].status, 'observed')
+})
+
+test('the inventory follows flags in shared components and inventories all tracked component sources', async () => {
+  const { buildProductionInventory } = await operator
+  const inventory = buildProductionInventory()
+  const flag = inventory.conditionalMounts.find(row => row.source === 'src/components/PageHeader.tsx' && row.flag === 'dlnaCasting')
+  assert.equal(flag?.flagDefined, true)
+  assert.ok(inventory.featureFlags.find(row => row.key === 'dlnaCasting').useSites.includes(flag.sourceId))
+  const components = execFileSync('git', ['ls-files', '-z', 'src/components/'], { encoding: 'utf8' })
+    .split('\0').filter(name => name.endsWith('.tsx') && !name.endsWith('.test.tsx'))
+  const recorded = new Set(inventory.sharedComponents.map(row => row.source))
+  assert.deepEqual(components.filter(name => !recorded.has(name)), [])
+  assert.ok(inventory.imports.some(row => row.kind === 'dynamic' && row.importer === 'src/App.tsx' && row.resolved === 'src/screens/Library.tsx'))
+  assert.ok(inventory.screenModules.find(row => row.source === 'src/screens/Library.tsx').mountEvidenceStatus === 'source_path_found')
 })

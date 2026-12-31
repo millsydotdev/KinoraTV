@@ -434,7 +434,10 @@ export function BookReaderModal({
       const step = event.key === 'ArrowRight' ? 1 : -1
       event.preventDefault()
       event.stopPropagation()
-      goToSection(Math.max(0, Math.min(totalPages - 1, currentPage + step)))
+      // A repeated key at the first or last section still belongs to the
+      // reader, but must not reset the current scroll position or bookmark.
+      const destination = currentPage + step
+      if (destination >= 0 && destination < totalPages) goToSection(destination)
     }
   }
 

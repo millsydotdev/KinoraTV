@@ -350,6 +350,34 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(host.textContent).not.toContain('audible output confirmed')
   })
 
+  it('announces the controlled DSP toggle state even when graph application is unavailable', async () => {
+    function Fixture() {
+      const [dialogueBoost, setDialogueBoost] = useState(false)
+      const [nightMode, setNightMode] = useState(false)
+      const [autoLoudness, setAutoLoudness] = useState(false)
+      return <PlayerControlHub {...baseProps('audio')} {...{
+        dialogueBoost,
+        onToggleDialogueBoost: () => setDialogueBoost(value => !value),
+        nightMode,
+        onToggleNightMode: () => setNightMode(value => !value),
+        autoLoudness,
+        onToggleAutoLoudness: () => setAutoLoudness(value => !value),
+      }} audioEnhancerApplication="unavailable" />
+    }
+    const button = (prefix: string) => [...host.querySelectorAll<HTMLButtonElement>('.pch-grid-2 button')]
+      .find(item => item.textContent?.startsWith(prefix))!
+    await act(async () => root.render(<Fixture />))
+    const dialogue = button('Dialogue Boost:')
+    const night = button('Night Mode:')
+    const compression = button('Dynamic-range compression:')
+    expect([dialogue, night, compression].map(item => item.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false'])
+    await act(async () => { dialogue.click(); night.click(); compression.click() })
+    expect([dialogue, night, compression].map(item => item.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'true'])
+    expect(host.textContent).toContain('Dialogue Boost: Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Night Mode: Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Dynamic-range compression: Web Audio unavailable; preferences kept')
+  })
+
   it('does not claim an audio output device is active when the endpoint is unknown', async () => {
     await act(async () => {
       root.render(<PlayerControlHub {...baseProps('devices')} />)

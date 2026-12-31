@@ -709,6 +709,75 @@ describe('Xtream Codes IPTV Provider Integration', () => {
     expect(storeRef!.channels.some((c) => c.name === 'BBC News HD')).toBe(true)
   })
 
+  async function openToggleFixture() {
+    const source: SavedXtreamSource = {
+      id: 'toggle-fixture', name: 'Fixture IPTV', addedAt: 1000, lastSuccess: 1000, movies: 0, series: 0,
+      liveChannels: 0, hasLive: false, hasVod: false, hasSeries: false, hasEpg: false, hasCatchup: false,
+      status: null, expDate: null, enabled: true,
+    }
+    mockNative.inNativeShell.mockReturnValue(true)
+    mockNative.loadSources.mockResolvedValue({ sources: [], guides: [], mappings: [], xtreamSources: [source], notice: null })
+    let store!: ReturnType<typeof useStore>
+    let profiles!: ReturnType<typeof useProfiles>
+    function Inspector() {
+      store = useStore()
+      profiles = useProfiles()
+      return <Sources />
+    }
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => root.render(<MemoryRouter initialEntries={['/sources']}>
+      <StoreProvider><ToastProvider><Inspector /></ToastProvider></StoreProvider>
+    </MemoryRouter>))
+    const details = host.querySelector<HTMLButtonElement>('button[aria-label="Fixture IPTV, IPTV provider. Open details"]')!
+    await act(async () => details.click())
+    const panel = host.querySelector<HTMLElement>('dialog[open] .xtream-detail')!
+    const toggle = panel.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    mockNative.saveSources.mockClear()
+    return { panel, toggle, profiles, current: () => store }
+  }
+
+  it('keeps provider availability unchanged on restore refusal and lets the same switch retry', async () => {
+    const { panel, toggle, profiles, current } = await openToggleFixture()
+    const lease = profiles.acquireProfileRestoreLease(profiles.getProfileOwnershipSnapshot())
+    expect(lease).not.toBeNull()
+    try {
+      await act(async () => { expect(await current().beginBackupSourceRestore(lease!)).toBe(true) })
+      await act(async () => toggle.click())
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
+      expect(current().xtreamSources[0]?.enabled).toBe(true)
+      expect(mockNative.saveSources).not.toHaveBeenCalled()
+      expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Could not change provider availability')
+      expect(host.textContent).not.toContain('Disabled Fixture IPTV')
+    } finally {
+      current().finishBackupSourceRestore(false, 'Restore stopped before writing.')
+      lease?.release()
+    }
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(panel.querySelector('[role="alert"]')).toBeNull()
+    expect(mockNative.saveSources).toHaveBeenCalledOnce()
+    expect(mockNative.saveSources.mock.calls[0]![0].xtreamSources[0]).toMatchObject({ id: 'toggle-fixture', enabled: false })
+  })
+
+  it('shows a refused source write inside provider details without claiming durable availability', async () => {
+    const { panel, toggle, current } = await openToggleFixture()
+    mockNative.saveSources.mockRejectedValueOnce(new Error('Sensitive failure details'))
+    await act(async () => toggle.click())
+    expect(current().storageNotice).toBe('save-failed')
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Recent changes to your sources could not be saved')
+    expect(panel.textContent).not.toContain('Provider configuration and credentials are saved')
+    expect(host.textContent).not.toContain('Sensitive failure details')
+    await act(async () => toggle.click())
+    expect(current().storageNotice).toBeNull()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(panel.querySelector('[role="alert"]')).toBeNull()
+    expect(mockNative.saveSources).toHaveBeenCalledTimes(2)
+  })
+
   it('retains the actual provider removal dialog on known native refusal and publishes only exact durable retry', async () => {
     const a: SavedXtreamSource = {
       id:'xt-removal-a',name:'Owned Provider',addedAt:1000,lastSuccess:1000,movies:0,series:0,

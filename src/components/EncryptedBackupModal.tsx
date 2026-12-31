@@ -8,6 +8,8 @@ import { useFocusTrap } from '../lib/useFocusTrap'
 import { ToastContext } from './Toast'
 import { StoreContext, type Library, type Prefs } from '../state/store'
 import { useProfiles } from '../state/profiles'
+import { parseCustomArtworkRecords } from '../state/customArtwork'
+import { OPDS_CATALOGS_STORAGE_KEY, parseOpdsCatalogues } from '../state/opdsCatalogs'
 import {
   BackupRestoreError,
   decryptBackupPayload,
@@ -65,6 +67,27 @@ type BackupOwner={
 }
 const OWNER_KEYS=['kinora.active_profile.v1','kinora.profiles.v1','kinora.parental_pin_secure.v1','kinora.parental_pin.v1'] as const
 const ownerChanged='The active profile or backup review changed. Start again in the current profile.'
+
+// A missing household section is not an empty one. Keep the original document
+// for export and use the restore readers to reject data they cannot admit.
+function exportSection(key: string, name: string, valid: (raw: string, data: unknown) => boolean) {
+  const failure = new Error(`${name} could not be read safely. No vault file was created.`)
+  const read = () => {
+    try { return localStorage.getItem(key) } catch { throw failure }
+  }
+  const raw = read()
+  let data: unknown = null
+  if (raw !== null) {
+    try { data = JSON.parse(raw) } catch { throw failure }
+    if (!valid(raw, data)) throw failure
+  }
+  return {
+    data,
+    verify() {
+      if (read() !== raw) throw new Error(`${name} changed. No vault file was created. Retry the export.`)
+    },
+  }
+}
 const ownersMatch=(a:BackupOwner,b:BackupOwner)=>a.profileId===b.profileId&&
   a.profileEpoch?.profileId===b.profileEpoch?.profileId&&a.profileEpoch?.epoch===b.profileEpoch?.epoch&&
   a.durable.every((value,index)=>value===b.durable[index])
@@ -273,7 +296,6 @@ export function EncryptedBackupModal({
       let bouquetData: unknown = null
       let xtreamFallbackData: unknown = null
       let smartCollectionsData: unknown = null
-      let customArtworkData: unknown = null
 
       const bqRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(getBouquetStorageKey(profileId)) : null
       if (bqRaw !== null) {
@@ -292,15 +314,14 @@ export function EncryptedBackupModal({
         if (smartCollectionsData === null) throw new Error('Current profile smart collections could not be backed up safely.')
       }
 
-      try {
-        const artRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.custom_artwork.v1') : null
-        if (artRaw) customArtworkData = JSON.parse(artRaw)
-      } catch {}
+      const artwork = exportSection('kinora.custom_artwork.v1', 'Custom artwork',
+        (_, data) => parseCustomArtworkRecords(data) !== null)
+      const opds = exportSection(OPDS_CATALOGS_STORAGE_KEY, 'OPDS catalogues',
+        raw => parseOpdsCatalogues(raw) !== null)
 
       let mediaServersData: unknown = null
       let podcastData: unknown = null
       let podcastProgressData: unknown = null
-      let opdsData: unknown = null
       let stalkerData: unknown = null
       let platformConfigData: KinoraBackupPayload['platformConfig'] = undefined
       let whatsNewSeenData: string[] | undefined = undefined
@@ -323,11 +344,6 @@ export function EncryptedBackupModal({
       try {
         const podProgRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId)) : null
         if (podProgRaw) podcastProgressData = JSON.parse(podProgRaw)
-      } catch {}
-
-      try {
-        const opdsRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.opds.catalogs.v1') : null
-        if (opdsRaw) opdsData = JSON.parse(opdsRaw)
       } catch {}
 
       try {
@@ -388,13 +404,13 @@ export function EncryptedBackupModal({
         bouquets: bouquetData,
         xtreamFallback: xtreamFallbackData,
         smartCollections: smartCollectionsData,
-        customArtwork: customArtworkData,
+        customArtwork: artwork.data,
         ...nativeConfiguration,
         mediaServers: mediaServersData,
         podcastSubscriptions: podcastData,
         podcastProgress: podcastProgressData,
         ...(localMusicPlaylists.length ? { localMusicPlaylists } : {}),
-        opdsCatalogs: opdsData,
+        opdsCatalogs: opds.data,
         readingProgress: readingProgressData,
         stalkerPortals: stalkerData,
         platformConfig: platformConfigData,
@@ -418,6 +434,8 @@ export function EncryptedBackupModal({
       const finishedSubtitle=readSubtitleAppearance(localStorage,profileId)
       if(finishedSubtitle.status!=='ready'||finishedSubtitle.raw!==subtitleAppearance.raw)
         throw new Error('Current profile subtitle appearance changed or is unavailable. No vault file was created. Retry the export.')
+      artwork.verify()
+      opds.verify()
       triggerBackupDownload(encryptedBuffer, 'kinora-vault')
       recordBackupHistory('export', APP_VERSION, `Download requested: ${Array.isArray(nativeConfiguration.savedSources) ? nativeConfiguration.savedSources.length + ' sources' : 'browser profile data (native configuration excluded)'} and ${backupLibrary.favourites.length} favourites`,operation.owner.profileId)
       toast('Encrypted backup download requested.')

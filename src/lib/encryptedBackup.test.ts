@@ -733,6 +733,54 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     expect(JSON.stringify(restoredServer)).not.toContain('[PROTECTED]')
   })
 
+  it.each(['invalid OPDS', 'invalid artwork', 'deselected', 'legacy'] as const)(
+    'validates the selected household catalogues and artwork before any write: %s', async mode => {
+      const opdsKey = 'kinora.opds.catalogs.v1'
+      const artKey = 'kinora.custom_artwork.v1'
+      const previous = new Map([[opdsKey, '[{"id":"old","name":"Old","url":"https://books.example.test/old"}]'], [artKey, '{ }']])
+      const values = new Map(previous)
+      const writes: string[] = []
+      const artwork = {
+        id: 'art-book', contentId: 'book:one', title: 'Book', artworkType: 'book-cover', aspectRatio: '2:3',
+        dataUrl: 'data:image/png;base64,AA==', fileName: 'cover.png', fileSize: 1, width: 1, height: 1,
+        mimeType: 'image/png', assignedAt: 1, updatedAt: 1,
+      }
+      const catalogue = { id: 'books', name: 'Books', url: 'https://books.example.test/catalogue' }
+      const selected = mode !== 'deselected'
+      const payload: KinoraBackupPayload = {
+        ...sampleRestorePayload, version: mode === 'legacy' ? 2 : 3,
+        opdsCatalogs: mode === 'invalid OPDS' || !selected ? [catalogue, { id: 'bad', title: 'Bad', feedUrl: catalogue.url }] : [catalogue],
+        customArtwork: mode === 'invalid artwork' || !selected ? { 'book:one': artwork, 'book:two': 'unreadable' } : { 'book:one': artwork },
+      }
+      const restore = executeTransactionalRestore(payload, {
+        restorePrefs: false, restoreLibrary: false, restoreSources: false, restoreBouquets: true,
+        restoreSmartCollections: false, restorePersonalMedia: false, restoreCustomArtwork: selected, restoreOpds: selected,
+      }, {
+        profileId: 'default', progressStorageKey: 'kinora.reading_progress.v1', aiVoiceStorageKey: 'voice',
+        storage: {
+          getItem: key => values.get(key) ?? null,
+          setItem: (key, value) => { writes.push(key); values.set(key, value) },
+          removeItem: key => { writes.push(key); values.delete(key) },
+        },
+        getPrefs: () => ({}), getLibrary: () => ({}), importPrefs: () => {}, importLibrary: () => {},
+        loadSources: async () => null, saveSources: async () => {},
+        getLocalLibraries: async () => [], saveLocalLibrary: async () => {}, deleteLocalLibrary: async () => {},
+        checkLocalPathsExist: async () => [], dvrGetConfig: async () => null, dvrSaveConfig: async () => {},
+        dvrGetRules: async () => [], dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+      })
+      if (mode.startsWith('invalid')) {
+        await expect(restore).rejects.toThrow(mode === 'invalid OPDS' ? /OPDS.*No changes were made/ : /artwork.*No changes were made/)
+        expect(writes).toEqual([])
+        expect(values).toEqual(previous)
+      } else {
+        await restore
+        expect(writes).toContain('kinora.bouquets.v1.default')
+        expect(values.get(opdsKey)).toBe(selected ? JSON.stringify([catalogue]) : previous.get(opdsKey))
+        expect(values.get(artKey)).toBe(selected ? JSON.stringify({ 'book:one': artwork }) : previous.get(artKey))
+      }
+    },
+  )
+
   it('leaves pre-existing playlists unchanged when deselected and rolls back a selected playlist restore on a later write failure', async () => {
     const playlistKey = 'kinora.local_music_playlists.v1.profile-a'
     const original = JSON.stringify([{ id: 'lp_old', name: 'Original', trackIds: ['la_1'] }])
@@ -740,7 +788,7 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
     const incoming: KinoraBackupPayload = {
       ...samplePayload,
       localMusicPlaylists: [{ id: 'lp_new', name: 'Restored', trackIds: ['la_2'] }],
-      opdsCatalogs: [{ id: 'fixture' }],
+      opdsCatalogs: [{ id: 'fixture', name: 'Fixture', url: 'https://books.example.test/opds' }],
     }
     const commonOptions: RestoreSelectionOptions = {
       restorePrefs: false, restoreLibrary: false, restoreSources: false, restoreBouquets: false,
@@ -1019,6 +1067,61 @@ describe('Encrypted Backup & Restore Engine (.kinorabackup)', () => {
       // A peer mutation is not ours to guess at or overwrite.
       expect(current[0]).toEqual(mode==='peer changed'?{...peer,scanIntervalHours:99}:peer)
     }
+  })
+
+  it.each(['artwork', 'OPDS'] as const)('preserves a late %s edit and refuses the shelf merge before publication', async section => {
+    const artKey = 'kinora.custom_artwork.v1'
+    const opdsKey = 'kinora.opds.catalogs.v1'
+    const changed = section === 'artwork' ? artKey : opdsKey
+    const other = changed === opdsKey ? artKey : opdsKey
+    const artwork = {
+      id: 'art-book', contentId: 'book:one', title: 'Book', artworkType: 'book-cover', aspectRatio: '2:3',
+      dataUrl: 'data:image/png;base64,AA==', fileName: 'cover.png', fileSize: 1, width: 1, height: 1,
+      mimeType: 'image/png', assignedAt: 1, updatedAt: 1,
+    }
+    const catalogue = { id: 'books', name: 'Books', url: 'https://books.example.test/catalogue' }
+    const peer = JSON.stringify(changed === artKey
+      ? { 'book:one': { ...artwork, title: 'Newer cover', updatedAt: 2 } }
+      : [{ ...catalogue, name: 'Newer catalogue' }])
+    const original = new Map([[artKey, '{ }'], [opdsKey, '[ ]']])
+    const values = new Map(original)
+    const shelf = vi.fn(() => true)
+    let folders: TransactionalRestoreLocalLib[] = []
+    let entered!: () => void, release!: () => void
+    const pending = new Promise<void>(resolve => { entered = resolve })
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const restore = executeTransactionalRestore({
+      ...sampleRestorePayload, personalMedia: { resources: [] },
+      customArtwork: { 'book:one': artwork }, opdsCatalogs: [catalogue],
+      localLibraries: [{ id: 'new-folder', name: 'New', folders: ['/fixture/new'], mediaType: 'movies' }],
+    }, {
+      restorePrefs: false, restoreLibrary: false, restoreSources: true, restoreBouquets: false,
+      restoreSmartCollections: false, restorePersonalMedia: true, restoreOpds: true, restoreCustomArtwork: true,
+    }, {
+      profileId: 'owner', progressStorageKey: 'progress', aiVoiceStorageKey: 'voice',
+      storage: { getItem: k => values.get(k) ?? null, setItem: (k, v) => { values.set(k, v) }, removeItem: k => { values.delete(k) } },
+      getPrefs: () => ({}), importPrefs: () => {}, getLibrary: () => ({}), importLibrary: () => {}, importPersonalMedia: shelf,
+      loadSources: async () => null, saveSources: async () => {}, requireLocalFolderWriteReceipt: true,
+      getLocalLibraries: async () => {
+        if (values.get(opdsKey) !== original.get(opdsKey)) { entered(); await wait }
+        return structuredClone(folders)
+      },
+      saveLocalLibrary: async lib => { folders = [...folders, lib]; return lib },
+      deleteLocalLibrary: async id => { folders = folders.filter(lib => lib.id !== id); return true },
+      checkLocalPathsExist: async paths => paths.map(() => true),
+      dvrGetConfig: async () => null, dvrSaveConfig: async () => {}, dvrGetRules: async () => [],
+      dvrSaveRule: async () => {}, dvrDeleteRule: async () => {},
+    })
+    await pending
+    expect(values.get(artKey)).toBe(JSON.stringify({ 'book:one': artwork }))
+    expect(values.get(opdsKey)).toBe(JSON.stringify([catalogue]))
+    values.set(changed, peer)
+    release()
+    await expect(restore).rejects.toMatchObject({ message: expect.stringContaining(section), rollbackComplete: false })
+    expect(shelf).not.toHaveBeenCalled()
+    expect(values.get(changed)).toBe(peer)
+    expect(values.get(other)).toBe(original.get(other))
+    expect(folders).toEqual([])
   })
 
   it.each(['identical', 'distinct edition'] as const)('refuses late reading progress drift before the irreversible shelf merge: %s', async mode => {

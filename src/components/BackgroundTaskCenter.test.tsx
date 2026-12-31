@@ -74,6 +74,48 @@ it('distinguishes duplicate task names by the visible running stage', async () =
   }
 })
 
+it.each(['essential', 'detailed', 'technical'] as const)('disambiguates matching progress names at %s detail without exposing hidden data', async (detail) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  let newest = ''
+  function Fixture() {
+    const { startTask, completeTask } = useBackgroundTasks()
+    return <>
+      <button type="button" id="start-matching" onClick={() => {
+        startTask('Catalogue update', 'Reading guide…', 25)
+        startTask('Other task', 'Preparing…', 70)
+        newest = startTask('Catalogue update', detail === 'essential' ? 'Reading playlist…' : 'Reading guide…')
+      }}>Start tasks</button>
+      <button type="button" id="finish-newest" onClick={() => completeTask(newest)}>Finish newest</button>
+      <BackgroundTaskTrigger detail={detail} />
+    </>
+  }
+  try {
+    await act(async () => root.render(<BackgroundTaskProvider><Fixture /></BackgroundTaskProvider>))
+    const click = (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click())
+    await click('#start-matching')
+    await click('.ds-task-btn')
+    const progress = () => [...host.querySelectorAll('.ds-task-item [role="progressbar"]')]
+      .map(bar => [bar.getAttribute('aria-label'), bar.getAttribute('aria-valuenow')])
+    const catalogue = detail === 'essential' ? 'Progress for Catalogue update' : 'Progress for Catalogue update: Reading guide…'
+    const other = detail === 'essential' ? 'Progress for Other task' : 'Progress for Other task: Preparing…'
+    expect(progress()).toEqual([
+      [`Active task 1 of 3. ${catalogue}`, null],
+      [other, '70'],
+      [`Active task 3 of 3. ${catalogue}`, '25'],
+    ])
+    if (detail === 'essential') expect(host.textContent).not.toMatch(/Reading|Preparing|Operation ID/)
+    await click('#finish-newest')
+    expect(progress()).toEqual([[other, '70'], [catalogue, '25']])
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('restores the opener on Back and never resurrects cleared background task history', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

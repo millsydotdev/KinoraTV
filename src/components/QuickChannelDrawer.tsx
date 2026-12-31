@@ -162,6 +162,7 @@ export function QuickChannelDrawer({
                   className="quick-channel-tune-btn"
                   onClick={() => onTune(c)}
                   aria-label={`Tune to ${c.number} ${clean}`}
+                  aria-current={isCurrent ? 'true' : undefined}
                 >
                   <ChannelMark channel={c} size={32} />
                   <div className="quick-channel-info">

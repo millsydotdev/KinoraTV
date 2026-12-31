@@ -65,7 +65,7 @@ export const FEATURE_FLAGS: FeatureFlagMeta[] = [
   {
     key: 'syncPlay',
     name: 'SyncPlay Watch Parties',
-    description: 'Synchronizes playback position, play/pause state, and rooms across connected windows on this device.',
+    description: 'Watch across local windows. Paired on-demand rooms require a compatible server and separate consent.',
     category: 'integrations',
     stability: 'beta',
     defaultValue: false,

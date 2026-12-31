@@ -2,6 +2,7 @@
 // Source inventory for original P01. Route declarations come from the existing
 // p01-route-census operator; this file adds source families and evidence joins.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -28,6 +29,12 @@ function importedSpecs(text) {
   const sideEffectPattern = /^\s*import\s*['"]([^'"]+)['"]/gm
   for (const match of text.matchAll(sideEffectPattern)) {
     found.push({ specifier: match[1], line: lineAt(text, match.index) })
+  }
+  // Include lazy screens and other literal dynamic imports in the source graph.
+  // A dependency edge is not evidence that the module was actually loaded.
+  const dynamicPattern = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
+  for (const match of text.matchAll(dynamicPattern)) {
+    found.push({ specifier: match[1], line: lineAt(text, match.index), kind: 'dynamic' })
   }
   return found
 }
@@ -65,7 +72,7 @@ function merge226Evidence(inventory, report) {
   const pending = (operator) => ({ status: 'pending', operator, reason: 'no exact-SHA browser receipt supplied' })
   const evidence = { '/education': pending(operator226), '/language': pending(operator226) }
   if (!report) return evidence
-  if (report.stamp !== inventory.snapshot.commit) {
+  if (!inventory.snapshot.commit || report.stamp !== inventory.snapshot.commit) {
     const stale = { status: 'stale', operator: operator226, reportSha: report.stamp ?? null, expectedSha: inventory.snapshot.commit }
     return { '/education': stale, '/language': stale }
   }
@@ -120,7 +127,7 @@ export function mergeRouteMountEvidence(inventory, report, report226 = null) {
     if (lessonAttempted) Object.assign(pending, lessonEvidence)
     return { evidence: pending, expectedRouteCount: routeRows.length, lessonOwnedBy226: lessonOwned, duplicateVisitPaths: [] }
   }
-  if (report.commit !== inventory.snapshot.commit) {
+  if (!inventory.snapshot.commit || report.commit !== inventory.snapshot.commit) {
     const stale = Object.fromEntries(censusRows.map((route) => [route.path, { status: 'stale', reportSha: report.commit ?? null, expectedSha: inventory.snapshot.commit }]))
     if (lessonAttempted) Object.assign(stale, lessonEvidence)
     return { evidence: stale, expectedRouteCount: routeRows.length, lessonOwnedBy226: lessonOwned, duplicateVisitPaths: [] }
@@ -196,12 +203,24 @@ export function buildProductionInventory(rootPath = root) {
   const trackedPaths = git(rootPath, ['ls-files', '-z']).split('\0').filter(Boolean)
   const tracked = new Set(trackedPaths)
   const treeOutput = execFileSync('git', ['-C', rootPath, 'ls-tree', '-r', '-z', 'HEAD'], { encoding: 'utf8' })
-  const headBlobs = new Map(treeOutput.split('\0').filter(Boolean).map((entry) => {
+  const sourceBlobs = new Map(treeOutput.split('\0').filter(Boolean).map((entry) => {
     const [metadata, source] = entry.split('\t')
     const [, type, blob] = metadata.split(' ')
     return [source, type === 'blob' ? blob : null]
   }))
-  const attachBlobs = (rows) => rows.map((row) => ({ ...row, sourceBlob: headBlobs.get(row.source ?? row.importer ?? row.declarationSource) ?? null }))
+  // The census reads working files. A changed checkout can still be inventoried,
+  // but its contents cannot be joined to an exact-commit browser receipt.
+  const changed = git(rootPath, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']).split('\0').filter(Boolean)
+  for (const source of changed) {
+    if (!source.startsWith('src/')) continue
+    if (tracked.has(source) && existsSync(path.join(rootPath, source))) {
+      sourceBlobs.set(source, git(rootPath, ['hash-object', '--', source]))
+    } else sourceBlobs.delete(source)
+  }
+  // Ignore generated evidence outside src, but reject untracked source inputs.
+  const untrackedSource = git(rootPath, ['ls-files', '--others', '--exclude-standard', '-z', '--', 'src/'])
+  const identity = changed.length || untrackedSource ? { commit: null, tree: null, baseCommit: commit, baseTree: tree } : { commit, tree }
+  const attachBlobs = (rows) => rows.map((row) => ({ ...row, sourceBlob: sourceBlobs.get(row.source ?? row.importer ?? row.declarationSource) ?? null }))
   const textByPath = new Map()
   const read = (source) => {
     if (!textByPath.has(source)) textByPath.set(source, readFileSync(path.join(rootPath, source), 'utf8'))
@@ -234,7 +253,7 @@ export function buildProductionInventory(rootPath = root) {
     const text = read(source)
     const rows = importedSpecs(text).map((item) => {
       const resolved = resolveTrackedImport(source, item.specifier, tracked)
-      return { importer: source, ...item, resolved }
+      return { importer: source, kind: 'static', ...item, resolved }
     })
     imports.set(source, rows)
     importEdges.push(...rows.filter((row) => row.resolved))
@@ -246,7 +265,8 @@ export function buildProductionInventory(rootPath = root) {
     importGraph.get(edge.importer).push(edge.resolved)
   }
   const reachable = new Set(['src/App.tsx'])
-  const pendingSources = ['src/App.tsx']
+  for (const route of routes) if (route.source) reachable.add(route.source)
+  const pendingSources = [...reachable]
   while (pendingSources.length) {
     const source = pendingSources.pop()
     for (const target of importGraph.get(source) ?? []) {
@@ -256,7 +276,6 @@ export function buildProductionInventory(rootPath = root) {
       }
     }
   }
-  for (const route of routes) if (route.source) reachable.add(route.source)
 
   const screenModules = screenPaths.map((source) => {
     const bindings = routes.filter((route) => route.source === source).map((route) => route.sourceId)
@@ -274,7 +293,9 @@ export function buildProductionInventory(rootPath = root) {
     }
   })
 
-  const componentImporters = new Map()
+  const componentImporters = new Map(sourceFiles
+    .filter(source => source.startsWith('src/components/') && source.endsWith('.tsx'))
+    .map(source => [source, new Set()]))
   const styleImporters = new Map()
   for (const edge of importEdges) {
     if (edge.resolved.startsWith('src/components/')) {
@@ -294,6 +315,7 @@ export function buildProductionInventory(rootPath = root) {
     sourceDisposition: tracked.has(source) ? 'present' : 'broken',
     directImporters: [...importers].sort(),
     shared: importers.size > 1,
+    importObserved: importers.size > 0,
     runtimeAcceptance: 'awaiting_acceptance',
     visualAcceptance: 'awaiting_acceptance',
     nativeAcceptance: 'awaiting_acceptance',
@@ -314,8 +336,8 @@ export function buildProductionInventory(rootPath = root) {
   const featureKeys = [...featureText.matchAll(/^\s*key:\s*'([^']+)'/gm)].map((match) => match[1])
   const conditionalMounts = []
   const jsxConditionalMounts = []
-  const featureCalls = /useFeatureFlag\(\s*'([^']+)'\s*\)/g
-  for (const source of trackedPaths.filter((file) => /^src\/(?:App\.tsx|screens\/.*\.(?:tsx|ts))$/.test(file) && !file.endsWith('.test.tsx'))) {
+  const featureCalls = /\b(?:useFeatureFlag|isFeatureEnabled)\(\s*['"]([^'"]+)['"]\s*\)/g
+  for (const source of sourceFiles) {
     const text = read(source)
     for (const match of text.matchAll(featureCalls)) {
       conditionalMounts.push({ ...sourceRecord('feature-flag-use', source, lineAt(text, match.index), match[1]), flag: match[1], flagDefined: featureKeys.includes(match[1]) })
@@ -406,7 +428,7 @@ export function buildProductionInventory(rootPath = root) {
 
   return {
     schema: 'kinora-p01-production-inventory/v1',
-    snapshot: { commit, tree, applicationVersion: routeCensus.applicationVersion },
+    snapshot: { ...identity, applicationVersion: routeCensus.applicationVersion },
     routeOperator: p01RouteOperator,
     evidenceScope: 'Static source inventory only. No route mount, visual, native, device, or owner acceptance is inferred.',
     conditionalCoverage: 'Includes explicit useFeatureFlag and DEV gates plus line-local JSX &&/? conditions. Multiline and indirect state-driven mounts remain pending runtime/source-graph review.',
@@ -424,6 +446,8 @@ export function buildProductionInventory(rootPath = root) {
       fallback: routeCensus.fallbackCount,
     },
     routes: attachBlobs(routes),
+    imports: attachBlobs(importEdges),
+    modules: attachBlobs(sourceFiles.map(source => ({ source }))),
     screenModules: attachBlobs(screenModules),
     conditionalMounts: attachBlobs(conditionalMounts),
     jsxConditionalMounts: attachBlobs(jsxConditionalMounts),
@@ -461,6 +485,101 @@ export function buildProductionInventory(rootPath = root) {
   }
 }
 
+// The fast pre-install census has no npm prerequisites. The operator that
+// joins the built preview also has Vite, so walk its real TS/JSX syntax here.
+// Source ancestry gives candidates for review, never mounted-state receipts.
+export async function buildSourceDetails(inventory, rootPath = root) {
+  const { parseSync } = await import('vite')
+  const controls = [], conditional = [], native = [], preferences = []
+  const modules = new Map(inventory.modules.map(row => [row.source, row]))
+  const routes = new Map()
+  const edges = new Map()
+  for (const { importer, resolved } of inventory.imports) {
+    if (!edges.has(importer)) edges.set(importer, [])
+    edges.get(importer).push(resolved)
+  }
+  for (const route of inventory.routes.filter(row => row.kind === 'production' && row.source)) {
+    const pending = new Set([route.source])
+    for (const source of pending) {
+      if (!routes.has(source)) routes.set(source, [])
+      routes.get(source).push(route.path)
+      for (const next of edges.get(source) ?? []) if (modules.has(next)) pending.add(next)
+    }
+  }
+  for (const [source, { sourceBlob }] of modules) {
+    const text = readFileSync(path.join(rootPath, source), 'utf8')
+    // Reject a changed preimage between census and parsing. Project source
+    // files are UTF-8 with LF endings, as required by .gitattributes.
+    const actualBlob = createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex')
+    assert.equal(actualBlob, sourceBlob, `Source changed during inventory: ${source}`)
+    const syntax = parseSync(source, text)
+    assert.equal(syntax.errors.length, 0, `Cannot inventory invalid syntax in ${source}`)
+    const excerpt = node => text.slice(node.start, node.end).replace(/\s+/g, ' ').slice(0, 200)
+    const lineStarts = [0]
+    for (const match of text.matchAll(/\n/g)) lineStarts.push(match.index + 1)
+    function record(node, kind, context) {
+      let low = 0, high = lineStarts.length
+      while (low + 1 < high) {
+        const mid = (low + high) >>> 1
+        if (lineStarts[mid] <= node.start) low = mid
+        else high = mid
+      }
+      const column = node.start - lineStarts[low] + 1
+      return { ...sourceRecord(kind, source, low + 1, String(column)), column, sourceBlob,
+        owner: context.owner, routes: routes.get(source) ?? [], condition: context.condition }
+    }
+    function visit(node, context) {
+      if (!node?.type) return
+      const { type } = node
+      if (type === 'FunctionDeclaration' || type === 'FunctionExpression' || type === 'ArrowFunctionExpression') {
+        context = { ...context, owner: node.id?.name ?? context.binding ?? context.owner, binding: null }
+      }
+      if (type === 'VariableDeclarator') context = { ...context, binding: node.id?.name }
+      if (type === 'CallExpression') {
+        const fn = node.callee.name ?? node.callee.property?.name
+        const arg = node.arguments[0]
+        const literal = typeof arg?.value === 'string' ? arg.value : null
+        if (fn === 'createPortal') context = { ...context, portal: true }
+        if (fn === 'invoke' && source === 'src/lib/native.ts') {
+          native.push({ ...record(node, 'bridge-call', context), command: literal, dynamic: literal === null })
+        }
+        if (fn === 'setPref') preferences.push({ ...record(node, 'preference', context), key: literal, dynamic: literal === null })
+      }
+      if (type === 'JSXOpeningElement') {
+        const element = excerpt(node.name)
+        const attrs = new Map(node.attributes.filter(a => a.type === 'JSXAttribute').map(a => [a.name.name, a.value]))
+        const handler = ['onClick', 'onChange', 'onSelect', 'onSubmit', 'onPress'].find(key => attrs.has(key))
+        if (handler || ['button', 'a', 'input', 'select', 'textarea', 'Link', 'NavLink', 'Switch'].includes(element)) {
+          const value = attrs.get(handler)?.expression
+          const to = attrs.get('to') ?? attrs.get('href')
+          controls.push({ ...record(node, 'control', context), element,
+            handler: value?.type === 'Identifier' ? value.name : handler ? 'inline_or_expression' : null,
+            event: handler ?? null, id: attrs.get('id')?.value ?? null,
+            destination: typeof to?.value === 'string' && to.value.startsWith('/') ? to.value : null,
+            disabledWhen: attrs.has('disabled') ? (attrs.get('disabled') ? excerpt(attrs.get('disabled')) : 'true') : null })
+        }
+        if (context.condition && /^[A-Z]/.test(element)) {
+          conditional.push({ ...record(node, 'mount', context), element, portal: context.portal })
+        }
+      }
+      for (const [key, child] of Object.entries(node)) {
+        if (!child || typeof child !== 'object') continue
+        let branch = context
+        if (type === 'LogicalExpression' && key === 'right') {
+          branch = { ...context, condition: `${excerpt(node.left)} ${node.operator}` }
+        } else if ((type === 'ConditionalExpression' || type === 'IfStatement') && (key === 'consequent' || key === 'alternate')) {
+          branch = { ...context, condition: (key === 'alternate' ? 'else ' : '') + excerpt(node.test) }
+        }
+        if (Array.isArray(child)) for (const item of child) visit(item, branch)
+        else visit(child, branch)
+      }
+    }
+    visit(syntax.program, { owner: null, condition: null, portal: false })
+  }
+  return { scope: 'Static syntax only. Routes are possible import ancestors including type imports, not runtime reachability. Indirect handlers, renderer ownership and native outcomes require separate proof.',
+    controls, conditional, native, preferences }
+}
+
 export { merge226Evidence }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -469,6 +588,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const report = reportIndex >= 0 ? JSON.parse(readFileSync(process.argv[reportIndex + 1], 'utf8')) : null
   const mountIndex = process.argv.indexOf('--route-mount-report')
   const mountReport = mountIndex >= 0 ? JSON.parse(readFileSync(process.argv[mountIndex + 1], 'utf8')) : null
+  if (mountReport || process.argv.includes('--source-details')) inventory.sourceDetails = await buildSourceDetails(inventory)
   const mounted = mergeRouteMountEvidence(inventory, mountReport, report)
   inventory.routes = inventory.routes.map((route) => ({
     ...route,

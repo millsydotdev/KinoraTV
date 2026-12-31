@@ -2,6 +2,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import {
   DEFAULT_METADATA_CONFIG,
+  MetadataSeriesSearchError,
   MetadataProviderRequestError,
   RichSeriesResolutionError,
   TvmazeSeriesSearchError,
@@ -381,6 +382,60 @@ describe('Metadata Providers & Privacy Guards', () => {
     expect(fetch.mock.calls.every(([url])=>url.includes('/find/tt1234567'))).toBe(true)
   })
 
+  it('does not dispatch a queued TMDB identifier lookup after opt-out', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-key' })
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValue(null)
+    const queued = searchExactArtworkMetadata('movie', 'tt1234567')
+    await saveMetadataConfig({ ...loadMetadataConfig(), tmdbEnabled: false })
+    expect(await queued).toEqual([])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('retires a TVmaze exact match before image lookup across disabled and re-enabled consent', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
+    let release!: (raw: string) => void
+    const held = new Promise<string>(resolve => { release = resolve })
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValue(null).mockReturnValueOnce(held)
+    const lookup = searchExactArtworkMetadata('series', 'tt1234567')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    await saveMetadataConfig({ ...loadMetadataConfig(), tvmazeEnabled: false })
+    await saveMetadataConfig({ ...loadMetadataConfig(), tvmazeEnabled: true })
+    release(JSON.stringify({ id: 3, name: 'Fixture', externals: { imdb: 'tt1234567' }, image: { original: 'https://static.tvmaze.com/fixture.jpg' } }))
+    expect(await lookup).toEqual([])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('keeps TVDB login tests separate and retires movie authorization when a same-length subscriber PIN changes', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvdbEnabled: true, tvdbApiKey: 'fixture-tvdb', tvdbPin: '1111' })
+    const post = vi.spyOn(native, 'postMetadata')
+      .mockResolvedValueOnce('{"data":{"token":"first-fixture"}}')
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('{"data":{"token":"second-fixture"}}')
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValue('{"data":[]}')
+    await tvdbProvider.searchMovie('Fixture Movie')
+    await tvdbProvider.searchMovie('Fixture Movie')
+    expect(post).toHaveBeenCalledOnce()
+    expect((await tvdbProvider.testConnection('fixture-tvdb', '2222')).ok).toBe(false)
+    await saveMetadataConfig({ ...loadMetadataConfig(), tvdbPin: '3333' })
+    await tvdbProvider.searchMovie('Fixture Movie')
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(fetch.mock.calls.map(([, authorization]) => authorization)).toEqual([
+      'Bearer first-fixture', 'Bearer first-fixture', 'Bearer second-fixture',
+    ])
+  })
+
+  it('does not publish a held episode still after provider opt-out', async () => {
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
+    let release!: (raw: string) => void
+    const held = new Promise<string>(resolve => { release = resolve })
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockReturnValueOnce(held)
+    const still = searchEpisodeStill('Fixture Series', 1, 2)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    await saveMetadataConfig({ ...loadMetadataConfig(), tvmazeEnabled: false })
+    release(JSON.stringify({ _embedded: { episodes: [{ season: 1, number: 2, image: { original: 'https://static.tvmaze.com/episode.jpg' } }] } }))
+    expect(await still).toBeNull()
+  })
+
   it('rejects a TVmaze external result with a different IMDb identity without image requests', async () => {
     await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvmazeEnabled: true })
     const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValue(JSON.stringify({ id:3,name:'Wrong',externals:{imdb:'tt7654321'} }))
@@ -720,6 +775,59 @@ describe('Metadata Providers & Privacy Guards', () => {
     await expect(searchSeriesMetadataWithTvmazeStatus('Fixture Show')).resolves.toEqual({ results: [], tvmazeFailure: null, retired: false })
   })
 
+  it('keeps TVDB-only aggregate failure distinct from successful empty and retired results', async () => {
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tvdbEnabled: true,
+      tvdbApiKey: 'fixture-only-tvdb-series-key',
+      seriesProviderPriority: ['tvdb'],
+    })
+    vi.spyOn(native, 'postMetadata').mockResolvedValue('{"data":{"token":"fixture-only-series-token"}}')
+    const fetch = vi.spyOn(native, 'fetchMetadata').mockResolvedValueOnce(null)
+    const failure = await searchSeriesMetadataWithTvmazeStatus('Fixture Series').catch((value: unknown) => value)
+    expect(failure).toBeInstanceOf(MetadataSeriesSearchError)
+    expect(failure).toMatchObject({
+      providerFailures: [{ provider: 'tvdb', operation: 'searchSeries', code: 'request_failed' }],
+    })
+    expect(String(failure)).not.toContain('fixture-only-series-token')
+    expect(String(failure)).not.toContain('thetvdb.com')
+
+    fetch.mockResolvedValueOnce('{"data":[]}')
+    await expect(searchSeriesMetadataWithTvmazeStatus('Fixture Series'))
+      .resolves.toEqual({ results: [], tvmazeFailure: null, retired: false })
+
+    let resolveRequest!: (value: string | null) => void
+    fetch.mockImplementationOnce(() => new Promise(resolve => { resolveRequest = resolve }))
+    const pending = searchSeriesMetadataWithTvmazeStatus('Fixture Series')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvdbEnabled: false, seriesProviderPriority: ['tvdb'] })
+    await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tvdbEnabled: true,
+      tvdbApiKey: 'fixture-only-tvdb-series-key', seriesProviderPriority: ['tvdb'] })
+    resolveRequest(null)
+    await expect(pending).resolves.toEqual({ results: [], tvmazeFailure: null, retired: true })
+  })
+
+  it('retains both current TVmaze and TVDB failures when neither provider finds a result', async () => {
+    await saveMetadataConfig({
+      ...DEFAULT_METADATA_CONFIG,
+      tvmazeEnabled: true,
+      tvdbEnabled: true,
+      tvdbApiKey: 'fixture-only-tvdb-series-key',
+      seriesProviderPriority: ['tvmaze', 'tvdb'],
+    })
+    vi.spyOn(native, 'postMetadata').mockResolvedValue('{"data":{"token":"fixture-only-series-token"}}')
+    vi.spyOn(native, 'fetchMetadata').mockResolvedValue(null)
+    const failure = await searchSeriesMetadataWithTvmazeStatus('Fixture Series').catch((value: unknown) => value)
+    expect(failure).toBeInstanceOf(TvmazeSeriesSearchError)
+    expect(failure).toMatchObject({
+      tvmazeFailure: { provider: 'tvmaze', operation: 'searchSeries', code: 'request_failed' },
+      providerFailures: [
+        { provider: 'tvmaze', operation: 'searchSeries', code: 'request_failed' },
+        { provider: 'tvdb', operation: 'searchSeries', code: 'request_failed' },
+      ],
+    })
+  })
+
   it('returns successful series fallback results with partial TVmaze failure details', async () => {
     await saveMetadataConfig({
       ...DEFAULT_METADATA_CONFIG,
@@ -810,6 +918,23 @@ describe('Metadata Providers & Privacy Guards', () => {
     await saveMetadataConfig({ ...DEFAULT_METADATA_CONFIG, tmdbEnabled: true, tmdbApiKey: 'fixture-only-tmdb-key' })
     vi.spyOn(native, 'fetchMetadata').mockResolvedValue(null)
     await expect(searchMovieMetadata('Fixture Film')).resolves.toEqual([])
+  })
+
+  it('does not continue a retired movie query into a newly configured fallback after a typed failure', async () => {
+    const config = {
+      ...DEFAULT_METADATA_CONFIG,
+      tmdbEnabled: true, tmdbApiKey: 'fixture-tmdb',
+      tvdbEnabled: true, tvdbApiKey: 'fixture-tvdb',
+    }
+    await saveMetadataConfig(config)
+    const fallback = vi.spyOn(tvdbProvider, 'searchMovie').mockResolvedValueOnce([])
+    let fail!: (error: Error) => void
+    vi.spyOn(tmdbProvider, 'searchMovie').mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const held = searchMovieMetadata('Fixture')
+    await saveMetadataConfig({ ...config, tvdbApiKey: 'fixture-new' })
+    fail(new MetadataProviderRequestError('request_failed', { provider: 'tmdb', operation: 'searchMovie' }))
+    await expect(held).resolves.toEqual([])
+    expect(fallback).not.toHaveBeenCalled()
   })
 
   it('continues to an enabled TVDB provider when TMDB search fails', async () => {

@@ -13,7 +13,7 @@ import type { Channel, Collection, Library, Programme, Progress, Ref, Source, St
 import {
   IngestError, disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
-  removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
+  removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, bindRemoteMediaOwner, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources, beginSeriesEvaluation, retireSeriesEvaluation,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
@@ -55,7 +55,7 @@ import { PlaybackProvider } from './playbackContext'
 import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync, type RemoteMembershipBatchOutcome } from '../lib/clientSync'
 import { migrateCurrentCatchupIdentity, type CatchupOwnerReceipt } from '../lib/xtreamCatchupIdentity'
 import { ownedStalkerReport, publishOwnedStalkerVod, retireOwnedStalkerVod, currentOwnedStalkerPublication, retainOwnedStalkerSources } from '../lib/stalker'
-import { emptyOnboardingRecord, loadOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
+import { emptyOnboardingRecord, loadOnboardingRecord, persistOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
 
 export type { Collection, Library, Progress, Ref, XtreamTitle }
 
@@ -301,7 +301,18 @@ export function demoLibrary(now: number): Library {
   }
 }
 
-interface SourcesState { sources: Source[] }
+const sampleSourcesKey = 'kinora.sources.v1'
+function readSampleSources(): { raw: string | null | undefined; sources: Source[] } {
+  try {
+    const raw = localStorage.getItem(sampleSourcesKey)
+    if (raw === null) return { raw, sources: [] }
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.sources) && parsed.sources.every((s: Source) => typeof s?.id === 'string')) {
+      return { raw, sources: parsed.sources }
+    }
+  } catch { /* An unreadable snapshot cannot authorize a replacement. */ }
+  return { raw: undefined, sources: [] }
+}
 
 function load<T>(key: string, fallback: () => T): T {
   try {
@@ -523,7 +534,7 @@ function useStoreValue(
   initialXtreamCatalogue: Partial<XtreamCatalogueState> = { movies: [], series: [] },
   initialStreamFailures?: Map<string, StreamFailure> | Record<string, StreamFailure>,
 ) {
-  const { activeProfile, isKidsMode, profiles, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
+  const { activeProfile, isKidsMode, profiles, remoteProjection, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
   const liveProfileIds = useRef(new Set(profiles.map(({ id }) => id)))
   liveProfileIds.current = new Set(profiles.map(({ id }) => id))
   const profileId = activeProfile?.id ?? 'default'
@@ -801,32 +812,40 @@ function useStoreValue(
   const preserveLegacyConfiguration = useCallback((configured: boolean) => {
     if (!canWriteProfileOwner()) return
     if (!configured || profileId !== 'default' || typeof localStorage === 'undefined') return
-    let current = emptyOnboardingRecord()
+    let value: OnboardingRecord
     try {
-      if (localStorage.getItem(ONBOARDING_LEGACY_KEY)) return
-      current = loadOnboardingRecord(localStorage, profileId)
-      if (current.status !== 'not_started' || current.legacyConfigured || current.path || current.startedAt !== null || current.interests.length > 0) return
-      const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(migrated))
-      setSetupState({ profileId, value: migrated })
+      if (localStorage.getItem(ONBOARDING_LEGACY_KEY) !== null) return
+      const previous = localStorage.getItem(onboardingStorageKey(profileId))
+      if (!canWriteProfileOwner()) return
+      if (previous === null) {
+        // Even the first write may have been refused. Carry the detected
+        // configuration into the retry instead of replaying an empty setup.
+        value = loadOnboardingRecord(localStorage, profileId, Date.now(), true)
+      } else {
+        const current = loadOnboardingRecord(localStorage, profileId)
+        if (current.status !== 'not_started' || current.legacyConfigured || current.path || current.startedAt !== null || current.interests.length > 0) return
+        const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
+        if (!canWriteProfileOwner()) return
+        value = persistOnboardingRecord(localStorage, profileId, current, migrated, canWriteProfileOwner)
+      }
     } catch {
-      setSetupState((state) => {
-        const value = state.profileId === profileId ? state.value : current
-        return { profileId, value: { ...value, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: value.status, persistence: 'failed' } }
-      })
+      // An unreadable checkpoint gives us no safe value to retry over.
+      value = { ...emptyOnboardingRecord(), status: 'recovery_required', recoveryIssue: 'storage_unavailable', persistence: 'failed' }
     }
+    if (!canWriteProfileOwner()) return
+    setupRecordsRef.current.set(profileId, value)
+    setSetupState({ profileId, value })
   }, [profileId, canWriteProfileOwner])
   // Leaving Setup can discard private form data. Confirm the exact checkpoint
   // before publishing success on the first attempt as well as on recovery.
   const commitSetupCheckpoint = useCallback((next: OnboardingRecord): boolean => {
-    const key = onboardingStorageKey(profileId)
-    const raw = JSON.stringify(next)
-    localStorage.setItem(key, raw)
-    if (localStorage.getItem(key) !== raw) throw new Error('Setup checkpoint was not confirmed')
-    if (!canWriteProfileOwner()) return false
-    setupRecordsRef.current.set(profileId, next)
-    setSetupState({ profileId, value: next })
-    return true
+    const current = setupRecordsRef.current.get(profileId)
+    if (!current || current.recoveryIssue === 'storage_conflict' || !canWriteProfileOwner()) return false
+    const value = persistOnboardingRecord(localStorage, profileId, current, next, canWriteProfileOwner)
+    if (!canWriteProfileOwner() || setupRecordsRef.current.get(profileId) !== current) return false
+    setupRecordsRef.current.set(profileId, value)
+    setSetupState({ profileId, value })
+    return value.persistence === 'durable'
   }, [profileId, canWriteProfileOwner])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
     if (!canWriteProfileOwner()) return false
@@ -839,15 +858,7 @@ function useStoreValue(
       setSetupState({ profileId, value })
       return true
     }
-    try {
-      return commitSetupCheckpoint({ ...next, persistence: 'durable' })
-    } catch {
-      if (!canWriteProfileOwner()) return false
-      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: next.status, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-      return false
-    }
+    return commitSetupCheckpoint({ ...next, persistence: 'durable' })
   }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupCheckpoint])
   // A retried terminal checkpoint must retire the same private form data
   // as a successful first attempt. A pause or failed write stays resumable.
@@ -862,14 +873,7 @@ function useStoreValue(
     const current = setupState.profileId === profileId ? setupState.value : setup
     if (current.recoveryIssue !== 'persistence_failed' || setupRecordsRef.current.get(profileId) !== current) return
     const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
-    try {
-      commitSetupRecovery(next)
-    } catch {
-      if (!canWriteProfileOwner()) return
-      const value = { ...current, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-    }
+    commitSetupRecovery(next)
   }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupRecovery])
   const resetSetup = useCallback(() => {
     if (!canWriteProfileOwner()) return
@@ -881,17 +885,10 @@ function useStoreValue(
       clearSetupDraft()
       return
     }
-    try {
-      commitSetupRecovery(next)
-    } catch {
-      if (!canWriteProfileOwner()) return
-      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: 'not_started' as const, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-    }
+    commitSetupRecovery(next)
   }, [profileId, canWriteProfileOwner, clearSetupDraft, commitSetupRecovery])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
-  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }), undefined, canWriteProfileOwner)
+  const [src, setSrc] = useState(readSampleSources)
 
   // Imported playlists: saved by Rust (sources.rs), never in localStorage. Restored once at start.
   const [playlists, publishPlaylists] = useState<PlaylistSource[]>(() => {
@@ -1096,7 +1093,16 @@ function useStoreValue(
   const [knownProviderCatalogues, setKnownProviderCatalogues] = useState(
     () => new Set(initialXtreamSources.map((source) => source.id)),
   )
+  // Retire the old projection even if no eligible provider data arrives.
+  // Bind separately from updates so in-flight writes cannot block a switch.
   const remoteMediaPublication = useRef(Promise.resolve())
+  const remoteMediaBinding = useRef<Promise<number | null>>(Promise.resolve(null))
+  const mediaOwnerKey = clientSync.status === 'connected' ? null : JSON.stringify([profileId, activeProfile?.createdAt, isKidsMode])
+  useLayoutEffect(() => {
+    remoteMediaPublication.current = Promise.resolve()
+    remoteMediaBinding.current = remoteProjection?.suspended ? Promise.resolve(null) : bindRemoteMediaOwner(mediaOwnerKey)
+  }, [renderedWriteOwner, mediaOwnerKey, remoteProjection])
+  useLayoutEffect(() => () => { void bindRemoteMediaOwner(null) }, [])
   // A station grant is in-memory only, exact source channel object + profile
   // generation. A refresh/reclassification/removal retires the old object;
   // an A→B→A URL or profile transition cannot revive a captured grant.
@@ -2834,22 +2840,33 @@ function useStoreValue(
   }, [days, today, clientSync.status])
 
   useEffect(() => {
-    if (clientSync.status === 'connected' || !providerConfigKnown || storageNotice === 'unreadable' || storageNotice === 'newer-version') return
+    if (remoteProjection?.suspended || clientSync.status === 'connected' || !providerConfigKnown || storageNotice === 'unreadable' || storageNotice === 'newer-version') return
     // This IPC replaces the whole server media list. A missing catalogue is
     // not a verified empty one; retain the last good snapshot until reads
     // succeed or the user explicitly disables/removes the uncertain source.
     if (xtreamSources.some((source) => source.enabled !== false && (source.connectionUnknown || !knownProviderCatalogues.has(source.id)))) return
-    const catalogue = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
+    const browsable = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
+    // The remote server exposes this projection to paired agents. A shared
+    // provider catalogue must not bypass the active profile's Kids policy.
+    const catalogue = isKidsMode ? {
+      ...browsable,
+      movies: filterKidSafeXtreamTitles(browsable.movies, true),
+      series: filterKidSafeXtreamTitles(browsable.series, true),
+    } : browsable
     const items = [
       ...catalogue.movies.slice(0,1500).map(projectPairedXtreamMedia),
       ...catalogue.series.slice(0,1500).map(projectPairedXtreamMedia),
     ]
     let current = true
+    const binding = remoteMediaBinding.current
     remoteMediaPublication.current = remoteMediaPublication.current.catch(() => {}).then(async () => {
-      if (current) await updateRemoteMedia(items)
+      const generation = await binding
+      if (current && binding === remoteMediaBinding.current && canWriteProfileOwner()) {
+        await updateRemoteMedia(items, generation)
+      }
     })
     return () => { current = false }
-  }, [xtreamCatalogue, xtreamSources, clientSync.status, providerConfigKnown, storageNotice, knownProviderCatalogues])
+  }, [xtreamCatalogue, xtreamSources, clientSync.status, providerConfigKnown, storageNotice, knownProviderCatalogues, isKidsMode, renderedWriteOwner, mediaOwnerKey, remoteProjection])
 
   const clientEpgByChannel = useMemo(() => {
     const map = new Map<string, Programme[]>()
@@ -3606,6 +3623,20 @@ function useStoreValue(
   const persistCheckedProfilePrefs = useCallback((value: Prefs | ((previous: Prefs) => Prefs), lease?: ProfileRestoreLease) =>
     writeCheckedProfilePrefs(value, lease) === 'saved', [writeCheckedProfilePrefs])
 
+  // Sample actions are synchronous local edits. Publish only after verifying
+  // the exact write, without overwriting a newer snapshot from another view.
+  const saveSamples = useCallback((sources: Source[]) => {
+    if (!demoActive || !canPublishProfileRestore() || src.raw === undefined) return false
+    try {
+      if (localStorage.getItem(sampleSourcesKey) !== src.raw) return false
+      const raw = JSON.stringify({ sources })
+      localStorage.setItem(sampleSourcesKey, raw)
+      if (localStorage.getItem(sampleSourcesKey) !== raw || !canPublishProfileRestore()) return false
+      setSrc({ raw, sources })
+      return true
+    } catch { return false }
+  }, [demoActive, canPublishProfileRestore, src.raw])
+
   const actions = useMemo(() => ({
     toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') =>
       setSavedMembershipChecked('favourites', ref, action === 'toggle' ? 'toggle' : action === 'add'),
@@ -4010,11 +4041,16 @@ function useStoreValue(
       return true
     },
     resetPrefs: () => setPrefs(defaultPrefs),
-    addSource: (s: Source) => setSrc((x) => ({ ...x, sources: [...x.sources, s] })),
-    removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
-    queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
-    resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, sampleModeAvailable, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
+    addSource: (s: Source) => !src.sources.some(row => row.id === s.id) && saveSamples([...src.sources, s]),
+    removeSource: (id: string) => src.sources.filter(row => row.id === id).length === 1 &&
+      saveSamples(src.sources.filter(row => row.id !== id)),
+    resetSampleSource: (id: string) => {
+      const sample = demoSources(Date.now()).find(row => row.id === id)
+      if (!sample || src.sources.filter(row => row.id === id).length !== 1) return false
+      return saveSamples(src.sources.map(row => row.id === id ? sample : row))
+    },
+    resetSources: () => saveSamples(demoSources(Date.now())),
+  }), [demoActive, sampleModeAvailable, profileId, prefs, setLibrary, setPrefs, src, saveSamples, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])

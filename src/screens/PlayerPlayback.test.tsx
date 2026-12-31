@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Playback for playlist channels, driven in a DOM with the native commands and hls.js faked. Media
 // events are dispatched by hand: real decoding is covered by the native smoke tests instead.
-import { act, useRef } from 'react'
+import { act, Fragment, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,11 @@ import { IngestError, type OpenedStream, type PlaylistChannel, type Recording } 
 import { createSource, type PlaylistSource } from '../state/playlists'
 import { StoreProvider, type XtreamSource, type XtreamTitle } from '../state/store'
 import { Player } from './Player'
+import { setFeatureFlag } from '../lib/featureFlags'
+import { clientSyncManager } from '../lib/clientSync'
+import { syncPlayManager } from '../lib/syncPlay'
+import { ProfileProvider } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { mediaServerManager, type MediaServerItem, type MediaServerPlaybackSession } from '../lib/mediaServer'
 import { NATIVE_HLS_STARTUP_SEEK_GRACE_MS } from '../lib/nativeHlsStartupSeek'
 
@@ -137,20 +142,21 @@ function Navigator() {
   go = useNavigate()
   return null
 }
-async function mount(path: string, playlists: PlaylistSource[] = [source], xtream?: { sources: XtreamSource[]; movies: XtreamTitle[] }) {
+async function mount(path: string, playlists: PlaylistSource[] = [source], xtream?: { sources: XtreamSource[]; movies: XtreamTitle[] }, withProfiles = false) {
+  const Profiles = withProfiles ? ProfileProvider : Fragment
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={[path]}>
+      <MemoryRouter initialEntries={[path]}><Profiles>
         <StoreProvider initialPlaylists={playlists} initialDemo={playlists.length === 0} initialXtreamSources={xtream?.sources} initialXtreamCatalogue={xtream ? { movies: xtream.movies, series: [] } : undefined}>
           <ToastProvider>
             <Navigator />
             <Routes><Route path="/watch/:ref" element={<Player />} /><Route path="*" element={<p>elsewhere</p>} /></Routes>
           </ToastProvider>
         </StoreProvider>
-      </MemoryRouter>,
+      </Profiles></MemoryRouter>,
     )
   })
   await settle()
@@ -212,6 +218,96 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype,'paused','get').mockImplementation(function(this:HTMLMediaElement){return decoderPaused.get(this)??true})
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve())
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+})
+
+async function openSyncPlay() {
+  await click(control('Playback Control Hub')!)
+  await click(document.querySelector<HTMLButtonElement>('[data-testid="pch-cat-tools"]')!)
+  await click([...document.querySelectorAll('button')].find(button => button.textContent === 'SyncPlay Party')!)
+  expect(document.querySelector('.syncplay-modal')).toBeTruthy()
+}
+
+it('does not offer a SyncPlay room without an admitted playback owner', async () => {
+  setFeatureFlag('syncPlay', true)
+  await mount(watch(one.id))
+  await media('playing')
+  await openSyncPlay()
+  expect(document.querySelector('.syncplay-modal form')).toBeNull()
+  expect(text()).toContain('SyncPlay needs the active profile and current stream')
+  expect(syncPlayManager.getRoom()).toBeNull()
+})
+
+it('rejects a held SyncPlay create action after the active profile changes', async () => {
+  setFeatureFlag('syncPlay', true)
+  seedProfileRegistryFixture('peer')
+  await mount(watch(one.id), [source], undefined, true)
+  await media('playing')
+  await openSyncPlay()
+  const submit = document.querySelector<HTMLButtonElement>('.syncplay-modal button[type=submit]')!
+  expect(submit.disabled).toBe(false)
+  const create = vi.spyOn(syncPlayManager, 'createRoom')
+  localStorage.setItem('kinora.active_profile.v1', 'peer')
+  await click(submit)
+  expect(create).not.toHaveBeenCalled()
+  expect(syncPlayManager.getRoom()).toBeNull()
+})
+
+it('offers the paired path only for an admitted decoder and does not silently fall back to an older server', async () => {
+    setFeatureFlag('syncPlay', true)
+    seedProfileRegistryFixture('peer')
+    const owner={id:'fixture-media',serverType:'jellyfin' as const,name:'Fixture media server',url:'https://media.fixture.invalid',authToken:''}
+    const item:MediaServerItem={id:'fixture-film',serverId:owner.id,serverType:owner.serverType,libraryId:'films',kind:'movie',title:'Authored Media Server Film',streamUrl:'https://media.fixture.invalid/Videos/fixture-film/stream?static=true'}
+    vi.spyOn(mediaServerManager,'loadServers').mockReturnValue([owner])
+    vi.spyOn(mediaServerManager,'getCachedItems').mockReturnValue([item])
+    vi.spyOn(mediaServerManager,'getCatalogueAccessIssue').mockReturnValue(null)
+    vi.spyOn(mediaServerManager, 'startPlaybackSession').mockResolvedValue({
+      serverId:owner.id, serverType:owner.serverType, itemId:item.id, playSessionId:'fixture-session',
+      mediaSourceId:'source-a', streamUrl:'https://media.fixture.invalid/videos/fixture-film/master.m3u8', playMethod:'transcode',
+      sourceEvidence:{mediaSourceId:'source-a',video:{index:0,width:1280,height:720},audio:null},
+    })
+    vi.spyOn(mediaServerManager, 'stopPlaybackSession').mockResolvedValue(undefined)
+    vi.spyOn(mediaServerManager, 'reportProgress').mockResolvedValue(undefined)
+    const admitted = vi.spyOn(mediaServerManager, 'pairedEdition').mockImplementation(evidence =>
+      evidence?.mediaSourceId === 'source-a' ? {identity:'fixture-source-a',current:()=>true} : null)
+    vi.spyOn(clientSyncManager, 'canUsePairedSyncPlay').mockReturnValue(true)
+    const request = vi.spyOn(clientSyncManager, 'requestSyncPlay').mockResolvedValue({
+      _httpOk:true, ok:true, capabilities:{syncPlayRooms:true, protocolVersion:1},
+    })
+    await mount('/watch/' + encodeURIComponent('movie:ms:' + owner.id + ':' + item.id), [source], undefined, true)
+    const v = video()
+    Object.defineProperties(v, {
+      duration:{configurable:true, value:100},
+      seekable:{configurable:true, value:{length:1, start:()=>0, end:()=>100}},
+    })
+    await act(async()=>latest().emit('hlsManifestParsed'))
+    await media('playing')
+    await media('timeupdate')
+    await openSyncPlay()
+    const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent === label)!
+    expect(button('Use paired devices')).toBeTruthy()
+    await click(button('Use paired devices'))
+    expect(button('Host paired room').disabled).toBe(true)
+    await click(document.querySelector<HTMLInputElement>('.syncplay-modal input[type=checkbox]')!)
+    expect(request).not.toHaveBeenCalled()
+    await click(button('Host paired room'))
+    await act(async () => { await vi.waitFor(() => expect(request).toHaveBeenCalledOnce()) })
+    expect(admitted).toHaveBeenCalledWith(expect.objectContaining({mediaSourceId:'source-a'}))
+    expect(request).toHaveBeenCalledWith({action:'capabilities'})
+    expect(text()).toContain('This server has not enabled paired playback')
+    expect(syncPlayManager.getRoom()).toBeNull()
+})
+
+it('retires an active SyncPlay room before changing the channel', async () => {
+  setFeatureFlag('syncPlay', true)
+  seedProfileRegistryFixture('peer')
+  await mount(watch(one.id), [source], undefined, true)
+  await media('playing')
+  await openSyncPlay()
+  await click(document.querySelector<HTMLButtonElement>('.syncplay-modal button[type=submit]')!)
+  expect(syncPlayManager.getRoom()?.mediaRef).toBe('channel:' + one.id)
+  await act(async () => go(watch(two.id)))
+  await settle()
+  expect(syncPlayManager.getRoom()).toBeNull()
 })
 
 it('does not claim a captured frame was saved when only browser download initiation was observed', async () => {

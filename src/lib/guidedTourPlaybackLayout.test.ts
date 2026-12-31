@@ -163,6 +163,22 @@ describe('tour geometry with an actual playback exclusion', () => {
     expect(clipTourRect(box(60,180,120,220),[viewport,drawer])).toEqual(box(60,180,120,220))
   })
 
+  it('keeps a centered target clear when playback leaves only a lateral lane', () => {
+    const viewport = { viewLeft: 12, viewTop: 12, viewRight: 780, viewBottom: 420 }
+    const viewBottom = playbackSafeTourBottom(viewport, box(30, 300, 768, 420))
+    const frame = { ...viewport, viewBottom, safeWidth: 768, safeHeight: viewBottom - 12, width: 380, sideWidth: 320, height: 310, tv: false }
+    for (const x of [340, 362]) {
+      const targetRect = box(x, 42, x + 88, 250)
+      const placed = placeTourCallout({ ...frame, targetRect })
+      const css = tourPositionConstraints(placed)
+      expect(placed.placement).toBe(x === 340 ? 'right' : 'left')
+      expect(placed.left).toBeGreaterThanOrEqual(frame.viewLeft)
+      expect(placed.left + css.width!).toBeLessThanOrEqual(frame.viewRight)
+      expect(placed.left + css.width! <= targetRect.left - 16 || placed.left >= targetRect.right + 16).toBe(true)
+      expect(placed.top + css.maxHeight!).toBeLessThanOrEqual(viewBottom)
+    }
+  })
+
   it('uses a non-pointing scrollable dock when neither side nor vertical lane can fit',()=>{
     const target=box(15,15,315,205)
     const result=placeTourCallout({viewLeft:12,viewTop:12,viewRight:318,viewBottom:208,safeWidth:306,safeHeight:196,width:306,sideWidth:306,height:300,targetRect:target,tv:false})

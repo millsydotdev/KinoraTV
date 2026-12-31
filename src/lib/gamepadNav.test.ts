@@ -17,6 +17,24 @@ describe('gamepadNav', () => {
     setInputCaptureMode(false)
   })
 
+  it('uses one controller sample for both discovery and dispatch on each poll', () => {
+    const old = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    const getPads = vi.fn().mockReturnValueOnce([{ index: 0, connected: true, id: 'Xbox',
+      axes: [0, 0], buttons: makeButtons([0]) }]).mockReturnValue([])
+    const onAction = vi.fn()
+    const controller = new GamepadController({ onAction })
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getPads })
+    try {
+      controller.start()
+      expect(getPads).toHaveBeenCalledTimes(1)
+      expect(onAction).toHaveBeenCalledTimes(1)
+    } finally {
+      controller.stop()
+      if (old) Object.defineProperty(navigator, 'getGamepads', old)
+      else Reflect.deleteProperty(navigator, 'getGamepads')
+    }
+  })
+
   it('detects directional input and triggers action callbacks', () => {
     const actions: GamepadAction[] = []
     const controller = new GamepadController({

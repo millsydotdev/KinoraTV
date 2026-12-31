@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { MediaCategoryPage } from '../components/MediaCategoryPage'
 import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
-import { audioCatalogue, localMusicTrack, ownedLocalMusicTracks } from '../lib/audioCatalogue'
+import { audioCatalogue, audioSearchCurrent, localMusicTrack, ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useStore } from '../state/store'
 import { useLocalMedia } from '../state/localMedia'
 import { useProfiles } from '../state/profiles'
@@ -27,6 +27,7 @@ export function MusicScreen() {
   const profileSnapshot=profiles.getProfileOwnershipSnapshot()
   const filterId = useId()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { state } = useLocation()
   const folderId = searchParams.get('folder')
   const folder = folderId ? libraries.find((entry) => entry.id === folderId && entry.mediaType === 'music') : null
   const ownedTracks=useMemo(()=>ownedLocalMusicTracks(catalogue.music,libraries),[catalogue.music,libraries])
@@ -37,6 +38,8 @@ export function MusicScreen() {
     libraries.some(library => library.mediaType === 'music' && scanning[library.id])
   const smartReady = !smartChecking && librariesStatus === 'ready' && catalogueStatus === 'ready'
   const openedTrackRequest = useRef<string | null>(null)
+  const noticeOwner = JSON.stringify([store.activeProfile.id, profileSnapshot?.epoch, store.isKidsMode])
+  const [missingTrackOwner, setMissingTrackOwner] = useState<string | null>(null)
   const [folderPlaybackNotice, setFolderPlaybackNotice] = useState<{ folderId: string; message: string } | null>(null)
   const requestedTrackId = searchParams.get('play')
   const requestedProfile=searchParams.get('musicProfile')
@@ -56,18 +59,25 @@ export function MusicScreen() {
     }
     const request = JSON.stringify([folderId, requestedTrackId,requestedProfile,requestedEpoch])
     if (openedTrackRequest.current === request) return
+    setMissingTrackOwner(null)
     const finish = () => {
       openedTrackRequest.current = request
       const next = new URLSearchParams(searchParams)
       next.delete('play')
+      next.delete('searchAudio')
       next.delete('musicProfile');next.delete('musicEpoch')
       setSearchParams(next, { replace: true })
     }
     const retireBoundIntent=()=>{
       openedTrackRequest.current=request
       const next=new URLSearchParams(searchParams)
-      next.delete('play');next.delete('folder');next.delete('musicProfile');next.delete('musicEpoch')
+      next.delete('play');next.delete('searchAudio');next.delete('folder');next.delete('musicProfile');next.delete('musicEpoch')
       setSearchParams(next,{replace:true})
+    }
+    if (!audioSearchCurrent(searchParams, state, profiles.getProfileOwnershipSnapshot(), store.activeProfile.id)) {
+      setMissingTrackOwner(noticeOwner)
+      retireBoundIntent()
+      return
     }
     if(hasOwnerBinding&&!ownerBindingCurrent()){
       retireBoundIntent()
@@ -89,7 +99,12 @@ export function MusicScreen() {
         return
       }
     }
-    if (!selection) return
+    if (!selection) {
+      // The current queue is authoritative. Adding a track later is not a Play request.
+      setMissingTrackOwner(noticeOwner)
+      finish()
+      return
+    }
     if(hasOwnerBinding&&!ownerBindingCurrent()){
       retireBoundIntent()
       return
@@ -98,7 +113,7 @@ export function MusicScreen() {
     finish()
     if (selection.savedResource || selection.localFile) store.mediaLibrary.playAudio(selection.track)
     else store.mediaLibrary.promoteQueuedAudio(selection.track)
-  }, [requestedTrackId, folderId, folder, requestedProfile,requestedEpoch,hasOwnerBinding,profileSnapshot?.profileId,profileSnapshot?.epoch,profiles,store.activeProfile.id,librariesStatus,catalogueStatus,catalogueHasReceipt,catalogueRevision,librariesRevision,isIndexReceiptCurrent,searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, ownedTracks])
+  }, [requestedTrackId, folderId, folder, requestedProfile,requestedEpoch,hasOwnerBinding,profileSnapshot?.profileId,profileSnapshot?.epoch,profiles,store.activeProfile.id,librariesStatus,catalogueStatus,catalogueHasReceipt,catalogueRevision,librariesRevision,isIndexReceiptCurrent,searchParams, setSearchParams, store.mediaLibrary, store.isKidsMode, ownedTracks, noticeOwner, state])
   const fromOnboarding = searchParams.get('onboarding') === 'music'
   const customHero = (
     <>
@@ -110,6 +125,9 @@ export function MusicScreen() {
         <p className="media-hero-subtitle">
           Browse music catalogues, audio archives and sources that list Creative Commons material. Playback support and usage terms depend on each source.
         </p>
+        {missingTrackOwner === noticeOwner && (
+          <p role="status" data-testid="audio-play-unavailable">That track was unavailable. Select it again from Search to retry.</p>
+        )}
 
       </div>
     </div>

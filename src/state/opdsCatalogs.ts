@@ -43,7 +43,7 @@ export function canonicalOpdsCatalogueAddress(input: string): string | null {
     url.hash='';return url.href
   }catch{return null}
 }
-function checkedCatalogues(raw:string|null):OpdsCatalogConfig[]|null{
+export function parseOpdsCatalogues(raw:string|null):OpdsCatalogConfig[]|null{
   if(raw===null)return DEFAULT_OPDS_CATALOGS.map(item=>({...item}))
   if(raw.length>MAX_SOURCE_BYTES)return null
   try{
@@ -73,7 +73,7 @@ export function readOpdsCatalogReceipt(storage?:StorageRead):OpdsCatalogReceipt{
     const target=storage??localStorage
     const raw=target.getItem(OPDS_CATALOGS_STORAGE_KEY)
     if(raw===null&&target.getItem(OPDS_CATALOG_RECOVERY_KEY)!==null)return {status:'unavailable'}
-    const catalogues=checkedCatalogues(raw)
+    const catalogues=parseOpdsCatalogues(raw)
     return catalogues!==null?{status:'ready',raw,catalogues}:raw===null?{status:'unavailable'}:{status:'corrupt',raw}
   }catch{return {status:'unavailable'}}
 }
@@ -87,7 +87,7 @@ function replaceCatalogueList(expected:OpdsCatalogReceipt,catalogues:OpdsCatalog
   try{
     const target=storage??localStorage
     const next=JSON.stringify(catalogues)
-    if(checkedCatalogues(next)===null||target.getItem(OPDS_CATALOGS_STORAGE_KEY)!==expected.raw)return false
+    if(parseOpdsCatalogues(next)===null||target.getItem(OPDS_CATALOGS_STORAGE_KEY)!==expected.raw)return false
     target.setItem(OPDS_CATALOGS_STORAGE_KEY,next)
     if(target.getItem(OPDS_CATALOGS_STORAGE_KEY)!==next)return false
     announce();return true

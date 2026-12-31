@@ -3,15 +3,19 @@
 // focus return to the dock trigger, and collision with the playback dock and the viewport.
 // Drives Chrome over the DevTools protocol with no extra dependency.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { resolvePlayerPreview } from './player-control-hub-preview.mjs'
+import { createPlayerScreenshotEvidence } from './player-control-hub-screenshot-evidence.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const sourceStatus = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).trim()
+assert.equal(sourceStatus, '', 'Screenshot provenance requires a clean source checkout')
+const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 const selectedPreview = resolvePlayerPreview({
   origin: process.env.KINORA_E2E_ORIGIN,
   port: process.env.KINORA_E2E_PORT,
@@ -97,6 +101,9 @@ let cdp
 let session
 const errors = []
 const safeAreaCases = []
+let builtIndexSha256 = null
+let chromiumProduct = 'unavailable'
+const screenshotEvidence = []
 
 try {
   await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'verified production preview')
@@ -111,11 +118,13 @@ try {
     'The Player browser must load the exact manifest-bound built index')
   assert.deepEqual(servedIndex, localIndex,
     'The selected preview index must match the verified on-disk build')
+  builtIndexSha256 = expectedIndexDigest ?? localIndexDigest
   console.log(JSON.stringify({ overlayFamily: 'player', servedIndexSha256: expectedIndexDigest ?? localIndexDigest }))
   const version = await waitFor(async () => {
     const response = await fetch(`http://127.0.0.1:${chromePort}/json/version`).catch(() => null)
     return response?.ok ? response.json() : null
   }, 'Chromium DevTools endpoint')
+  chromiumProduct = version.Browser ?? 'unknown'
 
   cdp = connect(version.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
@@ -162,9 +171,28 @@ try {
     await delay(90)
   }
 
-  const screenshot = async (name) => {
+  const screenshot = async (name, viewport, mountedSurface) => {
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' }, session)
-    writeFileSync(path.join(evidenceDir, name), Buffer.from(data, 'base64'))
+    const bytes = Buffer.from(data, 'base64')
+    const record = createPlayerScreenshotEvidence({
+      filename: name,
+      bytes,
+      sourceCommit,
+      distIndexSha256: builtIndexSha256,
+      runtime: { node: process.version, chromium: chromiumProduct },
+      viewport: {
+        label: viewport.label,
+        width: viewport.width,
+        height: viewport.height,
+        dpr: viewport.dpr,
+        safeInsets: viewport.safeInsets ?? ZERO_INSETS,
+      },
+      mountedSurface,
+      preferences: 'demoMode=true in the scripted fixture; preference variants are not exercised by this operator',
+      sourceFixture: 'scripted localStorage fixture: onboarding completed, demoMode=true, profile id default',
+    })
+    writeFileSync(path.join(evidenceDir, name), bytes)
+    screenshotEvidence.push(record)
   }
 
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, session)
@@ -292,7 +320,7 @@ try {
       const screenshotName = `player-control-hub-open-failure-${viewport.label}.png`
       let screenshotError = null
       try {
-        await screenshot(screenshotName)
+        await screenshot(screenshotName, viewport, 'player-control-hub-open-failure')
       } catch (captureError) {
         screenshotError = String(captureError)
       }
@@ -386,7 +414,7 @@ try {
     })()`)
     assert.ok(afterShiftTab.inside && afterShiftTab.isLast, `${viewport.label}: Shift+Tab wraps to the last drawer control`)
 
-    await screenshot(`player-control-hub-${viewport.label}.png`)
+    await screenshot(`player-control-hub-${viewport.label}.png`, viewport, 'player-control-hub-open')
 
     // First Escape unwinds to the dock trigger, closes the drawer and returns focus
     await key('Escape', 'Escape', 27)
@@ -429,7 +457,7 @@ try {
   assert.ok(audioScroll.pageScrollWidth <= audioScroll.viewportWidth, 'Audio submenu adds no page overflow')
   const trustedAudio = await evaluate(`window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click'&&e.testId==='pch-cat-audio')`)
   assert.equal(trustedAudio, true, 'Trusted keyboard activation must open the real Audio submenu')
-  await screenshot('player-control-hub-audio-375x812.png')
+  await screenshot('player-control-hub-audio-375x812.png', VIEWPORTS.find((viewport) => viewport.label === '375x812'), 'player-control-hub-audio-submenu')
 
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: ZERO_INSETS }, session)
   const clearedInsets = await evaluate(`(() => {
@@ -458,8 +486,25 @@ try {
   console.log(JSON.stringify({ overlayFamily: 'player-input', ...trustedInput }))
   console.log('PASS: Player Control Hub drawer keeps focus, wraps Tab and Shift+Tab, returns focus to the Controls trigger on Escape, and clears the playback dock and viewport at 1440x900, 1024x768, 720x450 (200 percent) and 375x812.')
 } finally {
+  let evidenceWriteError = null
+  try {
+    writeFileSync(path.join(evidenceDir, 'player-control-hub-screenshot-evidence.json'), JSON.stringify({
+      schemaVersion: 1,
+      sourceCommit,
+      distIndexSha256: builtIndexSha256,
+      runtime: { node: process.version, chromium: chromiumProduct },
+      screenshotCount: screenshotEvidence.length,
+      screenshots: screenshotEvidence,
+    }, null, 2) + '\n')
+  } catch (error) {
+    evidenceWriteError = error
+  }
   try { if (cdp && session) await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: ZERO_INSETS }, session) } catch { /* target teardown clears the CDP override */ }
   try { cdp?.ws.close() } catch { /* ignore */ }
-  chrome.kill('SIGTERM')
-  if (preview) preview.kill('SIGTERM')
+  try { chrome.kill('SIGTERM') } catch { /* process may have exited */ }
+  try { if (preview) preview.kill('SIGTERM') } catch { /* preview may have exited */ }
+  if (evidenceWriteError) {
+    console.error(`Could not write Player Control Hub screenshot evidence: ${String(evidenceWriteError)}`)
+    process.exitCode = 1
+  }
 }

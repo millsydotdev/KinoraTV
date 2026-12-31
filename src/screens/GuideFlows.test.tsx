@@ -9,12 +9,13 @@ import { act, useLayoutEffect, type ComponentType, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { ToastProvider } from '../components/Toast'
 import { NotificationProvider, useNotifications } from '../components/Notifications'
 import { PageHeader } from '../components/PageHeader'
 import { BackgroundTaskProvider, useBackgroundTasks } from '../components/BackgroundTaskCenter'
 import {
-  GuideFileAdmissionRetired, IngestError, parseGuideAnswers, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SavedGuide,
+  GuideFileAdmissionRetired, IngestError, parseGuideAnswers, type GuideAnswer, type GuideProgramme, type GuideQuery, type GuideSummary, type PlaylistChannel, type PlaylistReport, type Recording, type SeriesRule, type SavedGuide,
   type SavedMapping, type SavedSource, type SavedState,
 } from '../lib/native'
 import * as preferenceAuthority from '../state/profilePreferenceAuthority'
@@ -42,6 +43,7 @@ const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => false), inNativeShell: vi.fn(() => true), loadSources: vi.fn(), saveSources: vi.fn(), fetchPlaylist: vi.fn(), readPlaylistFile: vi.fn(),
   openStream: vi.fn(), closeStream: vi.fn(),
   loadGuide: vi.fn(), fetchGuide: vi.fn(), readGuideFile: vi.fn(), guideProgrammes: vi.fn(), guideChannels: vi.fn(), removeGuide: vi.fn(), removeSavedGuide: vi.fn(),
+  dvrSaveRule: vi.fn(), dvrDeleteRule: vi.fn(),
   beginSeriesEvaluation: vi.fn(), retireSeriesEvaluation: vi.fn(), dvrGetRecordings: vi.fn(), dvrEvaluateSeriesRules: vi.fn(), dvrGetRules: vi.fn(), dvrGetConfig: vi.fn(), dvrGetStorageInfo: vi.fn(), dvrScheduleRecording: vi.fn(), dvrStartRecording: vi.fn(), dvrCancelRecording: vi.fn(), dvrStopRecording: vi.fn(), dvrProtectRecording: vi.fn(),
 }))
 vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), ...native }))
@@ -985,6 +987,34 @@ describe('Live TV with a guide', () => {
     expect(document.getElementById('guide-row-' + channel)).not.toBeNull()
     expect(document.activeElement).toBe(filter)
     expect(new URLSearchParams(locationKey.split('?')[1]).get('focusChannel')).toBe(channel)
+  })
+
+  it('keeps the coarse-pointer favourite visible and outside the tuning button before the first tap', async () => {
+    vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(5)
+    expect(window.matchMedia('(pointer: coarse)').matches).toBe(true)
+    expect(window.matchMedia('(max-width: 640px)').matches).toBe(false)
+    const style = document.createElement('style')
+    style.textContent = readFileSync('src/screens/LiveTV.css', 'utf8')
+    document.head.append(style)
+    try {
+      await mount('/live')
+      const id = channelId('tvg:one')
+      const row = document.getElementById('guide-row-' + id)!
+      const heart = row.querySelector<HTMLButtonElement>('.fav-btn')!
+      expect(heart.parentElement).toBe(row.querySelector('.guide-channel-tune')?.parentElement)
+      expect(heart.getAttribute('aria-pressed')).toBe('false')
+      const css = getComputedStyle(heart)
+      expect(css.opacity).toBe('1')
+      expect(css.position).toBe('static')
+      expect(css.minWidth).toBe('44px')
+      expect(css.minHeight).toBe('44px')
+      await click(heart)
+      expect(heart.getAttribute('aria-pressed')).toBe('true')
+      expect(JSON.parse(localStorage.getItem('kinora.library.v2')!).favourites).toEqual([`channel:${id}`])
+      expect(native.openStream).not.toHaveBeenCalled()
+    } finally {
+      style.remove()
+    }
   })
 
   it('projects local favourites onto the exact current merged primary without writing another alias or tuning', async () => {
@@ -2576,6 +2606,40 @@ describe('Live TV with a guide', () => {
     await select('Current Show')
     expect(button('Cancel Recording')).toBeTruthy()
     expect(button('Record Now')).toBeUndefined()
+  })
+
+  it('tracks private Guide rule submissions through exact native replies without leaking rejected responses', async () => {
+    await mount('/live', false, true)
+    const task = () => JSON.parse(document.querySelector('[data-recording-tasks]')?.textContent ?? '[]')[0]
+    const held = deferred<SeriesRule>()
+    native.dvrSaveRule.mockReturnValueOnce(held.promise)
+    await click([...row('Channel One').querySelectorAll('.prog')].find(cell => cell.textContent?.includes('Next Show'))!)
+    await click(button('More details'))
+    await click(button('Record Series'))
+    expect(native.dvrSaveRule).toHaveBeenCalledOnce()
+    const submitted = native.dvrSaveRule.mock.calls[0]![0] as SeriesRule
+    expect(submitted).toMatchObject({ title: 'Next Show', channelId: channelId('tvg:one') })
+    expect(task()).toMatchObject({ status: 'running', visibility: 'profile' })
+    expect(task()).not.toHaveProperty('progress')
+    expect(JSON.stringify(task())).not.toContain(submitted.title)
+    await act(async () => held.resolve({ ...submitted, channelId: null }))
+    expect(task()).toMatchObject({ status: 'unconfirmed' })
+    expect(text()).not.toContain('Created series recording rule for "Next Show"')
+    expect(document.querySelector('.panel-actions [role="alert"]')?.textContent).toContain('Could not confirm')
+
+    native.dvrSaveRule.mockImplementationOnce(async (rule: SeriesRule) => {
+      native.dvrGetRules.mockResolvedValue([rule])
+      return rule
+    })
+    await click(button('Record Series'))
+    expect(task()).toMatchObject({ status: 'completed' })
+    const saved = native.dvrSaveRule.mock.calls.at(-1)![0] as SeriesRule
+    native.dvrDeleteRule.mockRejectedValueOnce(new Error('Sensitive transport detail'))
+    await click(button('Series Rule Active'))
+    expect(native.dvrDeleteRule).toHaveBeenCalledExactlyOnceWith(saved.id)
+    expect(task()).toMatchObject({ status: 'unconfirmed' })
+    expect(text()).not.toContain('Sensitive transport detail')
+    expect(text()).not.toContain('Removed series rule for "Next Show"')
   })
 
   it('keeps channel-specific and all-channel series rules from becoming an unrelated deletion action', async () => {

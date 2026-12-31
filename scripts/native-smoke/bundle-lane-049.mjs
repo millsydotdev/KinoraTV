@@ -138,7 +138,7 @@ async function until(fn,ms=45000){
  while(performance.now()<end){try{const value=await fn();if(value)return value}catch(e){prior=e}await delay(200)}
  throw new Error('Bounded native readiness expired'+(prior?': '+prior.message:''))
 }
-async function launch(lane,binary,label,readSentinel,writeSentinel){
+async function launch(lane,binary,label,readSentinel,writeSentinel,soundPreference=null){
  const def=descriptor[lane],driverLog=fs.openSync(path.join(dir,label+'-driver.log'),'wx',0o600)
  const driver=spawn('tauri-driver',['--port','4444'],{env,detached:true,stdio:['ignore',driverLog,driverLog]})
  fs.closeSync(driverLog)
@@ -206,6 +206,24 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
    ?await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('install_discovered_update',{manifestUrl:null,expectedVersion:'0.0.0',expectedCommit:'',allowPrereleases:false}).then(value=>done({unexpected:value}),error=>done({code:error?.code,message:error?.message}))")
    :null
   assertUpdaterLaneObservation({lane,label,switchPresent,autoBefore,autoAfter,channel:ui.channel,controlCount,uiText:ui.text,laneCheck,installCheck})
+  let interfaceSounds=null
+  if(soundPreference){
+   assert.equal(lane,'staging','staging preference check must use the staging package')
+   const selector='button[role="switch"][aria-label="Interface sounds"]'
+   await js("history.pushState({},'', '/settings/audio');dispatchEvent(new PopStateEvent('popstate'))")
+   let value=await until(()=>js('const e=document.querySelector(arguments[0]);return e?.getAttribute("aria-checked")??null',selector))
+   assert.ok(value==='true'||value==='false','staging interface-sound switch must be present')
+   if(soundPreference.set!==undefined&&value!==String(soundPreference.set)){
+    const found=await wd('POST',session+'/element',{using:'css selector',value:selector})
+    const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+    await wd('POST',session+'/element/'+element+'/click',{})
+    value=await until(()=>js('const v=document.querySelector(arguments[0])?.getAttribute("aria-checked");return v===arguments[1]?v:null',selector,String(soundPreference.set)))
+   }
+   assert.equal(value,String(soundPreference.expected),'staging interface-sound preference must persist at the expected value')
+   interfaceSounds={ariaChecked:value,set:soundPreference.set===undefined?null:String(soundPreference.set)}
+   await js("history.pushState({},'', '/settings/about');dispatchEvent(new PopStateEvent('popstate'))")
+   await until(()=>js('return Boolean(document.querySelector("#set-updates"))'))
+  }
   const sentinelKey='kinora.049.authored-profile-sentinel'
   const prior=await js('return localStorage.getItem(arguments[0])',sentinelKey)
   assert.equal(prior,readSentinel)
@@ -213,7 +231,7 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   const screenshot=Buffer.from(await wd('GET',session+'/screenshot'),'base64')
   assert.ok(screenshot.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
   fs.writeFileSync(path.join(dir,label+'-about.png'),screenshot,{flag:'wx',mode:0o600})
-  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel,updaterControlCount:controlCount,autoBefore,autoAfter,laneCheck,installCheck,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
+  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel,updaterControlCount:controlCount,autoBefore,autoAfter,laneCheck,installCheck,interfaceSounds,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
  }finally{
   if(session)await wd('DELETE',session).catch(()=>{})
   try{process.kill(-driver.pid,'SIGTERM')}catch{}
@@ -253,12 +271,13 @@ try{
   assert.deepEqual(authoritySnapshot(prodId),prodBefore);assert.equal(fs.existsSync(stageData),false);assert.equal(fs.existsSync(standalone),false)
   report.headless.push({flag,exit:refused.status,productionTree:prodBefore})
  }
- await launch('staging',stage,'staging-first',null,s)
+ await launch('staging',stage,'staging-first',null,s,{set:false,expected:false})
  assert.ok(fs.existsSync(stageData));assert.deepEqual(authoritySnapshot(prodId),prodBefore)
  fs.writeFileSync(path.join(stageData,'049-owned-staging-sentinel.txt'),s,{flag:'wx',mode:0o600})
  const stageBefore=authoritySnapshot(stageId)
  await launch('production',prod,'production-reopen',p,null)
  assert.deepEqual(authoritySnapshot(stageId),stageBefore)
+ await launch('staging',stage,'staging-reopen',s,null,{expected:false})
  assert.equal(fs.readFileSync(path.join(prodData,'049-owned-production-sentinel.txt'),'utf8'),p)
  assert.equal(fs.readFileSync(path.join(stageData,'049-owned-staging-sentinel.txt'),'utf8'),s)
  report.finalIsolation={productionBeforeStage:prodBefore,stagingBeforeProductionReopen:stageBefore,prodSentinelPreserved:true,stageSentinelPreserved:true,standaloneCreated:fs.existsSync(standalone)}

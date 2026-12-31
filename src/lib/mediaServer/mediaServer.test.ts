@@ -471,6 +471,31 @@ describe('MediaServerManager', () => {
     userId: 'user-1',
   }
 
+  it('distinguishes one unreadable owner cache from a valid empty cache and recovers after readable storage returns', async () => {
+    const manager = new MediaServerManager()
+    const owner = { ...testConfig, id: 'cache-owner' }
+    const peer = { ...testConfig, id: 'cache-peer', url: 'http://192.168.1.101:8096' }
+    await manager.saveServer(owner)
+    await manager.saveServer(peer)
+    const peerItem = {
+      id: 'peer-item', libraryId: 'films', serverId: peer.id, serverType: peer.serverType,
+      kind: 'movie', title: 'Peer fixture', streamUrl: '',
+    }
+
+    const malformed = JSON.stringify({ [owner.id]: [null], [peer.id]: [peerItem] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, malformed)
+    expect(manager.getCachedItems().map(item => item.id)).toEqual(['peer-item'])
+    expect(manager.getCatalogueCacheReadIssue(owner.id)).toContain('Cached catalogue unavailable')
+    expect(manager.getCatalogueCacheReadIssue(peer.id)).toBeNull()
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe(malformed)
+
+    const validEmpty = JSON.stringify({ [owner.id]: [], [peer.id]: [peerItem] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, validEmpty)
+    expect(manager.getCachedItems(owner.id)).toEqual([])
+    expect(manager.getCatalogueCacheReadIssue(owner.id)).toBeNull()
+    expect(manager.getCachedItems().map(item => item.id)).toEqual(['peer-item'])
+  })
+
   it('saves, loads, and deletes server configurations', async () => {
     await mediaServerManager.saveServer(testConfig)
     const loaded = mediaServerManager.loadServers()
@@ -910,6 +935,40 @@ describe('MediaServerManager', () => {
     expect(urls.every(url=>url.startsWith('https://original.fixture.test/'))).toBe(true)
     expect(urls.some(url=>url.includes('/Sessions/Playing/Stopped'))).toBe(false)
     expect(urls.some(url=>url.endsWith('/Sessions/Playing'))).toBe(false)
+  })
+
+  it('binds a paired edition to the concrete provider selection, session and catalogue owner', async()=>{
+    const manager = new MediaServerManager()
+    const owner = {...testConfig,url:'https://paired.fixture.test',authToken:'',libraries:[{id:'films',name:'Films',kind:'movies' as const}]}
+    await manager.saveServer(owner)
+    global.fetch = vi.fn(async (url) => String(url).includes('PlaybackInfo')
+      ? {ok:true,json:async()=>({PlaySessionId:'one-session',MediaSources:[{Id:'source-a',SupportsDirectPlay:true,
+        MediaStreams:[{Type:'Video',Index:0,Width:1920,Height:1080,Codec:'h264'}]}]})} as Response
+      : {ok:true} as Response)
+    const session = await manager.startPlaybackSession(owner.id,'item-fixture')
+    const first = manager.pairedEdition(session.sourceEvidence)
+    expect(first?.identity).toContain('source-a')
+    expect(first?.identity).not.toContain('one-session')
+    expect(manager.pairedEdition({...session.sourceEvidence!})).toBeNull()
+    await manager.stopPlaybackSession(session,null)
+    expect(first?.current()).toBe(false)
+    const secondOwner = {...owner,id:'second',url:owner.url+'/'}
+    await manager.saveServer(secondOwner)
+    const next = await manager.startPlaybackSession(secondOwner.id,'item-fixture')
+    const second = manager.pairedEdition(next.sourceEvidence)
+    expect(second?.identity).toBe(first?.identity)
+    await manager.saveServer({...secondOwner,url:'https://next.fixture.test'})
+    expect(second?.current()).toBe(false)
+    expect(manager.pairedEdition(next.sourceEvidence)).toBeNull()
+    await manager.stopPlaybackSession(next,null)
+    for (const [slot,url] of ['http://127.0.0.2:8096','http://[::1]:8096','http://localhost:8096'].entries()) {
+      const id = 'local-' + slot
+      await manager.saveServer({...owner,id,url})
+      const local = await manager.startPlaybackSession(id,'item-fixture')
+      expect(local.sourceEvidence?.mediaSourceId).toBe('source-a')
+      expect(manager.pairedEdition(local.sourceEvidence)).toBeNull()
+      await manager.stopPlaybackSession(local,null)
+    }
   })
 
   it('stops the original admitted session once and never reuses a successor connection', async()=>{

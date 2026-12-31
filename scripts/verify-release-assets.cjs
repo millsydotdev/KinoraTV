@@ -59,6 +59,25 @@ function check(condition, msg) {
   if (!condition) errors.push(msg);
 }
 
+// A matching signature identifies the file, not the destination chosen by
+// latest.json. Check the same desktop families as the release collector before
+// accepting a correctly signed file under the wrong updater target.
+function matchesDesktopTarget(platform, filename) {
+  const [os, arch] = platform.split('-');
+  const family = {
+    linux: /\.AppImage(?:\.tar\.gz)?$/i,
+    windows: /(?:\.exe|\.nsis\.zip)$/i,
+    darwin: /\.app\.tar\.gz$/i,
+  }[os];
+  if (!family || !family.test(filename)) return false;
+  const arm = /(?:aarch64|arm64)/i.test(filename);
+  const intel = /(?:amd64|x86_64|x64)/i.test(filename);
+  if (arm && intel) return false;
+  // Legacy Linux/Windows x64 files may omit the architecture in the
+  // generator. Darwin always names the architecture explicitly.
+  return arch === 'aarch64' ? arm : !arm && (os !== 'darwin' || intel);
+}
+
 function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
   hash.update(fs.readFileSync(filePath));
@@ -142,6 +161,11 @@ if (errors.length === 0) {
           ? OPTIONAL_PLATFORMS
           : OPTIONAL_PLATFORMS.filter((plat) => Boolean(manifest.platforms?.[plat]))),
       ];
+      const verifiedTargets = new Set(platformsToVerify);
+      for (const key of Object.keys(manifest.platforms ?? {})) {
+        check(verifiedTargets.has(key), 'latest.json includes an unsupported platform.');
+      }
+      const targetAssets = new Set();
       for (const plat of platformsToVerify) {
         const entry = manifest.platforms?.[plat];
         check(Boolean(entry), `latest.json is missing required platform "${plat}".`);
@@ -156,6 +180,10 @@ if (errors.length === 0) {
           errors.push(`Platform "${plat}" URL points to an invalid filename "${filename}".`);
           continue;
         }
+
+        check(matchesDesktopTarget(plat, filename), `Platform "${plat}" asset does not match the requested platform.`);
+        check(!targetAssets.has(filename), 'A desktop updater asset was assigned to more than one platform.');
+        targetAssets.add(filename);
 
         const assetPath = path.join(distDir, filename);
         check(fs.existsSync(assetPath) && fs.statSync(assetPath).size > 0, `Platform "${plat}" asset "${filename}" is missing or empty in ${distDir}.`);

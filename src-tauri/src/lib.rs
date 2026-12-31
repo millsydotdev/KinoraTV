@@ -3070,11 +3070,10 @@ end run"#;
     /// Pushes VOD, Series, and Local Media summaries into the server cache for connected clients.
     #[tauri::command]
     async fn update_remote_media(
-        media: Vec<remote_server::RemoteMediaItem>,
+        update: remote_server::RemoteMediaUpdate,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
-    ) -> Result<bool, String> {
-        manager.update_media(media).await;
-        Ok(true)
+    ) -> Result<Option<u64>, String> {
+        Ok(manager.update_renderer_media(update).await)
     }
 
     /// Checks whether a bounded list of local folder paths exist on this machine (used by the
@@ -3089,7 +3088,9 @@ end run"#;
     async fn discover_kinora_servers(
         timeout_secs: Option<u64>,
     ) -> Result<Vec<remote_server::DiscoveredServer>, String> {
-        Ok(remote_server::discover_servers_on_lan(timeout_secs.unwrap_or(2)).await)
+        remote_server::discover_servers_on_lan(timeout_secs.unwrap_or(2))
+            .await
+            .map_err(|_| "Kinora server discovery could not be confirmed.".to_string())
     }
 
     /// The page origin allowed to read `kstream` responses: the dev server in `tauri dev`, otherwise

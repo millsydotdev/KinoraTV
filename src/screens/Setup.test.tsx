@@ -15,6 +15,8 @@ import { PodcastsScreen } from './PodcastsScreen'
 import { BooksScreen } from './BooksScreen'
 import { MusicScreen } from './MusicScreen'
 import { RadioScreen } from './RadioScreen'
+import { GamepadController } from '../lib/gamepadNav'
+import { setConnectedGamepadsSnapshot } from '../lib/inputManager'
 import { Setup } from './Setup'
 import { AddSource, Sources } from './Sources'
 
@@ -1417,6 +1419,46 @@ describe('a new user', () => {
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'paused', step: 'appearance' })
   }, 15_000)
 
+  it.each(['Retry saving progress', 'Reset setup progress'])('explains a changed migration checkpoint on %s without offering to overwrite it', async (action) => {
+    const key = 'kinora.onboarding.v2'
+    localStorage.setItem('kinora.setup.v1', '{"done":true}')
+    const write = localStorage.setItem.bind(localStorage)
+    const dropped = vi.spyOn(localStorage, 'setItem').mockImplementation((name, raw) => {
+      if (name !== key) write(name, raw)
+    })
+    try {
+      await mount('/setup')
+      expect(text()).toContain('Retry saving progress')
+    } finally { dropped.mockRestore() }
+    const newer = JSON.stringify({version:2, status:'paused', path:'easy', step:'guide'})
+    localStorage.setItem(key, newer)
+    await click(action)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Setup progress changed elsewhere')
+    expect(text()).not.toContain('Retry saving progress')
+    expect(text()).not.toContain('Reset setup progress')
+    expect(localStorage.getItem(key)).toBe(newer)
+  })
+
+  it.each(['Retry saving progress', 'Reset setup progress', 'repaired record'])('does not overwrite a newer checkpoint on %s after recovery opens', async (action) => {
+    const key = 'kinora.onboarding.v2'
+    if (action === 'repaired record') localStorage.setItem(key, '{corrupt')
+    await mount('/setup')
+    if (action !== 'repaired record') {
+      const write = localStorage.setItem.bind(localStorage)
+      const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((name, raw) => {
+        if (name !== key) write(name, raw)
+      })
+      try { await click('Set up later') } finally { blocked.mockRestore() }
+      expect(text()).toContain('Retry saving progress')
+    }
+    const newer = JSON.stringify({version:2, status:'paused', path:'advanced', step:'books'})
+    localStorage.setItem(key, newer)
+    await click(action === 'repaired record' ? 'Reset setup progress' : action)
+    expect(localStorage.getItem(key)).toBe(newer)
+    expect(text()).toContain('Setup progress changed elsewhere')
+    expect(text()).not.toContain('Reset setup progress')
+  })
+
   it('stays in Setup recovery when deferring Setup fails', async () => {
     await mount('/setup')
     const originalSetItem = localStorage.setItem.bind(localStorage)
@@ -1901,6 +1943,34 @@ describe('a new user', () => {
       media.mockRestore()
     }
   }, 20_000)
+
+  it('reports a blocked gamepad check separately from an empty result and recovers without an extra probe', async () => {
+    const old = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    const getPads = vi.fn().mockImplementationOnce(() => { throw new DOMException('private detail', 'SecurityError') })
+      .mockReturnValueOnce([]).mockReturnValueOnce([{ connected: true, index: 0, id: 'Xbox', axes: [], buttons: [] }])
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getPads })
+    const controller = new GamepadController({ onAction: vi.fn() })
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'devices', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    try {
+      controller.syncConnectedSnapshot()
+      await mount('/setup')
+      expect(getPads).toHaveBeenCalledTimes(1)
+      expect(text()).toContain('Controller detection could not be checked')
+      expect(text()).not.toMatch(/private detail|has not detected a controller/)
+      act(() => { controller.syncConnectedSnapshot() })
+      expect(text()).toContain('has not detected a controller')
+      act(() => { controller.syncConnectedSnapshot() })
+      expect(text()).toContain('1 controller detected')
+      expect(getPads).toHaveBeenCalledTimes(3)
+    } finally {
+      act(() => setConnectedGamepadsSnapshot([]))
+      if (old) Object.defineProperty(navigator, 'getGamepads', old)
+      else Reflect.deleteProperty(navigator, 'getGamepads')
+    }
+  })
 
   it('presents truthful capability-gated Devices and controls setup without auto-probing', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({

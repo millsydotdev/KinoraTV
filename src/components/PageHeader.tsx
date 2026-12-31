@@ -209,6 +209,8 @@ function HeaderProfileMenu() {
   const [pinVkOpen, setPinVkOpen] = useState(false)
   const [pinPending,setPinPending]=useState(false)
   const [switchError,setSwitchError]=useState('')
+  const switchTicket = useRef<symbol | null>(null)
+  useEffect(() => () => { switchTicket.current = null }, [open])
   const pinRequest=useRef<symbol|null>(null)
   const pinPanelRef=useRef<HTMLDivElement>(null)
   const pinInputRef=useRef<HTMLInputElement>(null)
@@ -298,7 +300,7 @@ function HeaderProfileMenu() {
     return () => document.removeEventListener('keydown', onKey, true)
   }, [pinTargetId,pinVkOpen])
 
-  const handleSelectProfile = (p: UserProfile) => {
+  const handleSelectProfile = async (p: UserProfile) => {
     setSwitchError('')
     if (p.id === activeProfile.id) {
       setOpen(false)
@@ -314,7 +316,12 @@ function HeaderProfileMenu() {
       return
     }
 
-    const result=switchProfileWithPin(p.id)
+    const ticket = switchTicket.current = Symbol()
+    const current = () => switchTicket.current === ticket
+    const request = switchProfileWithPin(p.id)
+    const result = request.requiresRetirement ? await unlockProfile(p.id, '', current) : request
+    if (!current()) return
+    switchTicket.current = null
     if(!result.success){
       if(!result.requiresPin){setSwitchError(result.error??'Could not switch profiles. Try again.');return}
       setPinTargetId(p.id)

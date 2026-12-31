@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   applySyncAction,
   calculateClockDrift,
@@ -97,6 +97,47 @@ describe('SyncPlay Co-Watching Controller', () => {
     }
     room = applySyncAction(room, leaveAction)
     expect(room.peers.length).toBe(1)
+  })
+
+  it('admits playback only from a responding local host of the same title and retires on host leave', () => {
+    const channels: LocalChannel[] = []
+    class LocalChannel {
+      onmessage?: (event: { data: SyncAction }) => void
+      constructor() { channels.push(this) }
+      postMessage(action: SyncAction) {
+        for (const peer of channels) if (peer !== this) peer.onmessage?.({ data: structuredClone(action) })
+      }
+      close() { channels.splice(channels.indexOf(this), 1) }
+    }
+    vi.stubGlobal('window', { BroadcastChannel: LocalChannel })
+    vi.stubGlobal('BroadcastChannel', LocalChannel)
+    try {
+      const host = new SyncPlayManager('Owner')
+      const member = new SyncPlayManager('Viewer')
+      const viewerActions = vi.fn()
+      member.onAction(viewerActions)
+      const title = { ref: 'movie:fixture', title: 'Fixture' }
+      const room = host.createRoom('Local', title)
+      member.joinRoom(room.id, { ...title, ref: 'movie:other' })
+      host.sendAction('PLAY', 1, 'playing')
+      expect(viewerActions).not.toHaveBeenCalled()
+      expect(member.getRoom()?.peers.some(peer => peer.isHost)).toBe(false)
+      member.leaveRoom()
+      member.joinRoom(room.id, title)
+      expect(member.getRoom()?.hostId).toBe(host.getPeerId())
+      expect(member.getRoom()?.peers.map(peer => peer.name).sort()).toEqual(['Owner', 'Viewer'])
+      const hostActions = vi.fn()
+      host.onAction(hostActions)
+      member.sendAction('PLAY', 99, 'playing')
+      expect(hostActions).not.toHaveBeenCalled()
+      host.sendAction('SEEK', 42, 'paused')
+      expect(viewerActions).toHaveBeenCalledTimes(1)
+      expect(viewerActions.mock.calls[0]?.[0]).toMatchObject({ peerId: host.getPeerId(), type: 'SEEK', positionSec: 42 })
+      host.leaveRoom()
+      expect(member.getRoom()).toBeNull()
+      member.destroy()
+      host.destroy()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('manages local SyncPlay room lifecycle in SyncPlayManager', () => {

@@ -192,6 +192,68 @@ describe('EncryptedBackupModal UI Component', () => {
     localStorage.setItem(prefsKey, JSON.stringify({ ...defaultPrefs, demoMode: false, theme: 'light', themeMode: 'light' }))
   }
 
+  it.each(['bad artwork JSON', 'invalid artwork', 'bad OPDS JSON', 'invalid OPDS', 'late artwork', 'late OPDS', 'absent', 'empty', 'valid'] as const)(
+    'protects shared catalogue data during owned export: %s', async mode => {
+      seedOwnedRestore(false)
+      const artworkKey = 'kinora.custom_artwork.v1'
+      const opdsKey = 'kinora.opds.catalogs.v1'
+      const artwork = { 'book:one': {
+        id: 'art-book', contentId: 'book:one', title: 'Book', artworkType: 'book-cover', aspectRatio: '2:3',
+        dataUrl: 'data:image/png;base64,AA==', fileName: 'cover.png', fileSize: 1, width: 1, height: 1,
+        mimeType: 'image/png', assignedAt: 1, updatedAt: 1,
+      } }
+      const catalogues = [{ id: 'books', name: 'Books', url: 'https://books.example.test/catalogue' }]
+      if (mode !== 'absent') {
+        localStorage.setItem(artworkKey, mode === 'bad artwork JSON' ? '{unreadable' : JSON.stringify(
+          mode === 'invalid artwork' ? { ...artwork, invalid: true } : mode === 'empty' ? {} : artwork))
+        localStorage.setItem(opdsKey, mode === 'bad OPDS JSON' ? '' : JSON.stringify(
+          mode === 'invalid OPDS' ? [...catalogues, { id: 'bad' }] : mode === 'empty' ? [] : catalogues))
+      }
+      const sibling = localStorage.getItem(siblingKey)
+      const enc = await import('../lib/encryptedBackup')
+      const encrypt = vi.spyOn(enc, 'encryptBackupPayload').mockImplementation(async () => {
+        if (mode === 'late artwork') localStorage.setItem(artworkKey, '{}')
+        if (mode === 'late OPDS') localStorage.setItem(opdsKey, '[]')
+        return new ArrayBuffer(1)
+      })
+      const download = vi.spyOn(enc, 'triggerBackupDownload').mockImplementation(() => {})
+      const onClose = vi.fn()
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => root.render(
+          <MemoryRouter><ProfileProvider><ToastProvider><StoreProvider initialDemo={false}>
+            <EncryptedBackupModal open onClose={onClose} mode="export" />
+          </StoreProvider></ToastProvider></ProfileProvider></MemoryRouter>,
+        ))
+        for (const input of host.querySelectorAll<HTMLInputElement>('input[type=password]')) act(() => enterPassphrase(input))
+        await act(async () => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click())
+        if (mode === 'absent' || mode === 'empty' || mode === 'valid') {
+          expect(encrypt).toHaveBeenCalledOnce()
+          expect(encrypt.mock.calls[0]![0]).toMatchObject({
+            customArtwork: mode === 'absent' ? null : mode === 'empty' ? {} : artwork,
+            opdsCatalogs: mode === 'absent' ? null : mode === 'empty' ? [] : catalogues,
+          })
+          expect(download).toHaveBeenCalledOnce()
+          expect(onClose).toHaveBeenCalledOnce()
+        } else {
+          expect(download).not.toHaveBeenCalled()
+          expect(encrypt).toHaveBeenCalledTimes(mode.startsWith('late') ? 1 : 0)
+          expect(enc.loadBackupHistory('default')).toHaveLength(0)
+          expect(onClose).not.toHaveBeenCalled()
+          expect(host.querySelector('[role=alert]')?.textContent).toMatch(mode.includes('artwork') ? /artwork/i : /OPDS/i)
+          if (mode === 'late artwork') expect(localStorage.getItem(artworkKey)).toBe('{}')
+          if (mode === 'late OPDS') expect(localStorage.getItem(opdsKey)).toBe('[]')
+        }
+        expect(localStorage.getItem(siblingKey)).toBe(sibling)
+      } finally {
+        await act(async () => root.unmount())
+        host.remove()
+      }
+    },
+  )
+
   it.each([false, true])('progresses to step 2 review and migration options upon successful inspection (owned library unavailable=%s)', async unavailable => {
     seedOwnedRestore(unavailable)
     const onClose = vi.fn<() => void>()

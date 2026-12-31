@@ -47,3 +47,31 @@ it('does not expose the saved audiobook in Kids Mode',async()=>{
   try{expect(host.textContent).toContain('Audiobooks hidden in Kids Mode');expect(host.textContent).not.toContain('Saved story')}
   finally{await act(async()=>root.unmount());host.remove()}
 })
+
+it('retries the current audiobook shelf in place without erasing unreadable data or waiting for a storage event', async () => {
+  const key = feedAudiobookKey('default')
+  localStorage.setItem(key, '{broken')
+  const { host, root } = await mount()
+  try {
+    const retry = host.querySelector<HTMLButtonElement>('.home-audiobooks-unavailable button')!
+    expect(retry?.textContent).toContain('Retry Audiobooks')
+    retry.focus()
+    await act(async () => retry.click())
+    expect(document.activeElement).toBe(retry)
+    expect(localStorage.getItem(key)).toBe('{broken')
+    expect(host.textContent).toContain('Audiobook library unavailable')
+    expect(host.textContent).not.toContain('No saved audiobooks')
+
+    localStorage.setItem(key, JSON.stringify([book]))
+    await act(async () => retry.click())
+    expect(host.textContent).not.toContain('Audiobook library unavailable')
+    expect(host.textContent).toContain(book.title)
+    const route = host.querySelector('a[href*="book="]')?.getAttribute('href')
+    expect(route).toContain('book=' + book.id)
+    expect(route).toContain('bookProfile=default')
+    expect(route).toMatch(/bookEpoch=\d+/)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})

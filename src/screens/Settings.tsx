@@ -19,6 +19,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
 import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP_VERSION, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync } from '../lib/clientSync'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import { externalAgentTransportIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
@@ -1043,7 +1044,9 @@ function AppearanceSection({
   const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
   // A transparent environment has no colour value for the native picker.
   const effectiveTint = safeHex(resolvedAppearance.tokens['--effective-environment-tint'] ?? '')
-  const resolvedMaterial = resolveMaterial(prefs.material, readMaterialEnvironment(prefs.reduceTransparency))
+  const [systemMaterial, setSystemMaterial] = useState(() => readMaterialEnvironment())
+  const materialEnvironment = { ...systemMaterial, reducedTransparency: prefs.reduceTransparency || systemMaterial.reducedTransparency }
+  const resolvedMaterial = resolveMaterial(prefs.material, materialEnvironment)
   const resolvedGeometry = resolveGeometry(prefs.geometry)
   const intensityDescription = resolvedGeometry.canAdjustIntensity ? undefined : 'geometry-intensity-hint'
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
@@ -1090,10 +1093,10 @@ function AppearanceSection({
     setSystemTheme(readScheme())
     apply(preview)
     const hasPreview = draftKey !== savedAppearanceKey
-    const media = hasPreview ? [
+    const media = [
       '(forced-colors: active)', '(prefers-contrast: more)',
       '(prefers-reduced-transparency: reduce)', '(prefers-reduced-motion: reduce)',
-    ].map((query) => window.matchMedia?.(query)) : []
+    ].map((query) => window.matchMedia?.(query))
     let frame: number | null = null
     const restoreDraftForEnvironment = () => {
       if (frame !== null) cancelAnimationFrame(frame)
@@ -1103,6 +1106,12 @@ function AppearanceSection({
         apply(preview)
       })
     }
+    const syncEnvironment = () => {
+      // Root tokens change outside React. Keep the readouts and preset samples
+      // in sync, leaving the saved appearance to the shell when no draft exists.
+      setSystemMaterial(readMaterialEnvironment())
+      if (hasPreview) restoreDraftForEnvironment()
+    }
     const syncScheme = () => {
       // Refresh the controls even without a draft. A control rerender must
       // not cancel the preview frame that follows the shell's saved colours.
@@ -1111,11 +1120,11 @@ function AppearanceSection({
       else if (preview.themeMode === 'system') apply(preview)
     }
     scheme?.addEventListener?.('change', syncScheme)
-    for (const query of media) query?.addEventListener?.('change', restoreDraftForEnvironment)
+    for (const query of media) query?.addEventListener?.('change', syncEnvironment)
     return () => {
       if (frame !== null) cancelAnimationFrame(frame)
       scheme?.removeEventListener?.('change', syncScheme)
-      for (const query of media) query?.removeEventListener?.('change', restoreDraftForEnvironment)
+      for (const query of media) query?.removeEventListener?.('change', syncEnvironment)
     }
   }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, profileId])
   useLayoutEffect(() => () => {
@@ -1341,7 +1350,7 @@ function AppearanceSection({
               customAccent: spatial && prefs.material.preset !== 'matte' ? prefs.customAccent : item.accentHex,
               appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
             })
-            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
+            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), materialEnvironment)
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
               <span
                 className="appearance-preview"
@@ -2761,6 +2770,14 @@ function ProfilesSection() {
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
   const [profileDraftError, setProfileDraftError] = useState('')
   const profileDraftSaved = useRef(false)
+  const draftTicket = useRef<symbol | null>(null)
+  const switchTicket = useRef<symbol | null>(null)
+  useEffect(() => () => { draftTicket.current = null; switchTicket.current = null }, [])
+  const closeDraft = () => {
+    draftTicket.current = null
+    setNewOpen(false)
+    setEditingProfileId(null)
+  }
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchTarget, setPinSwitchTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchInput, setPinSwitchInput] = useState('')
@@ -2831,19 +2848,24 @@ function ProfilesSection() {
     return () => clearInterval(timer)
   }, [pinDialogOpen])
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     const draftName = name.trim()
     if (!draftName || profileDraftSaved.current) return
     profileDraftSaved.current = true
+    const ticket = draftTicket.current = Symbol()
+    const current = () => draftTicket.current === ticket
     setProfileDraftError('')
     try {
       if (editingProfileId) {
-        updateProfile(editingProfileId, { name: draftName, isKids, avatarColor: color, avatarIcon: icon })
+        const pending = updateProfile(editingProfileId, { name: draftName, isKids, avatarColor: color, avatarIcon: icon }, current)
+        if (pending) await pending
+        if (!current()) return
       } else {
         addProfile(draftName, isKids, color, icon)
       }
     } catch(error) {
+      if (!current()) return
       profileDraftSaved.current = false
       setProfileDraftError(error instanceof ProfilePermissionError?error.message:'Could not save this profile. Your changes are still here. Try again.')
       return
@@ -2855,8 +2877,13 @@ function ProfilesSection() {
     setNewOpen(false)
   }
 
-  const handleRequestSwitch = (target: { id: string; name: string; isKids: boolean }) => {
-    const result = switchProfileWithPin(target.id)
+  const handleRequestSwitch = async (target: { id: string; name: string; isKids: boolean }) => {
+    const ticket = switchTicket.current = Symbol()
+    const current = () => switchTicket.current === ticket
+    const request = switchProfileWithPin(target.id)
+    const result = request.requiresRetirement ? await unlockProfile(target.id, '', current) : request
+    if (!current()) return
+    switchTicket.current = null
     if (result.requiresPin) {
       setPinSwitchTarget({ id: target.id, name: target.name })
       setPinSwitchInput('')
@@ -3198,11 +3225,11 @@ function ProfilesSection() {
 
       <Dialog
         open={newOpen}
-        onClose={() => { setNewOpen(false); setEditingProfileId(null) }}
+        onClose={closeDraft}
         title={editingProfileId ? 'Edit household profile' : 'Add household profile'}
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => { setNewOpen(false); setEditingProfileId(null) }}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={closeDraft}>Cancel</button>
             <button type="submit" form="new-profile-form" className="btn btn-primary">
               {editingProfileId ? 'Save changes' : 'Create profile'}
             </button>
@@ -3378,6 +3405,52 @@ function DataSection() {
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
   const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
+  useLayoutEffect(() => { setServerTargetPin('') }, [backupProfileId, householdKidsMode])
+  const captureScanOwner = useProfileFeedbackOwner()
+  const serverScan = useRef<{ edited: boolean } | null>(null)
+  const [scanningServers, setScanningServers] = useState(false)
+  const [scanResult, setScanResult] = useState('')
+  useLayoutEffect(() => {
+    setScanningServers(false)
+    setScanResult('')
+    return () => { serverScan.current = null }
+  }, [backupProfileId, backupOwnerEpoch, platformMode, platformRead, supportsRemoteModes])
+  const pairingEdited = () => {
+    if (serverScan.current) serverScan.current.edited = true
+    else setScanResult('')
+  }
+  const scanServers = async () => {
+    const current = captureScanOwner()
+    if (!supportsRemoteModes || platformMode !== 'client' || platformRead !== 'confirmed' ||
+      serverScan.current || clientSync.status === 'connecting' || !current()) return
+    const request = { edited: false }
+    serverScan.current = request
+    setScanningServers(true)
+    setScanResult('Scanning local network for Kinora servers...')
+    try {
+      const [server] = await discoverKinoraServers(2)
+      if (serverScan.current !== request || !current()) return
+      if (!server) {
+        setScanResult('No Kinora servers detected on this scan. Check the network or enter the address manually.')
+      } else if (request.edited) {
+        setScanResult('A server was detected. Kinora kept your edits. Scan again to use a discovered address.')
+      } else {
+        const host = server.ip.includes(':') ? `[${server.ip}]` : server.ip
+        setServerTargetUrl(`https://${host}:${server.port}`)
+        setServerTargetFingerprint('')
+        setServerTargetPin('')
+        setScanResult('Server address detected. Verify the fingerprint on the server before entering its PIN.')
+      }
+    } catch {
+      if (serverScan.current === request && current()) setScanResult('Kinora server discovery could not be confirmed. Check the network and try again.')
+    } finally {
+      if (serverScan.current === request) {
+        serverScan.current = null
+        setScanningServers(false)
+        if (!current()) setScanResult('')
+      }
+    }
+  }
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
   useLayoutEffect(()=>setTestAgentCommand(''),[backupProfileId,backupOwnerEpoch])
@@ -3820,8 +3893,10 @@ function DataSection() {
                   id="settings-server-address" placeholder="https://192.168.1.50:5198"
                   value={serverTargetUrl}
                   onChange={(e) => {
+                    pairingEdited()
                     setServerTargetUrl(e.target.value)
                     setServerTargetFingerprint('')
+                    setServerTargetPin('')
                   }}
                   className="input-text"
                   style={{ flex: 1, padding: '6px 10px', fontSize: '13px' }}
@@ -3831,14 +3906,14 @@ function DataSection() {
                   id="settings-server-pin" placeholder="PIN"
                   maxLength={6}
                   value={serverTargetPin}
-                  onChange={(e) => setServerTargetPin(e.target.value)}
+                  onChange={(e) => { pairingEdited(); setServerTargetPin(e.target.value) }}
                   className="input-text"
                   style={{ width: '70px', padding: '6px 10px', fontSize: '13px', textAlign: 'center' }}
                 />
                 <button
                   type="button"
                   className="btn btn-primary btn-small"
-                  disabled={!serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
+                  disabled={scanningServers || !serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
                   onClick={async () => {
                     const cleanUrl = serverTargetUrl.trim().replace(/\/+$/, '')
                     const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin, serverTargetFingerprint)
@@ -3858,28 +3933,20 @@ function DataSection() {
                 <input
                   type="text"
                   value={serverTargetFingerprint}
-                  onChange={(e) => setServerTargetFingerprint(e.target.value)}
+                  onChange={(e) => { pairingEdited(); setServerTargetFingerprint(e.target.value) }}
                   className="input-text"
                   id="settings-server-fingerprint" placeholder="Copy from the Kinora Server screen"
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px' }}
                 />
               </label>
+              <span id="settings-server-scan-result" role="status">{scanResult}</span>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  onClick={async () => {
-                    toast('Scanning local network for Kinora servers...')
-                    const found = await discoverKinoraServers(2)
-                    if (found.length > 0 && found[0]) {
-                      const srv = found[0]
-                      setServerTargetUrl(`https://${srv.ip}:${srv.port}`)
-                      setServerTargetFingerprint('')
-                      toast(`Found ${srv.name} at ${srv.ip}:${srv.port}`)
-                    } else {
-                      toast('No Kinora servers detected on local network')
-                    }
-                  }}
+                  disabled={!supportsRemoteModes || scanningServers || clientSync.status === 'connecting'}
+                  aria-busy={scanningServers}
+                  onClick={scanServers}
                 >
                   <Icon name="search" size={14} />Scan LAN
                 </button>
@@ -3889,15 +3956,28 @@ function DataSection() {
                     className="btn btn-ghost btn-small"
                     disabled={clientSync.status === 'syncing'}
                     onClick={async () => {
+                      const current = captureScanOwner()
+                      if (!current()) return
                       toast('Synchronizing with Kinora Server...')
                       const synced = await clientSync.syncAll()
+                      if (!current()) return
                       toast(synced
                         ? 'Synchronized with Kinora Server'
-                        : 'Server sync was incomplete. Existing data remains available; try again.')
+                        : 'Server sync was incomplete. Check the connection and profile binding before retrying.')
                     }}
                   >
                     <Icon name="refresh" size={14} />{clientSync.status === 'syncing' ? 'Syncing...' : 'Sync Now'}
                   </button>
+                )}
+                {clientSync.status === 'error' && clientSync.authToken && clientSync.serverUrl === serverTargetUrl.trim().replace(/\/+$/, '') &&
+                  clientSync.tlsFingerprint === serverTargetFingerprint.replace(/:/g, '').trim().toUpperCase() && (
+                  <button type="button" className="btn btn-ghost btn-small" disabled={scanningServers}
+                    onClick={async () => {
+                      const current = captureScanOwner()
+                      if (!current()) return
+                      const connected = await clientSync.connect()
+                      if (current()) toast(connected ? 'Connected to Kinora Server' : 'Could not confirm the paired connection.')
+                    }}>Retry paired connection</button>
                 )}
                 {clientSync.status === 'connected' && (
                   <button
@@ -3912,6 +3992,9 @@ function DataSection() {
                   </button>
                 )}
               </div>
+              {clientSync.status === 'error' && <span role="status">{clientSync.authToken
+                ? 'Connection unavailable. Ask the server owner to check the device binding, then retry with the paired address and fingerprint.'
+                : 'Connection unavailable. Verify the address, fingerprint and PIN before pairing again.'}</span>}
             </div>
           </Row>
         )}
@@ -4331,7 +4414,7 @@ function DataSection() {
               <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (store.resetLibrary('demo') === false) { toast('Could not restore sample activity.'); return } toast('Sample library restored') }}>Restore</button>
             </Row>
             <Row title="Restore sample sources" hint="Resets the Sources screen to its sample list.">
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.resetSources(); toast('Sample sources restored') }}>Restore</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => { toast(store.resetSources() ? 'Sample sources restored' : 'Could not restore sample sources. Check storage and reload before trying again.') }}>Restore</button>
             </Row>
           </>
         )}

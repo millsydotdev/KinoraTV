@@ -14,6 +14,8 @@ use openssl::{
     },
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -43,6 +45,20 @@ const CLIENT_SYNC_OWNER_LOCKOUT_SECS: u64 = 300;
 const MAX_AUDIT_LOG_ITEMS: usize = 100;
 const MAX_CLIENT_SYNC_SCOPE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CLIENT_SYNC_PROFILE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_ROOMS: usize = 64;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_ROOMS_PER_PROFILE: usize = 8;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_ROOM_MEMBERS: usize = 8;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_ROOM_ID_BYTES: usize = 64;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_COMMAND_IDS: usize = 128;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const MAX_SYNCPLAY_SEEK_MS: u64 = 604_800_000;
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+const SYNCPLAY_CLOSED_ROOM_TTL: Duration = Duration::from_secs(30);
 const API_RATE_LIMIT_WINDOW_SECS: u64 = 10;
 const API_RATE_LIMIT_MAX_REQUESTS: u32 = 240;
 const MAX_RATE_LIMIT_ENTRIES: usize = 256;
@@ -586,6 +602,838 @@ impl ClientSyncScopeRegistry {
     }
 }
 
+/// Server-owned, profile-scoped room state. Room event delivery is separately
+/// fenced at SSE enqueue and write; the feature remains off by default until
+/// native client integration and runtime qualification are complete.
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone)]
+struct SyncPlayRoom {
+    generation: u64,
+    next_sequence: u64,
+    profile_id: String,
+    profile_created_at: u64,
+    host_device_id: String,
+    host_principal: ClientSyncPrincipal,
+    members: HashMap<String, ClientSyncPrincipal>,
+    closed_at: Option<Instant>,
+    command_receipts: HashMap<String, (u64, SyncPlayPlaybackCommand)>,
+    command_order: VecDeque<String>,
+    retired_through_sequence: u64,
+    media: Option<SyncPlayMedia>,
+}
+
+// The host selects one opaque edition digest for the lifetime of a media
+// room. The server owns the desired position, never the peer's decoder state.
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone)]
+struct SyncPlayMedia {
+    id: String,
+    origin: Instant,
+    anchor_ms: u64,
+    position_ms: u64,
+    playing: bool,
+    last_command: Option<(u64, String)>,
+    acknowledgements: HashMap<String, SyncPlayDecoderAck>,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPlayDecoderAck {
+    room_id: String,
+    generation: u64,
+    media_id: String,
+    device_id: String,
+    command_id: String,
+    sequence: u64,
+    position_ms: u64,
+    playing: bool,
+    applied: bool,
+    sampled_at_ms: u64,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+impl SyncPlayMedia {
+    fn new(id: String, position_ms: u64, playing: bool) -> Self {
+        Self {
+            id,
+            origin: Instant::now(),
+            anchor_ms: 0,
+            position_ms,
+            playing,
+            last_command: None,
+            acknowledgements: HashMap::new(),
+        }
+    }
+
+    fn elapsed_ms(&self, now: Instant) -> u64 {
+        now.saturating_duration_since(self.origin).as_millis() as u64
+    }
+
+    fn position_at(&self, sample_ms: u64) -> u64 {
+        if self.playing {
+            self.position_ms
+                .saturating_add(sample_ms.saturating_sub(self.anchor_ms))
+                .min(MAX_SYNCPLAY_SEEK_MS)
+        } else {
+            self.position_ms
+        }
+    }
+
+    fn sample(&self, now: Instant) -> serde_json::Value {
+        let sample_ms = self.elapsed_ms(now);
+        serde_json::json!({
+            "mediaId": self.id,
+            "sampledAtMs": sample_ms,
+            "positionMs": self.position_at(sample_ms),
+            "playing": self.playing,
+            "commandId": self.last_command.as_ref().map(|(_, id)| id),
+            "commandSequence": self.last_command.as_ref().map(|(sequence, _)| sequence)
+        })
+    }
+
+    fn apply(
+        &mut self,
+        command: &SyncPlayPlaybackCommand,
+        sequence: u64,
+        command_id: &str,
+        now: Instant,
+    ) {
+        let sample_ms = self.elapsed_ms(now);
+        self.position_ms = self.position_at(sample_ms);
+        self.anchor_ms = sample_ms;
+        match command {
+            SyncPlayPlaybackCommand::Play => self.playing = true,
+            SyncPlayPlaybackCommand::Pause => self.playing = false,
+            SyncPlayPlaybackCommand::Seek { position_ms } => self.position_ms = *position_ms,
+        }
+        self.last_command = Some((sequence, command_id.to_string()));
+        self.acknowledgements.clear();
+    }
+
+    fn acknowledge(
+        &mut self,
+        ack: SyncPlayDecoderAck,
+    ) -> Result<serde_json::Value, SyncPlayRoomError> {
+        if !matches!(&self.last_command, Some((seq, id)) if *seq == ack.sequence && id == &ack.command_id)
+        {
+            return Err(SyncPlayRoomError::StaleSequence);
+        }
+        // A decoder sampled after dispatch and before receipt can be anywhere
+        // on this segment. Check obvious contradictions without pretending to
+        // know the one-way network delay or treating a peer report as proof.
+        // Keep in sync with DRIFT_TOLERANCE_SECS in src/lib/syncPlay.ts.
+        const TOLERANCE_MS: u64 = 500;
+        if ack.applied
+            && (ack.playing != self.playing
+                || ack.position_ms < self.position_ms.saturating_sub(TOLERANCE_MS)
+                || ack.position_ms > self.position_at(ack.sampled_at_ms) + TOLERANCE_MS)
+        {
+            return Err(SyncPlayRoomError::CommandIdConflict);
+        }
+        if let Some(prior) = self.acknowledgements.get(&ack.device_id) {
+            // Network retries retain the original sample. Only a later
+            // successful application can supersede a negative report.
+            if prior.applied == ack.applied
+                && prior.position_ms == ack.position_ms
+                && prior.playing == ack.playing
+            {
+                return Ok(serde_json::json!({"ok":true, "acknowledgement":prior}));
+            }
+            if prior.applied || !ack.applied {
+                return Err(SyncPlayRoomError::CommandIdConflict);
+            }
+        }
+        let response = serde_json::json!({"ok":true, "acknowledgement":ack});
+        self.acknowledgements.insert(ack.device_id.clone(), ack);
+        Ok(response)
+    }
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+impl SyncPlayRoom {
+    fn permits_delivery(
+        &self,
+        media_id: Option<&str>,
+        device_id: &str,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> bool {
+        if self.media.as_ref().map(|media| media.id.as_str()) != media_id {
+            return false;
+        }
+        self.media.is_none()
+            || (syncplay_can_control(devices, device_id)
+                && syncplay_can_control(devices, &self.host_device_id)
+                && syncplay_device_principal_is_current(
+                    scopes,
+                    devices,
+                    revoking,
+                    &self.host_device_id,
+                    &self.host_principal,
+                ))
+    }
+
+    fn attach_media_snapshot(
+        &self,
+        reply: &mut serde_json::Value,
+        device_id: &str,
+        include_roster: bool,
+    ) {
+        let Some(media) = &self.media else {
+            return;
+        };
+        reply["selfDeviceId"] = serde_json::json!(device_id);
+        reply["timeline"] = media.sample(Instant::now());
+        if include_roster {
+            let mut ids: Vec<_> = self.members.keys().collect();
+            ids.sort_unstable();
+            let mut peers = Vec::new();
+            let mut acknowledgements = Vec::new();
+            for id in ids {
+                let role = if id == &self.host_device_id {
+                    "host"
+                } else {
+                    "member"
+                };
+                peers.push(serde_json::json!({"deviceId":id, "role":role}));
+                if let Some(ack) = media.acknowledgements.get(id) {
+                    acknowledgements.push(ack);
+                }
+            }
+            reply["peers"] = serde_json::json!(peers);
+            reply["acknowledgements"] = serde_json::json!(acknowledgements);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+fn syncplay_can_control(devices: &[TrustedDevice], device_id: &str) -> bool {
+    devices.iter().any(|device| {
+        device.id == device_id
+            && !device.revoked
+            && device
+                .capabilities
+                .contains(&DeviceCapability::PlaybackControl)
+    })
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Default)]
+struct SyncPlayRoomRegistry {
+    next_generation: u64,
+    rooms: HashMap<String, SyncPlayRoom>,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncPlayRoomError {
+    Unavailable,
+    StaleGeneration,
+    AlreadyMember,
+    NotMember,
+    NotHost,
+    HandoffToSelf,
+    CommandIdConflict,
+    StaleSequence,
+    OutOfOrder,
+    Capacity,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPlayRoomReceipt {
+    room_id: String,
+    generation: u64,
+    sequence: u64,
+    role: &'static str,
+    member_count: usize,
+    room_closed: bool,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum SyncPlayPlaybackCommand {
+    Play,
+    Pause,
+    Seek {
+        #[serde(rename = "positionMs")]
+        position_ms: u64,
+    },
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPlayCommandReceipt {
+    room_id: String,
+    generation: u64,
+    sequence: u64,
+    accepted: bool,
+    duplicate: bool,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncPlayRoomSnapshot {
+    room_id: String,
+    generation: u64,
+    sequence: u64,
+    role: &'static str,
+    member_count: usize,
+    room_closed: bool,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+// Omitted fields select the legacy membership protocol. Explicit null is
+// invalid, so malformed media requests cannot become legacy requests.
+fn syncplay_present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SyncPlayRoomRequest {
+    Capabilities {},
+    Create {
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        position_ms: Option<u64>,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        playing: Option<bool>,
+    },
+    Resume {
+        room_id: String,
+        generation: u64,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+    },
+    Join {
+        room_id: String,
+        generation: u64,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+    },
+    Leave {
+        room_id: String,
+        generation: u64,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+    },
+    Handoff {
+        room_id: String,
+        generation: u64,
+        target_device_id: String,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+    },
+    Command {
+        room_id: String,
+        generation: u64,
+        command_id: String,
+        sequence: u64,
+        command: SyncPlayPlaybackCommand,
+        #[serde(default, deserialize_with = "syncplay_present")]
+        media_id: Option<String>,
+    },
+    Ack {
+        room_id: String,
+        generation: u64,
+        command_id: String,
+        sequence: u64,
+        applied: bool,
+        media_id: String,
+        position_ms: u64,
+        playing: bool,
+    },
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+impl SyncPlayRoomRegistry {
+    fn prune_stale(
+        &mut self,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) {
+        // Stale membership is pruned opportunistically during an authenticated room request.
+        // This does not allocate a room sequence or emit a revocation event; remaining members
+        // observe the refreshed count on their next authenticated resume snapshot.
+        self.rooms.retain(|_, room| {
+            if room
+                .closed_at
+                .is_some_and(|closed_at| closed_at.elapsed() >= SYNCPLAY_CLOSED_ROOM_TTL)
+            {
+                return false;
+            }
+            let requires_control = room.media.is_some();
+            if (requires_control && !syncplay_can_control(devices, &room.host_device_id))
+                || !syncplay_device_principal_is_current(
+                    scopes,
+                    devices,
+                    revoking,
+                    &room.host_device_id,
+                    &room.host_principal,
+                )
+            {
+                return false;
+            }
+            room.members.retain(|member_id, member_principal| {
+                (!requires_control || syncplay_can_control(devices, member_id))
+                    && syncplay_device_principal_is_current(
+                        scopes,
+                        devices,
+                        revoking,
+                        member_id,
+                        member_principal,
+                    )
+            });
+            if let Some(media) = &mut room.media {
+                let members = &room.members;
+                media
+                    .acknowledgements
+                    .retain(|id, _| members.contains_key(id));
+            }
+            true
+        });
+    }
+
+    fn create(
+        &mut self,
+        room_id: String,
+        media: Option<SyncPlayMedia>,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        if !syncplay_device_principal_is_current(scopes, devices, revoking, device_id, principal) {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if self.rooms.len() >= MAX_SYNCPLAY_ROOMS
+            || self
+                .rooms
+                .values()
+                .filter(|room| {
+                    room.profile_id == principal.profile_id
+                        && room.profile_created_at == principal.profile_created_at
+                })
+                .count()
+                >= MAX_SYNCPLAY_ROOMS_PER_PROFILE
+            || room_id.is_empty()
+            || room_id.len() > MAX_SYNCPLAY_ROOM_ID_BYTES
+            || !room_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            || self.rooms.contains_key(&room_id)
+        {
+            return Err(SyncPlayRoomError::Capacity);
+        }
+        let generation = self
+            .next_generation
+            .checked_add(1)
+            .ok_or(SyncPlayRoomError::Capacity)?;
+        self.next_generation = generation;
+        self.rooms.insert(
+            room_id.clone(),
+            SyncPlayRoom {
+                generation,
+                next_sequence: 1,
+                profile_id: principal.profile_id.clone(),
+                profile_created_at: principal.profile_created_at,
+                host_device_id: device_id.to_string(),
+                host_principal: principal.clone(),
+                members: HashMap::from([(device_id.to_string(), principal.clone())]),
+                closed_at: None,
+                command_receipts: HashMap::new(),
+                command_order: VecDeque::new(),
+                retired_through_sequence: 0,
+                media,
+            },
+        );
+        Ok(SyncPlayRoomReceipt {
+            room_id,
+            generation,
+            sequence: 1,
+            role: "host",
+            member_count: 1,
+            room_closed: false,
+        })
+    }
+
+    fn resume(
+        &mut self,
+        room_id: &str,
+        generation: u64,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<SyncPlayRoomSnapshot, SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        let Some(room) = self.rooms.get(room_id) else {
+            return Err(SyncPlayRoomError::Unavailable);
+        };
+        if room.generation != generation {
+            return Err(SyncPlayRoomError::StaleGeneration);
+        }
+        if room.closed_at.is_some()
+            || room.profile_id != principal.profile_id
+            || room.profile_created_at != principal.profile_created_at
+            || !syncplay_device_principal_is_current(
+                scopes, devices, revoking, device_id, principal,
+            )
+            || room.members.get(device_id) != Some(principal)
+        {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        Ok(SyncPlayRoomSnapshot {
+            room_id: room_id.to_string(),
+            generation,
+            sequence: room.next_sequence,
+            role: if room.host_device_id == device_id {
+                "host"
+            } else {
+                "member"
+            },
+            member_count: room.members.len(),
+            room_closed: false,
+        })
+    }
+
+    fn join(
+        &mut self,
+        room_id: &str,
+        generation: u64,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Err(SyncPlayRoomError::Unavailable);
+        };
+        if room.generation != generation {
+            return Err(SyncPlayRoomError::StaleGeneration);
+        }
+        if room.closed_at.is_some() {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if room.profile_id != principal.profile_id
+            || room.profile_created_at != principal.profile_created_at
+            || !syncplay_device_principal_is_current(
+                scopes, devices, revoking, device_id, principal,
+            )
+        {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        room.members.retain(|member_id, member_principal| {
+            syncplay_device_principal_is_current(
+                scopes,
+                devices,
+                revoking,
+                member_id,
+                member_principal,
+            )
+        });
+        if room.members.contains_key(device_id) {
+            return Err(SyncPlayRoomError::AlreadyMember);
+        }
+        if room.members.len() >= MAX_SYNCPLAY_ROOM_MEMBERS {
+            return Err(SyncPlayRoomError::Capacity);
+        }
+        let sequence = room
+            .next_sequence
+            .checked_add(1)
+            .ok_or(SyncPlayRoomError::Capacity)?;
+        room.next_sequence = sequence;
+        room.members
+            .insert(device_id.to_string(), principal.clone());
+        Ok(SyncPlayRoomReceipt {
+            room_id: room_id.to_string(),
+            generation,
+            sequence,
+            role: "member",
+            member_count: room.members.len(),
+            room_closed: false,
+        })
+    }
+
+    fn leave(
+        &mut self,
+        room_id: &str,
+        generation: u64,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        let Some(room) = self.rooms.get(room_id) else {
+            return Err(SyncPlayRoomError::Unavailable);
+        };
+        if room.generation != generation {
+            return Err(SyncPlayRoomError::StaleGeneration);
+        }
+        if room.closed_at.is_some() {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if room.profile_id != principal.profile_id
+            || room.profile_created_at != principal.profile_created_at
+            || !syncplay_device_principal_is_current(
+                scopes, devices, revoking, device_id, principal,
+            )
+        {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if room.members.get(device_id) != Some(principal) {
+            return Err(SyncPlayRoomError::NotMember);
+        }
+        let sequence = room
+            .next_sequence
+            .checked_add(1)
+            .ok_or(SyncPlayRoomError::Capacity)?;
+        room.next_sequence = sequence;
+        if room.host_device_id == device_id {
+            room.closed_at = Some(Instant::now());
+            // Keep the bounded roster only for fenced delivery of room_closed.
+            if let Some(media) = &mut room.media {
+                media.acknowledgements.clear();
+                room.command_receipts.clear();
+                room.command_order.clear();
+            }
+            return Ok(SyncPlayRoomReceipt {
+                room_id: room_id.to_string(),
+                generation,
+                sequence,
+                role: "host",
+                member_count: room.members.len(),
+                room_closed: true,
+            });
+        }
+        room.members.remove(device_id);
+        if let Some(media) = &mut room.media {
+            media.acknowledgements.remove(device_id);
+        }
+        Ok(SyncPlayRoomReceipt {
+            room_id: room_id.to_string(),
+            generation,
+            sequence,
+            role: "member",
+            member_count: room.members.len(),
+            room_closed: false,
+        })
+    }
+
+    fn handoff(
+        &mut self,
+        room_id: &str,
+        generation: u64,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        target_device_id: &str,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Err(SyncPlayRoomError::Unavailable);
+        };
+        if room.generation != generation {
+            return Err(SyncPlayRoomError::StaleGeneration);
+        }
+        if room.closed_at.is_some()
+            || room.profile_id != principal.profile_id
+            || room.profile_created_at != principal.profile_created_at
+            || !syncplay_device_principal_is_current(
+                scopes, devices, revoking, device_id, principal,
+            )
+        {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if room.host_device_id != device_id || room.members.get(device_id) != Some(principal) {
+            return Err(SyncPlayRoomError::NotHost);
+        }
+        if target_device_id == device_id {
+            return Err(SyncPlayRoomError::HandoffToSelf);
+        }
+        let Some(target_principal) = room.members.get(target_device_id).cloned() else {
+            return Err(SyncPlayRoomError::NotMember);
+        };
+        if !syncplay_device_principal_is_current(
+            scopes,
+            devices,
+            revoking,
+            target_device_id,
+            &target_principal,
+        ) {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if !devices.iter().any(|device| {
+            device.id == target_device_id
+                && !device.revoked
+                && device
+                    .capabilities
+                    .contains(&DeviceCapability::PlaybackControl)
+        }) {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        let sequence = room
+            .next_sequence
+            .checked_add(1)
+            .ok_or(SyncPlayRoomError::Capacity)?;
+        room.next_sequence = sequence;
+        room.host_device_id = target_device_id.to_string();
+        room.host_principal = target_principal;
+        Ok(SyncPlayRoomReceipt {
+            room_id: room_id.to_string(),
+            generation,
+            sequence,
+            role: "member",
+            member_count: room.members.len(),
+            room_closed: false,
+        })
+    }
+
+    fn command(
+        &mut self,
+        room_id: &str,
+        generation: u64,
+        device_id: &str,
+        principal: &ClientSyncPrincipal,
+        command_id: &str,
+        sequence: u64,
+        command: &SyncPlayPlaybackCommand,
+        scopes: &ClientSyncScopeRegistry,
+        devices: &[TrustedDevice],
+        revoking: &HashSet<String>,
+    ) -> Result<(SyncPlayCommandReceipt, bool), SyncPlayRoomError> {
+        self.prune_stale(scopes, devices, revoking);
+        let Some(room) = self.rooms.get_mut(room_id) else {
+            return Err(SyncPlayRoomError::Unavailable);
+        };
+        if room.generation != generation {
+            return Err(SyncPlayRoomError::StaleGeneration);
+        }
+        if room.closed_at.is_some()
+            || room.profile_id != principal.profile_id
+            || room.profile_created_at != principal.profile_created_at
+            || !syncplay_device_principal_is_current(
+                scopes, devices, revoking, device_id, principal,
+            )
+        {
+            return Err(SyncPlayRoomError::Unavailable);
+        }
+        if room.host_device_id != device_id || room.members.get(device_id) != Some(principal) {
+            return Err(SyncPlayRoomError::NotHost);
+        }
+        if command_id.is_empty()
+            || command_id.len() > 64
+            || !command_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+            || matches!(command, SyncPlayPlaybackCommand::Seek { position_ms } if *position_ms > MAX_SYNCPLAY_SEEK_MS)
+        {
+            return Err(SyncPlayRoomError::Capacity);
+        }
+        if !command_id.starts_with(&format!("{generation}.{sequence}.")) {
+            return Err(SyncPlayRoomError::CommandIdConflict);
+        }
+        if let Some((saved_sequence, saved_command)) = room.command_receipts.get(command_id) {
+            if *saved_sequence != sequence || saved_command != command {
+                return Err(SyncPlayRoomError::CommandIdConflict);
+            }
+            return Ok((
+                SyncPlayCommandReceipt {
+                    room_id: room_id.to_string(),
+                    generation,
+                    sequence: *saved_sequence,
+                    accepted: true,
+                    duplicate: true,
+                },
+                false,
+            ));
+        }
+        let expected_sequence = room
+            .next_sequence
+            .checked_add(1)
+            .ok_or(SyncPlayRoomError::Capacity)?;
+        if sequence <= room.retired_through_sequence || sequence < expected_sequence {
+            return Err(SyncPlayRoomError::StaleSequence);
+        }
+        if sequence > expected_sequence {
+            return Err(SyncPlayRoomError::OutOfOrder);
+        }
+        room.next_sequence = sequence;
+        if let Some(media) = &mut room.media {
+            media.apply(command, sequence, command_id, Instant::now());
+        }
+        room.command_order.push_back(command_id.to_string());
+        room.command_receipts
+            .insert(command_id.to_string(), (sequence, command.clone()));
+        if room.command_order.len() > MAX_SYNCPLAY_COMMAND_IDS {
+            if let Some(retired_id) = room.command_order.pop_front() {
+                if let Some((retired_sequence, _)) = room.command_receipts.remove(&retired_id) {
+                    room.retired_through_sequence =
+                        room.retired_through_sequence.max(retired_sequence);
+                }
+            }
+        }
+        Ok((
+            SyncPlayCommandReceipt {
+                room_id: room_id.to_string(),
+                generation,
+                sequence,
+                accepted: true,
+                duplicate: false,
+            },
+            true,
+        ))
+    }
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+fn syncplay_device_principal_is_current(
+    scopes: &ClientSyncScopeRegistry,
+    devices: &[TrustedDevice],
+    revoking: &HashSet<String>,
+    device_id: &str,
+    principal: &ClientSyncPrincipal,
+) -> bool {
+    !revoking.contains(device_id)
+        && devices.iter().any(|device| {
+            device.id == device_id
+                && !device.revoked
+                && device.capabilities.contains(&DeviceCapability::ClientSync)
+        })
+        && scopes.principal_for_device(device_id) == Some(principal)
+        && scopes.host_profiles.iter().any(|profile| {
+            profile.id == principal.profile_id && profile.created_at == principal.profile_created_at
+        })
+}
+
 #[cfg(any(feature = "desktop", test))]
 fn checked_client_sync_profiles(
     profiles: Vec<ClientSyncHostProfile>,
@@ -807,6 +1655,20 @@ type SseRevocationCompletion = Option<Result<(), String>>;
 type SseRevocationReceiver = watch::Receiver<SseRevocationCompletion>;
 type SseRevocationEntry = (u64, SseRevocationReceiver);
 
+// Only the local renderer can bind or replace this cache. The owner key
+// identifies the profile incarnation and Kids policy, not a paired principal.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub(crate) enum RemoteMediaUpdate {
+    Bind {
+        owner: Option<String>,
+    },
+    Replace {
+        generation: u64,
+        media: Vec<RemoteMediaItem>,
+    },
+}
+
 struct ServerInner {
     data_dir: Option<PathBuf>,
     running: bool,
@@ -819,6 +1681,8 @@ struct ServerInner {
     trusted_devices: Vec<TrustedDevice>,
     client_sync_scopes: ClientSyncScopeRegistry,
     client_sync_scopes_readable: bool,
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    syncplay_rooms: SyncPlayRoomRegistry,
     command_dispatch_locks: HashMap<String, Arc<RwLock<()>>>,
     revoking_devices: HashSet<String>,
     audit_log: Vec<AuditedAction>,
@@ -828,6 +1692,8 @@ struct ServerInner {
     library: RemoteLibrarySummary,
     epg: Vec<RemoteEpgProgramme>,
     media: Vec<RemoteMediaItem>,
+    media_owner: Option<String>,
+    media_generation: u64,
     // Invalidates in-flight reads on any media or local-art publication.
     artwork_publication: Arc<()>,
     local_media_roots: Vec<PathBuf>,
@@ -857,6 +1723,8 @@ pub struct RemoteServerManager {
     inner: Arc<Mutex<ServerInner>>,
     lifecycle: Arc<Mutex<()>>,
     profile_scope_lock: Arc<RwLock<()>>,
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    syncplay_publication_lock: Arc<Mutex<()>>,
     client_sync_binding_generation: Option<String>,
     stream_proxy: crate::lan_proxy::LanStreamProxy,
     artwork_store: Arc<crate::artwork::ArtworkStore>,
@@ -1045,6 +1913,8 @@ impl RemoteServerManager {
                 trusted_devices: loaded_devices,
                 client_sync_scopes,
                 client_sync_scopes_readable,
+                #[cfg(any(test, feature = "syncplay-room-membership"))]
+                syncplay_rooms: SyncPlayRoomRegistry::default(),
                 command_dispatch_locks: HashMap::new(),
                 revoking_devices: HashSet::new(),
                 audit_log: Vec::new(),
@@ -1054,6 +1924,8 @@ impl RemoteServerManager {
                 library: loaded_library,
                 epg: Vec::new(),
                 media: Vec::new(),
+                media_owner: None,
+                media_generation: 0,
                 artwork_publication: Arc::new(()),
                 local_media_roots: Vec::new(),
                 local_media_files: HashMap::new(),
@@ -1076,6 +1948,8 @@ impl RemoteServerManager {
             })),
             lifecycle: Arc::new(Mutex::new(())),
             profile_scope_lock: Arc::new(RwLock::new(())),
+            #[cfg(any(test, feature = "syncplay-room-membership"))]
+            syncplay_publication_lock: Arc::new(Mutex::new(())),
             client_sync_binding_generation,
             stream_proxy: crate::lan_proxy::LanStreamProxy::new(policy),
             artwork_store: Arc::new(crate::artwork::ArtworkStore::new(artwork_dir)),
@@ -2279,6 +3153,118 @@ impl RemoteServerManager {
         });
     }
 
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    async fn broadcast_syncplay_room_event(
+        &self,
+        room_id: &str,
+        generation: u64,
+        data: serde_json::Value,
+    ) {
+        let envelope = serde_json::json!({
+            "type": "syncplay_room",
+            "data": data,
+            "timestamp": now_unix_secs()
+        });
+        let Ok(json) = serde_json::to_string(&envelope) else {
+            return;
+        };
+        let message = format!("data: {json}\n\n");
+        let mut state = self.inner.lock().await;
+        if !state.client_sync_scopes_readable {
+            return;
+        }
+        let Some(room) = state.syncplay_rooms.rooms.get(room_id) else {
+            return;
+        };
+        if room.generation != generation {
+            return;
+        }
+        let media_id = data.get("mediaId").and_then(|value| value.as_str());
+        let subscribers: HashSet<u64> = state
+            .sse_senders
+            .iter()
+            .filter_map(|(id, device_id, _)| {
+                let Some(principal) = room.members.get(device_id) else {
+                    return None;
+                };
+                (state.sse_client_sync_principals.get(id) == Some(principal)
+                    && room.permits_delivery(
+                        media_id,
+                        device_id,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    && syncplay_device_principal_is_current(
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                        device_id,
+                        principal,
+                    ))
+                .then_some(*id)
+            })
+            .collect();
+        state.sse_senders.retain(|(id, _, sender)| {
+            !subscribers.contains(id) || sender.try_send(message.clone()).is_ok()
+        });
+    }
+
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    async fn syncplay_room_sse_delivery_is_current(
+        &self,
+        subscriber_id: u64,
+        principal: &ClientSyncPrincipal,
+        room_id: &str,
+        generation: u64,
+        kind: &str,
+        media_id: Option<&str>,
+    ) -> bool {
+        let state = self.inner.lock().await;
+        if !state.client_sync_scopes_readable {
+            return false;
+        }
+        let Some((_, device_id, _)) = state
+            .sse_senders
+            .iter()
+            .find(|(id, _, _)| *id == subscriber_id)
+        else {
+            return false;
+        };
+        let Some(room) = state.syncplay_rooms.rooms.get(room_id) else {
+            return false;
+        };
+        let closed = room.closed_at.is_some();
+        if room
+            .closed_at
+            .is_some_and(|closed_at| closed_at.elapsed() >= SYNCPLAY_CLOSED_ROOM_TTL)
+        {
+            return false;
+        }
+        room.generation == generation
+            && room.permits_delivery(
+                media_id,
+                device_id,
+                &state.client_sync_scopes,
+                &state.trusted_devices,
+                &state.revoking_devices,
+            )
+            && state.sse_client_sync_principals.get(&subscriber_id) == Some(principal)
+            && room.members.get(device_id) == Some(principal)
+            && syncplay_device_principal_is_current(
+                &state.client_sync_scopes,
+                &state.trusted_devices,
+                &state.revoking_devices,
+                device_id,
+                principal,
+            )
+            && if kind == "room_closed" {
+                closed
+            } else {
+                !closed
+            }
+    }
+
     /// Read the profile library admitted by the current authenticated device
     /// principal and epoch. A stale queued request cannot read a new profile.
     #[allow(dead_code)]
@@ -2368,6 +3354,40 @@ impl RemoteServerManager {
             return Err("stale_scope");
         }
         Ok((profile_fence, guard))
+    }
+
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    async fn admit_syncplay_room_action_for_device(
+        &self,
+        authenticated_device_id: &str,
+        auth_token: Option<&str>,
+        principal: &ClientSyncPrincipal,
+    ) -> Result<(OwnedRwLockReadGuard<()>, OwnedRwLockReadGuard<()>), &'static str> {
+        let profile_fence = self.profile_scope_lock.clone().read_owned().await;
+        let (device_fence, _) = self
+            .admit_device_command(
+                authenticated_device_id,
+                auth_token,
+                &[
+                    DeviceCapability::ClientSync,
+                    DeviceCapability::PlaybackControl,
+                ],
+            )
+            .await
+            .map_err(|_| "device_unavailable")?;
+        let state = self.inner.lock().await;
+        if !state.client_sync_scopes_readable
+            || !state
+                .client_sync_scopes
+                .event_scope_is_current(authenticated_device_id, principal.epoch)
+            || state
+                .client_sync_scopes
+                .principal_for_device(authenticated_device_id)
+                != Some(principal)
+        {
+            return Err("stale_scope");
+        }
+        Ok((profile_fence, device_fence))
     }
 
     /// Replace only the library selected by the current server-owned
@@ -2518,6 +3538,43 @@ impl RemoteServerManager {
         state.epg.clone()
     }
 
+    // The same lock protects the owner transition, catalogue and artwork
+    // admission. A pending provider may retain only its own last-good listing.
+    pub(crate) async fn update_renderer_media(&self, update: RemoteMediaUpdate) -> Option<u64> {
+        let mut state = self.inner.lock().await;
+        match update {
+            RemoteMediaUpdate::Bind { owner } => {
+                let owner = owner.filter(|key| !key.is_empty() && key.len() <= 256);
+                if owner.is_none() || state.media_owner != owner {
+                    state.media.clear();
+                    state.artwork_publication = Arc::new(());
+                }
+                state.media_owner = None;
+                state.media_generation = state.media_generation.checked_add(1)?;
+                state.media_owner = owner;
+                // Zero acknowledges retirement only. It is never a write token.
+                Some(if state.media_owner.is_some() {
+                    state.media_generation
+                } else {
+                    0
+                })
+            }
+            RemoteMediaUpdate::Replace {
+                generation,
+                mut media,
+            } => {
+                if state.media_owner.is_none() || state.media_generation != generation {
+                    return None;
+                }
+                media.truncate(10_000);
+                state.media = media;
+                state.artwork_publication = Arc::new(());
+                Some(generation)
+            }
+        }
+    }
+
+    // Headless hosts publish a server-owned catalogue without a renderer.
     pub async fn update_media(&self, mut items: Vec<RemoteMediaItem>) {
         if items.len() > 10_000 {
             items.truncate(10_000);
@@ -2928,43 +3985,79 @@ pub fn detect_local_ip() -> String {
     "127.0.0.1".to_string()
 }
 
-pub async fn discover_servers_on_lan(timeout_secs: u64) -> Vec<DiscoveredServer> {
-    tokio::task::spawn_blocking(move || {
-        let socket = match UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}")) {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
-        let _ = socket.set_read_timeout(Some(Duration::from_secs(timeout_secs.max(1))));
-        let mut results = Vec::new();
-        let mut seen = HashSet::new();
-        let mut buf = [0u8; 2048];
-        let start = Instant::now();
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DiscoveryError {
+    Bind,
+    Receive,
+    InvalidBeacon,
+    Worker,
+}
 
-        while start.elapsed() < Duration::from_secs(timeout_secs.max(1)) {
-            if let Ok((len, src)) = socket.recv_from(&mut buf) {
-                let msg = String::from_utf8_lossy(&buf[..len]);
-                if let Some(json_str) = msg.strip_prefix("KINORA_BEACON_V1:") {
-                    if let Ok(server) = serde_json::from_str::<DiscoveredServer>(json_str) {
-                        let key = format!("{}:{}", server.ip, server.port);
-                        if seen.insert(key) {
-                            results.push(server);
-                        }
-                    } else if seen.insert(src.to_string()) {
-                        results.push(DiscoveredServer {
-                            name: "Kinora Server".to_string(),
-                            ip: src.ip().to_string(),
-                            port: DEFAULT_REMOTE_PORT,
-                            version: env!("CARGO_PKG_VERSION").to_string(),
-                            mode: "server".to_string(),
-                        });
-                    }
-                }
-            }
-        }
-        results
+pub(crate) async fn discover_servers_on_lan(
+    timeout_secs: u64,
+) -> Result<Vec<DiscoveredServer>, DiscoveryError> {
+    tokio::task::spawn_blocking(move || {
+        let socket = UdpSocket::bind(format!("0.0.0.0:{DEFAULT_DISCOVERY_PORT}"));
+        discover_with_socket(socket, Duration::from_secs(timeout_secs.max(1)))
     })
     .await
-    .unwrap_or_default()
+    .map_err(|_| DiscoveryError::Worker)?
+}
+
+fn discover_with_socket(
+    bound: std::io::Result<UdpSocket>,
+    timeout: Duration,
+) -> Result<Vec<DiscoveredServer>, DiscoveryError> {
+    let socket = bound.map_err(|_| DiscoveryError::Bind)?;
+    collect_beacons(timeout, |buf, remaining| {
+        socket.set_read_timeout(Some(remaining))?;
+        socket.recv_from(buf).map(|(len, _)| len)
+    })
+}
+
+fn collect_beacons(
+    timeout: Duration,
+    mut receive: impl FnMut(&mut [u8], Duration) -> std::io::Result<usize>,
+) -> Result<Vec<DiscoveredServer>, DiscoveryError> {
+    use std::io::ErrorKind;
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+    let mut malformed = false;
+    let mut buf = [0u8; 2048];
+    let start = Instant::now();
+    loop {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        let len = match receive(&mut buf, remaining) {
+            Ok(len) => len,
+            Err(err) => match err.kind() {
+                ErrorKind::WouldBlock | ErrorKind::TimedOut => break,
+                ErrorKind::Interrupted => continue,
+                _ => return Err(DiscoveryError::Receive),
+            },
+        };
+        let Some(json) = buf[..len].strip_prefix(b"KINORA_BEACON_V1:") else {
+            continue;
+        };
+        // An unparseable announcement is not a receiver at the default port.
+        let Ok(server) = serde_json::from_slice::<DiscoveredServer>(json) else {
+            malformed = true;
+            continue;
+        };
+        if server.port == 0 || server.ip.parse::<IpAddr>().is_err() {
+            malformed = true;
+            continue;
+        }
+        if seen.insert((server.ip.clone(), server.port)) {
+            results.push(server);
+        }
+    }
+    if results.is_empty() && malformed {
+        return Err(DiscoveryError::InvalidBeacon);
+    }
+    Ok(results)
 }
 
 fn now_unix_secs() -> u64 {
@@ -4780,6 +5873,16 @@ async fn handle_connection<S, F>(
                 let _ = stream.write_all(err_resp.as_bytes()).await;
             }
         }
+        #[cfg(any(test, feature = "syncplay-room-membership"))]
+        ("POST", "/api/syncplay/room") => {
+            handle_syncplay_room_request(
+                &manager,
+                &mut stream,
+                auth_token.as_deref(),
+                extract_body(&req_str),
+            )
+            .await;
+        }
         ("POST", "/api/sync/progress") => {
             let Some(caller) = get_device_by_token(&manager, auth_token.as_deref()).await else {
                 send_unauthorized(&mut stream).await;
@@ -5168,6 +6271,479 @@ async fn handle_connection<S, F>(
     }
 }
 
+#[cfg(any(test, feature = "syncplay-room-membership"))]
+async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
+    manager: &RemoteServerManager,
+    stream: &mut S,
+    auth_token: Option<&str>,
+    body: &str,
+) {
+    let Some(caller) = get_device_by_token(manager, auth_token).await else {
+        send_unauthorized(stream).await;
+        return;
+    };
+    if !caller.capabilities.contains(&DeviceCapability::ClientSync) {
+        send_forbidden(stream, "Profile-scoped room membership is required").await;
+        return;
+    }
+    let Some(principal) = manager
+        .client_sync_scope_for_authenticated_device(&caller.id)
+        .await
+    else {
+        send_forbidden(
+            stream,
+            "Owner-approved ClientSync profile binding is required",
+        )
+        .await;
+        return;
+    };
+    let request = match serde_json::from_str::<SyncPlayRoomRequest>(body) {
+        Ok(request) => request,
+        Err(_) => {
+            send_bad_request(stream, "Invalid room membership request").await;
+            return;
+        }
+    };
+    let invalid_room_id = |room_id: &str| {
+        room_id.is_empty()
+            || room_id.len() > MAX_SYNCPLAY_ROOM_ID_BYTES
+            || !room_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    let is_create = matches!(&request, SyncPlayRoomRequest::Create { .. });
+    let is_resume = matches!(&request, SyncPlayRoomRequest::Resume { .. });
+    let (requested_room, media_id) = match &request {
+        SyncPlayRoomRequest::Capabilities {} => (None, None),
+        SyncPlayRoomRequest::Create { media_id, .. } => (None, media_id.clone()),
+        SyncPlayRoomRequest::Resume {
+            room_id, media_id, ..
+        }
+        | SyncPlayRoomRequest::Join {
+            room_id, media_id, ..
+        }
+        | SyncPlayRoomRequest::Leave {
+            room_id, media_id, ..
+        }
+        | SyncPlayRoomRequest::Handoff {
+            room_id, media_id, ..
+        }
+        | SyncPlayRoomRequest::Command {
+            room_id, media_id, ..
+        } => (Some(room_id.as_str()), media_id.clone()),
+        SyncPlayRoomRequest::Ack {
+            room_id, media_id, ..
+        } => (Some(room_id.as_str()), Some(media_id.clone())),
+    };
+    let invalid_media = media_id.as_ref().is_some_and(|id| {
+        id.len() != 64
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    let invalid_request = match &request {
+        SyncPlayRoomRequest::Create {
+            media_id,
+            position_ms,
+            playing,
+        } => {
+            media_id.is_some() != position_ms.is_some()
+                || media_id.is_some() != playing.is_some()
+                || position_ms.is_some_and(|position| position > MAX_SYNCPLAY_SEEK_MS)
+        }
+        SyncPlayRoomRequest::Handoff {
+            target_device_id, ..
+        } => invalid_room_id(target_device_id),
+        SyncPlayRoomRequest::Command {
+            command_id,
+            sequence,
+            ..
+        }
+        | SyncPlayRoomRequest::Ack {
+            command_id,
+            sequence,
+            ..
+        } => {
+            command_id.is_empty()
+                || command_id.len() > 64
+                || !command_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+                || *sequence == 0
+                || matches!(&request,
+                    SyncPlayRoomRequest::Command {
+                        command: SyncPlayPlaybackCommand::Seek { position_ms }, ..
+                    } | SyncPlayRoomRequest::Ack { position_ms, .. }
+                    if *position_ms > MAX_SYNCPLAY_SEEK_MS)
+        }
+        _ => false,
+    };
+    if invalid_request || invalid_media || requested_room.is_some_and(invalid_room_id) {
+        send_bad_request(stream, "Invalid room membership request").await;
+        return;
+    }
+    let admission = if media_id.is_some()
+        || matches!(
+            &request,
+            SyncPlayRoomRequest::Command { .. } | SyncPlayRoomRequest::Handoff { .. }
+        ) {
+        manager
+            .admit_syncplay_room_action_for_device(&caller.id, auth_token, &principal)
+            .await
+    } else {
+        manager
+            .admit_client_sync_event_for_device(&caller.id, auth_token, &principal)
+            .await
+    };
+    let (profile_fence, device_fence) = match admission {
+        Ok(guards) => guards,
+        Err(_) => {
+            send_forbidden(stream, "Current owner-approved profile binding is required").await;
+            return;
+        }
+    };
+    let room_id = if is_create {
+        match generate_auth_token() {
+            Ok(id) => format!("room-{id}"),
+            Err(_) => {
+                let response = r#"{"ok":false,"error":"Room service unavailable"}"#;
+                let full = format!(
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                );
+                let _ = tokio::time::timeout(
+                    REMOTE_RESPONSE_WRITE_TIMEOUT,
+                    stream.write_all(full.as_bytes()),
+                )
+                .await;
+                drop(device_fence);
+                drop(profile_fence);
+                return;
+            }
+        }
+    } else {
+        requested_room.unwrap_or_default().to_owned()
+    };
+    // Serialize room state transitions through event enqueue. Sequence numbers
+    // are assigned while mutating state below; keeping this guard until the
+    // event is enqueued prevents a later sequence from overtaking an earlier
+    // request after the state lock is released.
+    let _publication_order = manager.syncplay_publication_lock.lock().await;
+    let mut room_event = None;
+    let result = {
+        let mut state = manager.inner.lock().await;
+        let state = &mut *state;
+        let binding = state
+            .syncplay_rooms
+            .rooms
+            .get(&room_id)
+            .and_then(|room| room.media.as_ref())
+            .map(|media| media.id.as_str());
+        if !state.client_sync_scopes_readable
+            || state.client_sync_scopes.principal_for_device(&caller.id) != Some(&principal)
+            || (!is_create && binding != media_id.as_deref())
+        {
+            Err(SyncPlayRoomError::Unavailable)
+        } else {
+            let reply = match request {
+                SyncPlayRoomRequest::Capabilities {} => Ok(serde_json::json!({
+                    "ok": true,
+                    "capabilities": {
+                        "syncPlayRooms": true,
+                        "protocolVersion": 1,
+                        "mediaProtocolVersion": syncplay_can_control(&state.trusted_devices, &caller.id).then_some(2),
+                        "resumeSnapshot": "membership_sequence",
+                        "playbackState": "not_authoritative",
+                        "commandReceipt": "accepted_not_applied"
+                    }
+                })),
+                SyncPlayRoomRequest::Create {
+                    media_id,
+                    position_ms,
+                    playing,
+                } => state
+                    .syncplay_rooms
+                    .create(
+                        room_id.clone(),
+                        media_id
+                            .zip(position_ms)
+                            .zip(playing)
+                            .map(|((id, position), playing)| {
+                                SyncPlayMedia::new(id, position, playing)
+                            }),
+                        &caller.id,
+                        &principal,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|receipt| {
+                        room_event = Some(serde_json::json!({
+                            "roomId": receipt.room_id.clone(),
+                            "generation": receipt.generation,
+                            "sequence": receipt.sequence,
+                            "kind": "room_created"
+                        }));
+                        serde_json::json!({"ok":true,"room":receipt})
+                    }),
+                SyncPlayRoomRequest::Resume {
+                    room_id,
+                    generation,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .resume(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|snapshot| serde_json::json!({"ok":true,"snapshot":snapshot})),
+                SyncPlayRoomRequest::Join {
+                    room_id,
+                    generation,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .join(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|receipt| {
+                        room_event = Some(serde_json::json!({
+                            "roomId": receipt.room_id.clone(),
+                            "generation": receipt.generation,
+                            "sequence": receipt.sequence,
+                            "kind": "member_joined",
+                            "memberCount": receipt.member_count
+                        }));
+                        serde_json::json!({"ok":true,"room":receipt})
+                    }),
+                SyncPlayRoomRequest::Leave {
+                    room_id,
+                    generation,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .leave(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|receipt| {
+                        room_event = Some(serde_json::json!({
+                            "roomId": receipt.room_id.clone(),
+                            "generation": receipt.generation,
+                            "sequence": receipt.sequence,
+                            "kind": if receipt.room_closed { "room_closed" } else { "member_left" },
+                            "memberCount": receipt.member_count
+                        }));
+                        serde_json::json!({"ok":true,"room":receipt})
+                    }),
+                SyncPlayRoomRequest::Handoff {
+                    room_id,
+                    generation,
+                    target_device_id,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .handoff(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &target_device_id,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|receipt| {
+                        room_event = Some(serde_json::json!({
+                            "roomId": receipt.room_id.clone(),
+                            "generation": receipt.generation,
+                            "sequence": receipt.sequence,
+                            "kind": "host_transferred",
+                            "hostDeviceId": target_device_id
+                        }));
+                        serde_json::json!({"ok":true,"room":receipt})
+                    }),
+                SyncPlayRoomRequest::Command {
+                    room_id,
+                    generation,
+                    command_id,
+                    sequence,
+                    command,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .command(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &command_id,
+                        sequence,
+                        &command,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .map(|(receipt, publish)| {
+                        if publish {
+                            room_event = Some(serde_json::json!({
+                                "roomId": receipt.room_id.clone(),
+                                "generation": receipt.generation,
+                                "sequence": receipt.sequence,
+                                "kind": "command",
+                                "commandId": command_id,
+                                "command": command.clone()
+                            }));
+                        }
+                        serde_json::json!({"ok":true,"command":receipt})
+                    }),
+                SyncPlayRoomRequest::Ack {
+                    room_id,
+                    generation,
+                    command_id,
+                    sequence,
+                    applied,
+                    position_ms,
+                    playing,
+                    ..
+                } => state
+                    .syncplay_rooms
+                    .resume(
+                        &room_id,
+                        generation,
+                        &caller.id,
+                        &principal,
+                        &state.client_sync_scopes,
+                        &state.trusted_devices,
+                        &state.revoking_devices,
+                    )
+                    .and_then(|_| {
+                        let media = state
+                            .syncplay_rooms
+                            .rooms
+                            .get_mut(&room_id)
+                            .and_then(|room| room.media.as_mut())
+                            .ok_or(SyncPlayRoomError::Unavailable)?;
+                        let ack = SyncPlayDecoderAck {
+                            room_id,
+                            generation,
+                            media_id: media.id.clone(),
+                            device_id: caller.id.clone(),
+                            command_id,
+                            sequence,
+                            position_ms,
+                            playing,
+                            applied,
+                            sampled_at_ms: media.elapsed_ms(Instant::now()),
+                        };
+                        media.acknowledge(ack)
+                    }),
+            };
+            reply.and_then(|mut value| {
+                if let Some(id) = media_id {
+                    let room = state
+                        .syncplay_rooms
+                        .rooms
+                        .get(&room_id)
+                        .ok_or(SyncPlayRoomError::Unavailable)?;
+                    room.attach_media_snapshot(&mut value, &caller.id, is_resume);
+                    if let Some(event) = &mut room_event {
+                        event["mediaId"] = serde_json::json!(id);
+                    }
+                }
+                Ok(value)
+            })
+        }
+    };
+    let (status, reason, response) = match result {
+        Ok(response) => (200, "OK", response.to_string()),
+        Err(SyncPlayRoomError::Unavailable) => (
+            404,
+            "Not Found",
+            r#"{"ok":false,"error":"Room unavailable"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::StaleGeneration) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Stale room generation"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::AlreadyMember) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Already a room member"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::NotMember) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Not a room member"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::NotHost) => (
+            403,
+            "Forbidden",
+            r#"{"ok":false,"error":"Room host authorization required"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::HandoffToSelf) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Cannot hand off a room to its current host"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::CommandIdConflict) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Command identifier conflict"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::StaleSequence) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Stale room sequence"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::OutOfOrder) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Out-of-order room sequence"}"#.to_string(),
+        ),
+        Err(SyncPlayRoomError::Capacity) => (
+            409,
+            "Conflict",
+            r#"{"ok":false,"error":"Room capacity reached"}"#.to_string(),
+        ),
+    };
+    if let Some(event) = room_event {
+        if let Some(generation) = event.get("generation").and_then(|value| value.as_u64()) {
+            manager
+                .broadcast_syncplay_room_event(&room_id, generation, event)
+                .await;
+        }
+    }
+    let full = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n{response}",
+        response.len()
+    );
+    let _ = tokio::time::timeout(
+        REMOTE_RESPONSE_WRITE_TIMEOUT,
+        stream.write_all(full.as_bytes()),
+    )
+    .await;
+    drop(device_fence);
+    drop(profile_fence);
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum CastDispatchRefusal {
     Unauthorized,
@@ -5240,29 +6816,77 @@ async fn sse_client_sync_delivery_fences(
     subscriber_id: u64,
     message: &str,
 ) -> Result<Option<(OwnedRwLockReadGuard<()>, OwnedRwLockReadGuard<()>)>, ()> {
-    let is_sync_event = serde_json::from_str::<serde_json::Value>(
+    let envelope = serde_json::from_str::<serde_json::Value>(
         message.strip_prefix("data: ").unwrap_or("").trim(),
     )
-    .ok()
-    .and_then(|value| {
-        value
-            .get("type")
-            .and_then(|kind| kind.as_str())
-            .map(str::to_owned)
-    })
-    .is_some_and(|kind| kind == "sync_progress" || kind == "sync_library");
-    if !is_sync_event {
+    .ok();
+    let Some(envelope) = envelope else {
         return Ok(None);
+    };
+    let Some(kind) = envelope.get("type").and_then(|kind| kind.as_str()) else {
+        return Ok(None);
+    };
+    if kind == "sync_progress" || kind == "sync_library" {
+        let (device_id, token, principal) = manager
+            .client_sync_sse_admission(subscriber_id)
+            .await
+            .ok_or(())?;
+        return manager
+            .admit_client_sync_event_for_device(&device_id, Some(&token), &principal)
+            .await
+            .map(Some)
+            .map_err(|_| ());
     }
-    let (device_id, token, principal) = manager
-        .client_sync_sse_admission(subscriber_id)
-        .await
-        .ok_or(())?;
-    manager
-        .admit_client_sync_event_for_device(&device_id, Some(&token), &principal)
-        .await
-        .map(Some)
-        .map_err(|_| ())
+    #[cfg(any(test, feature = "syncplay-room-membership"))]
+    if kind == "syncplay_room" {
+        let data = envelope.get("data").ok_or(())?;
+        let room_id = data
+            .get("roomId")
+            .and_then(|value| value.as_str())
+            .ok_or(())?;
+        let generation = data
+            .get("generation")
+            .and_then(|value| value.as_u64())
+            .ok_or(())?;
+        let room_kind = data
+            .get("kind")
+            .and_then(|value| value.as_str())
+            .ok_or(())?;
+        if !matches!(
+            room_kind,
+            "room_created"
+                | "member_joined"
+                | "member_left"
+                | "room_closed"
+                | "host_transferred"
+                | "command"
+        ) {
+            return Err(());
+        }
+        let (device_id, token, principal) = manager
+            .client_sync_sse_admission(subscriber_id)
+            .await
+            .ok_or(())?;
+        let guards = manager
+            .admit_client_sync_event_for_device(&device_id, Some(&token), &principal)
+            .await
+            .map_err(|_| ())?;
+        if !manager
+            .syncplay_room_sse_delivery_is_current(
+                subscriber_id,
+                &principal,
+                room_id,
+                generation,
+                room_kind,
+                data.get("mediaId").and_then(|value| value.as_str()),
+            )
+            .await
+        {
+            return Err(());
+        }
+        return Ok(Some(guards));
+    }
+    Ok(None)
 }
 
 async fn write_sse_or_cancel<S: tokio::io::AsyncWrite + Unpin>(
@@ -5270,10 +6894,14 @@ async fn write_sse_or_cancel<S: tokio::io::AsyncWrite + Unpin>(
     bytes: &[u8],
     cancel: &mut oneshot::Receiver<()>,
 ) -> bool {
-    tokio::select! {
-        _ = cancel => false,
-        result = stream.write_all(bytes) => result.is_ok(),
-    }
+    tokio::time::timeout(REMOTE_RESPONSE_WRITE_TIMEOUT, async {
+        tokio::select! {
+            _ = cancel => false,
+            result = stream.write_all(bytes) => result.is_ok(),
+        }
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn read_http_request<S: tokio::io::AsyncRead + Unpin>(
@@ -7872,6 +9500,1273 @@ mod tests {
     const NEXT_BINDING_GENERATION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     #[test]
+    fn discovery_distinguishes_unavailable_from_a_quiet_network() {
+        use std::io::{Error, ErrorKind};
+        let timeout = Duration::from_secs(2);
+        let denied = Error::new(ErrorKind::PermissionDenied, "private bind detail");
+        assert_eq!(
+            discover_with_socket(Err(denied), timeout).unwrap_err(),
+            DiscoveryError::Bind
+        );
+        let failed = collect_beacons(timeout, |_, _| Err(ErrorKind::PermissionDenied.into()));
+        assert_eq!(failed.unwrap_err(), DiscoveryError::Receive);
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            let quiet = collect_beacons(timeout, |_, _| Err(kind.into()));
+            assert!(quiet.unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn discovery_never_invents_a_receiver_from_a_malformed_beacon() {
+        const BROKEN: &[u8] = b"KINORA_BEACON_V1:{";
+        const VALID: &[u8] = br#"KINORA_BEACON_V1:{"name":"Demo","ip":"192.0.2.5","port":5298,"version":"0.7.0","mode":"server"}"#;
+        let scan = |packets: &[&[u8]]| {
+            let mut packets = packets.iter();
+            collect_beacons(Duration::from_secs(2), |buf, _| {
+                let Some(packet) = packets.next() else {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                };
+                buf[..packet.len()].copy_from_slice(packet);
+                Ok(packet.len())
+            })
+        };
+        assert_eq!(scan(&[BROKEN]).unwrap_err(), DiscoveryError::InvalidBeacon);
+        let servers = scan(&[b"other traffic", BROKEN, VALID, VALID]).unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].ip, "192.0.2.5");
+        assert_eq!(servers[0].port, 5298);
+    }
+
+    #[test]
+    fn syncplay_room_wire_uses_camel_case_fields_and_snake_case_actions() {
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(
+                serde_json::json!({"action":"capabilities"})
+            ),
+            Ok(SyncPlayRoomRequest::Capabilities {})
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"create"})),
+            Ok(SyncPlayRoomRequest::Create {
+                media_id: None,
+                position_ms: None,
+                playing: None,
+            })
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"resume","roomId":"room-a","generation":7})),
+            Ok(SyncPlayRoomRequest::Resume { room_id, generation: 7, media_id: None }) if room_id == "room-a"
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"join","roomId":"room-a","generation":7})),
+            Ok(SyncPlayRoomRequest::Join { room_id, generation: 7, media_id: None }) if room_id == "room-a"
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"leave","roomId":"room-a","generation":7})),
+            Ok(SyncPlayRoomRequest::Leave { room_id, generation: 7, media_id: None }) if room_id == "room-a"
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"handoff","roomId":"room-a","generation":7,"targetDeviceId":"device-b"})),
+            Ok(SyncPlayRoomRequest::Handoff { room_id, generation: 7, media_id: None, target_device_id }) if room_id == "room-a" && target_device_id == "device-b"
+        ));
+        assert!(matches!(
+            serde_json::from_value::<SyncPlayRoomRequest>(serde_json::json!({"action":"command","roomId":"room-a","generation":7,"commandId":"7.2.test","sequence":2,"command":{"action":"seek","positionMs":1250}})),
+            Ok(SyncPlayRoomRequest::Command { room_id, generation: 7, media_id: None, command_id, sequence: 2, command: SyncPlayPlaybackCommand::Seek { position_ms: 1250 } }) if room_id == "room-a" && command_id == "7.2.test"
+        ));
+
+        let seek: SyncPlayPlaybackCommand =
+            serde_json::from_value(serde_json::json!({"action":"seek","positionMs":1250})).unwrap();
+        assert_eq!(
+            serde_json::to_value(seek).unwrap(),
+            serde_json::json!({"action":"seek","positionMs":1250})
+        );
+
+        for invalid in [
+            serde_json::json!({"action":"resume","room_id":"room-a","generation":7}),
+            serde_json::json!({"action":"handoff","roomId":"room-a","generation":7,"target_device_id":"device-b"}),
+            serde_json::json!({"action":"command","roomId":"room-a","generation":7,"command_id":"7.2.test","sequence":2,"command":{"action":"play"}}),
+            serde_json::json!({"action":"resume","roomId":"room-a","generation":7,"unknown":true}),
+        ] {
+            assert!(serde_json::from_value::<SyncPlayRoomRequest>(invalid).is_err());
+        }
+        assert!(serde_json::from_value::<SyncPlayPlaybackCommand>(
+            serde_json::json!({"action":"seek","position_ms":1250}),
+        )
+        .is_err());
+    }
+
+    fn syncplay_test_device(id: &str, token: &str) -> TrustedDevice {
+        TrustedDevice {
+            id: id.into(),
+            name: id.into(),
+            device_type: DeviceType::DesktopClient,
+            capabilities: vec![
+                DeviceCapability::ClientSync,
+                DeviceCapability::PlaybackControl,
+            ],
+            auth_token: token.into(),
+            paired_at: 1,
+            last_seen_at: 1,
+            ip_address: None,
+            user_agent: None,
+            revoked: false,
+        }
+    }
+
+    async fn syncplay_test_manager() -> RemoteServerManager {
+        let manager = RemoteServerManager::new(None);
+        let mut scopes = ClientSyncScopeRegistry::default();
+        scopes
+            .publish_host_profiles(
+                1,
+                vec![
+                    HostProfileIdentity {
+                        id: "profile-a".into(),
+                        created_at: 1,
+                    },
+                    HostProfileIdentity {
+                        id: "profile-b".into(),
+                        created_at: 2,
+                    },
+                ],
+            )
+            .unwrap();
+        scopes
+            .bind_owner_approved(
+                "room-host",
+                "profile-a",
+                1,
+                1,
+                None,
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
+        scopes
+            .bind_owner_approved(
+                "room-peer",
+                "profile-a",
+                1,
+                1,
+                None,
+                NEXT_BINDING_GENERATION,
+            )
+            .unwrap();
+        scopes
+            .bind_owner_approved(
+                "room-foreign",
+                "profile-b",
+                2,
+                1,
+                None,
+                TEST_BINDING_GENERATION,
+            )
+            .unwrap();
+        {
+            let mut state = manager.inner.lock().await;
+            state.trusted_devices = vec![
+                syncplay_test_device("room-host", "room-host-token"),
+                syncplay_test_device("room-peer", "room-peer-token"),
+                syncplay_test_device("room-foreign", "room-foreign-token"),
+            ];
+            state.client_sync_scopes = scopes;
+        }
+        manager
+    }
+
+    async fn syncplay_test_request(
+        manager: &RemoteServerManager,
+        token: &str,
+        body: serde_json::Value,
+    ) -> (u16, serde_json::Value) {
+        use tokio::io::AsyncReadExt;
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let manager = manager.clone();
+        let token = token.to_string();
+        let body = body.to_string();
+        let task = tokio::spawn(async move {
+            handle_syncplay_room_request(&manager, &mut server, Some(&token), &body).await;
+        });
+        let mut bytes = Vec::new();
+        client.read_to_end(&mut bytes).await.unwrap();
+        task.await.unwrap();
+        let response = String::from_utf8(bytes).unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = headers
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        (status, serde_json::from_str(body).unwrap())
+    }
+
+    #[test]
+    fn syncplay_media_clock_projects_play_pause_and_seek_without_wall_time() {
+        let mut media = SyncPlayMedia::new("a".repeat(64), 800, false);
+        let origin = media.origin;
+        let at = |ms| origin + Duration::from_millis(ms);
+        assert_eq!(media.sample(at(1100))["positionMs"], 800);
+        media.apply(&SyncPlayPlaybackCommand::Play, 2, "1.2.play", at(1200));
+        assert_eq!(media.sample(at(1350))["positionMs"], 950);
+        media.apply(&SyncPlayPlaybackCommand::Pause, 3, "1.3.pause", at(1400));
+        assert_eq!(media.sample(at(2400))["positionMs"], 1000);
+        media.apply(
+            &SyncPlayPlaybackCommand::Seek {
+                position_ms: MAX_SYNCPLAY_SEEK_MS - 10,
+            },
+            4,
+            "1.4.seek",
+            at(3000),
+        );
+        assert_eq!(media.sample(at(3100))["playing"], false);
+        media.apply(&SyncPlayPlaybackCommand::Play, 5, "1.5.play", at(3200));
+        let sample = media.sample(at(3400));
+        assert_eq!(sample["positionMs"], MAX_SYNCPLAY_SEEK_MS);
+        assert_eq!(sample["commandSequence"], 5);
+        assert_eq!(sample["sampledAtMs"], 3400);
+    }
+
+    #[tokio::test]
+    async fn syncplay_media_rooms_isolate_editions_and_recheck_queued_playback_consent() {
+        use serde_json::json;
+        let manager = syncplay_test_manager().await;
+        let host = "room-host-token";
+        let peer = "room-peer-token";
+        let id = "a".repeat(64);
+        let (_, caps) =
+            syncplay_test_request(&manager, host, json!({"action":"capabilities"})).await;
+        assert_eq!(caps["capabilities"]["mediaProtocolVersion"], 2);
+        for invalid in [
+            json!({"action":"create","media_id":id}),
+            json!({"action":"create","mediaId":null}),
+            json!({"action":"create","mediaId":id,"positionMs":100}),
+            json!({"action":"create","mediaId":"invalid","playing":false,"positionMs":0}),
+            json!({"action":"create","mediaId":id,"playing":true,"positionMs":MAX_SYNCPLAY_SEEK_MS + 1}),
+            json!({"action":"create","playing":false,"positionMs":0}),
+        ] {
+            assert_eq!(syncplay_test_request(&manager, host, invalid).await.0, 400);
+        }
+        let (_, legacy) = syncplay_test_request(&manager, host, json!({"action":"create"})).await;
+        let legacy_join = json!({
+            "action":"join","roomId":legacy["room"]["roomId"],
+            "generation":legacy["room"]["generation"],"mediaId":id
+        });
+        assert_eq!(
+            syncplay_test_request(&manager, peer, legacy_join).await.0,
+            404
+        );
+        let (status, created) = syncplay_test_request(
+            &manager,
+            host,
+            json!({"action":"create","mediaId":id,"positionMs":100,"playing":false}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(created["timeline"]["positionMs"], 100);
+        assert!(created["timeline"]["commandId"].is_null());
+        let room = &created["room"];
+        let mut join = json!({
+            "action":"join","roomId":room["roomId"],"generation":room["generation"]
+        });
+        assert_eq!(
+            syncplay_test_request(&manager, peer, join.clone()).await.0,
+            404
+        );
+        join["mediaId"] = json!("b".repeat(64));
+        assert_eq!(
+            syncplay_test_request(&manager, peer, join.clone()).await.0,
+            404
+        );
+        join["mediaId"] = json!(id);
+        assert_eq!(
+            syncplay_test_request(&manager, "room-foreign-token", join.clone())
+                .await
+                .0,
+            404
+        );
+        let principal = manager
+            .client_sync_scope_for_authenticated_device("room-peer")
+            .await
+            .unwrap();
+        let (tx, mut rx) = mpsc::channel(2);
+        {
+            let mut state = manager.inner.lock().await;
+            state.sse_senders.push((102, "room-peer".into(), tx));
+            state.sse_client_sync_principals.insert(102, principal);
+        }
+        let (status, joined) = syncplay_test_request(&manager, peer, join.clone()).await;
+        assert_eq!(status, 200);
+        assert_eq!(joined["room"]["sequence"], 2);
+        let event = rx.try_recv().unwrap();
+        assert!(event.contains(&id));
+        assert!(sse_client_sync_delivery_fences(&manager, 102, &event)
+            .await
+            .unwrap()
+            .is_some());
+        {
+            let mut state = manager.inner.lock().await;
+            let device = state
+                .trusted_devices
+                .iter_mut()
+                .find(|d| d.id == "room-peer")
+                .unwrap();
+            device.capabilities = vec![DeviceCapability::ClientSync];
+        }
+        assert!(sse_client_sync_delivery_fences(&manager, 102, &event)
+            .await
+            .is_err());
+        join["action"] = json!("resume");
+        assert_eq!(
+            syncplay_test_request(&manager, peer, join.clone()).await.0,
+            403
+        );
+        let (_, resumed) = syncplay_test_request(&manager, host, join).await;
+        assert_eq!(resumed["snapshot"]["memberCount"], 1);
+        assert_eq!(
+            resumed["peers"],
+            json!([{"deviceId":"room-host","role":"host"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn syncplay_media_reports_bind_authenticated_decoder_to_latest_command_across_handoff() {
+        use serde_json::json;
+        let manager = syncplay_test_manager().await;
+        let host = "room-host-token";
+        let peer = "room-peer-token";
+        let id = "c".repeat(64);
+        let (_, created) = syncplay_test_request(
+            &manager,
+            host,
+            json!({"action":"create","mediaId":id,"positionMs":50,"playing":false}),
+        )
+        .await;
+        let room_id = &created["room"]["roomId"];
+        let generation = created["room"]["generation"].as_u64().unwrap();
+        let request = |action| {
+            json!({
+                "action":action,"roomId":room_id,"generation":generation,"mediaId":id
+            })
+        };
+        let (_, joined) = syncplay_test_request(&manager, peer, request("join")).await;
+        assert_eq!(joined["selfDeviceId"], "room-peer");
+        let mut command = request("command");
+        command["sequence"] = json!(3);
+        command["commandId"] = json!(format!("{generation}.3.seek"));
+        command["command"] = json!({"action":"seek","positionMs":9000});
+        assert_eq!(
+            syncplay_test_request(&manager, peer, command.clone())
+                .await
+                .0,
+            403
+        );
+        let (_, accepted) = syncplay_test_request(&manager, host, command.clone()).await;
+        assert_eq!(accepted["command"]["accepted"], true);
+        assert_eq!(accepted["timeline"]["commandId"], command["commandId"]);
+        assert_eq!(accepted["timeline"]["positionMs"], 9000);
+        let (_, before) = syncplay_test_request(&manager, host, request("resume")).await;
+        assert_eq!(before["acknowledgements"], json!([]));
+        let mut report = request("ack");
+        report["commandId"] = command["commandId"].clone();
+        report["sequence"] = json!(3);
+        report["positionMs"] = json!(12);
+        report["playing"] = json!(false);
+        report["applied"] = json!(false);
+        let mut forged = report.clone();
+        forged["deviceId"] = json!("room-host");
+        assert_eq!(syncplay_test_request(&manager, peer, forged).await.0, 400);
+        let mut wrong = report.clone();
+        wrong["commandId"] = json!(format!("{generation}.3.other"));
+        assert_eq!(syncplay_test_request(&manager, peer, wrong).await.0, 409);
+        let (_, negative) = syncplay_test_request(&manager, peer, report.clone()).await;
+        assert_eq!(negative["acknowledgement"]["applied"], false);
+        assert_eq!(negative["timeline"]["positionMs"], 9000);
+        report["applied"] = json!(true);
+        assert_eq!(
+            syncplay_test_request(&manager, peer, report.clone())
+                .await
+                .0,
+            409
+        );
+        report["positionMs"] = json!(8995);
+        let (_, observed) = syncplay_test_request(&manager, peer, report.clone()).await;
+        let ack = &observed["acknowledgement"];
+        assert_eq!(ack["deviceId"], "room-peer");
+        assert_eq!(ack["mediaId"], id);
+        assert_eq!(ack["roomId"], *room_id);
+        assert_eq!(ack["generation"], generation);
+        assert_eq!(ack["sequence"], 3);
+        assert_eq!(ack["positionMs"], 8995);
+        assert_eq!(ack["applied"], true);
+        let (_, retry) = syncplay_test_request(&manager, peer, report.clone()).await;
+        assert_eq!(retry["acknowledgement"], *ack);
+        let mut contradiction = report.clone();
+        contradiction["applied"] = json!(false);
+        assert_eq!(
+            syncplay_test_request(&manager, peer, contradiction).await.0,
+            409
+        );
+        let (_, duplicate) = syncplay_test_request(&manager, host, command.clone()).await;
+        assert_eq!(duplicate["command"]["duplicate"], true);
+        let mut transfer = request("handoff");
+        transfer["targetDeviceId"] = json!("room-peer");
+        let (_, handed) = syncplay_test_request(&manager, host, transfer).await;
+        assert_eq!(handed["room"]["role"], "member");
+        let (_, snapshot) = syncplay_test_request(&manager, peer, request("resume")).await;
+        assert_eq!(snapshot["snapshot"]["role"], "host");
+        assert_eq!(snapshot["snapshot"]["sequence"], 4);
+        assert_eq!(snapshot["timeline"]["commandSequence"], 3);
+        assert_eq!(snapshot["timeline"]["positionMs"], 9000);
+        assert_eq!(snapshot["acknowledgements"], json!([ack]));
+        assert_eq!(snapshot["peers"][1]["role"], "host");
+        command["sequence"] = json!(5);
+        command["commandId"] = json!(format!("{generation}.5.start"));
+        command["command"] = json!({"action":"play"});
+        assert_eq!(
+            syncplay_test_request(&manager, host, command.clone())
+                .await
+                .0,
+            403
+        );
+        let (_, next) = syncplay_test_request(&manager, peer, command).await;
+        assert_eq!(next["timeline"]["playing"], true);
+        assert_eq!(syncplay_test_request(&manager, peer, report).await.0, 409);
+        let (_, snapshot) = syncplay_test_request(&manager, host, request("resume")).await;
+        assert_eq!(snapshot["acknowledgements"], json!([]));
+        assert_eq!(snapshot["timeline"]["commandSequence"], 5);
+        let (_, left) = syncplay_test_request(&manager, host, request("leave")).await;
+        assert_eq!(left["room"]["roomClosed"], false);
+        let (_, closed) = syncplay_test_request(&manager, peer, request("leave")).await;
+        assert_eq!(closed["room"]["roomClosed"], true);
+        assert_eq!(
+            syncplay_test_request(&manager, peer, request("resume"))
+                .await
+                .0,
+            404
+        );
+        assert_eq!(
+            syncplay_test_request(&manager, host, request("join"))
+                .await
+                .0,
+            404
+        );
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn syncplay_room_membership_is_profile_scoped_and_generation_bound() {
+        let manager = syncplay_test_manager().await;
+        let (created_status, created) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        assert_eq!(created_status, 200);
+        let room_id = created["room"]["roomId"].as_str().unwrap().to_string();
+        let generation = created["room"]["generation"].as_u64().unwrap();
+        assert_eq!(created["room"]["role"], "host");
+
+        // A profile identifier supplied by the caller is not accepted as an
+        // authority override, and another bound profile cannot join by ID.
+        let (forged_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({
+                "action":"join", "roomId":room_id, "generation":generation,
+                "profileId":"profile-b"
+            }),
+        )
+        .await;
+        assert_eq!(forged_status, 400);
+        let (foreign_status, _) = syncplay_test_request(
+            &manager,
+            "room-foreign-token",
+            serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(foreign_status, 404);
+
+        let (stale_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"join", "roomId":room_id, "generation":generation + 1}),
+        )
+        .await;
+        assert_eq!(stale_status, 409);
+        let (joined_status, joined) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(joined_status, 200);
+        assert_eq!(joined["room"]["memberCount"], 2);
+        let (duplicate_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(duplicate_status, 409);
+
+        let (host_leave_status, left) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(host_leave_status, 200);
+        assert_eq!(left["room"]["roomClosed"], true);
+        let (duplicate_leave_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(duplicate_leave_status, 404);
+        let (closed_join_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(closed_join_status, 404);
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn syncplay_room_rejects_revoked_and_rebound_members() {
+        let manager = syncplay_test_manager().await;
+        let (_, created) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        let room_id = created["room"]["roomId"].as_str().unwrap().to_string();
+        let generation = created["room"]["generation"].as_u64().unwrap();
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+            )
+            .await
+            .0,
+            200
+        );
+
+        assert!(manager.revoke_device("room-peer").await.unwrap());
+        let (revoked_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(revoked_status, 401);
+        let (revoked_command_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.2.revoked-command"), "sequence":2, "command":{"action":"play"}
+            }),
+        )
+        .await;
+        assert_eq!(revoked_command_status, 401);
+        let (host_resume_status, host_resume) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(host_resume_status, 200);
+        assert_eq!(host_resume["snapshot"]["memberCount"], 1);
+
+        {
+            let mut state = manager.inner.lock().await;
+            let mut replacement = state
+                .client_sync_scopes
+                .principal_for_device("room-host")
+                .unwrap()
+                .clone();
+            replacement.epoch += 1;
+            replacement.binding_generation = "cccccccccccccccccccccccccccccccc".into();
+            state
+                .client_sync_scopes
+                .principals
+                .insert("room-host".into(), replacement);
+        }
+        let (rebound_host_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(rebound_host_status, 404);
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn syncplay_room_bounds_receipts_and_rejects_retired_or_out_of_order_commands() {
+        let manager = syncplay_test_manager().await;
+        let (_, created) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        let room_id = created["room"]["roomId"].as_str().unwrap().to_string();
+        let generation = created["room"]["generation"].as_u64().unwrap();
+
+        let first_body = serde_json::json!({
+            "action":"command", "roomId":room_id, "generation":generation,
+            "commandId":format!("{generation}.2.bounded-0"), "sequence":2, "command":{"action":"play"}
+        });
+        let (first_status, first) =
+            syncplay_test_request(&manager, "room-host-token", first_body.clone()).await;
+        assert_eq!(first_status, 200);
+
+        for index in 1..=MAX_SYNCPLAY_COMMAND_IDS + 1 {
+            let (status, _) = syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":room_id, "generation":generation,
+                    "sequence":index as u64 + 2,
+                    "commandId":format!("{generation}.{}.bounded-{index}", index as u64 + 2),
+                    "command":{"action":"pause"}
+                }),
+            )
+            .await;
+            assert_eq!(status, 200, "command {index} should fit within the bound");
+        }
+
+        let (duplicate_status, duplicate) =
+            syncplay_test_request(&manager, "room-host-token", first_body).await;
+        assert_eq!(
+            duplicate_status, 409,
+            "an evicted ID is rejected by its retired sequence fence"
+        );
+
+        let (conflict_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "sequence":2,
+                "commandId":format!("{generation}.2.bounded-0"), "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(conflict_status, 409);
+
+        let (reused_id_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "sequence":MAX_SYNCPLAY_COMMAND_IDS as u64 + 4,
+                "commandId":format!("{generation}.2.bounded-0"),
+                "command":{"action":"play"}
+            }),
+        )
+        .await;
+        assert_eq!(
+            reused_id_status, 409,
+            "command IDs cannot be reused with a new sequence"
+        );
+
+        let (overflow_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "sequence":MAX_SYNCPLAY_COMMAND_IDS as u64 + 5,
+                "commandId":format!("{generation}.133.bounded-overflow"), "command":{"action":"seek","positionMs":9}
+            }),
+        )
+        .await;
+        assert_eq!(
+            overflow_status, 409,
+            "future commands cannot overtake the current sequence"
+        );
+        assert_eq!(first["command"]["sequence"], 2);
+
+        let (_, resumed) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(
+            resumed["snapshot"]["sequence"],
+            MAX_SYNCPLAY_COMMAND_IDS as u64 + 3
+        );
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":room_id, "generation":generation,
+                    "sequence":MAX_SYNCPLAY_COMMAND_IDS as u64 + 4,
+                    "commandId":format!("{generation}.{}.after-resume", MAX_SYNCPLAY_COMMAND_IDS as u64 + 4),
+                    "command":{"action":"play"}
+                }),
+            )
+            .await
+            .0,
+            200
+        );
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn syncplay_room_resume_and_host_handoff_preserve_authority_fences() {
+        let manager = syncplay_test_manager().await;
+        let (capability_status, capability_response) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"capabilities"}),
+        )
+        .await;
+        assert_eq!(capability_status, 200);
+        assert_eq!(capability_response["capabilities"]["syncPlayRooms"], true);
+        assert_eq!(
+            capability_response["capabilities"]["resumeSnapshot"],
+            "membership_sequence"
+        );
+        assert_eq!(
+            capability_response["capabilities"]["playbackState"],
+            "not_authoritative"
+        );
+
+        let (_, created) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        let room_id = created["room"]["roomId"].as_str().unwrap().to_string();
+        let generation = created["room"]["generation"].as_u64().unwrap();
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+            )
+            .await
+            .0,
+            200
+        );
+        let (_, peer_resume) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(peer_resume["snapshot"]["role"], "member");
+        assert_eq!(peer_resume["snapshot"]["sequence"], 2);
+
+        let old_host_command_id = format!("{generation}.3.old-host-before-handoff");
+        let (old_command_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "sequence":3, "commandId":old_host_command_id, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(old_command_status, 200);
+
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-host")
+                .unwrap()
+                .capabilities
+                .retain(|capability| *capability != DeviceCapability::PlaybackControl);
+        }
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"handoff", "roomId":room_id, "generation":generation,
+                    "targetDeviceId":"room-peer"
+                }),
+            )
+            .await
+            .0,
+            403
+        );
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-host")
+                .unwrap()
+                .capabilities
+                .push(DeviceCapability::PlaybackControl);
+        }
+        let (self_handoff_status, self_handoff_response) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"handoff", "roomId":room_id, "generation":generation,
+                "targetDeviceId":"room-host"
+            }),
+        )
+        .await;
+        assert_eq!(self_handoff_status, 409);
+        assert_eq!(
+            self_handoff_response["error"],
+            "Cannot hand off a room to its current host"
+        );
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-peer")
+                .unwrap()
+                .capabilities
+                .retain(|capability| *capability != DeviceCapability::PlaybackControl);
+        }
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"handoff", "roomId":room_id, "generation":generation,
+                    "targetDeviceId":"room-peer"
+                }),
+            )
+            .await
+            .0,
+            404
+        );
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-peer")
+                .unwrap()
+                .capabilities
+                .push(DeviceCapability::PlaybackControl);
+        }
+
+        let (handoff_status, handoff) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"handoff", "roomId":room_id, "generation":generation,
+                "targetDeviceId":"room-peer"
+            }),
+        )
+        .await;
+        assert_eq!(handoff_status, 200);
+        assert_eq!(handoff["room"]["sequence"], 4);
+        assert_eq!(handoff["room"]["role"], "member");
+        let (_, old_host_resume) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(old_host_resume["snapshot"]["role"], "member");
+        let (_, target_resume) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(target_resume["snapshot"]["role"], "host");
+        let (duplicate_after_handoff_status, duplicate_after_handoff) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "sequence":3, "commandId":old_host_command_id, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(duplicate_after_handoff_status, 200);
+        assert_eq!(duplicate_after_handoff["command"]["accepted"], true);
+        assert_eq!(duplicate_after_handoff["command"]["duplicate"], true);
+        assert_eq!(duplicate_after_handoff["command"]["sequence"], 3);
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":room_id, "generation":generation,
+                    "sequence":5,
+                    "commandId":format!("{generation}.5.old-host"),
+                    "command":{"action":"pause"}
+                }),
+            )
+            .await
+            .0,
+            403
+        );
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({
+                    "action":"command", "roomId":room_id, "generation":generation,
+                    "sequence":5,
+                    "commandId":format!("{generation}.5.new-host"),
+                    "command":{"action":"play"}
+                }),
+            )
+            .await
+            .0,
+            200
+        );
+        let (_, resumed) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(resumed["snapshot"]["role"], "host");
+        assert_eq!(resumed["snapshot"]["sequence"], 5);
+
+        assert!(manager.revoke_device("room-peer").await.unwrap());
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({"action":"resume", "roomId":room_id, "generation":generation}),
+            )
+            .await
+            .0,
+            401
+        );
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn syncplay_room_sse_is_membership_scoped_and_host_commands_are_replay_safe() {
+        let manager = syncplay_test_manager().await;
+        let (_, created) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        let room_id = created["room"]["roomId"].as_str().unwrap().to_string();
+        let generation = created["room"]["generation"].as_u64().unwrap();
+        let host_principal = manager
+            .client_sync_scope_for_authenticated_device("room-host")
+            .await
+            .unwrap();
+        let peer_principal = manager
+            .client_sync_scope_for_authenticated_device("room-peer")
+            .await
+            .unwrap();
+        let foreign_principal = manager
+            .client_sync_scope_for_authenticated_device("room-foreign")
+            .await
+            .unwrap();
+        let (host_tx, mut host_rx) = mpsc::channel(8);
+        let (peer_tx, mut peer_rx) = mpsc::channel(8);
+        let (foreign_tx, mut foreign_rx) = mpsc::channel(8);
+        {
+            let mut state = manager.inner.lock().await;
+            state.sse_senders.extend([
+                (101, "room-host".into(), host_tx),
+                (102, "room-peer".into(), peer_tx),
+                (103, "room-foreign".into(), foreign_tx),
+            ]);
+            state.sse_client_sync_principals.insert(101, host_principal);
+            state
+                .sse_client_sync_principals
+                .insert(102, peer_principal.clone());
+            state
+                .sse_client_sync_principals
+                .insert(103, foreign_principal);
+        }
+
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({"action":"join", "roomId":room_id, "generation":generation}),
+            )
+            .await
+            .0,
+            200
+        );
+        let joined_event = peer_rx.try_recv().unwrap();
+        assert!(joined_event.contains("member_joined"));
+        assert!(
+            sse_client_sync_delivery_fences(&manager, 102, &joined_event)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(foreign_rx.try_recv().is_err());
+
+        let (other_room_status, other_room) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        assert_eq!(other_room_status, 200);
+        let other_room_id = other_room["room"]["roomId"].as_str().unwrap();
+        let other_generation = other_room["room"]["generation"].as_u64().unwrap();
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":other_room_id, "generation":other_generation,
+                    "commandId":format!("{other_generation}.2.other-room-command"), "sequence":2, "command":{"action":"pause"}
+                }),
+            )
+            .await
+            .0,
+            200
+        );
+        assert!(
+            peer_rx.try_recv().is_err(),
+            "same-profile nonmembers do not receive room events"
+        );
+        assert!(
+            foreign_rx.try_recv().is_err(),
+            "other profiles do not receive room events"
+        );
+        while host_rx.try_recv().is_ok() {}
+
+        let (guest_command_status, _) = syncplay_test_request(
+            &manager,
+            "room-peer-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.3.guest-1"), "sequence":3, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(guest_command_status, 403);
+        assert!(
+            peer_rx.try_recv().is_err(),
+            "non-host actions emit no room event"
+        );
+
+        let (stale_action_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation + 1,
+                "commandId":format!("{generation}.3.stale-generation"), "sequence":3, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(stale_action_status, 409);
+        assert!(
+            peer_rx.try_recv().is_err(),
+            "stale generations emit no room event"
+        );
+
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-host")
+                .unwrap()
+                .capabilities
+                .retain(|capability| *capability != DeviceCapability::PlaybackControl);
+        }
+        let (missing_control_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.3.without-playback-capability"), "sequence":3, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(missing_control_status, 403);
+        assert!(
+            peer_rx.try_recv().is_err(),
+            "missing playback capability emits no room event"
+        );
+        {
+            let mut state = manager.inner.lock().await;
+            state
+                .trusted_devices
+                .iter_mut()
+                .find(|device| device.id == "room-host")
+                .unwrap()
+                .capabilities
+                .push(DeviceCapability::PlaybackControl);
+        }
+
+        let (host_command_status, accepted) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.3.host-command-1"), "sequence":3, "command":{"action":"seek","positionMs":12000}
+            }),
+        )
+        .await;
+        assert_eq!(host_command_status, 200);
+        assert_eq!(accepted["command"]["accepted"], true);
+        let command_event = peer_rx.try_recv().unwrap();
+        assert!(command_event.contains("host-command-1"));
+        assert!(
+            sse_client_sync_delivery_fences(&manager, 102, &command_event)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(foreign_rx.try_recv().is_err());
+        assert!(host_rx.try_recv().is_ok());
+
+        let (duplicate_status, duplicate) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.3.host-command-1"), "sequence":3, "command":{"action":"seek","positionMs":12000}
+            }),
+        )
+        .await;
+        assert_eq!(duplicate_status, 200);
+        assert_eq!(duplicate["command"]["duplicate"], true);
+        assert!(
+            peer_rx.try_recv().is_err(),
+            "duplicate command IDs are not rebroadcast"
+        );
+        let (conflict_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({
+                "action":"command", "roomId":room_id, "generation":generation,
+                "commandId":format!("{generation}.3.host-command-1"), "sequence":3, "command":{"action":"pause"}
+            }),
+        )
+        .await;
+        assert_eq!(conflict_status, 409);
+
+        let (closed_status, _) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
+        )
+        .await;
+        assert_eq!(closed_status, 200);
+        let closed_event = peer_rx.try_recv().unwrap();
+        assert!(closed_event.contains("room_closed"));
+        assert!(
+            sse_client_sync_delivery_fences(&manager, 102, &closed_event)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":room_id, "generation":generation,
+                    "commandId":format!("{generation}.4.closed-room-command"), "sequence":4, "command":{"action":"play"}
+                }),
+            )
+            .await
+            .0,
+            404
+        );
+
+        let (_, event_room) = syncplay_test_request(
+            &manager,
+            "room-host-token",
+            serde_json::json!({"action":"create"}),
+        )
+        .await;
+        let event_room_id = event_room["room"]["roomId"].as_str().unwrap().to_string();
+        let event_generation = event_room["room"]["generation"].as_u64().unwrap();
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-peer-token",
+                serde_json::json!({"action":"join", "roomId":event_room_id, "generation":event_generation}),
+            )
+            .await
+            .0,
+            200
+        );
+        let _ = peer_rx.try_recv().unwrap();
+
+        // Queue two events, then rebind and revoke the member before delivery.
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":event_room_id, "generation":event_generation,
+                    "commandId":format!("{event_generation}.3.host-command-2"), "sequence":3, "command":{"action":"play"}
+                }),
+            )
+            .await
+            .0,
+            200
+        );
+        assert_eq!(
+            syncplay_test_request(
+                &manager,
+                "room-host-token",
+                serde_json::json!({
+                    "action":"command", "roomId":event_room_id, "generation":event_generation,
+                    "commandId":format!("{event_generation}.4.host-command-3"), "sequence":4, "command":{"action":"pause"}
+                }),
+            )
+            .await
+            .0,
+            200
+        );
+        let queued_before_rebind = peer_rx.try_recv().unwrap();
+        let queued_before_revoke = peer_rx.try_recv().unwrap();
+        {
+            let mut state = manager.inner.lock().await;
+            let mut replacement = state
+                .client_sync_scopes
+                .principal_for_device("room-peer")
+                .unwrap()
+                .clone();
+            replacement.epoch += 1;
+            replacement.binding_generation = "dddddddddddddddddddddddddddddddd".into();
+            state
+                .client_sync_scopes
+                .principals
+                .insert("room-peer".into(), replacement);
+        }
+        assert!(
+            sse_client_sync_delivery_fences(&manager, 102, &queued_before_rebind)
+                .await
+                .is_err()
+        );
+        assert!(manager.revoke_device("room-peer").await.unwrap());
+        assert!(
+            sse_client_sync_delivery_fences(&manager, 102, &queued_before_revoke)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
     fn client_sync_scope_registry_is_owner_bound_partitioned_and_replay_safe() {
         let mut scopes = ClientSyncScopeRegistry::default();
         assert!(scopes.principal_for_device("desktop").is_none());
@@ -9207,6 +12102,44 @@ mod tests {
             crate::fetch::Policy::default(),
             "127.0.0.1".to_owned(),
         )
+    }
+
+    #[tokio::test]
+    async fn renderer_media_owner_switch_retires_pending_and_late_catalogues() {
+        let mgr = paired_fixture_manager();
+        let bind = |owner: &str| RemoteMediaUpdate::Bind {
+            owner: Some(owner.to_owned()),
+        };
+        let replace = |generation| RemoteMediaUpdate::Replace {
+            generation,
+            media: vec![paired_fixture_item("adult", None, "poster:adult", None)],
+        };
+        assert_eq!(mgr.update_renderer_media(replace(0)).await, None);
+        let adult = mgr.update_renderer_media(bind("adult")).await.unwrap();
+        assert_eq!(mgr.update_renderer_media(replace(adult)).await, Some(adult));
+        let refresh = mgr.update_renderer_media(bind("adult")).await.unwrap();
+        assert_ne!(adult, refresh);
+        assert_eq!(mgr.get_media().await[0].id, "adult");
+        let artwork = mgr.inner.lock().await.artwork_publication.clone();
+
+        // No replacement arrives for the child: the provider is unreadable.
+        let child = mgr.update_renderer_media(bind("child")).await.unwrap();
+        assert!(mgr.get_media().await.is_empty());
+        assert!(!Arc::ptr_eq(
+            &artwork,
+            &mgr.inner.lock().await.artwork_publication
+        ));
+        assert_eq!(mgr.update_renderer_media(replace(refresh)).await, None);
+        let back = mgr.update_renderer_media(bind("adult")).await.unwrap();
+        assert_eq!(mgr.update_renderer_media(replace(adult)).await, None);
+        assert_eq!(mgr.update_renderer_media(replace(child)).await, None);
+        assert!(mgr.get_media().await.is_empty());
+        assert_eq!(mgr.update_renderer_media(replace(back)).await, Some(back));
+        let retire = RemoteMediaUpdate::Bind { owner: None };
+        assert_eq!(mgr.update_renderer_media(retire).await, Some(0));
+        assert_eq!(mgr.update_renderer_media(replace(0)).await, None);
+        assert_eq!(mgr.update_renderer_media(replace(back)).await, None);
+        assert!(mgr.get_media().await.is_empty());
     }
 
     #[tokio::test]

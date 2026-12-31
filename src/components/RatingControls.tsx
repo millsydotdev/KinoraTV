@@ -82,7 +82,8 @@ export function RatingControls({
       <button
         type="button"
         className={`ds-rate-btn ds-rate-dislike ${currentRating === 'dislike' ? 'is-active' : ''}`}
-        aria-label={currentRating === 'dislike' ? 'Remove dislike' : 'Dislike this'}
+        aria-label="Dislike this"
+        aria-pressed={currentRating === 'dislike'}
         title="Dislike this"
         onClick={() => handleRate('dislike')}
       >
@@ -93,7 +94,8 @@ export function RatingControls({
       <button
         type="button"
         className={`ds-rate-btn ds-rate-like ${currentRating === 'like' ? 'is-active' : ''}`}
-        aria-label={currentRating === 'like' ? 'Remove like' : 'Like this'}
+        aria-label="Like this"
+        aria-pressed={currentRating === 'like'}
         title="Like this"
         onClick={() => handleRate('like')}
       >
@@ -104,7 +106,8 @@ export function RatingControls({
       <button
         type="button"
         className={`ds-rate-btn ds-rate-strong ${currentRating === 'strong-like' ? 'is-active' : ''}`}
-        aria-label={currentRating === 'strong-like' ? 'Remove love' : 'Love this'}
+        aria-label="Love this"
+        aria-pressed={currentRating === 'strong-like'}
         title="Love this (Strong recommendation)"
         onClick={() => handleRate('strong-like')}
       >
@@ -117,7 +120,8 @@ export function RatingControls({
       <button
         type="button"
         className={`ds-rate-btn ds-rate-hide ${isHidden ? 'is-hidden-active' : ''}`}
-        aria-label={isHidden ? 'Unhide this' : 'Hide from discovery'}
+        aria-label="Hide from discovery"
+        aria-pressed={isHidden}
         title={isHidden ? 'Unhide this' : 'Hide from discovery'}
         onClick={handleToggleHide}
       >

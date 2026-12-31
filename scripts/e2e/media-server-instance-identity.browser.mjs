@@ -18,8 +18,7 @@ const sha = (body) => createHash('sha256').update(body).digest('hex')
 const head = git(['rev-parse','HEAD']).toString().trim()
 assert.equal(head, expected)
 const delta = sha(git(['diff','--binary','HEAD','--','src','src-tauri/src','index.html','package.json','vite.config.*']))
-if (process.env.KINORA_REVIEWED_DIFF_SHA) assert.equal(delta, process.env.KINORA_REVIEWED_DIFF_SHA)
-else assert.equal(git(['status','--porcelain','--untracked-files=no']).toString(), '')
+assert.equal(git(['status','--porcelain','--untracked-files=all']).toString(), '', 'instance identity capture requires the exact clean reviewed candidate')
 const index = await readFile(path.join(root, 'dist/index.html'))
 const fetched = new Uint8Array(await (await fetch(origin)).arrayBuffer())
 assert.equal(sha(fetched), sha(index), 'exact built frontend was not served')
@@ -34,17 +33,17 @@ const report = { revision: head, sourceDelta: delta, builtIndex: sha(index), red
 
 
 const guards={
- 'src/lib/mediaServer/manager.ts':'eccdd057a647ed7180e9eb654a1056e1875bf62f983b0a19ef2e02c24481a44a',
- 'src/lib/mediaServer/jellyfin.ts':process.env.KINORA_236_EXACT_237==='1'?'776902600b2e0560e876429b5c7da0a32914faf6112a4a2bb37497ebca00745f':'23b0bd2c4c26934218cd12257e31ab01e798b083efdc8a575bc6953a81eb66ab',
- 'src/components/MediaServerModal.tsx':'e6f34e644031577d8218fb50f52285a26c30983d0471ff65919f36eeed1de044',
- 'src/screens/Movies.tsx':'92018be89cb5dbdd8119800d507a22397e293ac0b5348680cb432a86a7ee1878',
- 'src/screens/MovieDetail.tsx':process.env.KINORA_236_EXACT_ARCHIVE==='1'?'f3a68ac2ca0acb9fab23d3f0b90650a0627106a0fcfdc07ccaefdbdcf5fd4809':'7d55ca863d5cef1c8dd52759a2a92b24324a461b54160b07ebabc3b71262b8ea',
+ 'src/lib/mediaServer/manager.ts':'870c808b3625c4933fac0aec454c9ec7afd638954001b5aae967fa9d0b8e46a2',
+ 'src/lib/mediaServer/jellyfin.ts':'296d4ceb261cf3312f5b3a317c374795477e6512653d4cd59d7a4a000ad6b8b2',
+ 'src/components/MediaServerModal.tsx':'9383e588cf429522b3ad37812fa3c9a4e40ef401bb7a5f8339f9d16f5d196278',
+ 'src/screens/Movies.tsx':'d8ea69600b44fbb8137d4a605102279789349b5a5702f38edd164118e6fc52c9',
+ 'src/screens/MovieDetail.tsx':'ac36c71aba26d31118dcf58aca4910dc8503541720980e58a761e83f02ef7cec',
 }
 for(const [file,hash] of Object.entries(guards))assert.equal(sha(await readFile(path.join(root,file))),hash,file)
 report.actionSources=guards
 const groups=[
- {id:'s236-alfa',name:'Author fixture chamber A',user:'p236-a',token:'KINORA_AUTHORED_NONSECRET_A_236',filmLibrary:'f236-shared',overview:'Fixture synopsis A: East pier lantern.',year:2021,artWidth:160,artHeight:240,color:'#146868'},
- {id:'s236-beta',name:'Author fixture chamber B',user:'p236-b',token:'KINORA_AUTHORED_NONSECRET_B_236',filmLibrary:'f236-shared',overview:'Fixture synopsis B: Inland survey lamps.',year:2023,artWidth:180,artHeight:270,color:'#933300'},
+ {id:'s236-alfa',name:'Author fixture chamber A',user:'p236-a',token:'KINORA_AUTHORED_NONSECRET_A_236',filmLibrary:'f236-shared',overview:'Fixture synopsis A: East pier lantern.',year:2021,artWidth:160,artHeight:240,color:'#146868',canDownload:true},
+ {id:'s236-beta',name:'Author fixture chamber B',user:'p236-b',token:'KINORA_AUTHORED_NONSECRET_B_236',filmLibrary:'f236-shared',overview:'Fixture synopsis B: Inland survey lamps.',year:2023,artWidth:180,artHeight:270,color:'#933300',canDownload:false},
 ]
 const prefix='/__s236-owned/'
 const clip='s236-same-provider-id'
@@ -84,7 +83,7 @@ try{
      const libraryCorrect=u.searchParams.get('ParentId')===g.filmLibrary&&u.searchParams.get('IncludeItemTypes')==='Movie,Series'
      requests.push({id:g.id,tokenCorrect,libraryCorrect})
      if(!tokenCorrect||!libraryCorrect)return r.fulfill({status:403,json:{}})
-     return r.fulfill({json:{Items:[{Id:clip,Type:'Movie',Name:title,Overview:g.overview,ProductionYear:g.year,RunTimeTicks:6000000000,UserData:{}}]},headers:{'cache-control':'no-store'}})
+     return r.fulfill({json:{Items:[{Id:clip,Type:'Movie',Name:title,Overview:g.overview,ProductionYear:g.year,RunTimeTicks:6000000000,CanDownload:g.canDownload,UserData:{}}]},headers:{'cache-control':'no-store'}})
     }
     if(g&&r.request().method()==='GET'&&r.request().resourceType()==='image'){
      if(local==='/Items/'+clip+'/Images/Backdrop/0')return r.fulfill({status:404})
@@ -141,6 +140,7 @@ try{
     assert.equal(after.cache[g.id]?.length,1)
     assert.equal(item.id,clip);assert.equal(item.serverId,g.id);assert.equal(item.libraryId,g.filmLibrary)
     assert.equal(item.title,title);assert.equal(item.overview,g.overview);assert.equal(item.year,g.year)
+    assert.equal(item.downloadPermission,g.canDownload?'allowed':'denied')
     assert.equal(new URL(item.streamUrl).searchParams.has('api_key'),false)
     assert.ok(groups.every(s=>!JSON.stringify(after).includes(s.token)),'Only fixture-local runtime transport uses its token, never persisted config/catalogue')
    }
@@ -180,6 +180,10 @@ try{
     await detail.getByRole('heading',{name:title,exact:true}).waitFor()
     await detail.getByText(g.overview,{exact:true}).waitFor()
     await detail.getByText(g.name+' (jellyfin)',{exact:true}).waitFor()
+    await detail.getByText(g.canDownload
+      ? 'The last provider catalogue reported download availability, but secure media-server downloads are not supported in Kinora yet.'
+      : 'The provider does not permit downloading this item.',{exact:true}).waitFor()
+    assert.equal(await detail.getByRole('button',{name:'Download',exact:true}).count(),0)
     const poster=detail.getByAltText(title+' poster',{exact:true})
     await poster.waitFor({state:touch?'attached':'visible'})
     assert.equal(await poster.isVisible(),!touch)
@@ -203,7 +207,7 @@ try{
    await Promise.all([page.waitForURL(u=>u.pathname==='/sources',{waitUntil:'domcontentloaded'}),touch?seeAll.tap():seeAll.click()])
    assert.deepEqual(requests,groups.map(g=>({id:g.id,tokenCorrect:true,libraryCorrect:true})))
    assert.deepEqual(unexpected,[])
-   assert.deepEqual(foreign.filter(x=>x.type!=='image'),[])
+   assert.deepEqual(foreign,[],'the offline fixture must issue no external requests')
    assert.deepEqual(faults,[])
    report.observations.push({width,requests,details,verifiedNative:false,allowedExternalRequests:0,unsupportedKindsExcluded:true})
   }catch(e){

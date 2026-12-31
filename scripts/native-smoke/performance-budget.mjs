@@ -1,3 +1,48 @@
+// Serialized into the Guide's WebDriver page. Keep this function self-contained.
+// Count actual travel on the requested axis, including the return trip.
+export function measureGuideScroll(el, dx, dy, done) {
+  const horizontal = dx !== 0
+  const step = horizontal ? dx : dy
+  const times = []
+  let distance = 0
+  const finish = valid => {
+    times.sort((a, b) => a - b)
+    const measured = valid && times.length > 0
+    done({
+      frames: times.length, distancePx: Math.round(distance),
+      median: measured ? Math.round(times[times.length >> 1]) : null,
+      p95: measured ? times[Math.floor(times.length * 0.95)] : null,
+      max: measured ? Math.round(times.at(-1)) : null,
+    })
+  }
+  if (!el || !Number.isFinite(step) || step <= 0 || (horizontal && dy !== 0)) return finish(false)
+  const start = performance.now()
+  let lastMove, previous, direction = 1
+  const tick = () => {
+    const now = performance.now()
+    const position = horizontal ? el.scrollLeft : el.scrollTop
+    const extent = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight
+    if (!el.isConnected || !Number.isFinite(position) || !Number.isFinite(extent) || extent <= 0) return finish(false)
+    if (previous === undefined) {
+      lastMove = now
+    } else if (position !== previous) {
+      const moved = (position - previous) * direction
+      if (moved < 0 || now <= lastMove) return finish(false)
+      distance += moved
+      times.push(now - lastMove)
+      lastMove = now
+    }
+    // Do not discard a terminal stall or let idle frames dilute slow movement.
+    if (now - start >= 2000) return finish(position !== previous)
+    if (position >= extent - 0.5) direction = -1
+    else if (position <= 0.5) direction = 1
+    previous = position
+    el.scrollBy(horizontal ? step * direction : 0, horizontal ? 0 : step * direction)
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
 export function evaluateScrollBudget(measurement, budget) {
   const limit = budget?.maxP95Ms
   if (!Number.isFinite(limit) || limit <= 0) throw new Error('scroll.maxP95Ms must be a positive number')

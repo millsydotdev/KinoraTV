@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from './CastReceiverControls'
+import { CastDisconnectButton, CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from './CastReceiverControls'
 import { castingManager, useCasting } from '../lib/casting/manager'
 import { receiverKey, sameReceiverIdentity, type CastMedia } from '../lib/casting/types'
 import { receiverSource } from '../lib/playback'
@@ -153,17 +153,10 @@ export function CastModal({ open, onClose, media, discoveryEnabled = true }: Cas
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={disconnect}
-                  disabled={session.commandPending}
-                >
-                  {castDisconnectLabel(session)}
-                </button>
+                <CastDisconnectButton session={session} disconnect={disconnect} className="btn btn-secondary btn-small" />
               </div>
 
-              {discoveryEnabled && <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>}
+              {discoveryEnabled && <CastTransportControls session={session} play={play} pause={pause}/>}
               {discoveryEnabled && <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>}
               {!discoveryEnabled && <p className="faint" role="status">Receiver discovery and new connections are disabled. This existing session can still be ended above.</p>}
               {session.lastAcknowledgedCommand&&<p role="status" className="faint">{session.lastAcknowledgedCommand}</p>}

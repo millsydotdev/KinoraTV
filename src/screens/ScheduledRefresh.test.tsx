@@ -5,9 +5,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { StoreProvider, useStore } from '../state/store'
+import { useProfiles } from '../state/profiles'
 import * as native from '../lib/native'
 import { Sources } from './Sources'
-import type { PlaylistSource } from '../state/playlists'
+import { toSaved, type PlaylistSource } from '../state/playlists'
 import type { GuideSource } from '../state/guides'
 import type { PlaylistReport } from '../lib/native'
 
@@ -274,6 +275,80 @@ describe('Scheduled Source and Guide Refresh (Finding 18)', () => {
       expect(fetch).toHaveBeenCalledTimes(calls)
     } finally {
       fetch.mockRestore()
+      if (root) {
+        await act(async () => root!.unmount())
+        root = null
+      }
+      vi.useRealTimers()
+    }
+  })
+
+  it('rearms once when a due scheduled refresh meets source restore, then resumes after an unattempted restore failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(new Date('2026-12-29T00:00:00Z'))
+    const fixtureReport: PlaylistReport = { channels: [], skipped: 0, duplicates: 0, warnings: [], host: 'example.com' }
+    const fetch = vi.spyOn(native, 'fetchPlaylist').mockResolvedValue(fixtureReport)
+    const load = vi.spyOn(native, 'loadSources').mockResolvedValue({
+      sources: [toSaved(testPlaylist)], guides: [], mappings: [], notice: null,
+    })
+    const storeRef: { current: ReturnType<typeof useStore> | null } = { current: null }
+    const profileRef: { current: ReturnType<typeof useProfiles> | null } = { current: null }
+    function Harness() {
+      storeRef.current = useStore()
+      profileRef.current = useProfiles()
+      return <Sources />
+    }
+
+    try {
+      await act(async () => {
+        root!.render(
+          <MemoryRouter initialEntries={['/sources']}>
+            <ToastProvider>
+              <StoreProvider initialPlaylists={[testPlaylist]}>
+                <Harness />
+              </StoreProvider>
+            </ToastProvider>
+          </MemoryRouter>
+        )
+      })
+      // Loading a saved URL source triggers one existing startup refresh. Let
+      // it finish before measuring the scheduled timer's restore behavior.
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+      await settle()
+      const initialDeadline = storeRef.current?.nextRefreshScheduledAt
+      expect(initialDeadline).toBeGreaterThan(Date.now())
+      // The mounted StoreProvider owns unrelated midnight and restore timers;
+      // track the suite's baseline and require the refresh retry not to grow it.
+      const timersBeforeRestoreGate = vi.getTimerCount()
+      expect(timersBeforeRestoreGate).toBeGreaterThan(0)
+      fetch.mockClear()
+
+      const lease = profileRef.current?.acquireProfileRestoreLease(profileRef.current.getProfileOwnershipSnapshot())
+      expect(lease).not.toBeNull()
+      expect(await storeRef.current?.beginBackupSourceRestore(lease!)).toBe(true)
+
+      // The original deadline is consumed while the actual store restore gate
+      // owns source admission. The callback must only arm one later check.
+      await act(async () => { await vi.advanceTimersByTimeAsync(initialDeadline! - Date.now()) })
+      expect(fetch).not.toHaveBeenCalled()
+      const retryDeadline = storeRef.current?.nextRefreshScheduledAt
+      expect(retryDeadline).toBeGreaterThan(Date.now())
+      expect(vi.getTimerCount()).toBeLessThanOrEqual(timersBeforeRestoreGate)
+
+      // A restore that never attempted a source write releases the gate. Its
+      // already rearmed check remains the sole timer and can refresh normally.
+      storeRef.current?.finishBackupSourceRestore(false, 'Fixture restore failed before source write.')
+      lease?.release()
+      expect(vi.getTimerCount()).toBeLessThanOrEqual(timersBeforeRestoreGate)
+      await act(async () => { await vi.advanceTimersByTimeAsync(retryDeadline! - Date.now() - 1) })
+      expect(fetch).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBeLessThanOrEqual(timersBeforeRestoreGate)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(fetch.mock.calls[0]?.[0]).toBe(testPlaylist.url)
+    } finally {
+      fetch.mockRestore()
+      load.mockRestore()
       if (root) {
         await act(async () => root!.unmount())
         root = null

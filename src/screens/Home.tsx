@@ -787,7 +787,8 @@ export function HomePodcastWidget({profileId,isKidsMode,demoTitles}: {profileId:
     const now=profiles.getProfileOwnershipSnapshot()
     return snapshot?.profileId===profileId&&now?.profileId===snapshot.profileId&&now.epoch===snapshot.epoch&&profiles.isProfileOwnershipCurrent()
   }
-  const receipt=usePodcastSourceReceipt(profileId)
+  const [retryRevision, retry]=useState(0)
+  const receipt=usePodcastSourceReceipt(profileId,retryRevision)
   const episodes:Array<{id:string;title:string;show:string;art?:string;to:string}> = []
   let unavailable=!ownerCurrent()||receipt.status!=='ready'||!receipt.current()
   if(!demoTitles&&!unavailable&&receipt.status==='ready'){
@@ -803,7 +804,12 @@ export function HomePodcastWidget({profileId,isKidsMode,demoTitles}: {profileId:
     if(!receipt.current()||!ownerCurrent()){unavailable=true;episodes.length=0}
   }
   if(demoTitles)return null
-  if(unavailable)return <ErrorState title="Podcast library unavailable" description="Saved podcast subscriptions or episode records could not be read for the current profile." className="home-podcast-unavailable" />
+  // Only startup can admit the native vault. A local re-read cannot unlock it.
+  if(receipt.status!=='ready' && inNativeShell())return <ErrorState title="Podcast library unavailable"
+    description="Saved podcasts could not be read for this profile. Restart Kinora to check its secure storage again."
+    className="home-podcast-unavailable" />
+  if(unavailable)return <ErrorState title="Podcast library unavailable" description="Saved podcast subscriptions or episode records could not be read for the current profile."
+    retryLabel="Retry Podcasts" onRetry={()=>retry(value=>value+1)} className="home-podcast-unavailable" />
   if(episodes.length===0)return <EmptyState icon="podcast" title="No podcast episodes available in this view"
     description="Saved podcast episodes will appear here when their audio is available for the current profile."
     action={<Link to="/podcasts" className="btn btn-secondary btn-small">Open Podcasts</Link>} className="home-podcast-empty" />
@@ -822,13 +828,13 @@ export function HomeAudiobookWidget({profileId,isKidsMode,demoTitles}: {profileI
     const now=profiles.getProfileOwnershipSnapshot()
     return snapshot?.profileId===profileId&&now?.profileId===snapshot.profileId&&now.epoch===snapshot.epoch&&profiles.isProfileOwnershipCurrent()
   }
-  const {receipt,current}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles)
+  const {receipt,current,refresh}=useFeedAudiobookReceipt(profileId,!isKidsMode&&!demoTitles)
   if(demoTitles)return null
   if(isKidsMode)return <EmptyState icon="book" title="Audiobooks hidden in Kids Mode"
     description="Feed audiobooks are hidden while Kids Mode is active." className="home-audiobook-kids-hidden" />
   if(receipt.status!=='ready'||!ownerCurrent()||!current())return <ErrorState title="Audiobook library unavailable"
     description="Saved audiobook records could not be read for the current profile. This does not confirm that the library is empty."
-    className="home-audiobooks-unavailable" />
+    retryLabel="Retry Audiobooks" onRetry={refresh} className="home-audiobooks-unavailable" />
   const books=receipt.books.filter(book=>book.chapters.length>0&&(!isKidsMode||isExternalItemKidSafe(book.title,null,book.author))).slice(0,6)
   if(books.length===0)return <EmptyState icon="book" title={receipt.books.length===0?"No saved audiobooks":"No audiobooks are available to open in this view"}
     description={receipt.books.length===0?"Audiobooks saved from a feed will appear here.":"Saved audiobook records exist, but none are currently eligible in this view."}

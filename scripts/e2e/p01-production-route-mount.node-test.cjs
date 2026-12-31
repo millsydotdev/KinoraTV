@@ -57,7 +57,7 @@ function reportFor(inventory, report226 = null, captureRoot = fs.mkdtempSync(pat
     }),
     pageErrors: [],
     actions: {
-      moviesSort: { before: 'title', after: 'release' },
+      moviesSort: { before: 'title', selected: 'newest', after: 'newest', urlAfter: 'newest', selector: 'select[aria-label="Sort"]' },
       homeHub: { closed: true },
       commandPalette: { close: 'Escape' },
       shortcuts: { close: 'Escape' },
@@ -119,11 +119,26 @@ test('Movies Sort witness chooses a different option and waits for both DOM and 
 test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {
   const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
   const inventory = buildProductionInventory()
+  // These generated receipts are verifier fixtures, independent of the checkout state.
+  inventory.snapshot.commit = 'a'.repeat(40)
   const captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))
   const report = reportFor(inventory, null, captureRoot)
   const captureDirs = { route: captureRoot }
   assert.equal(verifyP01RouteMountReceipt(inventory, report, null, captureDirs).routeCount, 44)
 
+  const checkSort = (fields) => verifyP01RouteMountReceipt(inventory, {
+    ...report, actions: { ...report.actions, moviesSort: { ...report.actions.moviesSort, ...fields } },
+  }, null, captureDirs)
+  assert.equal(checkSort({ before: 'newest', selected: 'title', after: 'title', urlAfter: 'title' }).routeCount, 44)
+  for (const fields of [
+    { before: undefined }, { after: undefined }, { selected: undefined }, { urlAfter: undefined },
+    { before: '' }, { before: 'newest' }, { selected: 'oldest' }, { urlAfter: 'title' },
+    { selected: true, after: true, urlAfter: true }, { before: 'invalid' },
+    { selected: 'invalid', after: 'invalid', urlAfter: 'invalid' },
+  ]) assert.throws(() => checkSort(fields), /Movies Sort/)
+
+  const dirty = { ...inventory, snapshot: { commit: null } }
+  assert.throws(() => verifyP01RouteMountReceipt(dirty, { ...report, commit: null }, null, captureDirs), /checked-out source SHA/)
   const stale = { ...report, commit: '0'.repeat(40) }
   assert.throws(() => verifyP01RouteMountReceipt(inventory, stale, null, captureDirs), /checked-out source SHA/)
   const duplicate = { ...report, results: [...report.results, report.results[0]], runtimeRouteCount: 45 }
@@ -143,6 +158,7 @@ test('only an exact complete receipt with real route, settings, action and scree
 test('#226 owns Education and Language only when its complete exact-SHA receipt is supplied', async () => {
   const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
   const inventory = buildProductionInventory()
+  inventory.snapshot.commit = 'a'.repeat(40)
   const specialistCaptureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-226-test-'))
   const routeCaptureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))
   const indexFile = path.join(specialistCaptureDir, 'index.html')

@@ -176,8 +176,9 @@ export function Sources() {
   const guideToRemove = store.guides.find((g) => g.id === removeId)
   const xtreamToRemove = providerRemovalConfirmation?.id===removeId?providerRemovalConfirmation:null
   const refresh = (s: Source) => {
-    store.queueRefresh(s.id)
-    toast(`${s.name} is a sample source; nothing is fetched for it.`)
+    toast(store.resetSampleSource(s.id)
+      ? `Reset ${s.name} to its sample values. Nothing was fetched.`
+      : 'Could not reset this sample. Check storage and reload before trying again.')
   }
   const remove = () => {
     const target = playlistToRemove ?? guideToRemove
@@ -267,8 +268,17 @@ export function Sources() {
       })
       return
     } else if (toRemove) {
-      store.removeSource(toRemove.id)
+      if (sourceRemovalConfirmation?.id !== toRemove.id || !sourceRemovalConfirmation.profileCurrent()) {
+        closeRemove()
+        return
+      }
+      if (!store.removeSource(toRemove.id)) {
+        setSourceRemoveFailure({ id: toRemove.id, message: 'Could not verify sample removal. Check storage and retry, or reload if the list changed.' })
+        return
+      }
+      closeRemove()
       toast(`Removed ${toRemove.name}`)
+      return
     }
     setRemoveId(null)
   }
@@ -592,7 +602,11 @@ export function Sources() {
             setSourceRemoveFailure(null)
             setDetailId(null);setRemoveId(xtreamDetail.id)
           }} />}
-          {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => { setDetailId(null); setRemoveId(detail.id) }} />}
+          {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => {
+            setSourceRemovalConfirmation({ id: detail.id, profileCurrent: captureRemovalOwner() })
+            setDetailId(null)
+            setRemoveId(detail.id)
+          }} />}
         </Dialog>
 
         <Dialog
@@ -915,7 +929,9 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
 
 function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: () => void }) {
   const store = useStore()
-  const toast = useToast()
+  const [toggleBlocked, setToggleBlocked] = useState(false)
+  const storageWarning = store.storageNotice && store.storageNotice !== 'recovered'
+    ? STORAGE_NOTICES[store.storageNotice] : null
   const { busy, run: refreshProvider } = useTrackedProviderRefresh(source.id)
   const [serverModalOpen, setServerModalOpen] = useState(false)
   const liveRows=store.xtreamCatalogue.liveStreams.filter(row=>row.sourceId===source.id)
@@ -928,16 +944,29 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
       </div>
 
       <div className="setting-line xtream-detail-enabled">
-        <span>{source.enabled !== false ? 'Provider enabled' : 'Provider disabled'}</span>
+        <span role="status">{source.enabled !== false ? 'Provider enabled' : 'Provider disabled'}</span>
         <Switch
           checked={source.enabled !== false}
           label={source.enabled !== false ? 'Provider Enabled' : 'Provider Disabled'}
           onChange={(on) => {
-            store.toggleXtreamSource(source.id, on)
-            toast(on ? `Enabled ${source.name}` : `Disabled ${source.name}`)
+            // The same profile, restore and provider-authority checks apply as for removal.
+            // Announce the rendered switch state only. Persistence is a separate source write.
+            const current = store.captureXtreamRemovalOwner(source.id)
+            if (!current?.()) {
+              setToggleBlocked(true)
+              return
+            }
+            try {
+              store.toggleXtreamSource(source.id, on)
+              setToggleBlocked(false)
+            } catch {
+              setToggleBlocked(true)
+            }
           }}
         />
       </div>
+
+      {toggleBlocked && <p role="alert">Could not change provider availability. Check the current provider and try again when source editing is available.</p>}
 
       <dl className="playlist-detail-facts">
         <div><dt>Type</dt><dd>Managed IPTV Provider (Live TV, VOD, Series, EPG)</dd></div>
@@ -952,7 +981,10 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         {source.serverInfo?.url && <div><dt>Server</dt><dd>{source.serverInfo.url}</dd></div>}
         {source.serverInfo?.timezone && <div><dt>Timezone</dt><dd>{source.serverInfo.timezone}</dd></div>}
         <div><dt>Last successful catalogue read</dt><dd>{source.lastSuccess ? relative(source.lastSuccess, Date.now()) : 'Never'}</dd></div>
-        <div><dt>Saved</dt><dd>Provider configuration and credentials are saved in the local encrypted vault.</dd></div>
+        <div><dt>Saved</dt><dd>{storageWarning
+          ? <span role="alert">{storageWarning}</span>
+          : inNativeShell() ? 'Provider settings are stored on this device. Credentials use the local encrypted vault.'
+            : 'Browser preview changes apply only to this session.'}</dd></div>
       </dl>
 
       <div className="playlist-detail-actions">

@@ -96,11 +96,32 @@ describe('QuickChannelDrawer component', () => {
 
     const tuneButtons = container.querySelectorAll<HTMLButtonElement>('.quick-channel-tune-btn')
     expect(tuneButtons.length).toBe(2)
+    expect(tuneButtons[0]?.getAttribute('aria-current')).toBe('true')
+    expect(tuneButtons[1]?.hasAttribute('aria-current')).toBe(false)
 
     act(() => {
       tuneButtons[1]?.click()
     })
     expect(onTune).toHaveBeenCalledWith(channels[1])
+  })
+
+  it('announces a channel as current when the tuned ID is one of its member IDs', () => {
+    const grouped = { ...channels[0]!, memberIds: ['member-ch-1'] }
+
+    act(() => {
+      root.render(
+        <QuickChannelDrawer
+          channels={[grouped]}
+          currentChannelId="member-ch-1"
+          favouriteIds={[]}
+          onTune={() => {}}
+          onToggleFavourite={() => {}}
+          onClose={() => {}}
+        />,
+      )
+    })
+
+    expect(container.querySelector('.quick-channel-tune-btn')?.getAttribute('aria-current')).toBe('true')
   })
 
   it('filters channels by search query and category chips', () => {

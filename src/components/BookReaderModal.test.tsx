@@ -245,6 +245,27 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(illustration?.closest('figure')?.previousElementSibling?.textContent).toBe('Text.')
   })
 
+  it('retains the reading position when a chapter shortcut hits either boundary', async () => {
+    const { content } = await openReader()
+    content.focus()
+    const press = async (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => { content.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(content)
+    }
+    content.scrollTop = 129
+    await press('ArrowLeft')
+    expect(content.scrollTop).toBe(129)
+    await press('ArrowRight')
+    expect(content.querySelector('h2')?.textContent).toBe('Second chapter')
+    expect(content.scrollTop).toBe(0)
+    content.scrollTop = 248
+    await press('ArrowRight')
+    expect(content.scrollTop).toBe(248)
+    expect(content.querySelector('h2')?.textContent).toBe('Second chapter')
+  })
+
   it('changes chapters only from the reading surface and leaves standard scroll and toolbar keys alone', async () => {
     const { content, reader } = await openReader()
     const progress = reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')!

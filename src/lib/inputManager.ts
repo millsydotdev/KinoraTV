@@ -453,36 +453,45 @@ function sanitizeConfig(raw: unknown): InputBindingConfig {
   }
 }
 
+// Reads used for partial writes must not turn denied or damaged storage into
+// defaults. Navigation may still fall back to defaults while storage recovers.
+function readInputConfig(): InputBindingConfig {
+  const raw = localStorage.getItem(STORAGE_KEY)
+  if (raw === null) return sanitizeConfig(null)
+  const value: unknown = JSON.parse(raw)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid input preferences')
+  return sanitizeConfig(value)
+}
+
 export function loadInputConfig(): InputBindingConfig {
-  if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_INPUT_CONFIG, customKeyBindings: {}, customGamepadBindings: {} }
-  }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_INPUT_CONFIG, customKeyBindings: {}, customGamepadBindings: {} }
-    return sanitizeConfig(JSON.parse(raw))
+    return readInputConfig()
   } catch {
-    return { ...DEFAULT_INPUT_CONFIG, customKeyBindings: {}, customGamepadBindings: {} }
+    return sanitizeConfig(null)
   }
 }
 
+/** Publish a configuration only when input dispatch can read back the same bytes. */
 export function saveInputConfig(next: InputBindingConfig): InputBindingConfig {
   const clean = sanitizeConfig(next)
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(clean))
-    } catch {
-      // Ignore storage quota errors
-    }
-  }
+  const encoded = JSON.stringify(clean)
+  localStorage.setItem(STORAGE_KEY, encoded)
+  if (localStorage.getItem(STORAGE_KEY) !== encoded) throw new Error('Input preferences could not be verified')
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:input-config-changed', { detail: clean }))
   }
   return clean
 }
 
+export function resetActionBindings(action: InputAction): InputBindingConfig {
+  const current = readInputConfig()
+  delete current.customKeyBindings[action]
+  delete current.customGamepadBindings[action]
+  return saveInputConfig(current)
+}
+
 export function updateInputConfig(patch: Partial<InputBindingConfig>): InputBindingConfig {
-  const current = loadInputConfig()
+  const current = readInputConfig()
   return saveInputConfig({
     ...current,
     ...patch,
@@ -500,11 +509,13 @@ export function resetInputConfig(): InputBindingConfig {
 }
 
 export function setCustomKeyBinding(action: InputAction, key: string | null): InputBindingConfig {
-  const current = loadInputConfig()
+  const current = readInputConfig()
   const nextKeys = { ...current.customKeyBindings }
   if (key === null) {
     delete nextKeys[action]
   } else {
+    if (key === ' ') key = 'Space'
+    if (!key.trim() || key.length > 48) throw new Error('Unsupported key')
     // Ensure one key maps cleanly to one action
     for (const [existingAction, existingKey] of Object.entries(nextKeys)) {
       if (existingKey === key && existingAction !== action) {
@@ -517,11 +528,12 @@ export function setCustomKeyBinding(action: InputAction, key: string | null): In
 }
 
 export function setCustomGamepadBinding(action: InputAction, buttonIndex: number | null): InputBindingConfig {
-  const current = loadInputConfig()
+  const current = readInputConfig()
   const nextButtons = { ...current.customGamepadBindings }
   if (buttonIndex === null) {
     delete nextButtons[action]
   } else {
+    if (!Number.isInteger(buttonIndex) || buttonIndex < 0 || buttonIndex > 64) throw new Error('Unsupported button')
     for (const [existingAction, existingBtn] of Object.entries(nextButtons)) {
       if (existingBtn === buttonIndex && existingAction !== action) {
         delete nextButtons[existingAction as InputAction]
@@ -547,7 +559,9 @@ export function resolveKeyboardAction(
   // 1. Check user custom key bindings first (exact match on key or code)
   for (const [action, boundKey] of Object.entries(config.customKeyBindings)) {
     if (!boundKey) continue
-    if (key === boundKey || code === boundKey) {
+    // KeyboardEvent.code can be empty on remotes. Match the canonical name
+    // persisted by setCustomKeyBinding without changing default shortcuts.
+    if (key === boundKey || code === boundKey || (key === ' ' && boundKey === 'Space')) {
       return { action: action as InputAction, source: 'remote' }
     }
   }
@@ -721,11 +735,53 @@ export function isInputCaptureMode(): boolean {
   return captureModeActive
 }
 
-export function setConnectedGamepadsSnapshot(list: ConnectedGamepadInfo[]): void {
+export function describeGamepads(pads: readonly (Gamepad | null)[]): ConnectedGamepadInfo[] {
+  const snapshot: ConnectedGamepadInfo[] = []
+  for (let i = 0; i < pads.length; i++) {
+    const gp = pads[i]
+    if (!gp || gp.connected === false) continue
+    const id = gp.id || `Controller ${gp.index ?? i}`
+    const profile = detectGamepadProfile(id)
+    snapshot.push({
+      index: gp.index ?? i,
+      id,
+      profile,
+      profileLabel: INPUT_PROFILE_LABELS[profile],
+      mapping: gp.mapping || 'raw',
+      buttons: gp.buttons?.length ?? 0,
+      axes: gp.axes?.length ?? 0,
+      connected: true,
+    })
+  }
+  return snapshot
+}
+
+type GamepadReadStatus = 'unchecked' | 'available' | 'unsupported' | 'blocked'
+let gamepadReadStatus: GamepadReadStatus = 'unchecked'
+export function getGamepadReadStatus(): GamepadReadStatus {
+  return gamepadReadStatus
+}
+
+export function readGamepadSample(): { status: GamepadReadStatus; pads: readonly (Gamepad | null)[] } {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return { status: 'unsupported', pads: [] }
+    }
+    const pads = navigator.getGamepads()
+    if (!pads) return { status: 'blocked', pads: [] }
+    return { status: 'available', pads }
+  } catch {
+    return { status: 'blocked', pads: [] }
+  }
+}
+
+export function setConnectedGamepadsSnapshot(list: ConnectedGamepadInfo[], status: GamepadReadStatus = 'available'): void {
+  const statusChanged = status !== gamepadReadStatus
+  gamepadReadStatus = status
   const prevKey = connectedGamepadsState.map((g) => `${g.index}:${g.id}:${g.connected}`).join('|')
   const nextKey = list.map((g) => `${g.index}:${g.id}:${g.connected}`).join('|')
   connectedGamepadsState = list
-  if (prevKey !== nextKey && typeof window !== 'undefined') {
+  if ((statusChanged || prevKey !== nextKey) && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('kinora:gamepads-changed', { detail: list }))
   }
   if (lastInputSourceState === 'gamepad' && !list.some((gamepad) => gamepad.id === lastActivityState?.deviceLabel)) {

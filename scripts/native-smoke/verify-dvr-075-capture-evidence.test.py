@@ -112,8 +112,48 @@ class EvidenceSafety(unittest.TestCase):
             terminal.write_text(json.dumps(good))
             with patch.object(gate,"artifact_inventory",return_value=good["artifacts"]):
                 self.assertEqual(gate.validate_attempt(args,logs,self.seal)["attempt"],args.attempt)
+                for invalid in (False, 0.0):
+                    wrong = {**good["logs"]["timed"], "exit": invalid}
+                    terminal.write_text(json.dumps({**good, "logs": {**good["logs"], "timed": wrong}}))
+                    with self.assertRaisesRegex(ValueError, "stale/mixed native log"):
+                        gate.validate_attempt(args, logs, self.seal)
+                terminal.write_text(json.dumps(good))
             with patch.object(gate,"artifact_inventory",return_value={"inputs/a/segment_0.ts":{"sha256":"0"*64}}):
                 with self.assertRaises(ValueError):gate.validate_attempt(args,logs,self.seal)
+
+    def test_clean_inventory_accepts_two_nul_records_and_checks_later_flags(self):
+        source = self.root / "native-source"
+        source.mkdir()
+        names = ("a", "second file")
+        entries = bytearray()
+        for name in names:
+            data = name.encode()
+            (source / name).write_bytes(data)
+            oid = gate.hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+            entries.extend(f"100644 blob {oid}\t{name}\0".encode())
+        commit, tree = "a"*40, "b"*40
+        outputs = {
+            ("rev-parse", "HEAD"): commit.encode(),
+            ("rev-parse", "HEAD^{tree}"): tree.encode(),
+            ("status", "--porcelain=v1", "--untracked-files=all", "--ignored", "-z"): b"",
+            ("ls-tree", "-r", "-z", "--full-tree", "HEAD"): bytes(entries),
+            ("ls-files", "-v", "-z"): b"H a\0H second file\0",
+        }
+        with patch.object(gate, "git_read", side_effect=lambda root, *args: outputs[args]):
+            result = gate.clean_build_source(source, commit, tree)
+            self.assertEqual(result["trackedCount"], 2)
+            self.assertEqual(result["trackedInventorySha256"], gate.sha(entries))
+            for flag in (b"h", b"S"):
+                outputs["ls-files", "-v", "-z"] = b"H a\0" + flag + b" second file\0"
+                with self.assertRaisesRegex(ValueError, "hidden flags"):
+                    gate.clean_build_source(source, commit, tree)
+
+    def test_atomic_report_round_trips_through_receipt_reader(self):
+        path = self.root / "roundtrip.json"
+        expected = {"value": "two\nlines", "completed": True}
+        gate.atomic_report(path, expected)
+        self.assertEqual(gate.receipt(path), (expected, gate.sha(path.read_bytes())))
+        self.assertTrue(path.read_bytes().endswith(b"\n"))
 
     def test_stale_build_receipt_and_cached_compiler_artifact_refused(self):
         source=self.root/"native-source";source.mkdir()
@@ -128,14 +168,23 @@ class EvidenceSafety(unittest.TestCase):
         with self.assertRaises(ValueError):gate.validate_build(args,commit,tree)
         artifact={"reason":"compiler-artifact","executable":str(binary),"target":{"name":"kinora_lib"},
                   "profile":{"test":True},"fresh":True}
-        log.write_text(json.dumps(artifact)+"\\n"+json.dumps({"reason":"build-finished","success":True})+"\\n")
+        log.write_text(json.dumps(artifact)+"\n"+json.dumps({"reason":"build-finished","success":True})+"\n")
         clean={"trackedInventorySha256":"c"*64,"statusSha256":gate.sha(b""),"trackedCount":10}
         base.update(commit=commit,sourceBefore=clean,sourceAfter=clean,source=str(source),target=str(target),
                     binary=str(binary),command=["cargo","test","--locked","--offline","--no-default-features","--lib","--no-run","--message-format=json","--manifest-path",str(source/"src-tauri/Cargo.toml")],
                     isolatedLoopbackOnly=True,compilerLogSha256=gate.sha(log.read_bytes()),compilerStderrSha256=gate.sha(stderr.read_bytes()))
         receipt.write_text(json.dumps(base))
         with patch.object(gate,"clean_build_source",return_value=clean):
-            with self.assertRaises(ValueError):gate.validate_build(args,commit,tree)
+            with self.assertRaisesRegex(ValueError, "no fresh actual compiler test artifact"):
+                gate.validate_build(args,commit,tree)
+            artifact["fresh"] = False
+            log.write_text(json.dumps(artifact)+"\n"+json.dumps({"reason":"build-finished","success":True})+"\n")
+            identity, digest = gate.sealed_digest(binary, gate.MAX_FILE)
+            base.update(compilerLogSha256=gate.sha(log.read_bytes()),
+                        compilerArtifactSha256=gate.sha(json.dumps(artifact,sort_keys=True,separators=(",",":")).encode()),
+                        nativeBinaryIdentity=list(identity),nativeBinarySha256=digest)
+            receipt.write_text(json.dumps(base))
+            self.assertEqual(gate.validate_build(args,commit,tree)["nativeBinarySha256"], digest)
 
     def test_numeric_timed_receipt_refuses_boolean(self):
         valid={"startTime":10,"endTime":20,"captureStartedAt":9,"captureEndedAt":21,"durationSecs":8,"fileSizeBytes":188}

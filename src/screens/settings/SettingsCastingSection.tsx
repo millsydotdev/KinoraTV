@@ -1,5 +1,5 @@
 import { Icon } from '../../components/Icon'
-import { CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from '../../components/CastReceiverControls'
+import { CastDisconnectButton, CastTransportControls, CastVolumeControls, castSessionLabel } from '../../components/CastReceiverControls'
 import { useCasting } from '../../lib/casting/manager'
 import { receiverKey, sameReceiverIdentity } from '../../lib/casting/types'
 import { setFeatureFlag, useFeatureFlag } from '../../lib/featureFlags'
@@ -45,14 +45,7 @@ export function CastingSettings() {
               </span>
             </div>
             <div className="set-control">
-              <button
-                type="button"
-                className="btn btn-ghost btn-small"
-                onClick={() => disconnect()}
-                disabled={session.commandPending}
-              >
-                {castDisconnectLabel(session)}
-              </button>
+              <CastDisconnectButton session={session} disconnect={disconnect} className="btn btn-ghost btn-small" />
             </div>
           </div>
           {isCastingEnabled && <>
@@ -65,7 +58,7 @@ export function CastingSettings() {
                 <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
               </div>
             </div>
-            <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
+            <CastTransportControls session={session} play={play} pause={pause}/>
           </>}
           {!isCastingEnabled && <p className="faint" role="status">Casting is off. Receiver discovery and playback controls are disabled; the existing session can still be ended above.</p>}
           {session.lastAcknowledgedCommand&&<p className="faint" role="status">{session.lastAcknowledgedCommand}</p>}
@@ -137,8 +130,9 @@ export function CastingSettings() {
         </Row>
         <Row title="Google Cast (Chromecast)" hint={!isCastingEnabled
           ? 'Enable the Casting feature flag before starting a Google Cast session.'
-          : 'Start HLS video in Kinora, then select your receiver from the Cast menu.'}>
-          <span className="muted">{isCastingEnabled ? 'HLS video' : 'Disabled by feature flag'}</span>
+          : canDiscoverCastTargets ? 'Start HLS video in Kinora, then select your receiver from the Cast menu.'
+          : 'Open the desktop app to discover a Google Cast receiver.'}>
+          <span className="muted">{!isCastingEnabled ? 'Disabled by feature flag' : canDiscoverCastTargets ? 'HLS video' : 'Unavailable in this browser'}</span>
         </Row>
         <Row title="Apple AirPlay" hint="AirPlay discovery and receiver streaming are planned for a future release.">
           <span className="pending-tag">Not yet supported</span>

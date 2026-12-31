@@ -158,6 +158,39 @@ The read is never substituted, the immutable Tauri invoke bridge is untouched, a
 automatically releases after 20 seconds or exact cancel. Ordinary development and production
 builds do not expose this probe; packaged release verification uses the release phases.
 
+The separate `staging-fixture` phase is for an already built unsigned staging Debian package. It
+does not use `fresh` or Vite. Before running, create a new owner-only `/tmp/kinora-051-*` root,
+generate the authored fixtures with `make-fixtures.sh`, and place the exact `.deb` inside that root.
+Supply the exact source SHA, package SHA256, executable SHA256 and an explicit disposable admission
+value. The wrapper verifies package name/version, extracts the exact-hash package into a fresh
+private directory, checks the `usr/bin/kinora-staging` executable hash, and refuses retained data
+roots or host-network execution. It starts the existing
+loopback fixture server inside the existing namespace, uses only the staging app identity, adds an
+authored playlist carrying a synthetic sentinel, browses to its HLS channel, and requires the real
+video clock to advance. The app's stdout and stderr are redirected by a private wrapper to separate
+0600 files; a bounded scanner checks those files for the sentinel and performs an in-memory positive
+detection control. It never scans or reports raw fixture-server logs or page markup as native
+log evidence.
+
+Example, after a package is available:
+
+```bash
+export KINORA_SMOKE_DIR=/tmp/kinora-051-run-001
+mkdir -m 700 "$KINORA_SMOKE_DIR"
+KINORA_SMOKE_DIR="$KINORA_SMOKE_DIR" bash scripts/native-smoke/make-fixtures.sh
+cp /path/to/verified/kinora-staging.deb "$KINORA_SMOKE_DIR/kinora-staging.deb"
+KINORA_SMOKE_DIR="$KINORA_SMOKE_DIR" KINORA_051_DISPOSABLE=1 \
+  KINORA_051_EXPECTED_SHA="$SOURCE_SHA" \
+  KINORA_051_STAGE_DEB="$KINORA_SMOKE_DIR/kinora-staging.deb" \
+  KINORA_051_STAGE_PACKAGE_SHA256="$PACKAGE_SHA256" \
+  KINORA_051_STAGE_BINARY_SHA256="$STAGING_BINARY_SHA256" \
+  bash scripts/native-smoke/run.sh ci-staging-fixture staging staging-fixture ns
+```
+
+This phase only qualifies the isolated Linux staging fixture flow after package creation. It does
+not install the package, prove signature/updater behavior, or replace the four-platform staging
+workflow or installed/restart acceptance.
+
 The wrapper waits up to 30 seconds for each required HTTP service before launching the driver.
 Set `KINORA_SMOKE_READY_TIMEOUT_S` to change that startup wait independently of the test runtime
 budget. HTTP errors do not count as ready; intentionally offline phases skip their fixture check.

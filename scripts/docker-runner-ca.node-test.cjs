@@ -86,6 +86,13 @@ test('Compose passes runner CA for every service whose Dockerfile requires it', 
   assert.doesNotMatch(server, /runner-ca/)
 })
 
+test('the unsigned Compose desktop builder never receives updater signing secrets', () => {
+  const compose = read('docker-compose.yml')
+  const builder = composeService(compose, 'builder')
+  assert.match(builder, /command: \["npm", "run", "tauri:build", "--", "--no-sign"\]/)
+  assert.doesNotMatch(builder, /TAURI_SIGNING_PRIVATE_KEY|TAURI_SIGNING_KEY_PASSWORD/)
+})
+
 test('staging workflow adds no unreviewed Buildx caller', () => {
   assert.doesNotMatch(read('.github/workflows/staging.yml'), /docker\/build-push-action@/)
 })

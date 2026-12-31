@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Icon, type IconName } from '../components/Icon'
 import { useBackgroundTasks } from '../components/BackgroundTaskCenter'
+import { useTrackedRecordingChange } from '../components/useTrackedRecordingChange'
 import { useProfiles } from '../state/profiles'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
@@ -10,7 +11,8 @@ import { StateBlock } from '../components/ui'
 import { recordingRef } from '../data/refs'
 import { isTauri, type Recording, type SeriesRule } from '../lib/native'
 import { guideDetailClock, useNow } from '../lib/time'
-import { canProtectRecording, hasSavedRecordingMedia, isSavedPartial, recordingFinishPending, recordingOwners, recordingPartialReasonLabel } from '../lib/recordingPlayback'
+import { canProtectRecording, hasSavedRecordingMedia, isSavedPartial, recordingFinishPending, recordingOwners, recordingPartialReasonLabel, sameRecordingProtectionOwner } from '../lib/recordingPlayback'
+import { TASK_RECEIPT_LABELS } from '../lib/taskReceipts'
 import { recordingCaptureFeedback, sameRecordingLogicalOwner, type RecordingCaptureAction } from '../lib/recordingCaptureFeedback'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { useStore } from '../state/store'
@@ -127,6 +129,7 @@ function RecordingsView() {
   const toast = useToast()
   const { startTask, updateTask, completeTask, failTask, unconfirmTask } = useBackgroundTasks()
   const profiles = useProfiles()
+  const runRecording = useTrackedRecordingChange(profiles.activeProfile.id)
   const latestProfiles = useRef(profiles)
   latestProfiles.current = profiles
   const ownerAtMount = useRef({ id: profiles.activeProfile.id, createdAt: profiles.activeProfile.createdAt,
@@ -158,7 +161,9 @@ function RecordingsView() {
   const [editingRule, setEditingRule] = useState<SeriesRule | null>(null)
   const [ruleSubmitting, setRuleSubmitting] = useState(false)
   const ruleSubmitLock = useRef(false)
-  const [ruleSaveError, setRuleSaveError] = useState(false)
+  const [ruleSaveError, setRuleSaveError] = useState<string | null>(null)
+  const ruleLocks = useRef(new Map<string, string>())
+  const [pendingRules, setPendingRules] = useState(new Map<string, string>())
   const ruleFormTitle = editingRule ? 'Edit Series Recording Rule' : 'New Series Recording Rule'
   const [deleteTarget, setDeleteTarget] = useState<Recording | null>(null)
   const deleteDialogRef = useRef<HTMLDivElement>(null)
@@ -544,21 +549,28 @@ function RecordingsView() {
     && !isCheckingDvr && !cannotReadDvr && unknownDeleteStatus !== rec.id
     && !scheduleChangePending(rec.id) && !captureBlocked(rec)
   const handleProtect = async (rec: Recording) => {
-    if (!canChangeProtection(rec) || protectionPending.current.has(rec.id)) return
+    if (!currentView() || !canChangeProtection(rec) || protectionPending.current.has(rec.id)) return
     protectionPending.current.add(rec.id)
+    const next = !rec.isProtected
+    const kind = next ? 'recording-protect' : 'recording-unprotect'
+    const prefix = nativeDvr ? '' : 'Preview only: '
+    const task = startTask(prefix + TASK_RECEIPT_LABELS[kind], 'Waiting for the recorder…', undefined, 'profile',
+      nativeDvr ? kind : undefined)
+    const unconfirmed = 'Could not confirm recording protection.'
     try {
-      const next = !rec.isProtected
       const updated = await store.protectRecording(rec.id, next)
-      if (currentView()) {
-        toast(updated?.id === rec.id && updated.isProtected === next
-          ? next ? `"${rec.title}" is now protected from auto-cleanup` : `Removed protection from "${rec.title}"`
-          : 'Could not confirm recording protection.')
+      if (updated && sameRecordingProtectionOwner(rec, updated) && canProtectRecording(updated) && updated.isProtected === next) {
+        completeTask(task, prefix + (next ? 'Recording protected from auto-cleanup.' : 'Recording protection removed.'))
+        if (currentView()) toast(next ? `"${rec.title}" is now protected from auto-cleanup` : `Removed protection from "${rec.title}"`)
+        return
       }
     } catch {
-      if (currentView()) toast('Could not confirm recording protection.')
+      // A lost response may follow a committed write. Never infer a failure or retry automatically.
     } finally {
       protectionPending.current.delete(rec.id)
     }
+    unconfirmTask(task, prefix + unconfirmed + ' Check the current recording before trying again.')
+    if (currentView()) toast(unconfirmed)
   }
 
   const handleDelete = (rec: Recording) => {
@@ -568,6 +580,7 @@ function RecordingsView() {
   }
 
   const openRuleForm = (rule: SeriesRule | null, opener: HTMLButtonElement) => {
+    if (!currentView() || cannotReadDvr || isCheckingDvr || ruleSubmitLock.current || (rule && ruleLocks.current.has(rule.id))) return
     opener.focus({ preventScroll: true })
     setEditingRule(rule)
     setRuleTitle(rule?.title ?? '')
@@ -578,7 +591,7 @@ function RecordingsView() {
     setRuleRetention(rule ? rule.retentionDays ?? 0 : store.dvrConfig?.retentionDays ?? 30)
     setRuleKeepMax(rule?.keepMaxEpisodes ?? 0)
     setRuleChannelSearch('')
-    setRuleSaveError(false)
+    setRuleSaveError(null)
     setRuleModalOpen(true)
   }
 
@@ -592,7 +605,7 @@ function RecordingsView() {
 
   const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ruleTitle.trim() || ruleSubmitLock.current || cannotReadDvr) return
+    if (!ruleTitle.trim() || ruleSubmitLock.current || cannotReadDvr || isCheckingDvr || !currentView()) return
     const now = Math.floor(Date.now() / 1000)
     const updated: SeriesRule = {
       id: editingRule?.id ?? `rule_${now}_${Math.random().toString(16).slice(2, 7)}`,
@@ -608,17 +621,20 @@ function RecordingsView() {
     }
     ruleSubmitLock.current = true
     setRuleSubmitting(true)
-    setRuleSaveError(false)
+    setRuleSaveError(null)
     try {
-      await store.saveSeriesRule(updated)
+      const result = await runRecording({ action: 'save-rule', rule: updated }, () => store.saveSeriesRule(updated))
+      if (!result.isCurrent() || !currentView()) return
+      if (!result.ok) {
+        setRuleSaveError(result.error ? 'Could not save the series rule. Check the current rule before trying again.' : result.message)
+        return
+      }
       toast(`${editingRule ? 'Updated' : 'Created'} series rule for "${updated.title}"`)
       setRuleModalOpen(false)
       setTab('rules')
-    } catch {
-      setRuleSaveError(true)
     } finally {
       ruleSubmitLock.current = false
-      setRuleSubmitting(false)
+      if (currentView()) setRuleSubmitting(false)
     }
   }
 
@@ -628,21 +644,22 @@ function RecordingsView() {
     .slice(0, 200) : []
   const selectedRuleChannel = ruleModalOpen && ruleChannelId !== 'all' ? store.findChannel(ruleChannelId) : undefined
 
-  const handleToggleRule = async (rule: SeriesRule) => {
+  const changeRule = async (rule: SeriesRule, operation: 'toggle' | 'delete') => {
+    if (!currentView() || cannotReadDvr || isCheckingDvr || ruleSubmitLock.current || ruleLocks.current.has(rule.id)) return
+    const removing = operation === 'delete'
+    ruleLocks.current.set(rule.id, removing ? 'Removing…' : rule.isActive ? 'Pausing…' : 'Resuming…')
+    setPendingRules(new Map(ruleLocks.current))
+    const updated = { ...rule, isActive: !rule.isActive }
     try {
-      await store.saveSeriesRule({ ...rule, isActive: !rule.isActive })
-      toast(rule.isActive ? `Paused series rule "${rule.title}"` : `Resumed series rule "${rule.title}"`)
-    } catch {
-      toast('Could not update series rule')
-    }
-  }
-
-  const handleDeleteRule = async (rule: SeriesRule) => {
-    try {
-      await store.deleteSeriesRule(rule.id)
-      toast(`Removed series rule "${rule.title}"`)
-    } catch {
-      toast('Could not remove series rule')
+      const result = removing
+        ? await runRecording({ action: 'delete-rule', rule }, () => store.deleteSeriesRule(rule.id))
+        : await runRecording({ action: 'save-rule', rule: updated }, () => store.saveSeriesRule(updated))
+      if (!result.isCurrent() || !currentView()) return
+      const verb = removing ? 'Removed' : rule.isActive ? 'Paused' : 'Resumed'
+      toast(result.ok ? `${verb} series rule "${rule.title}"` : result.message)
+    } finally {
+      ruleLocks.current.delete(rule.id)
+      if (currentView()) setPendingRules(new Map(ruleLocks.current))
     }
   }
 
@@ -664,7 +681,7 @@ function RecordingsView() {
               type="button"
               className="btn btn-primary"
               onClick={(e) => openRuleForm(null, e.currentTarget)}
-              disabled={cannotReadDvr}
+              disabled={cannotReadDvr || isCheckingDvr}
             >
               <Icon name="plus" size={16} /> New Series Rule
             </button>
@@ -843,17 +860,14 @@ function RecordingsView() {
           <EmptyState
             icon="record"
             title="No series rules configured"
-            body="Create a series rule to automatically record future episodes of a programme when they appear in the TV guide."
-            action={
-              <button type="button" className="btn btn-primary" onClick={(e) => openRuleForm(null, e.currentTarget)}>
-                <Icon name="plus" size={16} /> Create Series Rule
-              </button>
-            }
+            body="Use New Series Rule to automatically record future episodes of a programme when they appear in the TV guide."
           />
         ) : (
           <div className="recordings-grid" data-testid="series-rules-grid">
             {filteredRules.map((rule) => {
               const ch = rule.channelId ? store.findChannel(rule.channelId) : undefined
+              const pending = pendingRules.get(rule.id)
+              const disabled = !!pending || isCheckingDvr || cannotReadDvr || ruleSubmitting
               return (
                 <article key={rule.id} className="recording-card" data-testid={`series-rule-card-${rule.id}`}>
                   <div>
@@ -877,11 +891,12 @@ function RecordingsView() {
                       <span>Episode limit: {rule.keepMaxEpisodes ? `Latest ${rule.keepMaxEpisodes} unprotected completed episodes` : 'Unlimited'}</span>
                     </div>
                   </div>
+                  {pending && <div role="status">{pending}</div>}
                   <div className="recording-actions">
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
-                      disabled={cannotReadDvr}
+                      disabled={disabled}
                       onClick={(e) => openRuleForm(rule, e.currentTarget)}
                     >
                       Edit Rule
@@ -889,8 +904,8 @@ function RecordingsView() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
-                      disabled={cannotReadDvr}
-                      onClick={() => handleToggleRule(rule)}
+                      disabled={disabled}
+                      onClick={() => changeRule(rule, 'toggle')}
                     >
                       <Icon name={rule.isActive ? 'pause' : 'play'} size={14} />
                       {rule.isActive ? 'Pause Rule' : 'Resume Rule'}
@@ -898,8 +913,8 @@ function RecordingsView() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
-                      disabled={cannotReadDvr}
-                      onClick={() => handleDeleteRule(rule)}
+                      disabled={disabled}
+                      onClick={() => changeRule(rule, 'delete')}
                     >
                       <Icon name="trash" size={14} /> Delete Rule
                     </button>
@@ -1090,6 +1105,7 @@ function RecordingsView() {
             <div className="series-rule-field">
               <label htmlFor="rule-title-input">Series or Programme Title</label>
               <input
+                disabled={ruleSubmitting}
                 id="rule-title-input"
                 type="text"
                 required
@@ -1102,6 +1118,7 @@ function RecordingsView() {
             <div className="series-rule-field">
               <label htmlFor="rule-channel-select">Channel Filter</label>
               <input
+                disabled={ruleSubmitting}
                 type="search"
                 className="input"
                 placeholder="Filter channels by name..."
@@ -1111,6 +1128,7 @@ function RecordingsView() {
                 style={{ marginBottom: 6 }}
               />
               <select
+                disabled={ruleSubmitting}
                 id="rule-channel-select"
                 value={ruleChannelId}
                 onChange={(e) => setRuleChannelId(e.target.value)}
@@ -1126,6 +1144,7 @@ function RecordingsView() {
             <div className="series-rule-field">
               <label htmlFor="rule-keep-max">Keep Latest Episodes (0 = unlimited)</label>
               <input
+                disabled={ruleSubmitting}
                 id="rule-keep-max"
                 type="number"
                 min={0}
@@ -1144,6 +1163,7 @@ function RecordingsView() {
             <div className="series-rule-field">
               <label htmlFor="rule-type-select">Episodes to Record</label>
               <select
+                disabled={ruleSubmitting}
                 id="rule-type-select"
                 value={ruleRecordType}
                 onChange={(e) => setRuleRecordType(e.target.value as 'all_episodes' | 'new_only')}
@@ -1157,6 +1177,7 @@ function RecordingsView() {
               <div className="series-rule-field">
                 <label htmlFor="rule-pad-start">Start Early (Minutes)</label>
                 <input
+                  disabled={ruleSubmitting}
                   id="rule-pad-start"
                   type="number"
                   min={0}
@@ -1168,6 +1189,7 @@ function RecordingsView() {
               <div className="series-rule-field">
                 <label htmlFor="rule-pad-end">End Late (Minutes)</label>
                 <input
+                  disabled={ruleSubmitting}
                   id="rule-pad-end"
                   type="number"
                   min={0}
@@ -1181,6 +1203,7 @@ function RecordingsView() {
             <div className="series-rule-field">
               <label htmlFor="rule-retention">Keep Recordings For (Days, 0 = No Age Limit)</label>
               <input
+                disabled={ruleSubmitting}
                 id="rule-retention"
                 type="number"
                 min={0}
@@ -1192,12 +1215,12 @@ function RecordingsView() {
 
             <p>Age retention, episode limits and storage quota can remove eligible unprotected saved recordings. Protected recordings are excluded from automatic cleanup.</p>
             {editingRule && <p>Matching and padding changes apply to future matches. Existing scheduled recordings keep their current schedule, but updated retention and episode limits can affect saved recordings.</p>}
-            {ruleSaveError && <p role="alert">Could not save the series rule. Your changes are still here. Try saving again.</p>}
+            {ruleSaveError && <p role="alert">{ruleSaveError} Your changes are still here.</p>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
               <button type="button" className="btn btn-ghost" disabled={ruleSubmitting} onClick={closeRuleForm}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary" disabled={ruleSubmitting || cannotReadDvr}>
+              <button type="submit" className="btn btn-primary" disabled={ruleSubmitting || cannotReadDvr || isCheckingDvr}>
                 {ruleSubmitting ? 'Saving…' : editingRule ? 'Save Changes' : 'Save Series Rule'}
               </button>
             </div>

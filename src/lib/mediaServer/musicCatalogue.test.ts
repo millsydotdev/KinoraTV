@@ -329,6 +329,27 @@ describe('owned media-server music metadata is separate from video and transport
     expect(manager.getCachedItems()).toEqual([])
   })
 
+  it('retires a held Plex resolution across a disabled and re-enabled library without blocking fresh playback', async () => {
+    const manager = new MediaServerManager()
+    await manager.saveServer({ ...config('source-plex'), serverType: 'plex' })
+    let release!: (response: Response) => void
+    const response = new Promise<Response>(resolve => { release = resolve })
+    const reply = () => page('plex', [{
+      type: 'track', ratingKey: 'track-9', Media: [{ Part: [{ key: '/library/parts/9/file.flac' }] }],
+    }], 0, 1)
+    const fetch = vi.fn().mockReturnValueOnce(response).mockImplementationOnce(async () => reply())
+    vi.stubGlobal('fetch', fetch)
+    const play = () => manager.resolveMusicTrackStream('source-plex', musicLibrary.id, 'track-9')
+    const pending = play()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await manager.updateServerSettings('source-plex', { libraries: [{ ...musicLibrary, enabled: false }] })
+    await manager.updateServerSettings('source-plex', { libraries: [musicLibrary] })
+    release(reply())
+    await expect(pending).rejects.toThrow('Music source changed before playback was ready.')
+    await expect(play()).resolves.toMatchObject({ direct: true })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('builds credential-free stream refs and resolves Jellyfin, Emby and Plex audio streams under owner checks', async () => {
     const audio = mediaServerMusicAudioTrack({
       serverId: 'source-a',

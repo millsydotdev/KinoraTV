@@ -74,6 +74,90 @@
           "description": "Promotion readiness now requires the exact CI attempt to include a successful visual acceptance job.",
           "details": "A focused workflow regression test covers missing, duplicate, skipped and failed visual jobs. Hosted visual and native acceptance remain required for each candidate.",
           "audience": "developer"
+        },
+        {
+          "id": "v070-setup-checkpoint-recovery",
+          "category": "Reliability Improvements",
+          "title": "Setup checks saved progress before retrying",
+          "description": "If a setup save fails, Retry keeps your intended step. If the saved checkpoint has changed elsewhere, Setup stops and explains how to reopen the newer progress.",
+          "details": "Mounted checks covered ignored writes, migrated profiles, a failed reset and a newer checkpoint arriving during recovery. Simultaneous writes from multiple windows still need device verification.",
+          "screen": "/setup",
+          "audience": "user"
+        },
+        {
+          "id": "v070-voice-controller-recovery",
+          "category": "Server and Devices",
+          "title": "Clearer input and voice feedback",
+          "description": "Controller setup distinguishes an unavailable scan from an empty result. Voice search identifies reported permission, microphone and speech service failures and offers typed search.",
+          "details": "Checked with authored controller and recognition events. Keyboard binding changes require storage confirmation. Physical controllers and microphones still need separate checks.",
+          "audience": "user"
+        },
+        {
+          "id": "v070-guide-touch-reader-edges",
+          "category": "UI Upgrades",
+          "title": "Guide touch targets and Reader navigation",
+          "description": "When touch is the primary input, the Guide keeps the favourite control visible beside the channel. In the Reader, pressing past the first or last chapter keeps your reading position.",
+          "details": "Mounted checks covered coarse pointer controls, independent tune and favourite actions, and keyboard navigation at both ends of a book. Device layouts remain under review.",
+          "audience": "user"
+        },
+        {
+          "id": "v070-saved-audio-owner",
+          "category": "Audio and Podcasts",
+          "title": "Audio selections stay with the current profile",
+          "description": "Music and Audiobooks discard unresolved play requests instead of starting them later when the queue changes. Profile-bound Search selections stop if the listener changes before the screen opens.",
+          "details": "Checked delayed route changes and queue updates with sample profiles. Native playback and connected device handoff still need verification.",
+          "audience": "user"
+        },
+        {
+          "id": "v070-appearance-system-refresh",
+          "category": "Design Improvements",
+          "title": "Appearance previews follow system changes",
+          "description": "The material preview and its status follow changes to system display preferences while you edit. Your saved settings stay separate from the preview.",
+          "details": "Checked preference changes during an open draft. Actual display contrast and TV layouts still need visual review.",
+          "screen": "/settings",
+          "audience": "user"
+        },
+        {
+          "id": "v070-discovery-recording-receipts",
+          "category": "Reliability Improvements",
+          "title": "Device discovery and recording feedback",
+          "description": "A failed device search has a separate message from an empty scan. Recording protection changes report the result for the selected recording.",
+          "details": "Checked the controls with authored service responses. Real receiver discovery and recording storage remain subject to desktop verification.",
+          "audience": "user"
+        },
+        {
+          "id": "v070-connection-ownership",
+          "category": "Source Integrations",
+          "title": "Retire outdated connection results",
+          "description": "Changes to library availability and metadata consent retire pending lookups. Room membership controls check whether the original session still owns a reply.",
+          "details": "Checked with authored service responses. These changes do not enable synchronized playback or certify any external service.",
+          "audience": "user"
+        },
+        {
+          "id": "v070-inventory-package-verification",
+          "category": "Developer and Infrastructure Improvements",
+          "title": "Source inventory and desktop target checks",
+          "description": "The production inventory links controls and native calls to source revisions. Desktop package verification rejects mismatched target names and repeated asset assignments.",
+          "details": "Checked static source links and authored package manifests. Signature verification, release approval and platform installation checks remain separate.",
+          "audience": "developer"
+        },
+        {
+          "id": "v070-paired-room-playback",
+          "category": "Server and Devices",
+          "title": "Paired rooms show which players confirmed a command",
+          "description": "With SyncPlay enabled and a compatible server, open the same on-demand video on each device and consent to join a room. The host can share playback controls and transfer hosting to another member.",
+          "details": "Paired playback is off by default. Each device needs its own access to the video. The room checks the edition, shows player timing and keeps a server response separate from confirmation by each player.",
+          "screen": "/watch/:ref",
+          "audience": "user"
+        },
+        {
+          "id": "v070-paired-library-retirement",
+          "category": "Reliability Improvements",
+          "title": "Paired libraries retire old profile data",
+          "description": "Changing the active profile or Kids mode retires the previous connection. An older sync response can no longer restore the previous profile's library.",
+          "details": "Settings reports when access is refused or a library is unavailable. Reconnect with the intended profile before resuming personal sync.",
+          "screen": "/settings",
+          "audience": "user"
         }
       ]
     },

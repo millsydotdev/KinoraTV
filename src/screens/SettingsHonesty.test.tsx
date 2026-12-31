@@ -24,6 +24,16 @@ import { AI_VOICE_CONFIG_STORAGE_KEY, DEFAULT_AI_VOICE_CONFIG, useVoiceAndAgentO
 import { DISCOVERED_RESOURCES } from '../data/discoveredResources'
 import { registerLocalMediaLookups, registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { encryptBackupPayload, type KinoraBackupPayload } from '../lib/encryptedBackup'
+import { loadXtreamFallbackStore } from '../lib/xtreamFallback'
+import { loadCustomArtworks, type CustomArtworkRecord } from '../state/customArtwork'
+import { loadBouquetConfig } from '../lib/bouquetManager'
+import { loadSmartCollections } from '../lib/smartCollections'
+import { readLocalMusicPlaylists } from '../lib/localMusicPlaylists'
+import { getEpisodePlaybackProgress, getPodcastSubscriptions } from '../state/podcastSubscriptions'
+import { readBookProgress } from '../lib/bookParser'
+import { mediaServerManager } from '../lib/mediaServer'
+import { getOpdsCatalogs } from '../state/opdsCatalogs'
+import { loadSavedStalkerPortals } from '../lib/stalker'
 
 vi.mock('../lib/native', async (original) => {
   const actual = await original<typeof import('../lib/native')>()
@@ -1524,6 +1534,89 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(serverButton?.className).toContain('btn-ghost')
     expect(document.body.textContent).toContain('Could not start Kinora Server')
     expect(document.body.textContent).not.toContain('Switched to Server Mode')
+  })
+
+  it('keeps manual pairing edits during Scan LAN and distinguishes failure, empty and successful retry', async () => {
+    vi.mocked(native.inNativeShell).mockReturnValue(true)
+    vi.mocked(native.getPlatformMode).mockResolvedValueOnce({
+      mode: 'client', serverUrl: 'https://192.0.2.10:5198', isServerActive: false,
+      trustedDevicesCount: 0, activeConnections: 0,
+    })
+    let finish!: (rows: native.DiscoveredServer[]) => void
+    const found = [{ name: 'Fixture', ip: '2001:db8::1', port: 5198, version: '0.7.0', mode: 'server' }]
+    const scan = vi.spyOn(native, 'discoverKinoraServers')
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('private transport detail')).mockResolvedValueOnce([]).mockResolvedValueOnce(found)
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const button = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('Scan LAN'))!
+    const address = document.querySelector<HTMLInputElement>('#settings-server-address')!
+    const fingerprint = document.querySelector<HTMLInputElement>('#settings-server-fingerprint')!
+    const pin = document.querySelector<HTMLInputElement>('#settings-server-pin')!
+    const edit = (field: HTMLInputElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { button.click(); button.click() })
+    expect(scan).toHaveBeenCalledExactlyOnceWith(2)
+    expect(button.disabled).toBe(true)
+    await edit(address, 'https://192.0.2.11:5198')
+    await edit(fingerprint, 'AA'.repeat(32))
+    await edit(pin, '123456')
+    await act(async () => finish(found))
+    expect(address.value).toBe('https://192.0.2.11:5198')
+    expect(fingerprint.value).toBe('AA'.repeat(32))
+    expect(pin.value).toBe('123456')
+    expect(button.disabled).toBe(false)
+    const status = () => document.querySelector('#settings-server-scan-result')?.textContent
+    expect(status()).toContain('kept your edits')
+    await act(async () => button.click())
+    expect(status()).toContain('could not be confirmed')
+    expect(document.body.textContent).not.toContain('private transport detail')
+    expect(address.value).toBe('https://192.0.2.11:5198')
+    await act(async () => button.click())
+    expect(status()).toContain('No Kinora servers detected')
+    expect(fingerprint.value).toBe('AA'.repeat(32))
+    await act(async () => button.click())
+    expect(address.value).toBe('https://[2001:db8::1]:5198')
+    expect(fingerprint.value).toBe('')
+    expect(pin.value).toBe('')
+    expect(status()).toContain('Verify')
+    expect(document.querySelector<HTMLButtonElement>('#settings-server-pin + button')?.disabled).toBe(true)
+  })
+
+  it('withdraws a refused paired library and retries the same binding without sending another PIN', async () => {
+    const address = 'https://192.0.2.2:5198'
+    vi.mocked(native.getPlatformMode).mockResolvedValueOnce({
+      mode: 'client', serverUrl: address, isServerActive: false, trustedDevicesCount: 0, activeConnections: 0,
+    })
+    clientSyncManager.setServerConfig(address, 'fixture-device', 'AA'.repeat(32))
+    let refused = false
+    const transport = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (refused && url.endsWith('/api/library')) return { ok: false, status: 403 } as Response
+      const body = url.endsWith('/api/info') ? { appName: 'Kinora', version: '0.7.0', mode: 'server' }
+        : url.endsWith('/api/library') ? { favourites: [], watchlist: ['movie:fixture'], watchProgress: [] } : []
+      return { ok: true, status: 200, json: async () => body } as Response
+    })
+    vi.stubGlobal('fetch', transport)
+    expect(await clientSyncManager.connect()).toBe(true)
+    await renderSettingsLocalMediaFlow('/settings/data')
+    const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.includes(label))
+    refused = true
+    await act(async () => button('Sync Now')!.click())
+    await settle()
+    expect(clientSyncManager.getState().library).toBeNull()
+    expect(document.body.textContent).not.toContain('Existing data remains available')
+    expect(document.body.textContent).toContain('Ask the server owner to check the device binding')
+    expect(button('Sync Now')).toBeUndefined()
+    refused = false
+    await act(async () => button('Retry paired connection')!.click())
+    await settle()
+    expect(clientSyncManager.getState().library?.watchlist).toEqual(['movie:fixture'])
+    expect(button('Sync Now')).toBeDefined()
+    expect(button('Retry paired connection')).toBeUndefined()
+    expect(transport.mock.calls.some(([input]) => String(input).endsWith('/pair'))).toBe(false)
+    expect(transport.mock.calls.filter(([input]) => String(input).endsWith('/api/library'))).toHaveLength(3)
   })
 
   it('keeps Sync Now available while syncing and reports an incomplete refresh', async () => {
@@ -3181,6 +3274,184 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(localStorage.getItem('kinora.onboarding.v2')).toBe(JSON.stringify(defaultCheckpoint))
   })
 
+  it('restores available encrypted sections from the direct Setup handoff and preserves peer profile records', async () => {
+    const profiles = [
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'restore_owner', name: 'Restore Owner', avatarColor: '#2580cb', avatarIcon: 'user', isKids: false, createdAt: 2 },
+    ]
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+    localStorage.setItem('kinora.active_profile.v1', 'restore_owner')
+    const checkpoint = {
+      version: 2, status: 'in_progress', step: 'welcome', path: 'advanced', interests: ['tv'],
+      completedSteps: ['channels'], unresolvedRequirements: ['guide'], pendingOperations: [],
+      startedAt: 10, updatedAt: 20, completedAt: null, legacyConfigured: false,
+    }
+    const defaultCheckpoint = { ...checkpoint, status: 'not_started', step: 'welcome', interests: [] }
+    const ownerKey = 'kinora.onboarding.v2.restore_owner'
+    localStorage.setItem(ownerKey, JSON.stringify(checkpoint))
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify(defaultCheckpoint))
+    const defaultLibrary = JSON.stringify({ favourites: [], watchlist: ['movie:default-before'], progress: {}, watched: [], history: [], collections: [], reminders: [], recentSearches: [] })
+    localStorage.setItem('kinora.library.v2', defaultLibrary)
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
+    const defaultPrefsBefore = localStorage.getItem('kinora.prefs.v2')
+    const priorXtreamFallback = JSON.stringify({
+      version: 1,
+      accounts: { 'pl-default': { sourceId: 'pl-default', primaryServer: 'https://old.example.test', activeServerUrl: 'https://old.example.test', mirrors: [], autoFailoverEnabled: false, failoverTimeoutMs: 6000 } },
+    })
+    localStorage.setItem('kinora.xtream_fallback.v1', priorXtreamFallback)
+    const savedAt = '2026-12-31T00:00:00.000Z'
+    const peerResource = DISCOVERED_RESOURCES[1]!.id
+    const peerOwnedBefore = new Map([
+      ['kinora.bouquets.v1.default', JSON.stringify({ version: 1, hiddenCategories: [], categoryOrder: [], bouquets: [{ id: 'peer-bouquet', name: 'Peer', channelIds: [], createdAt: 1, updatedAt: 1 }] })],
+      ['kinora.smart_collections.v1', JSON.stringify({ version: 1, collections: [{ id: 'peer-smart', name: 'Peer', rules: [], matchMode: 'all', createdAt: 1, updatedAt: 1 }] })],
+      ['kinora.local_music_playlists.v1.default', JSON.stringify([{ id: 'lp_peer', name: 'Peer Mix', trackIds: ['la_peer'] }])],
+      ['kinora.podcast.subscriptions.v1', JSON.stringify([{ id: 'pod-peer', title: 'Peer Podcast', feedUrl: 'https://peer.example.test/feed.xml', subscribedAt: savedAt, lastRefreshedAt: savedAt, episodesCount: 1 }])],
+      ['kinora.podcast.progress.v1', JSON.stringify({ episode_peer: { positionMs: 40, isFinished: false, updatedAt: savedAt } })],
+      ['kinora.reading_progress.v1', JSON.stringify({ 'epub:peer': { bookKey: 'epub:peer', title: 'Peer Book', chapterIndex: 1, totalChapters: 4, percent: 25, bookmarks: [], updatedAt: '2026-12-31T00:00:00.000Z' } })],
+      ['kinora.personalMediaLibrary.v1', JSON.stringify({ version: 1, items: { [peerResource]: { resourceId: peerResource, isFavourite: true, addedAt: 1 } }, customResources: {}, lastUpdated: 1 })],
+    ])
+    for (const [key, value] of peerOwnedBefore) localStorage.setItem(key, value)
+    // Confirm the peer sentinel records are in the same namespaces read by the app.
+    expect(loadBouquetConfig('default').bouquets[0]?.id).toBe('peer-bouquet')
+    expect(loadSmartCollections('default')[0]?.id).toBe('peer-smart')
+    expect(readLocalMusicPlaylists(localStorage, 'default')[0]?.id).toBe('lp_peer')
+    expect(getPodcastSubscriptions('default')[0]?.id).toBe('pod-peer')
+    expect(getEpisodePlaybackProgress('episode_peer', 'default')?.positionMs).toBe(40)
+    expect(readBookProgress('default')).toMatchObject({ status: 'ready', entries: { 'epub:peer': { percent: 25 } } })
+
+    await renderSettingsLocalMediaFlow('/setup')
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/setup')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    expect(document.querySelector<HTMLAnchorElement>('a[href="/settings/data?restore=encrypted"]')).not.toBeNull()
+    const restoreLink = document.querySelector<HTMLAnchorElement>('a[href="/settings/data?restore=encrypted"]')!
+    await act(async () => restoreLink.click())
+    await settle()
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/data?restore=encrypted')
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(document.body.textContent).toContain('Restore Encrypted Backup (.kinorabackup)')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    expect(JSON.parse(localStorage.getItem(ownerKey) ?? '{}')).toMatchObject({ status: 'paused', step: 'welcome', path: 'advanced', interests: ['tv'] })
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(JSON.stringify(defaultCheckpoint))
+
+    const restoredArtwork: CustomArtworkRecord = {
+      id: 'art-restore', contentId: 'movie:restore-owner', title: 'Restored poster',
+      artworkType: 'movie-poster', aspectRatio: '2:3', mimeType: 'image/png',
+      dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVkYAAAAASUVORK5CYII=',
+      fileName: 'poster.png', fileSize: 68, width: 1, height: 1, assignedAt: 1, updatedAt: 1,
+    }
+    const payload: KinoraBackupPayload = {
+      app: 'Kinora', version: 3, exportedAt: '2026-12-31T00:00:00Z',
+      prefs: { theme: 'dark' },
+      library: { favourites: [], watchlist: ['movie:direct-setup-restore'], progress: {}, watched: [], history: [], collections: [], reminders: [], recentSearches: [] },
+      xtreamFallback: {
+        version: 1,
+        accounts: { 'pl-restore-owner': { sourceId: 'pl-restore-owner', primaryServer: 'https://restore-owner.example.test', activeServerUrl: 'https://restore-owner.example.test', mirrors: [], autoFailoverEnabled: true, failoverTimeoutMs: 6000 } },
+      },
+      personalMedia: JSON.stringify({ app: 'Kinora', version: 1, mode: 'saved-items-without-sources', items: { [DISCOVERED_RESOURCES[0]!.id]: { resourceId: DISCOVERED_RESOURCES[0]!.id, isFavourite: true, addedAt: 10 } }, customResources: {} }),
+      bouquets: { version: 1, hiddenCategories: [], categoryOrder: [], bouquets: [{ id: 'bq_restore_owner', name: 'Restore Owner', channelIds: ['channel:restore-owner'], createdAt: 1, updatedAt: 2 }] },
+      smartCollections: { version: 1, collections: [{ id: 'sc_restore_owner', name: 'Restore Owner Picks', rules: [{ field: 'mediaType', value: 'movie' }], matchMode: 'all', createdAt: 1, updatedAt: 2 }] },
+      customArtwork: { 'movie:restore-owner': restoredArtwork },
+      mediaServers: [{ id: 'jf_restore_owner', serverType: 'jellyfin', name: 'Restore Owner Server', url: 'https://media.example.test' }],
+      podcastSubscriptions: [{ id: 'pod_restore_owner', title: 'Restore Owner Podcast', feedUrl: 'https://podcast.example.test/feed.xml', subscribedAt: savedAt, lastRefreshedAt: savedAt, episodesCount: 1 }],
+      podcastProgress: { episode_restore_owner: { positionMs: 1200, isFinished: false, updatedAt: savedAt } },
+      localMusicPlaylists: [{ id: 'lp_restore-owner', name: 'Restore Owner Mix', trackIds: ['la_restoreowner'] }],
+      opdsCatalogs: [{ id: 'opds_restore_owner', name: 'Restore Owner Books', url: 'https://books.example.test/opds', isDefault: false }],
+      readingProgress: { 'epub:restore-owner': { bookKey: 'epub:restore-owner', title: 'Restore Owner Book', chapterIndex: 2, totalChapters: 5, percent: 40, bookmarks: [], updatedAt: '2026-12-31T00:00:00.000Z' } },
+      stalkerPortals: [{ id: 'stalker_restore_owner', portalUrl: 'https://portal.example.test/c', mac: '00:1A:79:00:11:22' }],
+    }
+    const encrypted = await encryptBackupPayload(payload, 'direct-setup-fixture-passphrase')
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"][accept^=".kinorabackup"]')!
+    const file = new File([encrypted], 'direct-setup.kinorabackup', { type: 'application/octet-stream' })
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+    await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })))
+    const password = document.querySelector<HTMLInputElement>('#restore-pass')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(password, 'direct-setup-fixture-passphrase')
+      password.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const inspect = [...document.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find(button => button.textContent?.includes('Inspect Backup & Continue'))!
+    await act(async () => inspect.click())
+    // Web Crypto completes on another turn. Flush React updates as we wait
+    // for the real preflight screen rather than guessing the decrypt duration.
+    const review = 'Step 2 of 2: Pre-Flight Review & Migration'
+    const started = performance.now()
+    while (!document.body.textContent?.includes(review) && !document.querySelector('.enc-backup-error') && performance.now() - started < 5_000) {
+      await act(async () => { await new Promise<void>(resolve => setTimeout(resolve, 0)) })
+    }
+    expect(document.body.textContent).toContain(review)
+
+    for (const section of [
+      'Sources, Playlists, EPG Guides, Mappings, and Local Folders',
+      'Preferences and Themes',
+      'Personal Library (Favourites, Watchlist, Watch Progress)',
+      'Custom Bouquets and Channel Packages',
+      'Smart Collections and Dynamic Groupings',
+      'Custom Artwork Assignments',
+      'Personal Media Library, Saved Resources, and Ratings',
+      'Personal Media Servers (Jellyfin, Emby, Plex)',
+      'Podcast Subscriptions and Playback Progress',
+      'Local Music Playlists (track references only)',
+      'OPDS Book Catalogs and Reading Progress',
+      'Stalker / MAG Portal Configurations',
+    ]) {
+      const checkbox = [...document.querySelectorAll<HTMLInputElement>('dialog input[type="checkbox"]')]
+        .find(input => input.closest('label')?.textContent?.includes(section))!
+      expect(checkbox.disabled).toBe(false)
+      await act(async () => checkbox.click())
+      expect(checkbox.checked).toBe(true)
+    }
+    const applyRestore = [...document.querySelectorAll<HTMLButtonElement>('dialog button')]
+      .find(button => button.textContent?.includes('Apply Restoration & Migrate'))!
+    expect(applyRestore.disabled).toBe(false)
+    await act(async () => applyRestore.click())
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Encrypted backup restored and migrated successfully.'))
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2.restore_owner') ?? '{}').watchlist).toEqual(['movie:direct-setup-restore'])
+    expect(JSON.parse(localStorage.getItem('kinora.library.v2') ?? '{}').watchlist).toEqual(['movie:default-before'])
+    expect(localStorage.getItem('kinora.library.v2')).toBe(defaultLibrary)
+    expect(JSON.parse(localStorage.getItem('kinora.prefs.v2.restore_owner') ?? '{}').theme).toBe('dark')
+    expect(localStorage.getItem('kinora.prefs.v2')).toBe(defaultPrefsBefore)
+    expect(JSON.parse(localStorage.getItem('kinora.personalMediaLibrary.v1.restore_owner') ?? '{}').items?.[DISCOVERED_RESOURCES[0]!.id]).toMatchObject({ resourceId: DISCOVERED_RESOURCES[0]!.id, isFavourite: true, addedAt: 10 })
+    expect(JSON.parse(localStorage.getItem('kinora.bouquets.v1.restore_owner') ?? '{}').bouquets).toEqual((payload.bouquets as { bouquets: unknown[] }).bouquets)
+    expect(JSON.parse(localStorage.getItem('kinora.smart_collections.v1.restore_owner') ?? '{}').collections).toEqual((payload.smartCollections as { collections: unknown[] }).collections)
+    expect(JSON.parse(localStorage.getItem('kinora.local_music_playlists.v1.restore_owner') ?? '[]')).toEqual(payload.localMusicPlaylists)
+    expect(JSON.parse(localStorage.getItem('kinora.podcast.subscriptions.v1.restore_owner') ?? '[]')).toEqual(payload.podcastSubscriptions)
+    expect(JSON.parse(localStorage.getItem('kinora.podcast.progress.v1.restore_owner') ?? '{}')).toEqual(payload.podcastProgress)
+    expect(JSON.parse(localStorage.getItem('kinora.reading_progress.v1.restore_owner') ?? '{}')).toEqual(payload.readingProgress)
+    expect(JSON.parse(localStorage.getItem('kinora.custom_artwork.v1') ?? '{}')).toEqual(payload.customArtwork)
+    expect(JSON.parse(localStorage.getItem('kinora.media_servers.v1') ?? '[]')).toMatchObject([{ name: 'Restore Owner Server', authToken: '', requiresReauthentication: true }])
+    expect(JSON.parse(localStorage.getItem('kinora.opds.catalogs.v1') ?? '[]')).toEqual(payload.opdsCatalogs)
+    expect(JSON.parse(localStorage.getItem('kinora.stalker.portals.v1') ?? '[]')).toEqual(payload.stalkerPortals)
+    expect(loadXtreamFallbackStore().accounts['pl-restore-owner']).toEqual((payload.xtreamFallback as { accounts: Record<string, unknown> }).accounts['pl-restore-owner'])
+    expect(localStorage.getItem('kinora.xtream_fallback.v1')).not.toBe(priorXtreamFallback)
+    // The restoration must be usable by the production readers, not only serializable.
+    expect(loadBouquetConfig('restore_owner')).toEqual(payload.bouquets)
+    expect(loadSmartCollections('restore_owner')).toEqual((payload.smartCollections as { collections: unknown[] }).collections)
+    expect(readLocalMusicPlaylists(localStorage, 'restore_owner')).toEqual(payload.localMusicPlaylists)
+    expect(getPodcastSubscriptions('restore_owner')).toEqual(payload.podcastSubscriptions)
+    expect(getEpisodePlaybackProgress('episode_restore_owner', 'restore_owner')).toEqual({ positionMs: 1200, isFinished: false, updatedAt: savedAt })
+    expect(readBookProgress('restore_owner')).toMatchObject({ status: 'ready', entries: payload.readingProgress })
+    expect(loadCustomArtworks()['movie:restore-owner']).toEqual(restoredArtwork)
+    expect(getOpdsCatalogs()).toEqual(payload.opdsCatalogs)
+    expect(loadSavedStalkerPortals()).toEqual(payload.stalkerPortals)
+    expect(mediaServerManager.loadServers()).toMatchObject([{ name: 'Restore Owner Server', authToken: '', requiresReauthentication: true }])
+    for (const [key, value] of peerOwnedBefore) expect(localStorage.getItem(key)).toBe(value)
+    expect(document.querySelector('[data-testid="settings-profile-owner"]')?.textContent).toBe('restore_owner')
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('restore_owner')
+    // Direct restore finishes the paused Setup flow. An indirect Settings
+    // restore (tested below) instead leaves the paused checkpoint available.
+    const completed = JSON.parse(localStorage.getItem(ownerKey) ?? '{}')
+    expect(completed).toMatchObject({
+      status: 'completed', path: 'advanced', step: 'welcome', interests: ['tv'],
+      completedSteps: ['channels'], pendingOperations: [], unresolvedRequirements: ['guide'],
+      startedAt: 10, persistence: 'durable',
+    })
+    expect(completed.completedAt).toBeGreaterThan(checkpoint.updatedAt)
+    expect(document.querySelector('[data-testid="settings-location"]')?.textContent).toBe('/settings/data')
+    expect(localStorage.getItem('kinora.onboarding.v2')).toBe(JSON.stringify(defaultCheckpoint))
+  }, 20_000)
+
   it('returns to the exact paused Studio checkpoint after an encrypted restore refusal', async () => {
     const checkpoint = {
       version: 2, status: 'paused', step: 'appearance', path: 'advanced', interests: ['tv'],
@@ -3831,6 +4102,44 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     expect(JSON.parse(localStorage.getItem('kinora.prefs.v2')!).geometry).toEqual({ version: 1, preset: 'custom', intensity: 75, overrides: { artwork: 8 } })
   }, 20_000)
 
+  it.each([false, true])('keeps material readouts current when reduced transparency changes (pending tier = %s)', async pending => {
+    const query = '(prefers-reduced-transparency: reduce)'
+    const match = window.matchMedia.bind(window)
+    const transparency = match(query)
+    let reduced = false
+    Object.defineProperty(transparency, 'matches', { configurable: true, get: () => reduced })
+    vi.spyOn(window, 'matchMedia').mockImplementation(value => value === query ? transparency : match(value))
+    vi.spyOn(CSS, 'supports').mockReturnValue(true)
+    const primary = JSON.stringify({ ...defaultPrefs, reduceTransparency: false, material: {
+      preset: 'spatial', values: { ...materialPresetValues('spatial'), tier: 'full' }, surfaces: { sidebar: { blur: 9 } },
+    } })
+    localStorage.setItem('kinora.prefs.v2', primary)
+    await renderAppearanceRoute()
+    const tier = document.querySelector<HTMLSelectElement>('#material-performance-tier')!
+    if (pending) await act(async () => {
+      tier.value = 'balanced'
+      tier.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const material = document.querySelector('#set-material-glass')!
+    const requested = pending ? 'balanced' : 'full'
+    expect(material.textContent).toContain('Active tier: ' + requested)
+    expect(material.textContent).toContain('sampling: active')
+    for (const next of [true, false]) {
+      await act(async () => {
+        reduced = next
+        transparency.dispatchEvent(new Event('change'))
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      })
+      expect(material.textContent).toContain('Active tier: ' + (next ? 'solid' : requested))
+      expect(material.textContent).toContain('sampling: ' + (next ? 'off' : 'active'))
+      expect(material.textContent).toContain('Requested blur 9.0px; effective blur ' + (next ? '0.0px' : '9.0px'))
+      expect(material.textContent?.includes('Reduced transparency requires opaque material')).toBe(next)
+      expect(tier.value).toBe(requested)
+      if (pending) expect(document.documentElement.dataset.materialTier).toBe(next ? 'solid' : requested)
+      expect(localStorage.getItem('kinora.prefs.v2')).toBe(primary)
+    }
+  })
+
   it('retains explicit surface overrides across preset selection and restores only the requested material parent', async () => {
     const material = { ...defaultPrefs.material, surfaces: {
       sidebar: { opacity: .72, tint: .45, tier: 'solid' as const }, header: { opacity: .62 },
@@ -4157,4 +4466,76 @@ describe('Settings Honesty and Dead Toggle Audit (Finding 16)', () => {
     const activeToasts = [...document.querySelectorAll('.toasts .toast')].map((toast) => toast.textContent?.trim())
     expect(activeToasts).toEqual(['Appearance applied to this profile'])
   }, 20_000)
+})
+
+describe('profile and household storage ownership', () => {
+  it('keeps personal preferences separate while source and catalogue configuration remains household-visible', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Primary User', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'guest-fixture', name: 'Guest', avatarColor: '#123456', avatarIcon: 'star', isKids: false, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    localStorage.setItem('kinora.prefs.v2', JSON.stringify({ ...defaultPrefs, theme: 'dark' }))
+    localStorage.setItem('kinora.prefs.v2.guest-fixture', JSON.stringify({ ...defaultPrefs, theme: 'light' }))
+    localStorage.setItem('kinora.library.v2', JSON.stringify({ favourites: [], watchlist: ['movie:default-private'], watched: [], history: [], progress: {}, collections: [], reminders: [], recentSearches: [] }))
+    localStorage.setItem('kinora.library.v2.guest-fixture', JSON.stringify({ favourites: [], watchlist: ['movie:guest-private'], watched: [], history: [], progress: {}, collections: [], reminders: [], recentSearches: [] }))
+
+    const globalKeys = {
+      xtream: 'kinora.xtream_fallback.v1',
+      artwork: 'kinora.custom_artwork.v1',
+      mediaServers: 'kinora.media_servers.v1',
+      opds: 'kinora.opds.catalogs.v1',
+      stalker: 'kinora.stalker.portals.v1',
+    }
+    const globalValues = {
+      xtream: { version: 1, accounts: { 'source-house': { sourceId: 'source-house', primaryServer: 'https://tv.example.test', activeServerUrl: 'https://tv.example.test', mirrors: [], autoFailoverEnabled: true, failoverTimeoutMs: 6000 } } },
+      artwork: { 'movie:household-title': { id: 'art-house', contentId: 'movie:household-title', title: 'Household title', artworkType: 'movie-poster', aspectRatio: '2:3', dataUrl: 'data:image/png;base64,AA==', fileName: 'poster.png', fileSize: 1, width: 1, height: 1, mimeType: 'image/png', assignedAt: 1, updatedAt: 1 } },
+      mediaServers: [{ id: 'server-house', serverType: 'jellyfin', name: 'Household server', url: 'https://media.example.test', authToken: '', requiresReauthentication: true }],
+      opds: [
+        { id: 'opds-gutenberg', name: 'Project Gutenberg', url: 'https://m.gutenberg.org/ebooks.opds/', icon: 'book', isDefault: true },
+        { id: 'opds-standard-ebooks', name: 'Standard Ebooks', url: 'https://standardebooks.org/opds/all', icon: 'palette', isDefault: true },
+        { id: 'house-catalog', name: 'House catalogue', url: 'https://books.example.test/opds', isDefault: false },
+      ],
+      stalker: [{ id: 'portal-house', portalUrl: 'https://portal.example.test/c', mac: '00:11:22:33:44:55', label: 'Household portal' }],
+    }
+    for (const [name, key] of Object.entries(globalKeys)) localStorage.setItem(key, JSON.stringify(globalValues[name as keyof typeof globalValues]))
+    const exactGlobalBytes = Object.fromEntries(Object.values(globalKeys).map(key => [key, localStorage.getItem(key)]))
+
+    function OwnershipProbe() {
+      const profiles = useProfiles()
+      const store = useStore()
+      const householdState = () => ({
+        xtream: loadXtreamFallbackStore().accounts['source-house']?.sourceId,
+        artwork: loadCustomArtworks()['movie:household-title']?.id,
+        mediaServer: mediaServerManager.loadServers()[0]?.id,
+        opds: getOpdsCatalogs().find(catalog => catalog.id === 'house-catalog')?.id,
+        stalker: loadSavedStalkerPortals()[0]?.id,
+      })
+      return <>
+        <output data-testid="owner-state">{JSON.stringify({ profile: profiles.activeProfile.id, theme: store.prefs.theme, watchlist: store.library.watchlist, household: householdState() })}</output>
+        <button type="button" onClick={() => profiles.switchProfile('guest-fixture')}>Switch guest fixture</button>
+        <button type="button" onClick={() => profiles.switchProfile('default')}>Return primary fixture</button>
+      </>
+    }
+
+    await act(async () => {
+      root!.render(
+        <ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><OwnershipProbe /></StoreProvider></ToastProvider></ProfileProvider>,
+      )
+    })
+    const readState = () => JSON.parse(document.querySelector('[data-testid="owner-state"]')!.textContent!)
+    await vi.waitFor(() => expect(readState()).toMatchObject({ profile: 'default', theme: 'dark', watchlist: ['movie:default-private'] }))
+    const expectedHousehold = { xtream: 'source-house', artwork: 'art-house', mediaServer: 'server-house', opds: 'house-catalog', stalker: 'portal-house' }
+    expect(readState().household).toEqual(expectedHousehold)
+
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Switch guest fixture')!.click())
+    await vi.waitFor(() => expect(readState()).toMatchObject({ profile: 'guest-fixture', theme: 'light', watchlist: ['movie:guest-private'] }))
+    expect(readState().household).toEqual(expectedHousehold)
+    for (const [key, value] of Object.entries(exactGlobalBytes)) expect(localStorage.getItem(key)).toBe(value)
+
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return primary fixture')!.click())
+    await vi.waitFor(() => expect(readState()).toMatchObject({ profile: 'default', theme: 'dark', watchlist: ['movie:default-private'] }))
+    expect(readState().household).toEqual(expectedHousehold)
+    for (const [key, value] of Object.entries(exactGlobalBytes)) expect(localStorage.getItem(key)).toBe(value)
+  })
 })

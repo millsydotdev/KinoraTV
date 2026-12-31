@@ -261,6 +261,21 @@ describe('DVR, Live TV Recording, Catch-up TV & Timeshift', () => {
       await new Promise((r) => setTimeout(r, 50))
     })
 
+    // Empty and populated views share the header action and its focus return target.
+    const rulesTab = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Series Rules (0)')!
+    await act(async () => rulesTab.click())
+    expect(host.textContent).toContain('No series rules configured')
+    const openers = [...host.querySelectorAll('button')].filter(b => /^(New|Create) Series Rule$/.test(b.textContent?.trim() ?? ''))
+    expect(openers).toHaveLength(1)
+    const opener = host.querySelector<HTMLButtonElement>('.rec-header-actions button.btn-primary')!
+    expect(openers[0]).toBe(opener)
+    await act(async () => opener.click())
+    const ruleDialog = host.querySelector<HTMLElement>('[role="dialog"][aria-label="New Series Recording Rule"]')!
+    expect(ruleDialog.contains(document.activeElement)).toBe(true)
+    await act(async () => ruleDialog.querySelector<HTMLButtonElement>('[aria-label="Close series rule modal"]')!.click())
+    expect(document.activeElement).toBe(opener)
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+
     // Open New Series Rule modal
     const newRuleBtn = Array.from(host.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('New Series Rule'),

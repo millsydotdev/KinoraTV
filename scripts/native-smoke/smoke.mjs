@@ -12,8 +12,10 @@ import { serialize091PreWakeReceipt } from './diagnostic-receipts.mjs'
 import { nativeControlActionableSource, sourceRefreshPreferenceReceiptSource } from './control-readiness.mjs'
 import { initialPlaybackProbeScript, volumePlanScript, volumePointerReadyScript, volumeFocusedScript, volumeReceiptScript } from './initial-playback-trace.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
-import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { measureGuideScroll, evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
 import { evaluateHevcFixture } from './format-evidence.mjs'
+import { evaluateVideoQualitySample } from './video-quality-evidence.mjs'
+import { runSleepOwnerHandoff091 } from './sleep-owner-handoff-091.mjs'
 import { installHevcFrameProbe } from './hevc-frame-probe.mjs'
 import { identifyNativeBinary } from './native-binary-identity.mjs'
 import { readOwnedProcessTree } from './owned-process-tree.mjs'
@@ -25,22 +27,42 @@ if (!['real', 'legacy-probe'].includes(historyWitness) || (historyWitness === 'l
 }
 const phases = new Set([
   'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
+  'staging-fixture',
   'discovery', 'restart', 'offline', 'offline-all', 'fullscreen', 'removeguide', 'removal', 'dst',
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr', 'dvr-075', 'sleep-night-091', 'reader-258', 'podcast-credit-251', 'podcast-seek-250',
+  'dvr', 'dvr-075', 'sleep-night-091', 'sleep-owner-handoff-091', 'reader-258', 'podcast-credit-251', 'podcast-seek-250',
   'download-090-start', 'download-090-resume', 'download-090-offline',
   'source-file-239-add', 'source-file-239-remove', 'source-file-239-cold',
 ])
-if (!phases.has(phase) || !['dev', 'release'].includes(kind) || (phase==='podcast-seek-250'||phase==='reader-258')&&kind!=='dev') {
+if (!phases.has(phase) || !['dev', 'release', 'staging'].includes(kind) ||
+    (phase === 'staging-fixture') !== (kind === 'staging') ||
+    (phase==='podcast-seek-250'||phase==='reader-258')&&kind!=='dev') {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
   console.error('Supported phases: %s', [...phases].join(', '))
   process.exit(2)
 }
 if (app === '--check-phase') process.exit(0)
+if (phase === 'staging-fixture') {
+  assert.equal(process.env.KINORA_051_DISPOSABLE, '1', 'Explicit disposable staging fixture admission required')
+  assert.equal(process.env.KINORA_NATIVE_APP_LOG_CAPTURE, '1', 'Native stdout/stderr capture wrapper required')
+  assert.match(process.env.KINORA_051_STAGE_BINARY_SHA256 ?? '', /^[a-f0-9]{64}$/)
+  const root = fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  const owner = path.join(root, 'env-ci-staging-fixture')
+  assert.equal(fs.realpathSync(process.env.XDG_DATA_HOME), path.join(owner, 'data'))
+  assert.equal(fs.realpathSync(process.env.XDG_CACHE_HOME), path.join(owner, 'cache'))
+  assert.equal(fs.realpathSync(process.env.XDG_CONFIG_HOME), path.join(owner, 'config'))
+  assert.equal(fs.realpathSync(process.env.KINORA_NATIVE_APP_LOG_DIR), owner)
+  assert.deepEqual(fs.readdirSync(path.join(owner, 'data')), [], 'Staging fixture requires a fresh isolated data owner')
+  const fixture = path.join(root, 'fx')
+  assert.equal(fs.realpathSync(fixture), fixture)
+  for (const relative of ['channels.m3u', 'master.m3u8', 'hls/index.m3u8']) {
+    assert.ok(fs.lstatSync(path.join(fixture, relative)).isFile(), 'Authored staging playback fixture is required')
+  }
+}
 if (phase === 'podcast-seek-250') {
   assert.equal(kind,'dev')
   assert.equal(process.env.KINORA_250_DISPOSABLE,'1','Explicit disposable native manual seek admission required')
@@ -146,6 +168,10 @@ const results = []
 const cspBeforeReload = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
 const nativeBinaryIdentity = await identifyNativeBinary(app)
+if (phase === 'staging-fixture') {
+  assert.equal(nativeBinaryIdentity.sha256, process.env.KINORA_051_STAGE_BINARY_SHA256, 'Exact extracted staging binary hash required')
+  assert.equal(path.basename(nativeBinaryIdentity.path), 'kinora-staging', 'Exact staging package executable required')
+}
 const launcherIdentity = {
   pid: Number(process.env.KINORA_NATIVE_DRIVER_PID),
   startTimeTicks: Number(process.env.KINORA_NATIVE_DRIVER_STARTTIME),
@@ -164,7 +190,8 @@ async function wd(method, path, body) {
   const j = await r.json(); if (j.value && j.value.error) throw new Error(`${method} ${path}: ${j.value.error} ${j.value.message}`); return j.value
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const s = await wd('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'tauri:options': { application: app } } } })
+const launchApp = process.env.KINORA_NATIVE_APP_LAUNCH ?? app
+const s = await wd('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'tauri:options': { application: launchApp } } } })
 const S = `/session/${s.sessionId}`
 const js = (script, ...args) => wd('POST', `${S}/execute/sync`, { script, args })
 const jsAsync = (script, ...args) => wd('POST', `${S}/execute/async`, { script, args })
@@ -332,11 +359,10 @@ assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, f
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
   (${action})(); const check = () => { let r = false; try { r = (${ready})() } catch {} if (r) done(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 60000) done(-1); else requestAnimationFrame(check) }; requestAnimationFrame(check)`)
 /** Scrolls an element for ~2 s and reports frame times plus actual distance scrolled. */
-const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const dx = arguments[1]; const dy = arguments[2];
-  if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
-  if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
-  const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
-  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: times[Math.floor(times.length * 0.95)], max: Math.round(times[times.length - 1]), distancePx: Math.round(dx ? el.scrollLeft - startLeft : el.scrollTop - startTop) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+const scrollFrames = (sel, dx, dy) => jsAsync(
+  `(${measureGuideScroll})(document.querySelector(arguments[0]), arguments[1], arguments[2], arguments[arguments.length - 1])`,
+  sel, dx, dy,
+)
 const fileInput = (name, content, b64 = false) => js(`const data = arguments[2] ? Uint8Array.from(atob(arguments[1]), c => c.charCodeAt(0)) : arguments[1];
   const dt = new DataTransfer(); dt.items.add(new File([data], arguments[0])); const i = document.querySelector('input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true`, name, content, b64)
 const addUrl = async (url, name, opts = {}) => {
@@ -375,7 +401,7 @@ const playing = (ms = 25000, past = 1.5) => until(`(() => { const v = document.q
 const status = () => js(`return document.querySelector('.player-status')?.textContent ?? ''`)
 const noSecrets = async () => {
   const html = await js('return document.documentElement.outerHTML')
-  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', 'PROFILETOKEN', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
+  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', 'PROFILETOKEN', 'KINORA_STAGING_FIXTURE_SECRET_051', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
   ok('no tokens or upstream addresses in the page', found.length === 0, found.join(','))
 }
 const S1 = 'http://127.0.0.1:18765'
@@ -386,6 +412,30 @@ try {
   const ready = await until(`location.href !== 'about:blank' && document.querySelector('.sidebar, .setup')`, 30000)
   ok('app starts', !!ready)
   await js(`window.__csp = window.__csp || []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI))`).catch(() => {})
+
+  if (phase === 'staging-fixture') {
+    const info = await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('app_info').then(done,error=>done({failure:String(error)}))")
+    const expectedData = path.join(fs.realpathSync(process.env.XDG_DATA_HOME), 'io.github.millsydotdev.kinora.staging')
+    assert.equal(info.name, 'Kinora Staging')
+    assert.equal(info.version, JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version)
+    assert.equal(info.profile, 'release')
+    assert.equal(info.commitHash, process.env.KINORA_051_EXPECTED_SHA.slice(0, 8))
+    assert.equal(path.resolve(info.dataDir), expectedData)
+    assert.equal(fs.realpathSync(info.dataDir), info.dataDir)
+    const sentinelUrl = `${S1}/channels.m3u?token=KINORA_STAGING_FIXTURE_SECRET_051`
+    const added = await addUrl(sentinelUrl, 'Authored staging fixture')
+    ok('staging package reads and saves the authored synthetic source', /Playlist read: 6 channels/.test(added ?? ''))
+    await go('/live?view=channels')
+    const channelVisible = await until(`[...document.querySelectorAll('.channel-wordmark')].some(e=>e.textContent.trim()==='Fixture HLS')`)
+    ok('staging package browses the authored source channel', !!channelVisible)
+    await watch('Fixture HLS')
+    const firstPlaybackTime = Number(await playing(30000, 1.5))
+    await wait(1500)
+    const advancing = await js("const v=document.querySelector('video.player-video');return v&&!v.paused?{currentTime:v.currentTime,readyState:v.readyState}:null")
+    ok('staging package advances actual synthetic HLS playback', Number.isFinite(firstPlaybackTime) && advancing?.readyState >= 2 && advancing.currentTime > firstPlaybackTime + 0.5, advancing ? `readyState=${advancing.readyState}` : 'player not active')
+    await noSecrets()
+    ok('staging app identity and isolated data owner match the extracted package', info.name === 'Kinora Staging' && info.dataDir === expectedData)
+  }
 
   if (phase === 'fresh') {
     await js(`window.__keyboardErrors = []; window.addEventListener('error', e => window.__keyboardErrors.push(e.message))`)
@@ -912,6 +962,7 @@ try {
     const priorFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
     const hevcId = await watch('Format HEVC')
     const expectedSource = await until(`(() => { const v = ${v}; return v?.currentSrc && v.currentSrc !== ${JSON.stringify(priorSource)} ? v.currentSrc : null })()`)
+    const priorDecodedFrames = await js(`const v = ${v}; const q = v?.getVideoPlaybackQuality?.(); return Math.max(q?.totalVideoFrames ?? 0, v?.webkitDecodedFrameCount ?? 0)`)
     const frameProbe = await js(`const install = ${installHevcFrameProbe.toString()}; const probe = install(${v}, arguments[0]); window.__hevcFrameProbe = probe; return { supported: probe.supported, expectedSource: probe.expectedSource }`, expectedSource)
     const hevcTime = await playing(20000, 1)
     const hevcMedia = await js(`return (() => { const v = ${v}; const q = v?.getVideoPlaybackQuality?.(); return { source: v?.currentSrc ?? '', readyState: v?.readyState ?? 0, width: v?.videoWidth ?? 0, height: v?.videoHeight ?? 0, decodedFrames: Math.max(q?.totalVideoFrames ?? 0, v?.webkitDecodedFrameCount ?? 0), paused: v?.paused ?? true } })()`)
@@ -921,26 +972,29 @@ try {
     const sourceFrame = await js(`return (() => { const v = ${v}; const p = window.__hevcFrameProbe; return { bound: Boolean(p?.observedSource && p.observedSource === v?.currentSrc), presentedFrames: p?.presentedFrames ?? 0, playheadSeconds: p?.playheadSeconds ?? 0 } })()`)
     await js('window.__hevcFrameProbe?.cancel?.(); delete window.__hevcFrameProbe; return true')
     const currentFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
-    const hevcFixtureRequested = currentFixtureLines.slice(priorFixtureLines.length).some((line) => {
+    const hevcFixturePaths = currentFixtureLines.slice(priorFixtureLines.length).flatMap((line) => {
       const fields = line.split(' ')
-      return fields[1] === 'GET' && fields[2]?.split('?', 1)[0] === '/hevc/index.m3u8'
+      return fields[1] === 'GET' && fields[2] ? [fields[2].split('?', 1)[0]] : []
     })
+    const hevcFixtureRequested = hevcFixturePaths.includes('/hevc/index.m3u8')
+    const hevcFixtureMediaFetched = hevcFixturePaths.includes('/hevc/init.mp4') && hevcFixturePaths.some((requestPath) => /^\/hevc\/seg\d+\.m4s$/.test(requestPath))
     const hevcResult = evaluateHevcFixture({
       mimeSupported: support,
       sourceChanged: Boolean(hevcMedia.source && hevcMedia.source !== priorSource),
       routeMatches,
       fixtureRequested: hevcFixtureRequested,
+      fixtureMediaFetched: hevcFixtureMediaFetched,
       playheadSeconds: Number(hevcTime ?? 0),
       paused: hevcMedia.paused,
       readyState: hevcMedia.readyState,
       width: hevcMedia.width,
       height: hevcMedia.height,
-      decodedFrames: hevcMedia.decodedFrames,
+      decodedFrameDelta: hevcMedia.decodedFrames - priorDecodedFrames,
       presentedCurrentSource: frameProbe.supported && sourceFrame.bound && sourceFrame.presentedFrames > 0 && sourceFrame.playheadSeconds > 1,
       recoveryPhase: hevcRecovery?.phase ?? '',
       diagnosis: hevcRecovery?.diagnosis ?? '',
     })
-    ok('HEVC fixture decodes or is explicitly refused as unsupported', hevcResult.passed, `${hevcResult.outcome}; fixture request ${hevcFixtureRequested}; source changed ${hevcMedia.source !== priorSource}; selected route matches ${routeMatches}; current-source frame callback ${sourceFrame.bound}; MIME support ${support}; playhead ${hevcTime ?? 'no advance'}; frames ${hevcMedia.decodedFrames}; recovery ${hevcRecovery?.phase ?? 'none'}: ${hevcRecovery?.diagnosis ?? await status()}`)
+    ok('HEVC fixture decodes or is explicitly refused as unsupported', hevcResult.passed, `${hevcResult.outcome}; fixture requests playlist/init/segment ${hevcFixtureRequested}/${hevcFixtureMediaFetched}; source changed ${hevcMedia.source !== priorSource}; selected route matches ${routeMatches}; current-source frame callback ${sourceFrame.bound}; MIME support ${support}; playhead ${hevcTime ?? 'no advance'}; frames before/after ${priorDecodedFrames}/${hevcMedia.decodedFrames}; recovery ${hevcRecovery?.phase ?? 'none'}: ${hevcRecovery?.diagnosis ?? await status()}`)
     await watch('Format Alternate')
     ok('separate audio and subtitle renditions play', !!(await playing(30000, 1)), await status())
     await clickSel('[aria-label="Audio"]'); await wait(300)
@@ -972,6 +1026,10 @@ try {
     ok('Live TV marks the newly tuned channel as Watching', tunedWatch)
     await clickSel('[aria-label="Close player"]'); await wait(800)
     ok('closing it clears Watching', !(await js(`return document.querySelector('.watching')`)) && !(await text()).includes('Now Playing'))
+  }
+
+  if (phase === 'sleep-owner-handoff-091') {
+    await runSleepOwnerHandoff091({kind,S1,FX,go,until,js,jsAsync,addUrl,setValue,clickStableNative,pointerClickText,pressKey,capture,note,wait})
   }
 
   if (phase === 'sleep-night-091') {
@@ -2348,7 +2406,8 @@ try {
         return q ? { total: q.totalVideoFrames, dropped: q.droppedVideoFrames } : null;
       })()`)
       note('WG04 concurrent video quality (native WebKit)', qualitySample ? JSON.stringify(qualitySample) : 'unavailable')
-      ok('WG04 native video playback quality has low dropped frames', !qualitySample || qualitySample.total === 0 || qualitySample.dropped <= Math.max(5, qualitySample.total * 0.1), JSON.stringify(qualitySample))
+      const qualityEvidence = evaluateVideoQualitySample(qualitySample)
+      ok('WG04 native video playback quality has low dropped frames', qualityEvidence.passed, JSON.stringify({ sample: qualitySample, reason: qualityEvidence.reason }))
 
       await go('/settings/appearance')
       await until(`!!document.querySelector('select.ds-select')`, 15000)

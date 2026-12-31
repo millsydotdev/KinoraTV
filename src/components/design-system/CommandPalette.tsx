@@ -7,14 +7,13 @@ import { cleanChannelTitle } from '../../lib/cleanTitle'
 import { movies, series } from '../../data/catalog'
 import './CommandPalette.css'
 
-interface CommandItem {
+type CommandItem = {
   id: string
   title: string
   sub?: string
   icon: IconName
   category: 'Recent' | 'Navigation' | 'Explore' | 'Library' | 'Actions' | 'Channels' | 'Titles' | 'Audio' | 'Settings' | 'Profiles'
-  run: () => void
-}
+} & ({ run: () => void } | { profileId: string })
 
 const RECENT_KEY = 'kinora.recent_commands.v1'
 
@@ -38,7 +37,11 @@ function saveRecentCommandId(id: string) {
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate()
   const store = useStore()
-  const { profiles, switchProfile } = useProfiles()
+  const { profiles, switchProfileWithPin, unlockProfile } = useProfiles()
+  const switchTicket = useRef<symbol | null>(null)
+  const [profileError, setProfileError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => () => { switchTicket.current = null }, [open])
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [recentIds, setRecentIds] = useState<string[]>([])
@@ -49,6 +52,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (open) {
       setQuery('')
+      setProfileError('')
+      setPending(false)
       setSelectedIndex(0)
       setRecentIds(getRecentCommandIds())
       window.setTimeout(() => inputRef.current?.focus(), 50)
@@ -60,6 +65,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const onGlobalKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
+        switchTicket.current = null
         onClose()
       }
     }
@@ -162,7 +168,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       sub: p.isKids ? 'Kids Mode Profile' : 'Household Profile',
       icon: p.avatarIcon || 'user',
       category: 'Profiles',
-      run: () => switchProfile(p.id),
+      profileId: p.id,
     })
   }
 
@@ -274,9 +280,28 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const filtered = searchAction ? [searchAction, ...matching] : matching
 
-  const executeItem = (item: CommandItem) => {
+  const executeItem = async (item: CommandItem) => {
+    if (switchTicket.current) return
+    if ('profileId' in item) {
+      const ticket = switchTicket.current = Symbol()
+      const current = () => switchTicket.current === ticket
+      setProfileError('')
+      setPending(true)
+      try {
+        const request = switchProfileWithPin(item.profileId)
+        const result = request.requiresRetirement ? await unlockProfile(item.profileId, '', current) : request
+        if (!current()) return
+        if (!result.success) {
+          setProfileError(result.error ?? (result.requiresPin ? 'Use the profile menu to enter your PIN.' : 'Could not switch profiles.'))
+          return
+        }
+      } finally {
+        if (current()) { switchTicket.current = null; setPending(false) }
+      }
+    } else {
+      item.run()
+    }
     saveRecentCommandId(item.id)
-    item.run()
     onClose()
   }
 
@@ -289,6 +314,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
+      switchTicket.current = null
       onClose()
       return
     }
@@ -314,7 +340,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   if (!open) return null
 
   return (
-    <div className="ds-command-backdrop" onClick={onClose}>
+    <div className="ds-command-backdrop" onClick={() => { switchTicket.current = null; onClose() }}>
       <div
         className="ds-command-dialog material-surface"
         data-material-surface="command"
@@ -346,6 +372,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           <kbd className="ds-command-badge">ESC</kbd>
         </div>
 
+        {pending && <p role="status">Switching profile…</p>}
+        {profileError && <p role="alert">{profileError}</p>}
         <div className="ds-command-body">
           {filtered.length === 0 ? (
             <p className="ds-command-empty">No matching commands or destinations.</p>

@@ -56,6 +56,47 @@ describe('encrypted backup profile ownership', () => {
     await vi.waitFor(()=>expect(h.textContent?.includes('Verifying...')).toBe(false))
     expect(review()).toBe(false);expect(bytes()).toEqual(previous);expect(complete).not.toHaveBeenCalled()
   })
+  it('invalidates an inspected backup review across an A-to-B-to-A profile round trip',async()=>{
+    const encrypted=await enc.encryptBackupPayload(payload,pass)
+    vi.spyOn(enc,'decryptBackupPayload').mockResolvedValue(payload)
+    await mount('restore');const before=bytes()
+    await choose(new File([encrypted],'fixture.kinorabackup'));await submit()
+    await vi.waitFor(()=>expect(review()).toBe(true))
+
+    await click('Fixture B')
+    await vi.waitFor(()=>expect(review()).toBe(false))
+    await click('Fixture A')
+    await vi.waitFor(()=>expect(review()).toBe(false))
+    expect(h.querySelector('[data-fixture-active]')?.textContent).toBe('default')
+    expect([...h.querySelectorAll('button')].some(x=>x.textContent?.includes('Apply Restoration & Migrate'))).toBe(false)
+    expect(bytes()).toEqual(before)
+    expect(complete).not.toHaveBeenCalled()
+  })
+  it('drops a late inspection when its review modal is unmounted and reopened',async()=>{
+    const encrypted=await enc.encryptBackupPayload(payload,pass)
+    const wait=deferred<ArrayBuffer>()
+    const file=new File([encrypted],'fixture.kinorabackup')
+    const read=vi.spyOn(file,'arrayBuffer').mockReturnValue(wait.promise)
+    const decrypt=vi.spyOn(enc,'decryptBackupPayload').mockResolvedValue(payload)
+    function ModalHost(){
+      const [visible,setVisible]=useState(true)
+      return <><button onClick={()=>setVisible(false)}>Hide backup fixture</button><button onClick={()=>setVisible(true)}>Show backup fixture</button>{visible&&<EncryptedBackupModal open mode="restore" onClose={close} onRestoreSuccess={complete}/>}</>
+    }
+    await act(async()=>{r.render(<MemoryRouter><ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><Switches/><ModalHost/></StoreProvider></ToastProvider></ProfileProvider></MemoryRouter>)})
+    const before=bytes()
+    await choose(file);await submit()
+    expect(read).toHaveBeenCalledTimes(1)
+    await click('Hide backup fixture')
+    expect(h.querySelector('dialog')).toBeNull()
+
+    await act(async()=>{wait.resolve(encrypted);await wait.promise})
+    expect(decrypt).not.toHaveBeenCalled()
+    await click('Show backup fixture')
+    expect(review()).toBe(false)
+    expect(h.querySelector<HTMLInputElement>('#restore-pass')?.value).toBe('')
+    expect(bytes()).toEqual(before)
+    expect(complete).not.toHaveBeenCalled()
+  })
   it('does not restore an inspected A backup from stale second-window state',async()=>{
     const encrypted=await enc.encryptBackupPayload(payload,pass)
     vi.spyOn(enc,'decryptBackupPayload').mockResolvedValue(payload)

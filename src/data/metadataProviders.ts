@@ -842,6 +842,7 @@ export type RichSeriesProviderFailure = {
 }
 
 export type TvmazeSeriesSearchFailure = MetadataSeriesProviderFailure & { provider: 'tvmaze' }
+export type TvdbSeriesSearchFailure = MetadataSeriesProviderFailure & { provider: 'tvdb' }
 
 export interface TvmazeAwareSeriesSearchOutcome {
   results: MetadataSearchResult[]
@@ -849,13 +850,24 @@ export interface TvmazeAwareSeriesSearchOutcome {
   retired: boolean
 }
 
-/** TVmaze failed and no provider yielded a result for this current request. */
-export class TvmazeSeriesSearchError extends Error {
+/** Enabled series providers failed and none yielded a result for this current request. */
+export class MetadataSeriesSearchError extends Error {
   readonly operation = 'searchSeriesMetadata'
+  readonly providerFailures: MetadataSeriesProviderFailure[]
+
+  constructor(providerFailures: MetadataSeriesProviderFailure[]) {
+    super('Enabled series providers failed and no provider returned a result.')
+    this.name = 'MetadataSeriesSearchError'
+    this.providerFailures = providerFailures.map(failure => ({ ...failure }))
+  }
+}
+
+/** Backward-compatible named error when an aggregate includes a TVmaze failure. */
+export class TvmazeSeriesSearchError extends MetadataSeriesSearchError {
   readonly tvmazeFailure: TvmazeSeriesSearchFailure
 
-  constructor(tvmazeFailure: TvmazeSeriesSearchFailure) {
-    super('TVmaze series search failed and enabled fallback providers returned no result.')
+  constructor(tvmazeFailure: TvmazeSeriesSearchFailure, providerFailures: MetadataSeriesProviderFailure[] = [tvmazeFailure]) {
+    super(providerFailures)
     this.name = 'TvmazeSeriesSearchError'
     this.tvmazeFailure = { ...tvmazeFailure }
   }
@@ -987,6 +999,21 @@ export const METADATA_PROVIDERS_REGISTRY: ProviderDescriptor[] = [
   },
 ]
 
+// A queued lookup must still belong to the same opt-in when it leaves the
+// limiter and when its result arrives. A disable/re-enable also retires it.
+function captureLookupConsent(provider: 'tmdb' | 'tvmaze' | 'tvdb', config: MetadataConfig): () => boolean {
+  const revision = metadataProviderConfigRevision
+  return () => {
+    if (revision !== metadataProviderConfigRevision) return false
+    const current = loadMetadataConfig()
+    switch (provider) {
+      case 'tmdb': return current.tmdbEnabled === true && current.tmdbApiKey === config.tmdbApiKey
+      case 'tvdb': return current.tvdbEnabled === true && current.tvdbApiKey === config.tvdbApiKey && current.tvdbPin === config.tvdbPin
+      case 'tvmaze': return current.tvmazeEnabled === true
+    }
+  }
+}
+
 /** Token bucket rate limiter to adhere to third-party API rate limits. */
 class RateLimiter {
   private lastCall = 0
@@ -1107,6 +1134,7 @@ export class TmdbProvider {
     strict = false,
   ): Promise<MetadataSearchResult[]> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tmdb', config)
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim() || isProviderRateLimited('tmdb')) return []
     const cleanId = externalId.trim()
     if (!cleanId || (strict && (source !== 'imdb_id' || !mediaHint || !normalizeArtworkImdbId(cleanId)))) return []
@@ -1119,7 +1147,9 @@ export class TmdbProvider {
 
     try {
       await tmdbLimiter.throttle()
+      if (!admitted()) return []
       const raw = await fetchMetadata(url, authHeader)
+      if (!admitted()) return []
       if (!raw) return []
       const data = JSON.parse(raw) as {
         movie_results?: Array<{
@@ -1495,6 +1525,7 @@ export class TmdbProvider {
   private async getMovieDetailsOwned(movieId:number,expectedGeneration?:number,expectedLanguage?:string):Promise<MovieMetadataDetails|null>{
     if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tmdb', config)
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
     const key = config.tmdbApiKey.trim()
@@ -1509,8 +1540,9 @@ export class TmdbProvider {
       await tmdbLimiter.throttle()
       const portraitRequestGeneration=await capturePortraitGeneration('tmdb','movie',movieId,expectedGeneration,expectedLanguage)
       if(!portraitRequestGeneration)return null
-      const current=loadMetadataConfig();if(!current.tmdbEnabled||current.tmdbApiKey.trim()!==key)return null
+      if (!admitted()) return null
       const raw = await fetchMetadata(url, authHeader)
+      if (!admitted()) return null
       if (!raw || (expectedLanguage!==undefined&&expectedLanguage!==nativePortraitLanguage())) return null
       const data = JSON.parse(raw) as {
         kinoraPersonPortraits?:unknown
@@ -1576,6 +1608,7 @@ export class TmdbProvider {
   private async getSeriesDetailsOwned(seriesId:number,expectedGeneration?:number,expectedLanguage?:string):Promise<SeriesMetadataDetails|null>{
     if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tmdb', config)
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
     const key = config.tmdbApiKey.trim()
@@ -1590,8 +1623,9 @@ export class TmdbProvider {
       await tmdbLimiter.throttle()
       const portraitRequestGeneration=await capturePortraitGeneration('tmdb','series',seriesId,expectedGeneration,expectedLanguage)
       if(!portraitRequestGeneration)return null
-      const current=loadMetadataConfig();if(!current.tmdbEnabled||current.tmdbApiKey.trim()!==key)return null
+      if (!admitted()) return null
       const raw = await fetchMetadata(url, authHeader)
+      if (!admitted()) return null
       if (!raw || (expectedLanguage!==undefined&&expectedLanguage!==nativePortraitLanguage())) return null
       const data = JSON.parse(raw) as {
         kinoraPersonPortraits?:unknown
@@ -1673,6 +1707,7 @@ export class TmdbProvider {
 
   async getSeasonDetails(seriesId: number, seasonNumber: number): Promise<SeasonMetadataDetails | null> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tmdb', config)
     if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
     const key = config.tmdbApiKey.trim()
@@ -1684,7 +1719,9 @@ export class TmdbProvider {
 
     try {
       await tmdbLimiter.throttle()
+      if (!admitted()) return null
       const raw = await fetchMetadata(url, authHeader)
+      if (!admitted()) return null
       if (!raw) return null
       const data = JSON.parse(raw) as {
         season_number: number
@@ -1785,6 +1822,7 @@ export class TvmazeProvider {
    */
   async lookupByExternalId(ids: { imdb?: string; thetvdb?: number }, strict = false): Promise<MetadataSearchResult[]> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled || isProviderRateLimited('tvmaze')) return []
 
     if (strict && !normalizeArtworkImdbId(ids.imdb)) return []
@@ -1799,7 +1837,9 @@ export class TvmazeProvider {
 
     try {
       await tvmazeLimiter.throttle()
+      if (!admitted()) return []
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return []
       if (!raw) return []
       const show = JSON.parse(raw) as {
         id: number
@@ -1815,6 +1855,7 @@ export class TvmazeProvider {
       const posterUrl = show.image?.original || show.image?.medium
       const cardPosterUrl = show.image?.medium || show.image?.original
       const images = await this.getShowImages(show.id)
+      if (!admitted()) return []
       const results: MetadataSearchResult[] = []
 
       if (posterUrl || images.posterUrl) {
@@ -1864,12 +1905,15 @@ export class TvmazeProvider {
    */
   async getShowImages(showId: number): Promise<{ posterUrl?: string; backdropUrl?: string; bannerUrl?: string }> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled) return {}
 
     const url = `https://api.tvmaze.com/shows/${showId}/images`
     try {
       await tvmazeLimiter.throttle()
+      if (!admitted()) return {}
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return {}
       if (!raw) return {}
       const data = JSON.parse(raw) as Array<{
         type?: string
@@ -1899,12 +1943,15 @@ export class TvmazeProvider {
 
   async getShowSeasons(showId: number): Promise<SeasonMetadataDetails[]> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled) return []
 
     const url = `https://api.tvmaze.com/shows/${showId}/seasons`
     try {
       await tvmazeLimiter.throttle()
+      if (!admitted()) return []
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return []
       if (!raw) return []
       const data = JSON.parse(raw) as Array<{
         number: number
@@ -2036,6 +2083,7 @@ export class TvmazeProvider {
     episodeNumber: number,
   ): Promise<string | null> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled) return null
 
     const { cleanTitle } = canonicalizeTitle(seriesTitle)
@@ -2044,7 +2092,9 @@ export class TvmazeProvider {
     const url = `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(cleanTitle)}&embed=episodes`
     try {
       await tvmazeLimiter.throttle()
+      if (!admitted()) return null
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return null
       if (!raw) return null
       const data = JSON.parse(raw) as {
         _embedded?: {
@@ -2074,6 +2124,7 @@ export class TvmazeProvider {
   private async getSeriesDetailsOwned(showId:number,expectedGeneration?:number):Promise<SeriesMetadataDetails|null>{
     if(inNativeShell())await hydrateMetadataCredentialsFromVault()
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled) return null
 
     const url = `https://api.tvmaze.com/shows/${showId}?embed=cast`
@@ -2081,8 +2132,9 @@ export class TvmazeProvider {
       await tvmazeLimiter.throttle()
       const portraitRequestGeneration=await capturePortraitGeneration('tvmaze','series',showId,expectedGeneration)
       if(!portraitRequestGeneration)return null
-      if(!loadMetadataConfig().tvmazeEnabled)return null
+      if (!admitted()) return null
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return null
       if (!raw) return null
       const data = JSON.parse(raw) as {
         kinoraPersonPortraits?:unknown
@@ -2142,12 +2194,15 @@ export class TvmazeProvider {
 
   async getSeriesEpisodes(showId: number): Promise<EpisodeMetadataDetails[]> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvmaze', config)
     if (!config.tvmazeEnabled) return []
 
     const url = `https://api.tvmaze.com/shows/${showId}/episodes`
     try {
       await tvmazeLimiter.throttle()
+      if (!admitted()) return []
       const raw = await fetchMetadata(url, null)
+      if (!admitted()) return []
       if (!raw) return []
       const data = JSON.parse(raw) as Array<{
         id: number
@@ -2180,20 +2235,24 @@ export class TvmazeProvider {
 export class TvdbProvider {
   readonly id = 'tvdb' as const
   readonly name = METADATA_ATTRIBUTIONS.tvdb.name
-  private cachedToken: { token: string; keyHash: string; expiresAt: number } | null = null
+  // Tie reuse to the current in-memory vault object. Explicit connection
+  // tests must always check the supplied credentials and never seed runtime auth.
+  private readonly tokens = new WeakMap<VaultCredentials, { token: string; revision: number; expiresAt: number }>()
 
-  private async authenticate(apiKey: string, pin?: string): Promise<string | null> {
+  private async authenticate(apiKey: string, pin?: string, probe = false): Promise<string | null> {
     const key = apiKey.trim()
     if (!key) return null
-    const keyHash = `${key.length}:${key.slice(0, 4)}:${pin?.trim().length ?? 0}`
-    if (this.cachedToken && this.cachedToken.keyHash === keyHash && Date.now() < this.cachedToken.expiresAt) {
-      return this.cachedToken.token
-    }
+    const credentials = probe ? null : vaultMemoryCreds
+    const revision = metadataProviderConfigRevision
+    const admitted = captureLookupConsent('tvdb', loadMetadataConfig())
+    const cached = credentials ? this.tokens.get(credentials) : undefined
+    if (cached && cached.revision === revision && Date.now() < cached.expiresAt) return cached.token
 
     const payload: Record<string, string> = { apikey: key }
     if (pin && pin.trim()) payload.pin = pin.trim()
 
     await tvdbLimiter.throttle()
+    if (!probe && !admitted()) return null
     const raw = await postMetadata('https://api4.thetvdb.com/v4/login', JSON.stringify(payload), null)
     if (!raw) return null
     try {
@@ -2201,7 +2260,8 @@ export class TvdbProvider {
       const token = parsed.data?.token
       if (!token) return null
       // TVDB v4 tokens remain valid for ~30 days; refresh every 12 hours in memory
-      this.cachedToken = { token, keyHash, expiresAt: Date.now() + 12 * 3600 * 1000 }
+      if (!probe && !admitted()) return null
+      if (credentials) this.tokens.set(credentials, { token, revision, expiresAt: Date.now() + 12 * 3600 * 1000 })
       return token
     } catch {
       return null
@@ -2221,7 +2281,7 @@ export class TvdbProvider {
     }
     const start = performance.now()
     try {
-      const token = await this.authenticate(key, resolvedPin)
+      const token = await this.authenticate(key, resolvedPin, true)
       const latencyMs = Math.round(performance.now() - start)
       if (token) {
         recordProviderStatus('tvdb', true)
@@ -2369,6 +2429,7 @@ export class TvdbProvider {
 
   async searchMovie(rawTitle: string, queryYear?: number): Promise<MetadataSearchResult[]> {
     const config = loadMetadataConfig()
+    const admitted = captureLookupConsent('tvdb', config)
     if (!config.tvdbEnabled || !config.tvdbApiKey?.trim() || isProviderRateLimited('tvdb')) return []
 
     const { cleanTitle, extractedYear } = canonicalizeTitle(rawTitle)
@@ -2383,7 +2444,9 @@ export class TvdbProvider {
 
     try {
       await tvdbLimiter.throttle()
+      if (!admitted()) return []
       const raw = await fetchMetadata(url, `Bearer ${token}`)
+      if (!admitted()) return []
       if (!raw) return []
       const data = JSON.parse(raw) as {
         data?: Array<{
@@ -2442,6 +2505,7 @@ export function normalizeArtworkImdbId(value?: string | null): string | undefine
 export async function searchExactArtworkMetadata(type: 'movie' | 'series', imdbId: string): Promise<MetadataSearchResult[]> {
   const id = normalizeArtworkImdbId(imdbId)
   if (!id) return []
+  const revision = metadataProviderConfigRevision
   const config = loadMetadataConfig()
   const priority = type === 'movie' ? config.movieProviderPriority ?? ['tmdb', 'tvdb']
     : config.seriesProviderPriority ?? ['tmdb', 'tvmaze', 'tvdb']
@@ -2451,6 +2515,7 @@ export async function searchExactArtworkMetadata(type: 'movie' | 'series', imdbI
       ? await tmdbProvider.findByExternalId(id, 'imdb_id', type, true)
       : provider === 'tvmaze' && type === 'series' && config.tvmazeEnabled
         ? await tvmazeProvider.lookupByExternalId({ imdb: id }, true) : []
+    if (revision !== metadataProviderConfigRevision) return []
     for (const item of found) {
       if (item.provider !== provider || normalizeArtworkImdbId(item.imdbId) !== id ||
           (item.artworkType !== type + '-poster' && item.artworkType !== type + '-backdrop') ||
@@ -2467,18 +2532,22 @@ export async function searchMovieMetadata(
   year?: number,
   externalIds?: { imdbId?: string },
 ): Promise<MetadataSearchResult[]> {
+  const revision = metadataProviderConfigRevision
   const config = loadMetadataConfig()
   const priority = config.movieProviderPriority ?? ['tmdb', 'tvdb']
 
   for (const prov of priority) {
+    if (revision !== metadataProviderConfigRevision) return []
     if (prov === 'tmdb' && config.tmdbEnabled && config.tmdbApiKey.trim()) {
       if (externalIds?.imdbId) {
         const exact = await tmdbProvider.findByExternalId(externalIds.imdbId, 'imdb_id', 'movie')
+        if (revision !== metadataProviderConfigRevision) return []
         if (exact.length > 0) return exact
       }
       let found: MetadataSearchResult[] = []
       try {
         found = await tmdbProvider.searchMovie(title, year)
+        if (revision !== metadataProviderConfigRevision) return []
       } catch (error) {
         if (!(error instanceof MetadataProviderRequestError) || error.provider !== 'tmdb' || error.operation !== 'searchMovie') throw error
       }
@@ -2486,6 +2555,7 @@ export async function searchMovieMetadata(
     }
     if (prov === 'tvdb' && config.tvdbEnabled && config.tvdbApiKey?.trim()) {
       const found = await tvdbProvider.searchMovie(title, year)
+      if (revision !== metadataProviderConfigRevision) return []
       if (found.length > 0) return found
     }
   }
@@ -2497,10 +2567,11 @@ export async function searchMovieMetadata(
  * Uses external IDs (IMDb / TheTVDB) before falling back to normalised title + year matching.
  * Combines results when a primary provider lacks landscape backdrops and a secondary provider supplies them.
  */
-/** Detailed TVmaze search status plus any successful fallback results. This
- * intentionally does not report TMDB/TVDB adapter failures. Provider-setting
- * retirement applies to this aggregate call; direct TMDB/TVDB series work in
- * resolveRichSeriesDetails remains outside this revision guarantee. */
+/** Detailed TVmaze search status plus successful fallback results. A current
+ * TVDB failure is raised as a sanitized aggregate error only when no provider
+ * returns results; TMDB adapter failures remain array-only here. Provider-setting
+ * retirement applies to this aggregate call; direct rich-series resolution has
+ * its own revision and cancellation contract. */
 export async function searchSeriesMetadataWithTvmazeStatus(
   title: string,
   year?: number,
@@ -2511,6 +2582,7 @@ export async function searchSeriesMetadataWithTvmazeStatus(
   const priority = config.seriesProviderPriority ?? ['tmdb', 'tvmaze', 'tvdb']
   const collected: MetadataSearchResult[] = []
   let tvmazeFailure: TvmazeSeriesSearchFailure | null = null
+  let tvdbFailure: TvdbSeriesSearchFailure | null = null
   const outcome = (): TvmazeAwareSeriesSearchOutcome => metadataProviderConfigRevision === requestConfigRevision
     ? { results: collected, tvmazeFailure, retired: false }
     : { results: [], tvmazeFailure: null, retired: true }
@@ -2592,11 +2664,12 @@ export async function searchSeriesMetadataWithTvmazeStatus(
     }
 
     if (prov === 'tvdb' && config.tvdbEnabled && config.tvdbApiKey?.trim()) {
-      let found: MetadataSearchResult[] = []
-      try {
-        found = await tvdbProvider.searchSeries(title, year)
-      } catch (error) {
-        if (!(error instanceof MetadataProviderRequestError) || error.provider !== 'tvdb' || error.operation !== 'searchSeries') throw error
+      const search = await tvdbProvider.searchSeriesWithOutcome(title, year)
+      let found = search.results
+      if (search.status === 'failed') {
+        if (metadataProviderConfigRevision === requestConfigRevision && loadMetadataConfig().tvdbEnabled) {
+          tvdbFailure = { provider: 'tvdb', operation: 'searchSeries', code: search.failure.code }
+        }
       }
       if (metadataProviderConfigRevision !== requestConfigRevision) return outcome()
       if (found.length > 0) {
@@ -2611,7 +2684,11 @@ export async function searchSeriesMetadataWithTvmazeStatus(
 
   const finalOutcome = outcome()
   if (!finalOutcome.retired && collected.length === 0 && tvmazeFailure) {
-    throw new TvmazeSeriesSearchError(tvmazeFailure)
+    throw new TvmazeSeriesSearchError(tvmazeFailure,
+      tvdbFailure ? [tvmazeFailure, tvdbFailure] : [tvmazeFailure])
+  }
+  if (!finalOutcome.retired && collected.length === 0 && tvdbFailure) {
+    throw new MetadataSeriesSearchError([tvdbFailure])
   }
   return finalOutcome
 }
@@ -2627,7 +2704,7 @@ export async function searchSeriesMetadata(
   try {
     return (await searchSeriesMetadataWithTvmazeStatus(title, year, externalIds)).results
   } catch (error) {
-    if (error instanceof TvmazeSeriesSearchError) return []
+    if (error instanceof MetadataSeriesSearchError) return []
     throw error
   }
 }
@@ -2652,17 +2729,21 @@ export async function resolveRichMovieDetails(query: {
   tmdbId?: number
 }): Promise<MovieMetadataDetails | null> {
   if(inNativeShell())await hydrateMetadataCredentialsFromVault()
+  const revision = metadataProviderConfigRevision
   const config = loadMetadataConfig()
   if (!config.tmdbEnabled || !config.tmdbApiKey.trim()) return null
 
   if (query.tmdbId) {
     const details=await tmdbProvider.getMovieDetails(query.tmdbId)
+    if (revision !== metadataProviderConfigRevision) return null
     return matchesRichMetadataOwner(query,details)?details:null
   }
   const results = await searchMovieMetadata(query.title, query.year, { imdbId: query.imdbId })
+  if (revision !== metadataProviderConfigRevision) return null
   const top = results.find((r) => r.provider === 'tmdb' && r.numericId)
   if (!top?.numericId) return null
   const details=await tmdbProvider.getMovieDetails(top.numericId)
+  if (revision !== metadataProviderConfigRevision) return null
   return matchesRichMetadataOwner(query,details)?details:null
 }
 
@@ -2815,21 +2896,25 @@ export async function searchEpisodeStill(
   seasonNumber: number,
   episodeNumber: number,
 ): Promise<string | null> {
+  const revision = metadataProviderConfigRevision
   const config = loadMetadataConfig()
   if (config.tvmazeEnabled) {
     const still = await tvmazeProvider.searchEpisodeStill(seriesTitle, seasonNumber, episodeNumber)
+    if (revision !== metadataProviderConfigRevision) return null
     if (still) return still
   }
   if (config.tmdbEnabled && config.tmdbApiKey.trim()) {
     let shows: MetadataSearchResult[] = []
     try {
       shows = await tmdbProvider.searchSeries(seriesTitle)
+      if (revision !== metadataProviderConfigRevision) return null
     } catch (error) {
       if (!(error instanceof MetadataProviderRequestError) || error.provider !== 'tmdb' || error.operation !== 'searchSeries') throw error
     }
     const top = shows.find((s) => s.numericId)
     if (top?.numericId) {
       const season = await tmdbProvider.getSeasonDetails(top.numericId, seasonNumber)
+      if (revision !== metadataProviderConfigRevision) return null
       const ep = season?.episodes.find((e) => e.episodeNumber === episodeNumber)
       if (ep?.stillUrl) return ep.stillUrl
     }

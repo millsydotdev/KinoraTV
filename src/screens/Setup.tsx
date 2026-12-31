@@ -3,7 +3,7 @@
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { getConnectedGamepadsSnapshot } from '../lib/inputManager'
+import { getConnectedGamepadsSnapshot, getGamepadReadStatus } from '../lib/inputManager'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
@@ -249,6 +249,8 @@ export function Setup() {
       ? 'Kinora found setup data from a version it cannot read. The saved record has been left untouched.'
       : issue === 'corrupt_record'
         ? 'Kinora could not read the saved setup progress. The original record has been left untouched.'
+        : issue === 'storage_conflict'
+          ? 'Setup progress changed elsewhere. Restart Kinora to load the latest progress. The newer record was left untouched.'
         : issue === 'storage_unavailable'
           ? 'Kinora cannot access setup storage right now. Your existing media and profile data have not been reset.'
           : 'Kinora could not confirm that setup progress was saved. Your changes are still available in this session.'
@@ -1453,15 +1455,16 @@ function DevicesStep({
 }) {
   const store = useStore()
   const isNative = inNativeShell()
-  const hasGamepadApi = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
-  const [connectedGamepads, setConnectedGamepads] = useState(() => getConnectedGamepadsSnapshot().length)
+  // Observe the existing navigation poll. Opening Setup must not probe hardware.
+  const [controllers, setControllers] = useState(() => ({
+    count: getConnectedGamepadsSnapshot().length, status: getGamepadReadStatus(),
+  }))
   useEffect(() => {
-    if (!hasGamepadApi) return
-    const sync = () => setConnectedGamepads(getConnectedGamepadsSnapshot().length)
+    const sync = () => setControllers({ count: getConnectedGamepadsSnapshot().length, status: getGamepadReadStatus() })
     window.addEventListener('kinora:gamepads-changed', sync)
     sync()
     return () => window.removeEventListener('kinora:gamepads-changed', sync)
-  }, [hasGamepadApi])
+  }, [])
   const hasSpeechApi = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
 
   const [viewingModeError, setViewingModeError] = useState(false)
@@ -1516,12 +1519,16 @@ function DevicesStep({
         <div className="setup-option-card">
           <div className="set-text">
             <strong>Gamepads &amp; remote shortcuts</strong>
-            <span className="faint">
-              {hasGamepadApi
-                ? connectedGamepads > 0
-                  ? `${connectedGamepads} controller${connectedGamepads === 1 ? '' : 's'} detected by this runtime.`
-                  : 'Gamepad input API is available, but this runtime has not detected a controller. Remote companion pairing is separate.'
-                : 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'}
+            <span className="faint" role="status">
+              {controllers.status === 'blocked'
+                ? 'Controller detection could not be checked. Use the keyboard or check again in Controls.'
+                : controllers.status === 'unsupported'
+                  ? 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'
+                  : controllers.status === 'unchecked'
+                    ? 'Controller detection has not run yet. Keyboard shortcuts remain available.'
+                    : controllers.count > 0
+                      ? `${controllers.count} controller${controllers.count === 1 ? '' : 's'} detected by this runtime.`
+                      : 'Gamepad input API is available, but this runtime has not detected a controller. Remote companion pairing is separate.'}
             </span>
             <span className="faint">Fire TV / Firestick remotes may work as keyboard or gamepad input when connected to this host. Use Controls to review mappings. Setup does not install a Fire TV app or verify a physical remote.</span>
           </div>

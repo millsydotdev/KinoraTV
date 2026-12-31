@@ -6,10 +6,11 @@
 import {
   detectGamepadProfile,
   formatGamepadButtonName,
-  INPUT_PROFILE_LABELS,
+  describeGamepads,
   isInputCaptureMode,
   loadInputConfig,
   REPEAT_TIMINGS,
+  readGamepadSample,
   setConnectedGamepadsSnapshot,
   type ConnectedGamepadInfo,
   type InputAction,
@@ -121,7 +122,6 @@ export class GamepadController {
     this.active = true
     window.addEventListener('gamepadconnected', this.handleConnectionEvent)
     window.addEventListener('gamepaddisconnected', this.handleConnectionEvent)
-    this.syncConnectedSnapshot()
     this.poll()
   }
 
@@ -150,25 +150,8 @@ export class GamepadController {
     this.syncConnectedSnapshot()
   }
 
-  public syncConnectedSnapshot(): ConnectedGamepadInfo[] {
-    const pads = this.readGamepads()
-    const snapshot: ConnectedGamepadInfo[] = []
-    for (let i = 0; i < pads.length; i++) {
-      const gp = pads[i]
-      if (!gp || gp.connected === false) continue
-      const id = gp.id || `Controller ${gp.index ?? i}`
-      const profile = detectGamepadProfile(id)
-      snapshot.push({
-        index: gp.index ?? i,
-        id,
-        profile,
-        profileLabel: INPUT_PROFILE_LABELS[profile],
-        mapping: gp.mapping || 'raw',
-        buttons: gp.buttons.length,
-        axes: gp.axes.length,
-        connected: true,
-      })
-    }
+  public syncConnectedSnapshot({ pads, status } = readGamepadSample()): ConnectedGamepadInfo[] {
+    const snapshot = describeGamepads(pads)
     const connected = new Map(snapshot.map(({ index, id }) => [index, id]))
     for (const [index, id] of this.connectedGamepads) {
       if (connected.get(index) === id) continue
@@ -178,17 +161,8 @@ export class GamepadController {
       }
     }
     this.connectedGamepads = connected
-    setConnectedGamepadsSnapshot(snapshot)
+    setConnectedGamepadsSnapshot(snapshot, status)
     return snapshot
-  }
-
-  private readGamepads(): readonly (Gamepad | null)[] {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return []
-    try {
-      return navigator.getGamepads() || []
-    } catch {
-      return []
-    }
   }
 
   private canTriggerRepeatable(key: string, pressed: boolean, now: number, config: InputBindingConfig): boolean {
@@ -417,8 +391,9 @@ export class GamepadController {
 
   private poll = () => {
     if (!this.active) return
-    const gamepads = this.readGamepads()
-    this.syncConnectedSnapshot()
+    const sample = readGamepadSample()
+    this.syncConnectedSnapshot(sample)
+    const gamepads = sample.pads
     for (let i = 0; i < gamepads.length; i++) {
       const gp = gamepads[i]
       if (gp && gp.connected !== false) {

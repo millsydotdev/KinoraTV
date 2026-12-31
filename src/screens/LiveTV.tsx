@@ -3307,18 +3307,13 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
   const runDvrAction = async (
     action: Parameters<typeof runRecording>[1],
     success: string,
-    expectation?: Parameters<typeof runRecording>[0],
+    expectation: Parameters<typeof runRecording>[0],
   ) => {
     if (pendingDvrRef.current.has(dvrIdentity)) return
     pendingDvrRef.current.add(dvrIdentity)
     setPendingDvr(new Set(pendingDvrRef.current))
     setDvrError((previous) => previous?.identity === dvrIdentity ? null : previous)
     try {
-      if (!expectation) {
-        await action()
-        toast(success)
-        return
-      }
       const result = await runRecording(expectation, action)
       if (!result.isCurrent()) return
       if (result.ok) toast(result.warning ? result.message : success)
@@ -3719,25 +3714,26 @@ export function ProgrammePanel({ programme: p, channel, now: guideNow, hasActive
             className="btn btn-ghost"
             disabled={dvrBusy}
             aria-pressed={Boolean(existingRule)}
-            onClick={() => void runDvrAction(async () => {
-              if (existingRule) {
-                await store.deleteSeriesRule(existingRule.id)
-              } else {
-                const nowSecs = Math.floor(Date.now() / 1000)
-                await store.saveSeriesRule({
-                  id: `rule_${nowSecs}_${Math.random().toString(16).slice(2, 7)}`,
-                  title: p.title,
-                  channelId: channel.id,
-                  recordType: 'all_episodes',
-                  paddingStartMins: store.dvrConfig?.defaultPaddingStartMins ?? 2,
-                  paddingEndMins: store.dvrConfig?.defaultPaddingEndMins ?? 5,
-                  retentionDays: store.dvrConfig?.retentionDays ?? 30,
-                  keepMaxEpisodes: null,
-                  isActive: true,
-                  createdAt: nowSecs,
-                })
+            onClick={() => {
+              const nowSecs = Math.floor(Date.now() / 1000)
+              const rule: (typeof store.seriesRules)[number] = existingRule ?? {
+                id: `rule_${nowSecs}_${Math.random().toString(16).slice(2, 7)}`,
+                title: p.title,
+                channelId: channel.id,
+                recordType: 'all_episodes',
+                paddingStartMins: store.dvrConfig?.defaultPaddingStartMins ?? 2,
+                paddingEndMins: store.dvrConfig?.defaultPaddingEndMins ?? 5,
+                retentionDays: store.dvrConfig?.retentionDays ?? 30,
+                keepMaxEpisodes: null,
+                isActive: true,
+                createdAt: nowSecs,
               }
-            }, existingRule ? `Removed series rule for "${p.title}"` : `Created series recording rule for "${p.title}"`)}
+              void runDvrAction(
+                existingRule ? () => store.deleteSeriesRule(rule.id) : () => store.saveSeriesRule(rule),
+                existingRule ? `Removed series rule for "${p.title}"` : `Created series recording rule for "${p.title}"`,
+                { action: existingRule ? 'delete-rule' : 'save-rule', rule },
+              )
+            }}
           >
             <Icon name={existingRule ? 'check' : 'plus'} size={16} />
             {existingRule ? 'Series Rule Active' : 'Record Series'}

@@ -4383,10 +4383,27 @@ export async function updateRemoteEpg(programmes: RemoteEpgProgramme[]): Promise
   }
 }
 
-export async function updateRemoteMedia(media: RemoteMediaItem[]): Promise<boolean> {
-  if (!isTauri()) return false
+// Order binding changes even across renderer Store remounts. Never queue
+// a change of owner behind a potentially slow catalogue replacement.
+let remoteMediaBinding = Promise.resolve<number | null>(null)
+export function bindRemoteMediaOwner(owner: string | null): Promise<number | null> {
+  if (!isTauri()) return Promise.resolve(null)
+  remoteMediaBinding = remoteMediaBinding.then(async () => {
+    try {
+      const generation = await invoke<number | null>('update_remote_media', { update: { action: 'bind', owner } })
+      if (owner === null) return generation === 0 ? 0 : null
+      return owner && generation !== null && Number.isSafeInteger(generation) && generation > 0 ? generation : null
+    } catch {
+      return null
+    }
+  })
+  return remoteMediaBinding
+}
+
+export async function updateRemoteMedia(media: RemoteMediaItem[], generation: number | null): Promise<boolean> {
+  if (!isTauri() || generation === null || !Number.isSafeInteger(generation) || generation <= 0) return false
   try {
-    return await invoke<boolean>('update_remote_media', { media })
+    return await invoke<number | null>('update_remote_media', { update: { action: 'replace', generation, media } }) === generation
   } catch {
     return false
   }
@@ -4394,10 +4411,22 @@ export async function updateRemoteMedia(media: RemoteMediaItem[]): Promise<boole
 
 export async function discoverKinoraServers(timeoutSecs?: number): Promise<DiscoveredServer[]> {
   if (!isTauri()) return []
+  const failure = new Error('Kinora server discovery could not be confirmed.')
   try {
-    return await invoke<DiscoveredServer[]>('discover_kinora_servers', { timeoutSecs })
+    const servers = await invoke<unknown>('discover_kinora_servers', { timeoutSecs })
+    // Beacons are unauthenticated. Never interpret a path, userinfo or host
+    // name as the literal IP field used to populate a pairing address.
+    if (!Array.isArray(servers) || !servers.every((server): server is DiscoveredServer => {
+      if (!server || !isText(server.ip, 45) || !/^[a-f\d.:]+$/i.test(server.ip)
+        || !Number.isInteger(server.port) || server.port < 1 || server.port > 65535
+        || !isText(server.name, 200) || !isText(server.version) || !isText(server.mode)) return false
+      const host = server.ip.includes(':') ? `[${server.ip}]` : server.ip
+      const parsed = new URL(`https://${host}`)
+      return host.startsWith('[') || (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && parsed.hostname === host)
+    })) throw failure
+    return servers
   } catch {
-    return []
+    throw failure
   }
 }
 

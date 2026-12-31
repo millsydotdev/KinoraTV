@@ -67,6 +67,7 @@ import {
 } from '../lib/subtitles'
 import { InactivityGuard } from '../lib/inactivityGuard'
 import { InactivityPromptOverlay } from '../components/InactivityPromptOverlay'
+import { usePairedPlayback } from '../lib/usePairedPlayback'
 import { SyncPlayModal } from '../components/SyncPlayModal'
 import { calculateClockDrift, syncPlayManager } from '../lib/syncPlay'
 import { chapterMarkers, chapterAt, type ChapterInfo } from '../lib/chapters'
@@ -1459,17 +1460,47 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   const applyingSyncRef = useRef(false)
   const lastBroadcastSyncStatusRef = useRef<string | null>(null)
-  const syncPlayMode = isSyncPlayEnabled
+  const syncOwner = isSyncPlayEnabled ? recordingProfiles.getProfileOwnershipSnapshot() : null
+  const syncMedia = syncOwner?.profileId === profileId && entryProfileMatches && ownsExistingStream && !isRestricted
+    ? item?.ref : undefined
+  useLayoutEffect(() => {
+    if (!isSyncPlayEnabled) return
+    return () => {
+      syncPlayManager.leaveRoom()
+      lastBroadcastSyncStatusRef.current = null
+      applyingSyncRef.current = false
+    }
+  }, [isSyncPlayEnabled, syncMedia, profileId, syncOwner?.epoch, location.key])
+  const ownsSyncMedia = useCallback(() => {
+    if (!syncMedia || !recordingProfiles.isProfileOwnershipCurrent() || activeStream?.sourceAdmission?.() === false) return false
+    const now = recordingProfiles.getProfileOwnershipSnapshot()
+    return now?.profileId === profileId && now.epoch === syncOwner?.epoch
+  }, [syncMedia, profileId, syncOwner?.epoch, recordingProfiles, activeStream])
+  const pairedControls = usePairedPlayback(
+    syncMedia && syncOwner && !store.isKidsMode && !channelItem && !activeStream?.isLive &&
+    activeStream?.historyOwner?.ref === syncMedia && activeStream.historyOwner.profileId === profileId &&
+    playbackCtx.telemetryOwner && (item?.kind === 'movie' || item?.kind === 'episode') ? {
+      mediaRef: syncMedia, streamUrl: activeStream.streamUrl, stream: activeStream, attempt: playbackCtx.telemetryOwner,
+      serverEdition: () => mediaServerManager.pairedEdition(playbackCtx.mediaServerSourceEvidence),
+      route: location.key, profile: profileId, profileEpoch: syncOwner.epoch, videoRef,
+      admitted: () => ownsSyncMedia() && playbackCtx.telemetryReady === true &&
+        playbackCtx.telemetryStateCurrent === true && canSeek && abLoop.b === null,
+      play: playbackCtx.play, pause: playbackCtx.pause, seek: contextSeek,
+    } : null,
+  )
+  const ownsSyncRoom = useCallback(() => (
+    ownsSyncMedia() && syncPlayManager.getRoom()?.mediaRef === syncMedia
+  ), [ownsSyncMedia, syncMedia])
 
   const seek = useCallback((to: number) => {
     if (!canSeek || !videoRef.current?.seekable.length) return
     const target = Math.min(durationSec - 1, Math.max(0, to))
     contextSeek(target)
-    if (!applyingSyncRef.current && syncPlayMode && syncPlayManager.getRoom()) {
+    if (!applyingSyncRef.current && isSyncPlayEnabled && ownsSyncRoom()) {
       const stateStr = playback.state.status === 'playing' ? 'playing' : 'paused'
       syncPlayManager.sendAction('SEEK', target, stateStr)
     }
-  }, [canSeek, durationSec, contextSeek, syncPlayMode, playback.state.status, videoRef])
+  }, [canSeek, durationSec, contextSeek, isSyncPlayEnabled, ownsSyncRoom, playback.state.status, videoRef])
 
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -1481,6 +1512,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   useEffect(() => {
     if (!isSyncPlayEnabled) return
     const unsub = syncPlayManager.onAction((action) => {
+      if (!ownsSyncRoom() || action.mediaRef !== syncMedia) return
       if (action.type !== 'PLAY' && action.type !== 'PAUSE' && action.type !== 'SEEK') return
       applyingSyncRef.current = true
       const drift = calculateClockDrift(
@@ -1502,16 +1534,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
       }, 150)
     })
     return unsub
-  }, [isSyncPlayEnabled, playbackCtx])
+  }, [isSyncPlayEnabled, playbackCtx, ownsSyncRoom, syncMedia])
 
   useEffect(() => {
-    if (!isSyncPlayEnabled || !syncPlayManager.getRoom() || applyingSyncRef.current) return
+    if (!isSyncPlayEnabled || !ownsSyncRoom() || applyingSyncRef.current) return
     const status = playback.state.status
     if (status !== 'playing' && status !== 'paused') return
     if (lastBroadcastSyncStatusRef.current === status) return
     lastBroadcastSyncStatusRef.current = status
     syncPlayManager.sendAction(status === 'playing' ? 'PLAY' : 'PAUSE', posRef.current, status)
-  }, [isSyncPlayEnabled, playback.state.status])
+  }, [isSyncPlayEnabled, playback.state.status, ownsSyncRoom])
 
   // Channel recall history recording
   useEffect(() => {
@@ -5115,14 +5147,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
       })()}
 
+      {pairedControls?.room && !syncPlayOpen && (
+        <button type="button" className="syncplay-session-indicator" onClick={() => setSyncPlayOpen(true)}>
+          {pairedControls.offline ? 'SyncPlay offline' : 'Paired SyncPlay'} · Manage
+        </button>
+      )}
       {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
       {isSyncPlayEnabled && syncPlayOpen && (() => {
         const modal = (
           <div className="force-dark cinema-portal-context"><SyncPlayModal
             open={syncPlayOpen}
             onClose={() => setSyncPlayOpen(false)}
-            mediaRef={item?.ref || activeStream?.ref || ''}
-            mediaTitle={item?.title || activeStream?.title || ''}
+            paired={pairedControls}
+            mediaRef={syncMedia}
+            mediaTitle={syncMedia ? item?.title : undefined}
+            isMediaCurrent={ownsSyncMedia}
             currentPositionSec={pos}
             isPlaying={playback.state.status === 'playing'}
             onSeek={(targetSec) => seek(targetSec)}

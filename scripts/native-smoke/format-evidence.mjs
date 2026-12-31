@@ -5,12 +5,13 @@ export function evaluateHevcFixture({
   sourceChanged,
   routeMatches,
   fixtureRequested,
+  fixtureMediaFetched,
   playheadSeconds,
   paused,
   readyState,
   width,
   height,
-  decodedFrames,
+  decodedFrameDelta,
   presentedCurrentSource,
   recoveryPhase,
   diagnosis,
@@ -21,10 +22,15 @@ export function evaluateHevcFixture({
     && sourceChanged === true
     && routeMatches === true
     && fixtureRequested === true
+    && fixtureMediaFetched === true
+    && Number.isFinite(readyState)
     && readyState >= 2
+    && Number.isFinite(width)
     && width > 0
+    && Number.isFinite(height)
     && height > 0
-    && decodedFrames > 0
+    && Number.isFinite(decodedFrameDelta)
+    && decodedFrameDelta > 0
     && presentedCurrentSource === true
   if (decoded) return { passed: true, outcome: 'decoded frames observed' }
 

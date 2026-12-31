@@ -14,6 +14,7 @@ import { getBookshelfStorageKey, loadCachedBookFile } from '../state/bookshelf'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const runtime = vi.hoisted(() => ({ desktop: true }))
 const { fetchFeedXml, loadCachedArtwork, startDownload, cachedFiles } = vi.hoisted(() => ({
   fetchFeedXml: vi.fn(),
   loadCachedArtwork: vi.fn(),
@@ -25,8 +26,9 @@ vi.mock('../lib/native', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/native')>()
   return {
     ...actual,
-    inNativeShell: () => true,
-    isTauri: () => true,
+    inNativeShell: () => runtime.desktop,
+    isTauri: () => runtime.desktop,
+    bindRemoteMediaOwner: async (owner: string | null) => owner === null ? 0 : 1,
     fetchFeedXml,
     loadCachedArtwork,
     startDownload,
@@ -127,6 +129,7 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
   }
 
   beforeEach(() => {
+    runtime.desktop = true
     localStorage.clear()
     seedProfileRegistryFixture('profile-peer')
     localStorage.setItem('kinora.podcast.confirmed_empty.v1','1')
@@ -184,7 +187,8 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     })
   }
 
-  it('retires an actual held file parse across durable same-turn A to B to A and then opens a fresh edition', async () => {
+  it.each(['desktop', 'browser'])('retires an actual held file parse across durable same-turn A to B to A and then opens a fresh edition (%s)', async mode => {
+    runtime.desktop = mode === 'desktop'
     await mount()
     const ownKey = getBookshelfStorageKey()
     const peerKey = getBookshelfStorageKey('profile-peer')
@@ -209,10 +213,12 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
       const api = profileApi
       const original = api.getProfileOwnershipSnapshot()!
       await act(async () => {
-        api.switchProfile('profile-peer')
+        if (runtime.desktop) expect(await api.unlockProfile('profile-peer', '')).toEqual({ success: true })
+        else api.switchProfile('profile-peer')
         expect(localStorage.getItem('kinora.active_profile.v1')).toBe('profile-peer')
         expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'profile-peer',epoch:original.epoch+1})
-        api.switchProfile('default')
+        if (runtime.desktop) expect(await api.unlockProfile('default', '')).toEqual({ success: true })
+        else api.switchProfile('default')
         expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
         expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'default',epoch:original.epoch+2})
         finish(raw)
@@ -232,7 +238,8 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     } finally { held.mockRestore(); parsing.mockRestore() }
   })
 
-  it('retires an actual selected cached-book read across same-turn A to B to A and permits the current retry', async () => {
+  it.each(['desktop', 'browser'])('retires an actual selected cached-book read across same-turn A to B to A and permits the current retry (%s)', async mode => {
+    runtime.desktop = mode === 'desktop'
     const ownKey = getBookshelfStorageKey()
     const peerKey = getBookshelfStorageKey('profile-peer')
     const selected = {id:'txt:owned-fixture',title:'Owned fixture',author:'Reader',format:'txt',addedAt:'2026-12-12',lastOpenedAt:'2026-12-12',hasCachedFile:true}
@@ -257,9 +264,11 @@ describe('BooksScreen + OpdsCatalogModal + BookReaderModal end-to-end journey', 
     const api = profileApi
     const original = api.getProfileOwnershipSnapshot()!
     await act(async () => {
-      api.switchProfile('profile-peer')
+      if (runtime.desktop) expect(await api.unlockProfile('profile-peer', '')).toEqual({ success: true })
+      else api.switchProfile('profile-peer')
       expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'profile-peer',epoch:original.epoch+1})
-      api.switchProfile('default')
+      if (runtime.desktop) expect(await api.unlockProfile('default', '')).toEqual({ success: true })
+      else api.switchProfile('default')
       expect(api.getProfileOwnershipSnapshot()).toEqual({profileId:'default',epoch:original.epoch+2})
       release({status:'found',file})
       await held

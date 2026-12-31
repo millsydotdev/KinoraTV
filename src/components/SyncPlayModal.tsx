@@ -5,6 +5,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import type { PairedControls } from '../lib/usePairedPlayback'
+import { useFocusTrap } from '../lib/useFocusTrap'
 import { Icon } from './Icon'
 import { useCheckedClipboardWrite } from '../lib/useCheckedClipboardWrite'
 import {
@@ -14,24 +16,31 @@ import {
 import './SyncPlayModal.css'
 
 export interface SyncPlayModalProps {
+  paired?: PairedControls | null
   open: boolean
   onClose: () => void
   mediaRef?: string
   mediaTitle?: string
+  isMediaCurrent?: () => boolean
   currentPositionSec?: number
   isPlaying?: boolean
   onSeek?: (sec: number) => void
 }
 
 export function SyncPlayModal({
+  paired,
   open,
   onClose,
   mediaRef = '',
   mediaTitle = '',
+  isMediaCurrent,
   currentPositionSec = 0,
   isPlaying = false,
   onSeek,
 }: SyncPlayModalProps) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialog, open)
+  const [showPaired, setShowPaired] = useState(Boolean(paired?.room || paired?.busy))
   const [activeTab, setActiveTab] = useState<'create' | 'join'>('create')
   const [room, setRoom] = useState<SyncRoom | null>(() => syncPlayManager.getRoom())
   const [roomName, setRoomName] = useState('Kinora Movie Night')
@@ -73,6 +82,7 @@ export function SyncPlayModal({
 
   const handleCreateRoom = (e: React.FormEvent) => {
     e.preventDefault()
+    if (isMediaCurrent && !isMediaCurrent()) return
     syncPlayManager.setPeerName(userName.trim() || 'Kinora Viewer')
     syncPlayManager.createRoom(roomName.trim() || 'Watch Party', {
       ref: mediaRef,
@@ -83,7 +93,7 @@ export function SyncPlayModal({
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault()
     const cleanCode = roomCode.trim().toUpperCase()
-    if (!cleanCode) return
+    if (!cleanCode || (isMediaCurrent && !isMediaCurrent())) return
     syncPlayManager.setPeerName(userName.trim() || 'Kinora Viewer')
     syncPlayManager.joinRoom(cleanCode, {
       ref: mediaRef,
@@ -95,9 +105,15 @@ export function SyncPlayModal({
     syncPlayManager.leaveRoom()
   }
 
-  const handleCopyCode = () => { if (syncPlayManager.getRoom()?.id === room?.id) void copyRoom() }
+  const handleCopyCode = () => {
+    if (room && syncPlayManager.getRoom()?.id === room.id && (!isMediaCurrent || isMediaCurrent())) void copyRoom()
+  }
 
   const handleBroadcastSync = () => {
+    const current = syncPlayManager.getRoom()
+    if (!current || current.id !== room?.id || current.mediaRef !== mediaRef ||
+        current.hostId !== syncPlayManager.getPeerId() || current.peers.length < 2 ||
+        !syncPlayManager.hasLocalChannel() || (isMediaCurrent && !isMediaCurrent())) return
     syncPlayManager.sendAction(
       isPlaying ? 'PLAY' : 'PAUSE',
       currentPositionSec,
@@ -110,6 +126,7 @@ export function SyncPlayModal({
 
   return (
     <div
+      ref={dialog}
       className="syncplay-backdrop"
       onClick={closeModal}
       role="dialog"
@@ -133,7 +150,19 @@ export function SyncPlayModal({
         </div>
 
         <div className="syncplay-body">
-          {room ? (
+          {!room && paired && (showPaired || paired.room || paired.busy) ? (
+            <PairedRoom controls={paired} back={() => setShowPaired(false)} />
+          ) : <>
+          {paired && !room && (
+            <button type="button" className="syncplay-action-btn" onClick={() => setShowPaired(true)}>
+              Use paired devices
+            </button>
+          )}
+          <p>SyncPlay connects Kinora windows on this device only. Open the same title in both windows.</p>
+          {!syncPlayManager.hasLocalChannel() && <p role="alert">Window communication is unavailable. Other windows cannot join.</p>}
+          {isMediaCurrent && !mediaRef ? (
+            <p role="status">SyncPlay needs the active profile and current stream. Start playback and try again.</p>
+          ) : room ? (
             /* Active Room View */
             <>
               <div className="syncplay-room-card">
@@ -161,9 +190,9 @@ export function SyncPlayModal({
                 </div>
               </div>
 
-              <h4 className="syncplay-roster-title">
-                Connected Viewers ({room.peers.length})
-              </h4>
+              {!room.hostId
+                ? <p role="status">Waiting for a host to confirm this room. Check the title and room code, or leave and try again.</p>
+                : <h4 className="syncplay-roster-title">Room participants ({room.peers.length})</h4>}
 
               <div className="syncplay-roster">
                 {room.peers.map((peer) => (
@@ -189,15 +218,16 @@ export function SyncPlayModal({
               </div>
 
               <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                <button
+                {room.hostId === syncPlayManager.getPeerId() && <button
                   type="button"
                   className="syncplay-action-btn syncplay-primary-btn"
+                  disabled={!syncPlayManager.hasLocalChannel() || room.peers.length < 2}
                   onClick={handleBroadcastSync}
                   style={{ flex: 1 }}
                 >
                   <Icon name="activity" size={16} />
                   Broadcast Sync
-                </button>
+                </button>}
                 <button
                   type="button"
                   className="syncplay-action-btn syncplay-danger-btn"
@@ -294,8 +324,76 @@ export function SyncPlayModal({
               )}
             </>
           )}
+          </>}
         </div>
       </div>
     </div>
   )
+}
+
+function PairedRoom({ controls, back }: {controls: PairedControls; back: () => void}) {
+  const [invite, setInvite] = useState('')
+  const [authorized, setAuthorized] = useState<object | null>(null)
+  const consent = authorized === controls.consentOwner
+  useEffect(() => { setInvite(''); setAuthorized(null) }, [controls.consentOwner])
+  const { room, busy, message, offline, driftMs } = controls
+  const host = room?.role === 'host'
+  const disabled = busy || offline
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [room?.roomId])
+  return <>
+    <h3 ref={heading} tabIndex={-1}>Paired playback</h3>
+    <div role="status">{offline ? 'Connection unavailable. Waiting for the server to confirm membership.' : message}</div>
+    {!room ? <>
+      <p>Open the same stream and edition on both paired devices. Use normal speed with repeat off. Each device must already have access.</p>
+      <label><input type="checkbox" checked={consent} disabled={busy} onChange={e => setAuthorized(e.currentTarget.checked ? controls.consentOwner : null)} />
+        Allow the host to control this video and share an edition fingerprint, player position and device identifier with the room until I leave or change playback.
+      </label>
+      <button type="button" className="syncplay-action-btn syncplay-primary-btn" disabled={busy || !consent}
+        onClick={() => { setAuthorized(null); void controls.start() }}>Host paired room</button>
+      <form className="syncplay-form-group" onSubmit={e => {
+        e.preventDefault()
+        if (consent && !busy && invite.trim()) { setAuthorized(null); void controls.start(invite) }
+      }}>
+        <label htmlFor="paired-room-code">Paired room code</label>
+        <input id="paired-room-code" className="syncplay-input" maxLength={81} value={invite} disabled={busy}
+          autoComplete="off" spellCheck={false} onChange={e => setInvite(e.currentTarget.value)} />
+        <button type="submit" disabled={busy || !consent || !invite.trim()} className="syncplay-action-btn">Join paired room</button>
+      </form>
+      {controls.departing ? null : busy ? <button type="button" className="syncplay-action-btn" onClick={() => void controls.leave()}>Cancel locally</button>
+        : <button type="button" className="syncplay-action-btn" onClick={back}>Back to local windows</button>}
+    </> : <>
+      <div className="syncplay-room-card">
+        <span>Room code</span>
+        <strong className="syncplay-invite">{room.roomId}.{room.generation}</strong>
+        <span>{offline ? 'Last known membership' : host ? 'You are hosting' : 'Following the host'} · {room.memberCount} in room</span>
+        {!offline && <span>{driftMs === null ? 'Player offset unavailable' : 'Local offset: ' + Math.round(driftMs) + ' ms'}
+          {room.roundTripMs !== undefined && ' · Round trip: ' + Math.round(room.roundTripMs) + ' ms'}</span>}
+      </div>
+      <p>Closing this dialog keeps the session active. {host && !offline && 'Use your player controls to share play, pause and seek.'}</p>
+      {host && !offline && <button type="button" className="syncplay-action-btn" disabled={disabled}
+        onClick={() => void controls.send({ action: room.timeline?.playing ? 'pause' : 'play' })}>
+        {room.timeline?.playing ? 'Pause room' : 'Play room'}
+      </button>}
+      {room.peers?.map(peer => {
+        const receipt = room.acknowledgements?.find(a => a.deviceId === peer.deviceId &&
+          a.commandId === room.timeline?.commandId && a.sequence === room.timeline?.commandSequence)
+        const here = peer.deviceId === room.selfDeviceId
+        return <div className="syncplay-room-card" key={peer.deviceId}>
+          <span className="syncplay-invite">{here ? 'This device' : 'Device ' + peer.deviceId} · {peer.role}</span>
+          {room.timeline?.commandId && !offline && <span>{receipt
+            ? receipt.applied ? 'Last command confirmed by player' : 'Player did not apply last command'
+            : 'No player confirmation yet'}</span>}
+          {host && !here && peer.role === 'member' &&
+            <button type="button" className="syncplay-action-btn" disabled={disabled}
+              onClick={() => void controls.handoff(peer.deviceId)}>Transfer host to {peer.deviceId}</button>}
+        </div>
+      })}
+      <button type="button" className="syncplay-action-btn" disabled={disabled}
+        onClick={() => void controls.refresh()}>Refresh room</button>
+      <button type="button" className="syncplay-action-btn syncplay-danger-btn" onClick={() => void controls.leave()}>
+        {offline ? 'Stop locally' : host ? 'Close paired room' : 'Leave paired room'}
+      </button>
+    </>}
+  </>
 }

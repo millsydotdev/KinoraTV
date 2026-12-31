@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import {
-  loadLocalMediaArtwork,
+  bindRemoteMediaOwner, updateRemoteMedia, loadLocalMediaArtwork,
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, GuideFileAdmissionRetired, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
   readPlaylistFile, removeGuide, saveSources, saveSourceIndexes, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedSourceIndex, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult, saveLocalLibrary, deleteLocalLibrary, scanLocalLibrary
@@ -17,6 +17,38 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
+})
+
+it('orders remote media owner changes and requires the current native generation receipt', async () => {
+  shell.inside = true
+  let complete!: (generation: number) => void
+  shell.invoke.mockImplementationOnce(() => new Promise<number>(resolve => { complete = resolve }))
+    .mockResolvedValueOnce(8)
+  const adult = bindRemoteMediaOwner('adult')
+  const child = bindRemoteMediaOwner('child')
+  await Promise.resolve()
+  expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('update_remote_media', { update: { action: 'bind', owner: 'adult' } })
+  complete(7)
+  expect(await adult).toBe(7)
+  expect(await child).toBe(8)
+  expect(shell.invoke).toHaveBeenLastCalledWith('update_remote_media', { update: { action: 'bind', owner: 'child' } })
+  shell.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(7).mockResolvedValueOnce(8)
+  expect(await updateRemoteMedia([], 7)).toBe(false)
+  expect(await updateRemoteMedia([], 8)).toBe(false)
+  expect(await updateRemoteMedia([], 8)).toBe(true)
+  expect(shell.invoke).toHaveBeenLastCalledWith('update_remote_media', { update: { action: 'replace', generation: 8, media: [] } })
+  shell.invoke.mockRejectedValueOnce(new Error('fixture unavailable'))
+  expect(await bindRemoteMediaOwner('adult')).toBeNull()
+  shell.invoke.mockResolvedValueOnce(true)
+  expect(await bindRemoteMediaOwner('adult')).toBeNull()
+  shell.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(6).mockResolvedValueOnce(0)
+  expect(await bindRemoteMediaOwner(null)).toBeNull()
+  expect(await bindRemoteMediaOwner(null)).toBeNull()
+  expect(await bindRemoteMediaOwner(null)).toBe(0)
+  const before = shell.invoke.mock.calls.length
+  expect(await updateRemoteMedia([], 0)).toBe(false)
+  expect(await updateRemoteMedia([], null)).toBe(false)
+  expect(shell.invoke.mock.calls).toHaveLength(before)
 })
 
 it('does not report a browser local-library save when storage rejects the write', async () => {
@@ -1875,6 +1907,23 @@ describe('platform and device management boundary', () => {
       shell.invoke.mockRejectedValueOnce(new Error('private storage error'))
       await expect(read()).resolves.toEqual([])
     }
+  })
+
+  it('distinguishes Kinora discovery failure from an empty scan and rejects invalid receiver addresses', async () => {
+    const { discoverKinoraServers } = await import('./native')
+    shell.inside = true
+    const server = { name: 'Fixture', ip: '192.0.2.12', port: 5198, version: '0.7.0', mode: 'server' }
+    shell.invoke.mockRejectedValueOnce(new Error('private bridge detail'))
+    await expect(discoverKinoraServers(2)).rejects.toThrow(/^Kinora server discovery could not be confirmed\.$/)
+    for (const reply of [null, [null], [{ ...server, ip: '192.0.2.12@fixture.invalid' }], [{ ...server, ip: 'cafe' }], [{ ...server, port: 0 }]]) {
+      shell.invoke.mockResolvedValueOnce(reply)
+      await expect(discoverKinoraServers(2)).rejects.toThrow(/^Kinora server discovery could not be confirmed\.$/)
+    }
+    shell.invoke.mockResolvedValueOnce([])
+    await expect(discoverKinoraServers(2)).resolves.toEqual([])
+    const receivers = [server, { ...server, ip: '2001:db8::1' }]
+    shell.invoke.mockResolvedValueOnce(receivers)
+    await expect(discoverKinoraServers(2)).resolves.toEqual(receivers)
   })
 
   it('handles audit log and remote channels updates', async () => {

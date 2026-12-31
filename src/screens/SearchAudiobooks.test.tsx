@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
 import { StoreProvider, useStore } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
+import { seedProfileRegistryFixture } from '../state/profileRegistry.fixture'
 import { MusicScreen } from './MusicScreen'
 import { AudiobooksScreen } from './AudiobooksScreen'
 import { Search } from './Search'
@@ -33,6 +35,115 @@ describe('Search queued audiobooks', () => {
     document.body.replaceChildren()
     localStorage.clear()
     clearCustomArtworksForTesting()
+  })
+
+  it.each(['music', 'audiobook'] as const)('retires a held %s Search selection after owner replacement and requires a fresh selection', async kind => {
+    seedProfileRegistryFixture('guest')
+    const route = kind === 'music' ? '/music' : '/audiobooks'
+    const title = 'Northern Lights'
+    const queue = (file: string) => JSON.stringify([{
+      id: 'requested', name: title, provider: 'Open Archive',
+      streamUrl: `https://audio.example/${file}.mp3`, mediaType: kind,
+    }])
+    localStorage.setItem('kinora.audio_queue.v1', queue('first'))
+    localStorage.setItem('kinora.audio_queue.v1.guest', queue('second'))
+    const host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    function DelayedRoute() {
+      const { mediaLibrary } = useStore()
+      const { activeProfile, switchProfile } = useProfiles()
+      const { search } = useLocation()
+      const navigate = useNavigate()
+      const [ready, setReady] = useState(false)
+      return <>
+        <button id="swap" onClick={() => switchProfile('guest')}>Guest</button>
+        <button id="ready" onClick={() => setReady(true)}>Mount destination</button>
+        <button id="bare" onClick={() => navigate(href)}>Open copied selection</button>
+        <button id="search" onClick={() => navigate('/search?q=Northern+Lights')}>Search again</button>
+        <output id="profile">{activeProfile.id}</output>
+        <output id="playing">{mediaLibrary.currentAudio?.id}</output>
+        <output id="query">{search}</output>
+        {ready && (kind === 'music' ? <MusicScreen /> : <AudiobooksScreen />)}
+      </>
+    }
+    await act(async () => root!.render(
+      <MemoryRouter initialEntries={['/search?q=Northern+Lights']}>
+        <ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><Routes>
+          <Route path="/search" element={<Search />} />
+          <Route path={route} element={<DelayedRoute />} />
+        </Routes></StoreProvider></ToastProvider></ProfileProvider>
+      </MemoryRouter>,
+    ))
+    const click = async (selector: string) => act(async () => host.querySelector<HTMLElement>(selector)!.click())
+    const selector = `a[data-result][href^="${route}?play=requested"]`
+    const href = host.querySelector<HTMLAnchorElement>(selector)!.getAttribute('href')!
+    expect(href).not.toMatch(/default|guest|audio\.example/)
+    await click(selector)
+    expect(host.querySelector('#profile')!.textContent).toBe('default')
+    await click('#swap')
+    expect(host.querySelector('#profile')!.textContent).toBe('guest')
+    await click('#ready')
+    expect(host.querySelector('#playing')!.textContent).toBe('')
+    expect(host.querySelector('#query')!.textContent).toBe('')
+    expect(host.querySelector('[data-testid="audio-play-unavailable"]')?.textContent).toContain('unavailable')
+    expect(localStorage.getItem('kinora.audio_queue.v1.guest')).toBe(queue('second'))
+    await click('#bare')
+    expect(host.querySelector('#playing')!.textContent).toBe('')
+    expect(host.querySelector('#query')!.textContent).toBe('')
+    expect(localStorage.getItem('kinora.audio_queue.v1.guest')).toBe(queue('second'))
+    await click('#search')
+    await click(selector)
+    await click('#ready')
+    expect(host.querySelector('#playing')!.textContent).toBe('requested')
+    expect(host.querySelector('#query')!.textContent).toBe('')
+  })
+
+  it.each(['music', 'audiobook'] as const)('retires an unavailable %s play request before a later addition with the same ID', async kind => {
+    seedProfileRegistryFixture('guest')
+    const peerQueue = JSON.stringify([{
+      id: 'requested', name: 'The Long Way Home', provider: 'Open Archive',
+      streamUrl: 'https://audio.example/peer.mp3', mediaType: kind,
+    }])
+    localStorage.setItem('kinora.audio_queue.v1.guest', peerQueue)
+    const host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    function Player() {
+      const { mediaLibrary } = useStore()
+      const { activeProfile, switchProfile } = useProfiles()
+      const { search } = useLocation()
+      return <>
+        <button id="guest" onClick={() => switchProfile('guest')}>Guest</button>
+        <button id="enqueue" onClick={() => mediaLibrary.addToQueue({
+          id: 'requested', name: 'The Long Way Home', provider: 'Open Archive',
+          streamUrl: 'https://audio.example/added.mp3', mediaType: kind,
+        })}>Add to queue</button>
+        <output id="profile">{activeProfile.id}</output>
+        <output id="queue">{mediaLibrary.audioQueue.map(t => t.id).join(',')}</output>
+        <output id="playing">{mediaLibrary.currentAudio?.id}</output>
+        <output id="query">{search}</output>
+        {kind === 'music' ? <MusicScreen /> : <AudiobooksScreen />}
+      </>
+    }
+    const route = kind === 'music' ? '/music' : '/audiobooks'
+    await act(async () => root!.render(
+      <MemoryRouter initialEntries={[`${route}?play=requested&tab=saved`]}>
+        <ProfileProvider><ToastProvider><StoreProvider initialDemo={false}><Player /></StoreProvider></ToastProvider></ProfileProvider>
+      </MemoryRouter>,
+    ))
+    expect(host.querySelector('#profile')!.textContent).toBe('default')
+    const firstQuery = host.querySelector('#query')!.textContent
+    const firstNotice = host.querySelector('[data-testid="audio-play-unavailable"]')?.textContent
+    await act(async () => host.querySelector<HTMLButtonElement>('#enqueue')!.click())
+    expect(host.querySelector('#playing')!.textContent).toBe('')
+    expect(host.querySelector('#queue')!.textContent).toBe('requested')
+    await act(async () => host.querySelector<HTMLButtonElement>('#guest')!.click())
+    expect(host.querySelector('#profile')!.textContent).toBe('guest')
+    expect(host.querySelector('#playing')!.textContent).toBe('')
+    expect(host.querySelector('#queue')!.textContent).toBe('requested')
+    expect(localStorage.getItem('kinora.audio_queue.v1.guest')).toBe(peerQueue)
+    expect(firstQuery).toBe('?tab=saved')
+    expect(firstNotice).toContain('unavailable')
+    expect(host.querySelector('[data-testid="audio-play-unavailable"]')).toBeNull()
   })
 
   it('finds and starts a queued audiobook by id without exposing its stream URL', async () => {

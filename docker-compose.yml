@@ -113,8 +113,6 @@ services:
       - build
     environment:
       - CI=true
-      - TAURI_SIGNING_PRIVATE_KEY=${TAURI_SIGNING_PRIVATE_KEY:-}
-      - TAURI_SIGNING_KEY_PASSWORD=${TAURI_SIGNING_KEY_PASSWORD:-}
     volumes:
       - ./src-tauri/target:/app/src-tauri/target
       - cargo-cache:/usr/local/cargo/registry
