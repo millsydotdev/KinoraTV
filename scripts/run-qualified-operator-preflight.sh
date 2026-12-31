@@ -44,10 +44,14 @@ case "$mode" in
   # Preserve only the explicitly selected disposable browser inputs; app
   # fixtures and an owned preview use no existing browser profile.
   mkdir "$run/home"
+  # Chromium creates Unix sockets below TMPDIR; the evidence path embeds a full SHA.
+  # Use a fresh private short scratch path without changing evidence or HOME.
+  browser_tmp="$(/usr/bin/mktemp -d /tmp/kinora-browser.XXXXXXXX)"
+  trap '/usr/bin/rm -rf -- "$browser_tmp"' EXIT
   node_bin="$(command -v node)"
   # No inherited scene/width/mode/fixture selectors, credentials, Node
   # preload hooks, user browser profile or external app configuration.
-  browser_env=("PATH=$PATH" "HOME=$run/home" "TMPDIR=$run/home" "LANG=C.UTF-8"
+  browser_env=("PATH=$PATH" "HOME=$run/home" "TMPDIR=$browser_tmp" "LANG=C.UTF-8"
     "KINORA_CHROMIUM=$KINORA_CHROMIUM" "PW_REQUIRE=$PW_REQUIRE"
     "KINORA_E2E_EXPECTED_SHA=$expected" "KINORA_APP_ROOT=$root"
     "KINORA_BROWSER_TOOLS=$(dirname "$PW_REQUIRE")/node_modules"
@@ -91,7 +95,7 @@ NODE
   if [[ " $* " == *' appearance '* || " $* " == *' downloads '* ]]; then
    env -i "${browser_env[@]}" "$node_bin" node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4217 --strictPort >"$run/vite.log" 2>&1 &
    server=$!
-   trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+   trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; /usr/bin/rm -rf -- "$browser_tmp"' EXIT
    ready=0
    for attempt in $(seq 1 100); do
     kill -0 "$server" 2>/dev/null || break
@@ -118,7 +122,7 @@ const r=JSON.parse(readFileSync(process.argv[2]));assert.equal(r.head,process.ar
 assert.deepEqual(r.observations.map(x=>[x.width,x.mode]),[1440,390].flatMap(w=>['resolved-pending','rejected-pending','plain-browser'].map(m=>[w,m])));
 NODE
    fi
-   kill "$server"; wait "$server" || true; trap - EXIT
+   kill "$server"; wait "$server" || true; trap '/usr/bin/rm -rf -- "$browser_tmp"' EXIT
   fi
   if [[ " $* " == *' hosted-ui '* ]]; then
    mkdir "$run/hosted-ui"

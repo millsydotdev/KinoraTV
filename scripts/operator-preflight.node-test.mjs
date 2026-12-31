@@ -175,3 +175,10 @@ test('qualified real browser operators explicitly preserve Chromium sandbox',()=
   assert.match(source,/chromiumSandbox:\s*(true|Boolean\(process\.env\.KINORA_CHROMIUM\))/)
  }
 })
+
+test('qualified browser socket scratch stays short and private while evidence remains bound',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ assert.ok(launcher.includes('browser_tmp="$(/usr/bin/mktemp -d /tmp/kinora-browser.XXXXXXXX)"'))
+ assert.ok(launcher.includes('"HOME=$run/home" "TMPDIR=$browser_tmp"'))
+ assert.ok(launcher.includes("trap '/usr/bin/rm -rf -- \"$browser_tmp\"' EXIT"))
+})
