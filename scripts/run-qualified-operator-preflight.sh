@@ -13,6 +13,22 @@ evidence="$KINORA_OPERATOR_EVIDENCE_ROOT"
 [[ "$(stat -c %a "$evidence")" == 700 ]]
 case "$evidence/" in "$root/"*) echo 'Evidence must be outside the candidate checkout' >&2; exit 1;; esac
 umask 077
+if [[ "$mode" == browser ]]; then
+  # The ordinary CI process needs network access for audits and native setup.
+  # Enter the isolated network namespace only for the real browser operator.
+  if ! awk '/^NoNewPrivs:/ {n=$2} /^CapEff:/ {e=$2} /^CapBnd:/ {b=$2} END {exit !(n==1&&e~/^0+$/&&b~/^0+$/)}' /proc/self/status || [[ "$(ip -o link show | wc -l)" != 1 || -n "$(ip route show default)" || -n "$(ip -6 route show default)" ]] || ! ip -o link show | grep -Eq '^1: lo:'; then
+    [[ "${KINORA_BROWSER_NAMESPACE_ENTERED:-0}" == 0 ]] || { echo 'Chromium namespace or capability isolation failed' >&2; exit 1; }
+    : "${KINORA_CHROMIUM:?Qualified real Chromium binary required}"
+    : "${PW_REQUIRE:?Exact qualified Playwright package manifest required}"
+    browser_launch_env=("PATH=$PATH" "HOME=$evidence" "TMPDIR=$evidence" "LANG=C.UTF-8"
+      "KINORA_OPERATOR_EVIDENCE_ROOT=$evidence" "KINORA_CHROMIUM=$KINORA_CHROMIUM" "PW_REQUIRE=$PW_REQUIRE" "KINORA_BROWSER_NAMESPACE_ENTERED=1")
+    for name in FONTCONFIG_FILE FONTCONFIG_PATH; do
+      if [[ -n "${!name:-}" ]]; then browser_launch_env+=("$name=${!name}"); fi
+    done
+    sudo -n unshare --net -- /bin/bash -c 'set -e; /usr/sbin/ip link set lo up; uid="$1"; gid="$2"; shift 2; exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i "$@"' kinora-browser "$(id -u)" "$(id -g)" "${browser_launch_env[@]}" /bin/bash "$root/scripts/run-qualified-operator-preflight.sh" "$mode" "$expected" "$@"
+    exit $?
+  fi
+fi
 run="$evidence/$mode-$expected"
 mkdir "$run" # exact fresh path, never overwrite another run
 case "$mode" in

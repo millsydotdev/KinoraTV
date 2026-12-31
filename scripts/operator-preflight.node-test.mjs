@@ -155,3 +155,13 @@ test('release verifier dependencies select the combined Vitest fixture',()=>{
  }
  assert.ok(!planOperatorPreflight([{status:'M',file:'scripts/unrelated.cjs'}]).vitestTests.includes(suite))
 })
+
+test('qualified browser launch enters loopback isolation and drops privileges',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ assert.ok(launcher.includes('sudo -n unshare --net -- /bin/bash -c'))
+ assert.ok(launcher.includes('/usr/sbin/ip link set lo up'))
+ assert.ok(launcher.includes('--clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i'))
+ assert.ok(launcher.includes('Chromium namespace or capability isolation failed'))
+ assert.ok(launcher.includes('ip -6 route show default'))
+ assert.ok(!launcher.includes('--no-sandbox'))
+})
