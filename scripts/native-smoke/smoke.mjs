@@ -1348,8 +1348,14 @@ try {
     if(!await js("return !!document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')"))await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','readability-reopen-subtitles')
     assert(await until("document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')&&[...document.querySelectorAll('.pch-slider-row')].some(l=>l.textContent.includes('Font Size'))"),'Actual subtitle controls did not reopen')
     assert(await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input');if(!s||Number(s.value)!==175)return false;s.focus();return document.activeElement===s"),'Exact enlarged slider did not restore real keyboard focus')
+    const waitFont091=async(size)=>{
+      const settled=await until(`(()=>{const sliders=[...document.querySelectorAll('.player-drawer[data-player-drawer="controls"] label.pch-slider-row')].filter(l=>l.querySelector('span')?.textContent==='Font Size').map(l=>l.querySelector('input[type="range"]'));const s=sliders[0],v=document.querySelector('video.player-video');return sliders.length===1&&s&&s===document.activeElement&&Number(s.value)===${size}&&v===window.__091CaptionSelection?.v&&v.style.getPropertyValue('--cue-font-size')===${JSON.stringify(size+'%')}})()`,3000)
+      if(!settled)note('091 font restore step failed',JSON.stringify({expected:size,actual:await js(`const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.querySelector('span')?.textContent==='Font Size')?.querySelector('input');const v=document.querySelector('video.player-video');return {value:s?.value,focused:s===document.activeElement,css:v?.style.getPropertyValue('--cue-font-size'),time:v?.currentTime}`)}))
+      assert.ok(settled,'Native caption range did not settle at '+size+'%')
+    }
     await pressKey('\uE011') // Home
-    for(let n=75;n<font;n+=5)await pressKey('\uE014') // ArrowRight
+    await waitFont091(75)
+    for(let n=80;n<=font;n+=5){await pressKey('\uE014');await waitFont091(n)} // ArrowRight
     const restored=await activeOwnedCue091(font+'%',unobstructed.time+.15)
     assert.ok(restored,'Exact owned active cue must remain visible at restored font size')
     note('091 real owned cue before removal',JSON.stringify({enlarged,restored}))
@@ -2834,6 +2840,13 @@ try {
       return sel
     }
     const rowAction=async(sel,label)=>assert.ok(await js(`const r=document.querySelector(arguments[0]);const a=[...r?.querySelectorAll('button')??[]].filter(b=>b.textContent.trim()===arguments[1]&&!b.disabled);if(a.length!==1)return false;a[0].click();return true`,sel,label), 'Exact recording row action missing: '+label)
+    const openCancelledDelete=async(sel,title,label)=>{
+      const before=diskRaw(), target=`${sel} button[aria-label=${JSON.stringify('Delete '+title)}]`
+      assert.ok(await until(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(target)})];return b.length===1&&!b[0].disabled&&b[0].textContent.trim()==='Delete'})()`,10000),'Exact cancelled recording Delete action not enabled: '+title)
+      await clickStableNative(target,label,{scroll:true})
+      assert.ok(await until(`(()=>{const d=document.querySelector('[aria-label="Confirm Delete Recording"]');return !!d&&d.textContent.includes(${JSON.stringify(title)})})()`,10000),'Exact cancelled recording delete dialog missing: '+title)
+      assert.equal(diskRaw(),before)
+    }
     note('dvr075 authored fixture',JSON.stringify({xmlSha,programmes,quota:config.maxStorageBytes}))
     assert.deepEqual(await nativeRead('dvr_get_config'),config)
     const info=await nativeRead('dvr_get_storage_info')
@@ -3014,6 +3027,7 @@ try {
     await waitNativeRow(second,secondId,'cancelled')
     await clickStableNative('.recordings-tabs button:nth-of-type(5)','dvr075-show-cancelled-explicit-schedule')
     secondSel=await waitCard(two,'cancelled')
+    await openCancelledDelete(secondSel,two.title,'dvr075-delete-cancelled-explicit')
     assert.ok(await clickText('[aria-label="Confirm Delete Recording"] button','Delete Permanently'))
     assert.ok(await until(`!document.querySelector(${JSON.stringify(secondSel)})&&!document.querySelector('[aria-label="Confirm Delete Recording"]')`,15000))
     assert.deepEqual(await nativeRead('dvr_get_recordings'),[])
@@ -3048,6 +3062,7 @@ try {
     await waitNativeRow(second,secondId,'cancelled')
     await clickStableNative('.recordings-tabs button:nth-of-type(5)','dvr075-show-cancelled-auto-match')
     const cancelledAuto=await waitCard(automatic,'cancelled')
+    await openCancelledDelete(cancelledAuto,automatic.title,'dvr075-delete-cancelled-auto')
     assert.ok(await clickText('[aria-label="Confirm Delete Recording"] button','Delete Permanently'))
     assert.ok(await until(`!document.querySelector(${JSON.stringify(cancelledAuto)})&&!document.querySelector('[aria-label="Confirm Delete Recording"]')`,15000))
     assert.deepEqual(await nativeRead('dvr_get_recordings'),[])

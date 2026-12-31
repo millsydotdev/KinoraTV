@@ -28,17 +28,18 @@ try {
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message))
  await page.addInitScript(({tv,touch,version})=>{
-   if (localStorage.getItem('kinora.version.v1')) return
-   localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored tour fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
-   localStorage.setItem('kinora.active_profile.v1','default')
-   localStorage.setItem('kinora.version.v1',version)
-   localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
-   localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
-   if(tv||touch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({
-     viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',
-     textSize:touch?'large':'standard',contextualGuidance:false,
-     ...(touch?{typography:{version:1,textScale:150}}:{}),
-   }))
+   if (!localStorage.getItem('kinora.version.v1')) {
+     localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored tour fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+     localStorage.setItem('kinora.active_profile.v1','default')
+     localStorage.setItem('kinora.version.v1',version)
+     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+     if(tv||touch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({
+       viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',
+       textSize:touch?'large':'standard',contextualGuidance:false,
+       ...(touch?{typography:{version:1,textScale:150}}:{}),
+     }))
+   }
    window.tourAdaptationInput=[]
    window.addEventListener('kinora:input-action',e=>{
      const {action,source,rawInput}=e.detail??{}
@@ -115,6 +116,7 @@ try {
  assert.equal(paused.status,'paused')
  assert.equal(paused.stepId,JSON.parse(before).stepId)
  assert.equal(new URL(page.url()).pathname,'/settings/appearance')
+ const trustedInput=await page.evaluate(()=>window.overlay204TrustedInput.filter(e=>e.trusted))
  if(adaptation){
    await page.goto(base+'/help')
    await hit(page.getByRole('button',{name:'Resume Appearance and accessibility tour',exact:true}))
@@ -123,13 +125,13 @@ try {
    assert.equal(JSON.parse(await read()).stepId,paused.stepId)
    assert.equal(JSON.parse(await read()).status,'in_progress')
    assert.deepEqual(await protectedBytes(),untouched)
+   assert.ok(await page.evaluate(()=>window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click')),'Resuming after navigation must retain actual trusted click evidence')
    if(process.env.KINORA_CAPTURE_DIR){
       mkdirSync(process.env.KINORA_CAPTURE_DIR,{recursive:true})
       await page.screenshot({path:path.join(process.env.KINORA_CAPTURE_DIR,`184-${adaptation}-resumed.png`),animations:'disabled'})
    }
  }
  assert.deepEqual(errors,[])
- const trustedInput=await page.evaluate(()=>window.overlay204TrustedInput.filter(e=>e.trusted))
  const trustedClicks=trustedInput.filter(e=>e.type==='click').length
  assert.ok(trustedClicks>=3,'Trusted clicks must open the tour, advance to the preview and open/dismiss its dialog')
  if(touch){

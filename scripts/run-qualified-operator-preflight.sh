@@ -169,7 +169,7 @@ NODE
   env -i PATH="$PATH" HOME="$run/home" TMPDIR="$run/home" LANG=C.UTF-8 \
     RUNNER_TEMP="$run" GITHUB_SHA="$expected" KINORA_NATIVE_DRIVER_BIN="$KINORA_NATIVE_DRIVER_BIN" \
     dbus-run-session -- xvfb-run -a -s '-screen 0 1600x960x24' bash scripts/native-smoke/ci.sh
-  grep -Fx "PASS: fresh, playback, Guide, podcast-credit-251, sleep-night-091, download-090 and dvr-075 native checks on $expected" "$run/kinora-native-smoke/evidence/receipt.txt"
+  grep -Fx "PASS: fresh, playback, Guide, podcast-credit-251, sleep-night-091, reader-258, download-090 and dvr-075 native checks on $expected" "$run/kinora-native-smoke/evidence/receipt.txt"
   ;;
  *) exit 2;;
 esac
