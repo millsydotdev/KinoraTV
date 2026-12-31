@@ -66,6 +66,12 @@ case "$mode" in
   # in this qualified checkout and retain exact input/output identities.
   run_browser npm run build
   sha256sum dist/index.html > "$run/dist-index.sha256"
+  # Match hosted CI: bind the entire compiled dist before any browser runs.
+  if [[ " $* " == *' hosted-ui '* ]]; then
+    mkdir "$run/hosted-ui"
+    find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$run/hosted-ui/dist-SHA256SUMS.txt"
+    test -s "$run/hosted-ui/dist-SHA256SUMS.txt"
+  fi
   printf '%s\n' "$expected" > "$run/commit.txt"
   for selected in "$@"; do
    case "$selected" in
@@ -125,7 +131,6 @@ NODE
    kill "$server"; wait "$server" || true; trap '/usr/bin/rm -rf -- "$browser_tmp"' EXIT
   fi
   if [[ " $* " == *' hosted-ui '* ]]; then
-   mkdir "$run/hosted-ui"
    run_browser KINORA_VISUAL_EVIDENCE="$run/hosted-ui" bash scripts/e2e/run-hosted-visual.sh
    # CI runs the P01 route operator as a separate required step after the
    # visual matrix. Keep that same mounted production-route witness in the
@@ -134,6 +139,9 @@ NODE
    run_browser KINORA_VISUAL_EVIDENCE="$run" \
      KINORA_226_HLS_DIR="$run/home/kinora-cast-203-hls" \
      bash scripts/e2e/run-p01-production-route-mount.sh
+  fi
+  if [[ " $* " == *' hosted-ui '* ]]; then
+    sha256sum --check --quiet "$run/hosted-ui/dist-SHA256SUMS.txt"
   fi
   sha256sum --check "$run/dist-index.sha256"
   ;;

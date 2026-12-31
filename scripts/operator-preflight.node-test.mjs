@@ -182,3 +182,14 @@ test('qualified browser socket scratch stays short and private while evidence re
  assert.ok(launcher.includes('"HOME=$run/home" "TMPDIR=$browser_tmp"'))
  assert.ok(launcher.includes("trap '/usr/bin/rm -rf -- \"$browser_tmp\"' EXIT"))
 })
+
+
+test('qualified local hosted visual operators bind every compiled dist byte before browser launch',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ const manifest='find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$run/hosted-ui/dist-SHA256SUMS.txt"'
+ const nonempty='test -s "$run/hosted-ui/dist-SHA256SUMS.txt"'
+ const build=launcher.indexOf('run_browser npm run build')
+ const launch=launcher.indexOf('run_browser KINORA_VISUAL_EVIDENCE="$run/hosted-ui"')
+ const check=launcher.indexOf('sha256sum --check --quiet "$run/hosted-ui/dist-SHA256SUMS.txt"')
+ assert.ok(build>=0 && build<launcher.indexOf(manifest) && launcher.indexOf(manifest)<launcher.indexOf(nonempty) && launcher.indexOf(nonempty)<launcher.indexOf('for selected in') && launcher.indexOf('for selected in')<launch && launch<check)
+})
