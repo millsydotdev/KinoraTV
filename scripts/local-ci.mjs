@@ -218,7 +218,7 @@ function verifyFullPrerequisites() {
     playwrightVersion: '1.55.0',
     cargo: toolVersion('cargo'),
     rustc: toolVersion('rustc'),
-    ffmpeg: toolVersion('ffmpeg'),
+    ffmpeg: toolVersion('ffmpeg', ['-version']),
     nativeDriver,
     nativeDriverSha256: createHash('sha256').update(readFileSync(nativeDriver)).digest('hex'),
     nativeDisposable: true,

@@ -81,3 +81,9 @@ test('resource budget respects container memory, CPU quota, and separate evidenc
     cpuCount: 8,
   }).join('\n'), /evidence disk/)
 })
+
+test('FFmpeg version probe uses its single-hyphen option', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./local-ci.mjs', import.meta.url), 'utf8')
+  assert.ok(source.includes("ffmpeg: toolVersion('ffmpeg', ['-version'])"))
+})
