@@ -228,6 +228,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
   const playlist = 'pl-replay-owned'
   const guide = 'gd-replay-owned'
   const secondaryGuide = 'gd-replay-secondary'
+  const publicationFor = id => { if (id === guide) return 'a'.repeat(32); if (id === secondaryGuide) return 'b'.repeat(32); throw Error('Unexpected authored Guide owner: ' + id) }
   const delayedGuide = scene === 'guide-delayed-063'
   const noRange = scene === 'nonseek-live-076'
   const guideRecordingBadges = scene === 'guide-dvr-markers-063'
@@ -422,7 +423,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
         }
         case 'fetch_playlist': return { channels: attempts ? (args.url===variantList?[seedB]:continuity?[seedA,stations[1]]:[seedA]) : stations, skipped: 0, duplicates: 0, warnings: [], host: 'fixture.invalid' }
         case 'load_guide':
-        case 'fetch_guide': return summary
+        case 'fetch_guide': return { ...summary, publication: publicationFor(args.id) }
         case 'guide_channels': return []
         case 'guide_programmes': {
           const ids = args.queries.flatMap((query) => query.ids)
@@ -431,7 +432,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if (guideRecordingBadges) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide: query.guide, loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
               programmes: args.from === day(0) ? query.ids.flatMap(id => id === 'rc-0'
                 ? dvrTitles.map(([title,start,stop]) => ({ ...programme(id,args.from),title,start:boot+start*60000,stop:boot+stop*60000,category:'Sports' }))
                 : [{ ...programme(id,args.from),title:'Unrelated news bulletin '+id,start:boot-30*60000,stop:boot+45*60000,category:'News' }]) : [],
@@ -448,7 +449,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
             }
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide: query.guide, loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
               programmes: args.from === day(0) ? query.ids.flatMap(id => {
                 const p = programme(id,args.from), minute = 60_000
                 if (id === 'rc-0') return [
@@ -464,7 +465,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
             entry.phase = 'ready'
             const date = new Date(args.from).toISOString().slice(0,10)
             return args.queries.map(query => ({
-              guide: query.guide, loaded: true,
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true,
               matches: query.ids.map(id => ({ id, channel: id })),
               programmes: query.ids.flatMap(id => [11,13].map(hour => ({
                 ...programme(id,args.from),
@@ -478,7 +479,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if (miniMidnight) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide: query.guide, loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
               programmes: query.ids.flatMap(id => {
                 const row = programme(id, args.from)
                 const n = id.slice(3)
@@ -494,7 +495,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if (noOwnerDates) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide: query.guide, loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true, matches: query.ids.map(id => ({ id, channel: id })),
               programmes: query.ids.map(id => ({
                 ...programme(id, args.from), start: args.from, stop: args.to,
                 title: 'Owned warm guide ' + new Date(args.from).toISOString().slice(0, 10) + ' ' + id,
@@ -519,7 +520,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
                 const answered = mixed && entry.slot === 2 && query.guide === secondaryGuide
                   ? query.ids.filter((id) => id !== 'rc-0') : query.ids
                 return {
-                  guide: query.guide, loaded: true,
+                  guide: query.guide, publication: publicationFor(query.guide), loaded: true,
                   matches: answered.map((id) => ({ id, channel: id })),
                   programmes: answered.filter((id) => !(mixed && entry.slot === 3 && id === 'rc-0')).map((id) => ({
                     ...programme(id, args.from), start: args.from, stop: args.to,
@@ -534,7 +535,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if (noRange) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide:query.guide, loaded:true,
+              guide:query.guide, publication:publicationFor(query.guide), loaded:true,
               matches:query.ids.map(id=>({id,channel:id})),
               programmes:args.from === day(0) ? query.ids.map(id=>({
                 ...programme(id,args.from), start:boot-15*60000, stop:boot+25*60000,
@@ -545,7 +546,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           if (continuity) {
             entry.phase = 'ready'
             return args.queries.map(query => ({
-              guide:query.guide, loaded:true,
+              guide:query.guide, publication:publicationFor(query.guide), loaded:true,
               matches:query.ids.map(id=>({id,channel:id})),
               programmes:args.from===day(0) ? query.ids.flatMap(id=>{
                 const known=programme(id,args.from)
@@ -564,7 +565,7 @@ function seedGuide({ version, videoRoute, tuneBRoute, scene, fixtureClock, longG
           return args.queries.map((query) => {
             const answered = result === 'omit' ? query.ids.filter((id) => id !== 'rc-5') : query.ids
             return {
-              guide: query.guide, loaded: true, matches: answered.map((id) => ({ id, channel: id })),
+              guide: query.guide, publication: publicationFor(query.guide), loaded: true, matches: answered.map((id) => ({ id, channel: id })),
               programmes: result === 'titles' || result === 'omit' ? answered.map((id) => programme(id, args.from)) : [],
             }
           })

@@ -193,7 +193,8 @@ try {
 
  // Actual native range keyboard ownership at the inherited receiver.
  await nav.press('ArrowRight')
- await expectRole('navigationSelection',40,'Custom')
+ assert.equal(await nav.getAttribute('step'),'1')
+ await expectRole('navigationSelection',36,'Custom')
  await expectRole('contentSelection',100,'Custom')
  await activateReset(reset('Reset Navigation selection to inherited'),nav,'pointer','03-pointer-role-reset')
  await expectRole('navigationSelection',35,'Inherited');await beforeToken(21)
