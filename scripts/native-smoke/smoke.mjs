@@ -2097,11 +2097,21 @@ try {
 
     if (playback076) {
       await go('/library?tab=local')
-      const scanCard = await until(`document.querySelector('.local-library-card .lib-name')?.textContent?.trim()==='Native Playback 076'`)
-      const scanButton = scanCard && await wd('POST', `${S}/element`, { using: 'xpath', value: `//div[contains(@class,'local-library-card')][.//h3[normalize-space(.)='Native Playback 076']]//button[normalize-space(.)='Scan Now']` })
+      const manageLink = 'a[href="/sources?section=local-folders"]'
+      assert.ok(await until('document.querySelectorAll('+JSON.stringify(manageLink)+').length===1 && document.querySelector('+JSON.stringify(manageLink)+').textContent.trim()==="Manage local folders in Sources"'), 'Library must expose the real Sources management link')
+      await pointerClickSel(manageLink)
+      const scanReady = "(()=>{const cards=[...document.querySelectorAll('.local-library-card')].filter(c=>c.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');const button=cards[0]?.querySelector('button[title=\"Scan folder for new and updated media files\"]');return location.pathname==='/sources' && new URLSearchParams(location.search).get('section')==='local-folders' && cards.length===1 && !!button && !button.disabled && button.textContent.trim()==='Scan Now'})()"
+      assert.ok(await until(scanReady), 'Exact native folder must expose an enabled Scan Now action on Sources')
+      const scanToast = "[...document.querySelectorAll('.toasts .toast')].some(e=>/Scan complete: [0-9]+ indexed, [0-9]+ removed[.]/.test(e.textContent))"
+      assert.equal(await js('return '+scanToast), false, 'No pre-existing scan completion toast may satisfy this check')
+      const scanButton = await wd('POST', `${S}/element`, { using: 'xpath', value: "//div[contains(@class,'local-library-card')][.//h3[normalize-space(.)='Native Playback 076']]//button[not(@disabled)][normalize-space(.)='Scan Now']" })
       const scanButtonId = scanButton?.['element-6066-11e4-a52e-4f735466cecf'] ?? scanButton?.ELEMENT
       assert.ok(scanButtonId, 'Exact disposable local library must expose its Scan Now action')
       await wd('POST', `${S}/element/${scanButtonId}/click`, {})
+      assert.ok(await until(scanToast, 30000), 'Real native folder scan must confirm a successful receipt')
+      assert.ok(await until('('+scanReady+') && '+"(()=>{const c=[...document.querySelectorAll('.local-library-card')].find(e=>e.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');return !!c && !c.querySelector('[role=alert]') && [...c.querySelectorAll('p.muted')].some(p=>/^[0-9]+ movies? indexed[.] Rescan after adding new files[.]$/.test(p.textContent.trim()))})()", 30000), 'Exact native folder must settle with a confirmed index and no scan error')
+      await capture('playback-076-local-scan-complete.png')
+      await go('/library?tab=local')
       const playReady = await until(`(()=>{const card=[...document.querySelectorAll('.local-movie-card')].find(e=>e.querySelector('.movie-title')?.textContent?.trim()==='Fixture Local VOD');return card?.querySelector('a[title="Play Fixture Local VOD"]')?.getAttribute('href')??null})()`, 30000)
       assert.ok(playReady, 'Native local scan must index the authored VOD fixture before Play is offered')
       const localVODRoute = new URL(playReady, 'http://fixture.invalid').pathname
