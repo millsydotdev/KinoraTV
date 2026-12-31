@@ -107,11 +107,21 @@ NODE
   if [[ " $* " == *' hosted-ui '* ]]; then
    mkdir "$run/hosted-ui"
    run_browser KINORA_VISUAL_EVIDENCE="$run/hosted-ui" bash scripts/e2e/run-hosted-visual.sh
+   # CI runs the P01 route operator as a separate required step after the
+   # visual matrix. Keep that same mounted production-route witness in the
+   # explicit local qualified path, using only the HLS fixture authored above.
+   mkdir "$run/p01-route-mount"
+   run_browser KINORA_VISUAL_EVIDENCE="$run" \
+     KINORA_226_HLS_DIR="$run/home/kinora-cast-203-hls" \
+     bash scripts/e2e/run-p01-production-route-mount.sh
   fi
   sha256sum --check "$run/dist-index.sha256"
   ;;
  native)
   [[ "$#" == 0 ]]
+  if [[ "${KINORA_LOCAL_CI_RESOURCE_GUARDS:-0}" == 1 ]]; then
+   node scripts/local-ci.mjs --check-resources
+  fi
   # Exactly the existing hosted fixture-only runtime chain on a dedicated
   # Linux runner. The operator must explicitly supply the verified driver and
   # already-authorized passwordless namespace prerequisites; no sudo setup.

@@ -96,7 +96,7 @@ async function waitFor(check, label, timeoutMs = 20_000) {
 let cdp
 let session
 const errors = []
-let safeAreaEvidence
+const safeAreaCases = []
 
 try {
   await waitFor(async () => fetch(origin).then((response) => response.ok, () => false), 'verified production preview')
@@ -241,7 +241,7 @@ try {
       return result
     })()`)
     assert.deepEqual(measuredInsets, requestedInsets, `${viewport.label}: browser env() must report requested safe-area insets`)
-    if (viewport.safeInsets) safeAreaEvidence = { requestedInsets, measuredInsets }
+    if (viewport.safeInsets) safeAreaCases.push({ viewport: viewport.label, requestedInsets, measuredInsets })
     await evaluate('document.querySelector(\'[data-testid="player-control-hub-btn"]\').focus()')
     await observeEntrance('.pch-head [data-autofocus]', '.player-drawer')
     await key('Enter', 'Enter', 13)
@@ -442,7 +442,7 @@ try {
     return result
   })()`)
   assert.deepEqual(clearedInsets, ZERO_INSETS, 'Safe-area override must be cleared before the operator exits')
-  console.log(JSON.stringify({ overlayFamily: 'player-safe-area', classification: 'supported', viewport: '375x812', ...safeAreaEvidence, clearedInsets }))
+  console.log(JSON.stringify({ overlayFamily: 'player-safe-area', classification: 'supported', cases: safeAreaCases, clearedInsets }))
 
   assert.deepEqual(errors, [], `Browser errors encountered: ${errors.join('; ')}`)
   const trustedInput = await evaluate(`(()=>{

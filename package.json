@@ -46,7 +46,9 @@
     "docker:down": "docker compose down",
     "docker:web": "docker compose up web",
     "docker:test": "docker compose run --rm test",
-    "ci": "bash scripts/ci-local.sh"
+    "ci": "npm run ci:local",
+    "ci:local": "node scripts/local-ci.mjs full",
+    "ci:local:fast": "node scripts/local-ci.mjs fast"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",

@@ -132,9 +132,11 @@ assert.ok(playerInputLine && playerInputLine.count > 0 && playerInputLine.enterO
   'Player operator must return actual trusted Enter, Escape, and submenu input evidence')
 const playerSafeAreaLine = playerLines.find(value => value?.overlayFamily === 'player-safe-area')
 assert.deepEqual(playerSafeAreaLine, {
-  overlayFamily: 'player-safe-area', classification: 'supported', viewport: '375x812',
-  requestedInsets: { top: 42, right: 18, bottom: 28, left: 12 },
-  measuredInsets: { top: 42, right: 18, bottom: 28, left: 12 },
+  overlayFamily: 'player-safe-area', classification: 'supported',
+  cases: [
+    { viewport: '375x812-safe-area', requestedInsets: { top: 42, right: 18, bottom: 28, left: 12 }, measuredInsets: { top: 42, right: 18, bottom: 28, left: 12 } },
+    { viewport: '375x812-asymmetric-safe-area', requestedInsets: { top: 42, right: 28, bottom: 28, left: 24 }, measuredInsets: { top: 42, right: 28, bottom: 28, left: 24 } },
+  ],
   clearedInsets: { top: 0, right: 0, bottom: 0, left: 0 },
 }, 'Player receipt must prove real nonzero env() insets and explicit clear/restore')
 const playerScreenshots = []
@@ -146,7 +148,8 @@ for (const name of (await readdir(playerDir)).sort()) {
 }
 assert.deepEqual(playerScreenshots.map(item => item.file), [
   'player-control-hub-1024x768.png', 'player-control-hub-1440x900.png',
-  'player-control-hub-375x812-safe-area.png', 'player-control-hub-375x812.png', 'player-control-hub-720x450.png',
+  'player-control-hub-375x812-asymmetric-safe-area.png', 'player-control-hub-375x812-safe-area.png',
+  'player-control-hub-375x812.png', 'player-control-hub-720x450.png',
   'player-control-hub-audio-375x812.png',
 ])
 

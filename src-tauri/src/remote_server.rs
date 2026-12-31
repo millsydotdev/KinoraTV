@@ -1501,7 +1501,19 @@ impl RemoteServerManager {
         token: Option<&str>,
         required: &[DeviceCapability],
     ) -> Result<(OwnedRwLockReadGuard<()>, TrustedDevice), CastDispatchRefusal> {
-        let guard = self.device_command_lock(device_id).await.read_owned().await;
+        let dispatch_lock = self.device_command_lock(device_id).await;
+        // Reject a device already entering revocation before joining the fair
+        // read/write queue. A queued writer must not make a new unauthorized
+        // admission wait behind in-flight work; the post-lock check below is
+        // still authoritative for revocation that races this preflight.
+        {
+            let state = self.inner.lock().await;
+            if state.revoking_devices.contains(device_id) {
+                return Err(CastDispatchRefusal::Unauthorized);
+            }
+            current_cast_dispatch_owner(&state.trusted_devices, device_id, token, required)?;
+        }
+        let guard = dispatch_lock.read_owned().await;
         let owner = {
             let state = self.inner.lock().await;
             if state.revoking_devices.contains(device_id) {
@@ -8827,11 +8839,14 @@ mod tests {
             )
             .await
             .unwrap();
-        let (first_read, _profile_read, _device_read) = manager
+        let (first_read, profile_read, device_read) = manager
             .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &a1)
             .await
             .unwrap();
         assert_eq!(first_read.watchlist, vec!["movie:a".to_string()]);
+        // The response payload is consumed; release response fences before rebinding.
+        drop(device_read);
+        drop(profile_read);
         let event_guard = manager
             .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1)
             .await
@@ -8855,11 +8870,14 @@ mod tests {
             .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &a1)
             .await
             .is_err());
-        let (b_read, _profile_read, _device_read) = manager
+        let (b_read, profile_read, device_read) = manager
             .read_client_sync_library_for_device("scope-device", Some("fixture-only"), &b)
             .await
             .unwrap();
         assert!(b_read.watchlist.is_empty());
+        // The response payload is consumed; release response fences before publishing.
+        drop(device_read);
+        drop(profile_read);
         let event_guard = manager
             .admit_client_sync_event_for_device("scope-device", Some("fixture-only"), &b)
             .await
@@ -9861,8 +9879,9 @@ mod tests {
         assert_eq!(manager.stream_proxy.session_owner(&opened_stream.session_key).as_deref(), Some(snapshot.id.as_str()),
             "proxy cleanup waits for admitted device work instead of invalidating the session early");
 
-        // The second request captured a valid token before waiting. Queue it
-        // behind revoke so it must revalidate after its asynchronous wait.
+        // This request carries a token captured before revocation, but starts
+        // after the revoking marker is visible. It must be rejected before it
+        // can join the fair read queue behind the pending revoke writer.
         let waiting_manager = manager.clone();
         let waiting_id = snapshot.id.clone();
         let waiting_token = paired.token.clone();
@@ -9899,6 +9918,59 @@ mod tests {
             CastDispatchRefusal::Unauthorized
         );
         assert!(!manager.is_device_active(&snapshot.id).await);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn device_command_admission_rechecks_revocation_after_queue_wait() {
+        use std::future::Future;
+        use std::sync::Arc;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct NoopWake;
+        impl Wake for NoopWake {
+            fn wake(self: Arc<Self>) {}
+        }
+
+        let manager = RemoteServerManager::new(None);
+        let pin = manager.inner.lock().await.pairing_pin.clone();
+        let paired = handle_pair_request(
+            &manager,
+            &format!(r#"{{"pin":"{pin}","deviceName":"Queued admission fixture","deviceType":"aiagent"}}"#),
+            "192.0.2.206".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        let required = [DeviceCapability::AiAgent, DeviceCapability::RemoteControl];
+        let snapshot = get_device_by_token(&manager, Some(&paired.token))
+            .await
+            .expect("paired command owner");
+
+        // Hold the write fence so the admission can pass its initial owner
+        // preflight, then wait before the authoritative post-lock check.
+        let dispatch_lock = manager.device_command_lock(&snapshot.id).await;
+        let write_guard = dispatch_lock.write_owned().await;
+        let mut admission =
+            Box::pin(manager.admit_device_command(&snapshot.id, Some(&paired.token), &required));
+        let waker = Waker::from(Arc::new(NoopWake));
+        let mut context = Context::from_waker(&waker);
+        assert!(
+            matches!(admission.as_mut().poll(&mut context), Poll::Pending),
+            "valid admission passes preflight and waits on the held write fence"
+        );
+
+        manager
+            .inner
+            .lock()
+            .await
+            .revoking_devices
+            .insert(snapshot.id.clone());
+        drop(write_guard);
+
+        let result = tokio::time::timeout(Duration::from_secs(1), admission)
+            .await
+            .expect("queued admission resumes after the fence is released");
+        assert!(matches!(result, Err(CastDispatchRefusal::Unauthorized)));
     }
 
     #[tokio::test]
@@ -10682,7 +10754,9 @@ mod tests {
             .is_err());
         drop(in_flight_fences);
         let next = rebind.await.unwrap().unwrap();
-        assert_ne!(a.binding_generation, next.binding_generation);
+        assert_eq!(a.binding_generation, next.binding_generation);
+        assert_eq!(next.profile_id, "profile-b");
+        assert!(next.epoch > a.epoch);
         let (subscriber_device, subscriber_token, captured_principal) =
             manager.client_sync_sse_admission(31).await.unwrap();
         assert_eq!(subscriber_device, "sync-a");
