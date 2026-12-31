@@ -14,7 +14,8 @@ async function makeScenario(t) {
   const audioDir = join(root, 'audio-251')
   mkdirSync(audioDir, { mode: 0o700 })
   chmodSync(audioDir, 0o700)
-  const socketDir = mkdtempSync(join(tmpdir(), 'kinora-pulse-'))
+  // Match the production short socket root even under a long qualified TMPDIR.
+  const socketDir = mkdtempSync('/tmp/kinora-pulse-')
   chmodSync(socketDir, 0o700)
   const socketPath = join(socketDir, 'native')
   const server = net.createServer()
