@@ -39,7 +39,7 @@ const routeRecords=plan.route_records.filter(item=>item.disposition!=='exclude_p
 const require=createRequire(process.env.PW_REQUIRE??path.resolve('package.json'))
 const {chromium}=require('playwright-core')
 assert.ok(process.env.KINORA_CHROMIUM,'hosted Chrome binary path is required')
-const browser=await chromium.launch({headless:true,executablePath:process.env.KINORA_CHROMIUM})
+const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.env.KINORA_CHROMIUM})
 const results=[],settingsSectionResults=[],pageErrors=[]
 const evidenceDir=process.env.KINORA_E2E_EVIDENCE_DIR
 if(evidenceDir)mkdirSync(evidenceDir,{recursive:true})

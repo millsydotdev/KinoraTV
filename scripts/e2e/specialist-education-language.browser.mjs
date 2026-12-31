@@ -29,7 +29,7 @@ assert.ok(fixture.has('A-master.m3u8')&&fixture.has('A-video.m3u8')&&fixture.has
 const req=createRequire(path.resolve(root,process.env.KINORA_BROWSER_PACKAGE??'../browser-tools/package.json'))
 const {chromium}=req('playwright-core'), packed=process.env.KINORA_CHROMIUM?null:req('@sparticuz/chromium')
 const binary=packed?.default??packed
-const browser=await chromium.launch({headless:true,args:binary?.args.filter(arg=>arg!=='--single-process'),executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath()})
+const browser=await chromium.launch({headless:true,chromiumSandbox:Boolean(process.env.KINORA_CHROMIUM),args:binary?.args.filter(arg=>arg!=='--single-process'),executablePath:process.env.KINORA_CHROMIUM??await binary.executablePath()})
 const streamPath='/__kinora_226_authored_lesson__/'
 const file=origin+streamPath+'A-master.m3u8'
 const opaque="d".repeat(32),streamOwner='http://kstream.localhost',streamHandle=streamOwner+'/'+opaque

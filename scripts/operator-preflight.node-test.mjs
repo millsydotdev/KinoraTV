@@ -158,10 +158,20 @@ test('release verifier dependencies select the combined Vitest fixture',()=>{
 
 test('qualified browser launch enters loopback isolation and drops privileges',()=>{
  const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
- assert.ok(launcher.includes('sudo -n unshare --net -- /bin/bash -c'))
+ assert.ok(launcher.includes('/usr/bin/sudo -n /usr/bin/unshare --net -- /usr/bin/env -u BASH_ENV -u ENV /bin/bash -p -c'))
  assert.ok(launcher.includes('/usr/sbin/ip link set lo up'))
+  assert.ok(launcher.includes('uid="${SUDO_UID:?}"; gid="${SUDO_GID:?}"'))
+  assert.ok(launcher.includes('[[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ && "$uid" == "$1" && "$gid" == "$2" ]]'))
  assert.ok(launcher.includes('--clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i'))
  assert.ok(launcher.includes('Chromium namespace or capability isolation failed'))
  assert.ok(launcher.includes('ip -6 route show default'))
  assert.ok(!launcher.includes('--no-sandbox'))
+})
+
+test('qualified real browser operators explicitly preserve Chromium sandbox',()=>{
+ const sources=['guide-catch-up','download-cleanup-090-current','p01-production-route-mount','specialist-education-language']
+ for(const name of sources){
+  const source=readFileSync(new URL('./e2e/'+name+'.browser.mjs',import.meta.url),'utf8')
+  assert.match(source,/chromiumSandbox:\s*(true|Boolean\(process\.env\.KINORA_CHROMIUM\))/)
+ }
 })

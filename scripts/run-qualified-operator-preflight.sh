@@ -25,7 +25,7 @@ if [[ "$mode" == browser ]]; then
     for name in FONTCONFIG_FILE FONTCONFIG_PATH; do
       if [[ -n "${!name:-}" ]]; then browser_launch_env+=("$name=${!name}"); fi
     done
-    sudo -n unshare --net -- /bin/bash -c 'set -e; /usr/sbin/ip link set lo up; uid="$1"; gid="$2"; shift 2; exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i "$@"' kinora-browser "$(id -u)" "$(id -g)" "${browser_launch_env[@]}" /bin/bash "$root/scripts/run-qualified-operator-preflight.sh" "$mode" "$expected" "$@"
+    /usr/bin/sudo -n /usr/bin/unshare --net -- /usr/bin/env -u BASH_ENV -u ENV /bin/bash -p -c 'set -e; uid="${SUDO_UID:?}"; gid="${SUDO_GID:?}"; [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ && "$uid" == "$1" && "$gid" == "$2" ]]; shift 2; /usr/sbin/ip link set lo up; exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i "$@"' kinora-browser "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "${browser_launch_env[@]}" /bin/bash "$root/scripts/run-qualified-operator-preflight.sh" "$mode" "$expected" "$@"
     exit $?
   fi
 fi

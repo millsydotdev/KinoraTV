@@ -4122,7 +4122,7 @@ let browser
 try {
   browser = await chromium.launch({
     executablePath: process.env.KINORA_CHROMIUM ?? await binary.executablePath(),
-    args: binary?.args, headless: true,
+    args: binary?.args, headless: true, chromiumSandbox: Boolean(process.env.KINORA_CHROMIUM),
   })
   for (const scene of scenes) {
     for (const [width, height] of sizes) {
