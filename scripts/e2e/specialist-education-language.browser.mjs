@@ -7,6 +7,7 @@ import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {profileSnapshotUnchanged,profileStateSha256} from './education-language-profile-binding.mjs'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const stamp=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()
 assert.equal(stamp,process.env.KINORA_E2E_EXPECTED_SHA)
@@ -54,6 +55,16 @@ try{
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
   const page=await ctx.newPage(), captures=[],network=[],foreign=[],faults=[],popups=[]
   const key=profile==='child'?'curated-child':'default'
+  const profileSnapshot=()=>page.evaluate(({key,stateKey})=>({
+   activeProfileId:localStorage.getItem('kinora.active_profile.v1'),
+   profiles:localStorage.getItem('kinora.profiles.v1'),
+   defaultState:localStorage.getItem(stateKey),
+   childState:localStorage.getItem(stateKey+'.curated-child'),
+   defaultPreferences:localStorage.getItem('kinora.prefs.v2'),
+   childPreferences:localStorage.getItem('kinora.prefs.v2.curated-child'),
+   defaultOnboarding:localStorage.getItem('kinora.onboarding.v2'),
+   childOnboarding:localStorage.getItem('kinora.onboarding.v2.curated-child'),
+  }),{key,stateKey})
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>faults.push(e.message))
   page.on('popup',p=>popups.push(p.url()))
@@ -63,7 +74,7 @@ try{
   const shot=async state=>{
    const filename=width+'-'+style+'-'+profile+'-'+state+'.png'
    const bytes=await page.screenshot({path:path.join(output,filename),animations:'disabled'})
-   captures.push({state,filename,sha256:hash(bytes)})
+   captures.push({state,filename,sha256:hash(bytes),profileId:key,profileStateSha256:profileStateSha256(await profileSnapshot())})
   }
   const noSpill=async()=>{
    await page.evaluate(()=>document.fonts.ready)
@@ -139,8 +150,8 @@ try{
    },{origin,style,profile,key,stateKey,file,streamHandle,headline,disabledTitle,omittedTitle,version})
    await page.goto(origin+'/')
    await page.waitForFunction(mode=>document.documentElement.dataset.materialStyle===mode,style==='classic'?'solid':'optical')
-   const snapshot=()=>page.evaluate(key=>[localStorage.getItem(key),localStorage.getItem(key+'.curated-child'),localStorage.getItem('kinora.active_profile.v1')],stateKey)
-   const before=await snapshot()
+   const before=await profileSnapshot()
+   assert.equal(before.activeProfileId,key,'the synthetic active profile must match this scene')
    await go('Education','/education')
    const lessons=main.getByRole('region',{name:'My lessons',exact:true})
    await lessons.waitFor()
@@ -209,11 +220,14 @@ try{
     assert.equal(network.length,beforePortal,'A directory route may not request an authored playback fixture')
     language=true
    }
-   assert.deepEqual(await snapshot(),before)
+   const after=await profileSnapshot()
+   assert.equal(profileSnapshotUnchanged(before,after),true,'both default and child profile buckets must remain unchanged throughout this scene')
    assert.deepEqual(popups,[])
    assert.deepEqual(foreign,[])
    assert.deepEqual(faults,[])
-   reports.push({...scene,language,captures,lessonNetwork:network,nativeBridgeFixture:profile==='owner',profileDataUnchanged:true})
+   const stateSha=profileStateSha256(before)
+   assert.ok(captures.every(capture=>capture.profileId===key&&capture.profileStateSha256===stateSha),'every screenshot must bind to the unchanged synthetic active-profile state')
+   reports.push({...scene,language,captures,lessonNetwork:network,nativeBridgeFixture:profile==='owner',profileDataUnchanged:true,profileBinding:{syntheticFixture:true,activeProfileId:key,stateSha256:stateSha,unchangedDuringScene:true}})
   } catch(error){
    await shot('failure').catch(()=>{})
    failures.push({...scene,route:page.url(),error:error.stack??String(error),foreign,faults,network,captures})

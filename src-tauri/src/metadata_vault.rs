@@ -761,6 +761,7 @@ mod tests {
         dir
     }
 
+    // Synthetic fixed-length provider-key fixtures for this vault round-trip test only.
     #[test]
     fn metadata_vault_roundtrip_and_metadata_clear() {
         let dir = temp_dir("roundtrip");
@@ -768,8 +769,8 @@ mod tests {
         assert_eq!(vault.load(), MetadataCredentials::default());
 
         let creds = MetadataCredentials {
-            tmdb_api_key: "tmdb-secret-123".into(),
-            tvdb_api_key: "tvdb-secret-456".into(),
+            tmdb_api_key: "test-tmdb-key01".into(),
+            tvdb_api_key: "test-tvdb-key01".into(),
             tvdb_pin: "pin-789".into(),
             opensubtitles_api_key: "os-secret-321".into(),
             ..Default::default()
@@ -782,8 +783,8 @@ mod tests {
 
         // Verify file on disk does not contain plaintext key
         let raw = fs::read_to_string(dir.join("sources").join(VAULT_FILE)).unwrap();
-        assert!(!raw.contains("tmdb-secret-123"));
-        assert!(!raw.contains("tvdb-secret-456"));
+        assert!(!raw.contains("test-tmdb-key01"));
+        assert!(!raw.contains("test-tvdb-key01"));
         assert!(!raw.contains("os-secret-321"));
 
         fresh.save_metadata(MetadataCredentials::default()).unwrap();

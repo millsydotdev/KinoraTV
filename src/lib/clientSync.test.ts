@@ -587,17 +587,18 @@ describe('clientSyncManager', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  // Synthetic fixed-length fixture only; never use a real session credential here.
   it('opens and closes a proxied stream session on the server without exposing upstream URLs', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/test-session-fixture-00000000000/fedcba9876543210fedcba9876543210'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         ok: true,
         channelId: 'ch-1',
-        sessionKey: '0123456789abcdef0123456789abcdef',
-        proxyPath: '/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210',
+        sessionKey: 'test-session-fixture-00000000000',
+        proxyPath: '/api/stream/h/test-session-fixture-00000000000/fedcba9876543210fedcba9876543210',
         streamUrl: proxyUrl,
         format: 'hls',
       }),
@@ -606,7 +607,7 @@ describe('clientSyncManager', () => {
 
     const opened = await clientSyncManager.openServerStream('ch-1')
     expect(opened?.streamUrl).toBe(proxyUrl)
-    expect(opened?.sessionKey).toBe('0123456789abcdef0123456789abcdef')
+    expect(opened?.sessionKey).toBe('test-session-fixture-00000000000')
     expect(opened?.format).toBe('hls')
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://192.168.1.50:5198/api/stream/open',
@@ -622,12 +623,12 @@ describe('clientSyncManager', () => {
     const resolvedUrl = await clientSyncManager.resolveStreamUrl('ch-1')
     expect(resolvedUrl).toBe(proxyUrl)
 
-    await clientSyncManager.closeServerStream('0123456789abcdef0123456789abcdef')
+    await clientSyncManager.closeServerStream('test-session-fixture-00000000000')
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://192.168.1.50:5198/api/stream/close',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ sessionKey: '0123456789abcdef0123456789abcdef' }),
+        body: JSON.stringify({ sessionKey: 'test-session-fixture-00000000000' }),
       })
     )
   })
@@ -635,14 +636,14 @@ describe('clientSyncManager', () => {
   it('opens proxied media stream without exposing bearer tokens in browser artwork URLs', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/test-session-fixture-00000000000/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         ok: true,
         mediaId: 'mov-1',
-        sessionKey: '0123456789abcdef0123456789abcdef',
-        proxyPath: '/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        sessionKey: 'test-session-fixture-00000000000',
+        proxyPath: '/api/stream/h/test-session-fixture-00000000000/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         streamUrl: proxyUrl,
         format: 'direct',
       }),

@@ -93,9 +93,15 @@ function merge226Evidence(inventory, report) {
   const key = (scene) => `${scene.width}-${scene.profile}`
   const educationExpected = new Set(['1440-owner', '390-owner', '1440-empty', '390-child'])
   const languageExpected = new Set(['1440-owner', '390-owner', '1440-empty'])
+  const expectedProfileId = (scene) => scene.profile === 'child' ? 'curated-child' : 'default'
   const goodScene = (scene) => Array.isArray(scene.captures) && scene.captures.length > 0 &&
     scene.captures.every((capture) => capture && typeof capture.filename === 'string' && capture.filename.length > 0 && /^[0-9a-f]{64}$/.test(capture.sha256 ?? '')) &&
-    scene.profileDataUnchanged === true
+    scene.profileDataUnchanged === true &&
+    scene.profileBinding?.syntheticFixture === true &&
+    scene.profileBinding.activeProfileId === expectedProfileId(scene) &&
+    /^[0-9a-f]{64}$/.test(scene.profileBinding.stateSha256 ?? '') &&
+    scene.profileBinding.unchangedDuringScene === true &&
+    scene.captures.every((capture) => capture.profileId === scene.profileBinding.activeProfileId && capture.profileStateSha256 === scene.profileBinding.stateSha256)
   const educationScenes = report.reports.filter(goodScene)
   const educationKeys = new Set(educationScenes.map(key))
   const hasEducation = educationExpected.size === educationScenes.length && [...educationExpected].every((item) => educationKeys.has(item))
@@ -107,7 +113,7 @@ function merge226Evidence(inventory, report) {
     operator: operator226,
     reportSha: report.stamp,
     scenarioCount: sceneCount,
-    scope: 'source-matched Chromium evidence only; owner/visual acceptance remains separate',
+    scope: 'source-matched Chromium evidence from disposable synthetic profiles only; real-profile, owner, and visual acceptance remain separate',
   })
   return {
     '/education': hasEducation ? observed('/education', educationScenes.length) : { status: 'partial', operator: operator226, reportSha: report.stamp, scenarioCount: educationScenes.length, expectedScenarios: [...educationExpected] },

@@ -6,6 +6,13 @@ const test = require('node:test')
 
 const operator = import('./p01-production-inventory.mjs')
 const receiptFields = { staticRouteEntryCount: 45, indexSha256: 'a'.repeat(64), authoredManifestSha256: 'b'.repeat(64) }
+const profileScene = (width, profile, language, filename, digest) => {
+  const profileId = profile === 'child' ? 'curated-child' : 'default'
+  return {
+    width, profile, language, captures: [{ filename, sha256: 'a'.repeat(64), profileId, profileStateSha256: digest }], profileDataUnchanged: true,
+    profileBinding: { syntheticFixture: true, activeProfileId: profileId, stateSha256: digest, unchangedDuringScene: true },
+  }
+}
 const specialistOperatorSource = fs.readFileSync(path.join(__dirname, 'e2e/specialist-education-language.browser.mjs'), 'utf8')
 const runtimeResult = (route, index = 0) => ({
   routePattern: route.path,
@@ -91,10 +98,10 @@ test('#226 report joins only the two existing routes and only on exact SHA with 
   assert.equal(absent['/language'].status, 'pending')
 
   const reports = [
-    { width: 1440, profile: 'owner', language: true, captures: [{ filename: 'owned-fold.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 390, profile: 'owner', language: true, captures: [{ filename: 'owned-fold.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 1440, profile: 'empty', language: true, captures: [{ filename: 'empty-lesson-library.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 390, profile: 'child', language: false, captures: [{ filename: 'child-restricted-lessons.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
+    profileScene(1440, 'owner', true, 'owned-fold.png', 'd'.repeat(64)),
+    profileScene(390, 'owner', true, 'owned-fold.png', 'd'.repeat(64)),
+    profileScene(1440, 'empty', true, 'empty-lesson-library.png', 'e'.repeat(64)),
+    profileScene(390, 'child', false, 'child-restricted-lessons.png', 'c'.repeat(64)),
   ]
   const matched = merge226Evidence(inventory, { stamp: inventory.snapshot.commit, failures: [], reports, ...receiptFields })
   assert.equal(matched['/education'].status, 'observed')
@@ -114,6 +121,8 @@ test('#226 report joins only the two existing routes and only on exact SHA with 
   assert.equal(failed['/education'].status, 'failed')
   const malformedCapture = merge226Evidence(inventory, { stamp: inventory.snapshot.commit, failures: [], reports: reports.map((scene, index) => index === 0 ? { ...scene, captures: [{ filename: 'missing-hash.png' }] } : scene), ...receiptFields })
   assert.equal(malformedCapture['/education'].status, 'partial')
+  const mismatchedProfile = merge226Evidence(inventory, { stamp: inventory.snapshot.commit, failures: [], reports: reports.map((scene, index) => index === 0 ? { ...scene, captures: [{ ...scene.captures[0], profileStateSha256: 'f'.repeat(64) }] } : scene), ...receiptFields })
+  assert.equal(mismatchedProfile['/education'].status, 'partial')
 })
 
 test('general route witness joins 42 routes when #226 owns Education and Language', async () => {
@@ -121,10 +130,10 @@ test('general route witness joins 42 routes when #226 owns Education and Languag
   const inventory = buildProductionInventory()
   inventory.snapshot.commit = 'a'.repeat(40) // synthetic receipt fixture
   const lesson = { stamp: inventory.snapshot.commit, failures: [], reports: [
-    { width: 1440, profile: 'owner', language: true, captures: [{ filename: 'owned.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 390, profile: 'owner', language: true, captures: [{ filename: 'owned.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 1440, profile: 'empty', language: true, captures: [{ filename: 'empty.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
-    { width: 390, profile: 'child', language: false, captures: [{ filename: 'child.png', sha256: 'a'.repeat(64) }], profileDataUnchanged: true },
+    profileScene(1440, 'owner', true, 'owned.png', 'd'.repeat(64)),
+    profileScene(390, 'owner', true, 'owned.png', 'd'.repeat(64)),
+    profileScene(1440, 'empty', true, 'empty.png', 'e'.repeat(64)),
+    profileScene(390, 'child', false, 'child.png', 'c'.repeat(64)),
   ], ...receiptFields }
   const lessonOnly = mergeRouteMountEvidence(inventory, null, lesson)
   assert.equal(lessonOnly.evidence['/education'].status, 'observed')

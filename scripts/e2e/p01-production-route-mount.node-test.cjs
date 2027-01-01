@@ -10,12 +10,14 @@ const plan = JSON.parse(fs.readFileSync(path.join(__dirname, 'p01-production-rou
 const inventoryOperator = import('../p01-production-inventory.mjs')
 const verifier = import('./verify-p01-production-route-mount.mjs')
 const browserOperatorSource = fs.readFileSync(path.join(__dirname, 'p01-production-route-mount.browser.mjs'), 'utf8')
+const specialistOperatorSource = fs.readFileSync(path.join(__dirname, 'specialist-education-language.browser.mjs'), 'utf8')
+const profileBinding = import('./education-language-profile-binding.mjs')
 
-function captureFile(root, filename, content) {
+function captureFile(root, filename, content, receipt = {}) {
   fs.mkdirSync(root, { recursive: true })
   const bytes = Buffer.from(content)
   fs.writeFileSync(path.join(root, filename), bytes)
-  return { filename, sha256: createHash('sha256').update(bytes).digest('hex') }
+  return { filename, sha256: createHash('sha256').update(bytes).digest('hex'), ...receipt }
 }
 
 function reportFor(inventory, report226 = null, captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kinora-p01-route-test-'))) {
@@ -116,6 +118,33 @@ test('Movies Sort witness chooses a different option and waits for both DOM and 
   assert.ok(chooseAt >= 0 && selectAt > chooseAt && settleAt > selectAt && verifyDomAt > settleAt && verifyUrlAt > verifyDomAt, 'Sort must choose a non-current value, select it, wait for matching DOM and URL state, then assert both')
 })
 
+test('#226 binds every screenshot to unchanged disposable profile state', () => {
+  assert.match(specialistOperatorSource, /profileSnapshot=\(\)=>page\.evaluate/)
+  assert.match(specialistOperatorSource, /defaultState:localStorage\.getItem\(stateKey\)/)
+  assert.match(specialistOperatorSource, /childState:localStorage\.getItem\(stateKey\+'\.curated-child'\)/)
+  assert.match(specialistOperatorSource, /defaultPreferences:localStorage\.getItem\('kinora\.prefs\.v2'\)/)
+  assert.match(specialistOperatorSource, /defaultOnboarding:localStorage\.getItem\('kinora\.onboarding\.v2'\)/)
+  assert.match(specialistOperatorSource, /captures\.push\(\{state,filename,sha256:hash\(bytes\),profileId:key,profileStateSha256:profileStateSha256\(await profileSnapshot\(\)\)\}\)/)
+  assert.match(specialistOperatorSource, /profileBinding:\{syntheticFixture:true,activeProfileId:key,stateSha256:stateSha,unchangedDuringScene:true\}/)
+  assert.match(specialistOperatorSource, /profileSnapshotUnchanged\(before,after\)/)
+})
+
+test('#226 profile binding detects a default-only or child-only mutation during a child scene', async () => {
+  const { profileSnapshotUnchanged, profileStateSha256 } = await profileBinding
+  const before = {
+    activeProfileId: 'curated-child', profiles: '["synthetic roster"]',
+    defaultState: '{"items":[]}', childState: '{"items":["child fixture"]}',
+    defaultPreferences: '{"theme":"slate"}', childPreferences: '{"theme":"matte"}',
+    defaultOnboarding: '{"status":"completed"}', childOnboarding: '{"status":"completed"}',
+  }
+  const initialDigest = profileStateSha256(before)
+  for (const bucket of ['defaultState', 'childState']) {
+    const after = { ...before, [bucket]: before[bucket] + ' changed' }
+    assert.notEqual(profileStateSha256(after), initialDigest, `${bucket}-only change must alter the bound digest`)
+    assert.equal(profileSnapshotUnchanged(before, after), false, `${bucket}-only change must fail unchanged-state assertion`)
+  }
+})
+
 test('only an exact complete receipt with real route, settings, action and screenshot fields verifies', async () => {
   const [{ buildProductionInventory }, { verifyP01RouteMountReceipt }] = await Promise.all([inventoryOperator, verifier])
   const inventory = buildProductionInventory()
@@ -172,10 +201,10 @@ test('#226 owns Education and Language only when its complete exact-SHA receipt 
     indexSha256: createHash('sha256').update(fs.readFileSync(indexFile)).digest('hex'),
     authoredManifestSha256: createHash('sha256').update(fs.readFileSync(authoredManifest)).digest('hex'),
     reports: [
-      { width: 1440, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-desktop.png', 'owner desktop')], profileDataUnchanged: true },
-      { width: 390, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-mobile.png', 'owner mobile')], profileDataUnchanged: true },
-      { width: 1440, profile: 'empty', language: true, captures: [captureFile(specialistCaptureDir, 'empty-desktop.png', 'empty desktop')], profileDataUnchanged: true },
-      { width: 390, profile: 'child', language: false, captures: [captureFile(specialistCaptureDir, 'child-mobile.png', 'child mobile')], profileDataUnchanged: true },
+      { width: 1440, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-desktop.png', 'owner desktop', { profileId: 'default', profileStateSha256: 'a'.repeat(64) })], profileDataUnchanged: true, profileBinding: { syntheticFixture: true, activeProfileId: 'default', stateSha256: 'a'.repeat(64), unchangedDuringScene: true } },
+      { width: 390, profile: 'owner', language: true, captures: [captureFile(specialistCaptureDir, 'owner-mobile.png', 'owner mobile', { profileId: 'default', profileStateSha256: 'a'.repeat(64) })], profileDataUnchanged: true, profileBinding: { syntheticFixture: true, activeProfileId: 'default', stateSha256: 'a'.repeat(64), unchangedDuringScene: true } },
+      { width: 1440, profile: 'empty', language: true, captures: [captureFile(specialistCaptureDir, 'empty-desktop.png', 'empty desktop', { profileId: 'default', profileStateSha256: 'b'.repeat(64) })], profileDataUnchanged: true, profileBinding: { syntheticFixture: true, activeProfileId: 'default', stateSha256: 'b'.repeat(64), unchangedDuringScene: true } },
+      { width: 390, profile: 'child', language: false, captures: [captureFile(specialistCaptureDir, 'child-mobile.png', 'child mobile', { profileId: 'curated-child', profileStateSha256: 'c'.repeat(64) })], profileDataUnchanged: true, profileBinding: { syntheticFixture: true, activeProfileId: 'curated-child', stateSha256: 'c'.repeat(64), unchangedDuringScene: true } },
     ],
   }
   const routeReport = reportFor(inventory, report226, routeCaptureDir)
@@ -188,4 +217,6 @@ test('#226 owns Education and Language only when its complete exact-SHA receipt 
   assert.throws(() => verifyP01RouteMountReceipt(inventory, duplicate, report226, captureDirs), /all non-development declarations/)
   const wrong226Hash = { ...report226, reports: report226.reports.map((scene, index) => index ? scene : { ...scene, captures: [{ ...scene.captures[0], sha256: 'f'.repeat(64) }] }) }
   assert.throws(() => verifyP01RouteMountReceipt(inventory, routeReport, wrong226Hash, captureDirs), /screenshot bytes must match SHA-256/)
+  const unboundProfile = { ...report226, reports: report226.reports.map((scene, index) => index ? scene : { ...scene, captures: [{ ...scene.captures[0], profileStateSha256: 'f'.repeat(64) }] }) }
+  assert.throws(() => verifyP01RouteMountReceipt(inventory, routeReport, unboundProfile, captureDirs), /#226|Education|Language|scenario/i)
 })

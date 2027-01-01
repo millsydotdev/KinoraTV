@@ -444,6 +444,150 @@ jobs:
           desktop-file-validate packaging/flathub/io.github.millsydotdev.kinora.desktop
           appstreamcli validate --pedantic --no-net packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml
 
+  dvr-075-capture-evidence:
+    name: "DVR #075 capture exports and decoded readback"
+    needs: quality-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact run revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install native build and FFmpeg prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm appstream desktop-file-utils ffmpeg
+          command -v ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Restore the exact locked offline Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Prepare sterile source, offline cache and redacted evidence directory
+        id: dvr075_prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          root="$RUNNER_TEMP/kinora-dvr075-capture"
+          evidence="$RUNNER_TEMP/kinora-dvr075-capture-evidence"
+          test ! -e "$root"
+          test ! -e "$evidence"
+          mkdir -m 700 "$root" "$evidence"
+          git clone --local --no-hardlinks "$GITHUB_WORKSPACE" "$root/native-source"
+          test "$(git -C "$root/native-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git -C "$root/native-source" rev-parse 'HEAD^{tree}')"
+          mkdir -m 700 "$root/out" "$root/cargo-home" "$root/build-home"
+          test -d "$HOME/.cargo/registry/index"
+          test -d "$HOME/.cargo/registry/cache"
+          cp -a "$HOME/.cargo/registry" "$root/cargo-home/registry"
+          if grep -Eq '^source = "git\+' "$root/native-source/src-tauri/Cargo.lock"; then
+            test -d "$HOME/.cargo/git/db"
+            test ! -L "$HOME/.cargo/git/db"
+            mkdir -m 700 "$root/cargo-home/git"
+            cp -a "$HOME/.cargo/git/db" "$root/cargo-home/git/db"
+          fi
+          test ! -e "$root/cargo-home/config"
+          test ! -e "$root/cargo-home/config.toml"
+          ffmpeg_bin="$(command -v ffmpeg)"
+          ffmpeg_bin="$(realpath "$ffmpeg_bin")"
+          test -x "$ffmpeg_bin"
+          ffmpeg_sha256="$(sha256sum "$ffmpeg_bin" | awk '{print $1}')"
+          printf 'commit=%s\ntree=%s\nffmpeg=%s\nffmpeg_sha256=%s\n' \
+            "$GITHUB_SHA" "$tree" "$ffmpeg_bin" "$ffmpeg_sha256" \
+            > "$evidence/admission.txt"
+          printf 'root=%s\ntree=%s\nffmpeg=%s\nffmpeg_sha256=%s\n' \
+            "$root" "$tree" "$ffmpeg_bin" "$ffmpeg_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Run exact native capture in a non-root loopback-only namespace
+        shell: bash
+        env:
+          CAPTURE_ROOT: ${{ steps.dvr075_prepare.outputs.root }}
+          EXPECTED_TREE: ${{ steps.dvr075_prepare.outputs.tree }}
+          FFMPEG_BIN: ${{ steps.dvr075_prepare.outputs.ffmpeg }}
+          FFMPEG_SHA256: ${{ steps.dvr075_prepare.outputs.ffmpeg_sha256 }}
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          gid="$(id -g)"
+          runner_home="$HOME"
+          runner_path="$PATH"
+          runner_tmp="$RUNNER_TEMP"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ls -A /sys/class/net)" = lo
+            test -z "$(ip route show)"
+            test -z "$(ip -6 route show)"
+            cd "$6/native-source"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
+              PATH="$4" HOME="$6/build-home" RUSTUP_HOME="$3/.rustup" TMPDIR="$5" \
+              bash scripts/native-smoke/run-dvr-075-qualified-capture.sh \
+                "$6" "$7" "$8" "$9" "${10}"
+          ' _ "$uid" "$gid" "$runner_home" "$runner_path" "$runner_tmp" \
+            "$CAPTURE_ROOT" "$GITHUB_SHA" "$EXPECTED_TREE" "$FFMPEG_BIN" "$FFMPEG_SHA256"
+
+      - name: Stage only bounded text receipts and replay evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/kinora-dvr075-capture"
+          source="$root/out"
+          evidence="$RUNNER_TEMP/kinora-dvr075-capture-evidence"
+          mkdir -p "$evidence"
+          : > "$evidence/missing-evidence.txt"
+          for name in \
+            admission.txt network-and-tool-admission.txt \
+            rust-test-build-receipt.json rust-test-build.log rust-test-build.stderr.log rust-test.sha256 \
+            capture-run-start.json capture-run-terminal.json overlap-native.log timed-native.log \
+            capture-review-verifier.log capture-review.json decoded.json; do
+            if test "$name" = admission.txt; then
+              test -f "$evidence/admission.txt" || printf '%s\n' admission.txt >> "$evidence/missing-evidence.txt"
+              continue
+            fi
+            if test -f "$source/$name" && test ! -L "$source/$name"; then
+              cp -- "$source/$name" "$evidence/$name"
+            elif test -f "$root/$name" && test ! -L "$root/$name"; then
+              cp -- "$root/$name" "$evidence/$name"
+            else
+              printf '%s\n' "$name" >> "$evidence/missing-evidence.txt"
+            fi
+          done
+          printf 'expected_commit=%s\n' "$GITHUB_SHA" >> "$evidence/admission.txt"
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+          if test -s "$evidence/missing-evidence.txt"; then
+            cat "$evidence/missing-evidence.txt" >&2
+            exit 1
+          fi
+
+      - name: "Retain bounded #075 capture and readback evidence"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dvr-075-capture-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/kinora-dvr075-capture-evidence
+          if-no-files-found: error
+          retention-days: 7
+
   kinora-remote-android:
     name: Kinora Remote Android validation
     runs-on: ubuntu-24.04
