@@ -9379,8 +9379,12 @@ mod tests {
             );
             row
         };
-        let paced = schedule("paced", before + 1, before + 5);
-        let paced_retention = schedule("paced-retention", before + 1, before + 5);
+        // The first authored segment is intentionally delayed by two seconds.
+        // Keep the two-second planned window on the final authored segment,
+        // while leaving four seconds for the paced first segment to be stored
+        // before the window opens.
+        let paced = schedule("paced", before + 6, before + 8);
+        let paced_retention = schedule("paced-retention", before + 6, before + 8);
         let early = schedule("early", before + 30, before + 35);
         run(async {
             engine.tick(now_secs()).unwrap();
@@ -9417,6 +9421,10 @@ mod tests {
                     "early"
                 };
                 if case != "early" {
+                    assert!(
+                        actual.capture_started_at.unwrap() <= planned.start_time,
+                        "paced capture must begin before the planned programme window"
+                    );
                     assert_eq!(actual.status, RecordingStatus::Completed);
                     assert_eq!(actual.partial_reason, None);
                     assert!(actual.capture_ended_at.unwrap() >= planned.end_time);
