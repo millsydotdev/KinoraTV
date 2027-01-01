@@ -1190,7 +1190,7 @@ impl SyncPlayRoomRegistry {
         revoking: &HashSet<String>,
     ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
         self.prune_stale(scopes, devices, revoking);
-        let Some(room) = self.rooms.get(room_id) else {
+        let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
         };
         if room.generation != generation {
@@ -10098,13 +10098,25 @@ mod tests {
                 .principals
                 .insert("room-host".into(), replacement);
         }
-        let (rebound_host_status, _) = syncplay_test_request(
+        let (rebound_host_status, rebound_host_body) = syncplay_test_request(
             &manager,
-            "room-peer-token",
+            "room-host-token",
             serde_json::json!({"action":"leave", "roomId":room_id, "generation":generation}),
         )
         .await;
         assert_eq!(rebound_host_status, 404);
+        assert_eq!(rebound_host_body["error"], "Room unavailable");
+        let stale_room_remains = manager
+            .inner
+            .lock()
+            .await
+            .syncplay_rooms
+            .rooms
+            .contains_key(&room_id);
+        assert!(
+            !stale_room_remains,
+            "a rebound host cannot retain or use the prior principal's room"
+        );
     }
 
     #[cfg(test)]
