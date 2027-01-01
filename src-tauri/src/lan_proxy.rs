@@ -1626,7 +1626,7 @@ mod tests {
         assert!(validate_lan_server_url("http://user:pass@192.168.1.50:5198").is_err());
         assert!(validate_lan_server_url("ftp://192.168.1.50:5198").is_err());
 
-        let key = "test-session-fixture-00000000000";
+        let key = "abababababababababababababababab";
         let input = format!("#EXTM3U\n/api/stream/h/{key}/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
         let rewritten = rewrite_lan_playlist_for_kstream(&input, key);
         assert_eq!(
@@ -1839,7 +1839,7 @@ mod tests {
     // Synthetic fixed-length fixture only; never use a real session credential here.
     #[tokio::test]
     async fn client_lan_stream_bridge_rewrites_and_serves_kstream_playlist() {
-        let session_key = "test-session-fixture-00000000000";
+        let session_key = "abababababababababababababababab";
         let root_handle = "11111111111111111111111111111111";
         let seg_handle = "22222222222222222222222222222222";
         let open_body = serde_json::json!({

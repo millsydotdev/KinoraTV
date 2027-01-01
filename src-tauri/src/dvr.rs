@@ -4521,6 +4521,7 @@ impl DvrEngine {
             ));
         }
         recs[index].status = RecordingStatus::Cancelled;
+        recs[index].duration_secs = 0;
         if let Some(dir) = &self.dir {
             if let Err(error) = Self::atomic_write_json(dir, RECORDINGS_FILE, &*recs) {
                 recs[index] = previous;
@@ -6439,13 +6440,11 @@ mod tests {
             0,
         );
         bind(&cancelled, "never");
-        assert_eq!(
-            engine
-                .cancel_recording(&RecordingCancelOwner::from(&cancelled))
-                .unwrap()
-                .status,
-            RecordingStatus::Cancelled
-        );
+        let cancelled = engine
+            .cancel_recording(&RecordingCancelOwner::from(&cancelled))
+            .unwrap();
+        assert_eq!(cancelled.status, RecordingStatus::Cancelled);
+        assert_eq!(cancelled.duration_secs, 0);
         bind(&a, "a");
         bind(&b, "b");
         let scheduled = view(&engine);

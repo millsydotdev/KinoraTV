@@ -5356,3 +5356,205 @@ mod local_source_owner_actual_fixture {
         });
     }
 }
+
+// These generated fixtures supplement, but never replace, the tests above
+// that require the exact retained source-owner media and provenance.
+#[cfg(test)]
+mod local_media_synthetic_fixture_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const WEBM_A: &[u8] = include_bytes!("../tests/fixtures/local-media/owner-a.webm");
+    const WEBM_B: &[u8] = include_bytes!("../tests/fixtures/local-media/owner-b.webm");
+    const FLAC_COVER: &[u8] =
+        include_bytes!("../tests/fixtures/local-media/synthetic-noise-cover.flac");
+    const FLAC_NO_COVER: &[u8] =
+        include_bytes!("../tests/fixtures/local-media/synthetic-noise-no-cover.flac");
+    const PNG: &[u8] = include_bytes!("../tests/fixtures/local-media/cover.png");
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(label: &str) -> Self {
+            let mut random = [0u8; 12];
+            getrandom::fill(&mut random).expect("OS randomness for unique test directory");
+            let suffix = random
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            let path = std::env::temp_dir().join(format!("kinora-{label}-{suffix}"));
+            fs::create_dir(&path).expect("create isolated synthetic fixture test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn digest(bytes: &[u8]) -> String {
+        openssl::sha::sha256(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn library(id: &str, path: &Path, media_type: LocalMediaType) -> LocalLibrary {
+        LocalLibrary {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            media_type,
+            folders: vec![path.to_string_lossy().into_owned()],
+            last_scanned_at: None,
+            auto_scan: false,
+            scan_interval_hours: 24,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn generated_silent_webm_owner_stream_and_restart_are_isolated() {
+        use std::os::unix::fs::symlink;
+
+        assert_eq!(
+            digest(WEBM_A),
+            "f093a0ef4aefad2e0aafda3ade563a657da9d1f819c4287169298830711b38ba"
+        );
+        assert_eq!(
+            digest(WEBM_B),
+            "5db968640bdfc3e3dbc3ddddba4267e2ba427309407108bd06d1047e91aeabb9"
+        );
+        crate::fetch::test_support::run(async {
+            let temp = Temp::new("synthetic-owner");
+            let root = temp.0.join("libraries");
+            let a_root = root.join("a");
+            let b_root = root.join("b");
+            fs::create_dir_all(&a_root).unwrap();
+            fs::create_dir_all(&b_root).unwrap();
+            let a_path = a_root.join("silent-a.webm");
+            let b_path = b_root.join("silent-b.webm");
+            fs::write(&a_path, WEBM_A).unwrap();
+            fs::write(&b_path, WEBM_B).unwrap();
+            let state = temp.0.join("app-state");
+            let engine = LocalMediaEngine::new(Some(state.clone()));
+            engine
+                .save_library(library("synthetic-a", &a_root, LocalMediaType::Movies))
+                .unwrap();
+            engine
+                .save_library(library("synthetic-b", &b_root, LocalMediaType::Movies))
+                .unwrap();
+            assert_eq!(engine.scan_library("synthetic-a").unwrap().items_indexed, 1);
+            assert_eq!(engine.scan_library("synthetic-b").unwrap().items_indexed, 1);
+            let rows = engine.get_catalogue().movies;
+            let a_id = rows
+                .iter()
+                .find(|row| row.library_id == "synthetic-a")
+                .unwrap()
+                .id
+                .clone();
+            let b_id = rows
+                .iter()
+                .find(|row| row.library_id == "synthetic-b")
+                .unwrap()
+                .id
+                .clone();
+            let a_url = format!("/local/{a_id}/stream");
+            let b_url = format!("/local/{b_id}/stream");
+            let a_response = engine.serve("GET", &a_url, None, &[]).await;
+            let b_response = engine.serve("GET", &b_url, None, &[]);
+            assert_eq!(a_response.status, 200);
+            assert_eq!(a_response.body, WEBM_A);
+            let b_response = b_response.await;
+            assert_eq!(b_response.status, 200);
+            assert_eq!(b_response.body, WEBM_B);
+            fs::remove_file(&a_path).unwrap();
+            symlink(&b_path, &a_path).unwrap();
+            let substituted = engine.serve("GET", &a_url, None, &[]).await;
+            assert!(matches!(substituted.status, 403 | 404));
+            drop(engine);
+            let restarted = LocalMediaEngine::new(Some(state));
+            assert_eq!(restarted.serve("GET", &b_url, None, &[]).await.body, WEBM_B);
+        });
+    }
+
+    #[test]
+    fn generated_flac_picture_owner_survives_cold_rescan() {
+        assert!(PNG.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(
+            digest(FLAC_COVER),
+            "c40d5267919defbf73a418a4fcd4313cde95b73ef366fc446a10aec80b55dc45"
+        );
+        assert_eq!(
+            digest(FLAC_NO_COVER),
+            "a4d661b7f1449baa9caa02c3ddebff00561f06602ade610788db66b1fc0a94c9"
+        );
+        let temp = Temp::new("synthetic-flac");
+        assert_eq!(
+            digest(PNG),
+            "57d89bbef4a4102bb2e30a6998ad209445853fd7c5a024bbe0d07d963cb1458c"
+        );
+        let root = temp.0.join("music");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("covered.flac"), FLAC_COVER).unwrap();
+        fs::write(root.join("uncovered.flac"), FLAC_NO_COVER).unwrap();
+        let state = temp.0.join("app-state");
+        let engine = LocalMediaEngine::new(Some(state.clone()));
+        engine
+            .save_library(library("synthetic-music", &root, LocalMediaType::Music))
+            .unwrap();
+        assert_eq!(
+            engine
+                .scan_library("synthetic-music")
+                .unwrap()
+                .items_indexed,
+            2
+        );
+        let expected_cover = digest(PNG);
+        let rows = engine.get_catalogue().music;
+        let covered = rows
+            .iter()
+            .find(|row| {
+                std::path::Path::new(&row.file_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    == Some("covered.flac")
+            })
+            .unwrap();
+        let uncovered = rows
+            .iter()
+            .find(|row| {
+                std::path::Path::new(&row.file_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    == Some("uncovered.flac")
+            })
+            .unwrap();
+        assert_eq!(
+            covered.embedded_cover_sha256.as_deref(),
+            Some(expected_cover.as_str())
+        );
+        assert!(uncovered.embedded_cover_sha256.is_none());
+        drop(engine);
+        let cold = LocalMediaEngine::new(Some(state));
+        assert_eq!(
+            cold.scan_library("synthetic-music").unwrap().items_indexed,
+            2
+        );
+        let rows = cold.get_catalogue().music;
+        let covered = rows
+            .iter()
+            .find(|row| {
+                std::path::Path::new(&row.file_path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    == Some("covered.flac")
+            })
+            .unwrap();
+        assert_eq!(
+            covered.embedded_cover_sha256.as_deref(),
+            Some(expected_cover.as_str())
+        );
+    }
+}
