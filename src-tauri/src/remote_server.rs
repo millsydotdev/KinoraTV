@@ -964,6 +964,16 @@ enum SyncPlayRoomRequest {
 }
 
 #[cfg(any(test, feature = "syncplay-room-membership"))]
+#[derive(Clone, Copy)]
+struct SyncPlayRoomActor<'a> {
+    device_id: &'a str,
+    principal: &'a ClientSyncPrincipal,
+    scopes: &'a ClientSyncScopeRegistry,
+    devices: &'a [TrustedDevice],
+    revoking: &'a HashSet<String>,
+}
+
+#[cfg(any(test, feature = "syncplay-room-membership"))]
 impl SyncPlayRoomRegistry {
     fn prune_stale(
         &mut self,
@@ -1017,12 +1027,15 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: String,
         media: Option<SyncPlayMedia>,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         if !syncplay_device_principal_is_current(scopes, devices, revoking, device_id, principal) {
             return Err(SyncPlayRoomError::Unavailable);
@@ -1082,12 +1095,15 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: &str,
         generation: u64,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<SyncPlayRoomSnapshot, SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         let Some(room) = self.rooms.get(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
@@ -1123,12 +1139,15 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: &str,
         generation: u64,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
@@ -1183,12 +1202,15 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: &str,
         generation: u64,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
@@ -1250,13 +1272,16 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: &str,
         generation: u64,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
         target_device_id: &str,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<SyncPlayRoomReceipt, SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
@@ -1321,15 +1346,18 @@ impl SyncPlayRoomRegistry {
         &mut self,
         room_id: &str,
         generation: u64,
-        device_id: &str,
-        principal: &ClientSyncPrincipal,
         command_id: &str,
         sequence: u64,
         command: &SyncPlayPlaybackCommand,
-        scopes: &ClientSyncScopeRegistry,
-        devices: &[TrustedDevice],
-        revoking: &HashSet<String>,
+        actor: SyncPlayRoomActor<'_>,
     ) -> Result<(SyncPlayCommandReceipt, bool), SyncPlayRoomError> {
+        let SyncPlayRoomActor {
+            device_id,
+            principal,
+            scopes,
+            devices,
+            revoking,
+        } = actor;
         self.prune_stale(scopes, devices, revoking);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(SyncPlayRoomError::Unavailable);
@@ -3184,9 +3212,7 @@ impl RemoteServerManager {
             .sse_senders
             .iter()
             .filter_map(|(id, device_id, _)| {
-                let Some(principal) = room.members.get(device_id) else {
-                    return None;
-                };
+                let principal = room.members.get(device_id)?;
                 (state.sse_client_sync_principals.get(id) == Some(principal)
                     && room.permits_delivery(
                         media_id,
@@ -6445,6 +6471,13 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
         {
             Err(SyncPlayRoomError::Unavailable)
         } else {
+            let actor = SyncPlayRoomActor {
+                device_id: &caller.id,
+                principal: &principal,
+                scopes: &state.client_sync_scopes,
+                devices: &state.trusted_devices,
+                revoking: &state.revoking_devices,
+            };
             let reply = match request {
                 SyncPlayRoomRequest::Capabilities {} => Ok(serde_json::json!({
                     "ok": true,
@@ -6471,11 +6504,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                             .map(|((id, position), playing)| {
                                 SyncPlayMedia::new(id, position, playing)
                             }),
-                        &caller.id,
-                        &principal,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
+                        actor,
                     )
                     .map(|receipt| {
                         room_event = Some(serde_json::json!({
@@ -6492,15 +6521,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .resume(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .resume(&room_id, generation, actor)
                     .map(|snapshot| serde_json::json!({"ok":true,"snapshot":snapshot})),
                 SyncPlayRoomRequest::Join {
                     room_id,
@@ -6508,15 +6529,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .join(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .join(&room_id, generation, actor)
                     .map(|receipt| {
                         room_event = Some(serde_json::json!({
                             "roomId": receipt.room_id.clone(),
@@ -6533,15 +6546,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .leave(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .leave(&room_id, generation, actor)
                     .map(|receipt| {
                         room_event = Some(serde_json::json!({
                             "roomId": receipt.room_id.clone(),
@@ -6559,16 +6564,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .handoff(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &target_device_id,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .handoff(&room_id, generation, &target_device_id, actor)
                     .map(|receipt| {
                         room_event = Some(serde_json::json!({
                             "roomId": receipt.room_id.clone(),
@@ -6588,18 +6584,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .command(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &command_id,
-                        sequence,
-                        &command,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .command(&room_id, generation, &command_id, sequence, &command, actor)
                     .map(|(receipt, publish)| {
                         if publish {
                             room_event = Some(serde_json::json!({
@@ -6624,15 +6609,7 @@ async fn handle_syncplay_room_request<S: tokio::io::AsyncWrite + Unpin>(
                     ..
                 } => state
                     .syncplay_rooms
-                    .resume(
-                        &room_id,
-                        generation,
-                        &caller.id,
-                        &principal,
-                        &state.client_sync_scopes,
-                        &state.trusted_devices,
-                        &state.revoking_devices,
-                    )
+                    .resume(&room_id, generation, actor)
                     .and_then(|_| {
                         let media = state
                             .syncplay_rooms
@@ -10155,7 +10132,7 @@ mod tests {
             assert_eq!(status, 200, "command {index} should fit within the bound");
         }
 
-        let (duplicate_status, duplicate) =
+        let (duplicate_status, _) =
             syncplay_test_request(&manager, "room-host-token", first_body).await;
         assert_eq!(
             duplicate_status, 409,
