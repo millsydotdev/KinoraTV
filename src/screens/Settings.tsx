@@ -19,6 +19,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Segmented, Switch } from '../components/ui'
 import { getAppInfo, inNativeShell, getArtworkCacheStats, clearArtworkCache, APP_VERSION, getPlatformMode, setPlatformMode, startRemoteServer, discoverKinoraServers, type PlatformMode, saveSources, openLocalMediaFolder } from '../lib/native'
 import { useClientSync } from '../lib/clientSync'
+import { useProfileFeedbackOwner } from '../lib/useProfileFeedbackOwner'
 import { externalAgentTransportIssue, useVoiceAndAgentControl } from '../lib/voiceAndAgent'
 import { CODEC_HELP, codecSupport } from '../lib/playback'
 import { ACCENTS, ACCENT_ROLE_LABELS, ACCENT_ROLES, SPATIAL_ENVIRONMENTS, THEME_PRESETS, defaultAccentRoleValue, resolveAppearance, safeHex, type AccentName, type AccentRole } from '../lib/theme'
@@ -29,7 +30,7 @@ import { parseSubtitleAppearanceDocument, readSubtitleAppearance } from '../lib/
 import { parseCalibrationDocument, readCalibration } from '../lib/playerCalibration'
 import { mergeLibraryBackup, readPortableLibraryBackup } from '../lib/backupLibraryRestore'
 import { guardedFactoryLibraryErase, isLocalOnlyFactoryResetSupported, NATIVE_FACTORY_RESET_UNAVAILABLE } from '../state/factoryLibraryErase'
-import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry } from '../lib/geometry'
+import { GEOMETRY_ROLE_MAX, defaultGeometry, resolveGeometry, selectGeometryPreset, resetGeometryRole } from '../lib/geometry'
 import { defaultTypography, resolveTypography } from '../lib/typography'
 import { defaultMotion, resolveMotion } from '../lib/motion'
 import { appearanceLookSettings, loadAppearanceLooks, parseAppearanceLooks, saveAppearanceLooks, type AppearanceLook, type AppearanceLookSettings } from '../lib/appearanceLooks'
@@ -416,14 +417,14 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         aria-label="Find a setting"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={showPopup && matches.length > 0}
-        aria-controls={showPopup && matches.length ? listId : undefined}
+        aria-expanded={showPopup}
+        aria-controls={showPopup ? listId : undefined}
         aria-activedescendant={showPopup && matches[activeIndex] ? `${listId}-${activeIndex}` : undefined}
       />
       {showPopup && (
-        <div ref={scrollRef} className="settings-search-results">
+        <div id={listId} ref={scrollRef} className="settings-search-results">
           {matches.length ? (
-            <div id={listId} role="listbox" aria-label="Matching settings">
+            <div id={`${listId}-listbox`} role="listbox" aria-label="Matching settings">
               {matches.map((match, index) => {
                 const section = sections.find((candidate) => candidate.id === match.section)
                 return (
@@ -583,7 +584,7 @@ export function Settings() {
       // Navigation, click or keyboard interaction while waiting must not
       // cause a late focus/scroll jump into an asynchronously mounted form.
       if (deferredInteraction) return
-      if (target.matches(':disabled')) target = target.closest<HTMLElement>('.set-row,.settings-toggle-row') ?? target
+      if (target.matches(':disabled')) target = target.closest<HTMLElement>('.set-row,.settings-toggle-row,[data-disabled-setting-owner]') ?? target
       // Reveal only the native disclosures that contain the actual setting.
       // Some items sit inside both a workspace and a detailed control group.
       const closed: HTMLDetailsElement[] = []
@@ -925,7 +926,14 @@ function AppearanceSection({
 }) {
   const toast = useToast()
   const notifications = useContext(NotificationContext)
-  const [draft, setDraft] = useState<AppearanceLookSettings>(() => appearanceLookSettings(savedPrefs))
+  const [draftState, setDraftState] = useState(() => ({ profileId, settings: appearanceLookSettings(savedPrefs) }))
+  const draft = draftState.profileId === profileId ? draftState.settings : appearanceLookSettings(savedPrefs)
+  const setDraft = useCallback((update: AppearanceLookSettings | ((current: AppearanceLookSettings) => AppearanceLookSettings)) => {
+    setDraftState((previous) => {
+      const current = previous.profileId === profileId ? previous.settings : appearanceLookSettings(savedPrefs)
+      return { profileId, settings: typeof update === 'function' ? update(current) : update }
+    })
+  }, [profileId, savedPrefs])
   const [looksState, setLooksState] = useState(() => ({ profileId, ...loadAppearanceLooks(localStorage, profileId) }))
   const latestLooks = useRef(looksState)
   const lookReadEpoch = useRef(0)
@@ -1028,13 +1036,19 @@ function AppearanceSection({
     setDraft((previous) => previous.themeMode === themeMode && (themeMode === 'system' || previous.theme === themeMode)
       ? previous
       : { ...previous, themeMode, ...(themeMode === 'system' ? {} : { theme: themeMode }) })
-  }, [])
+  }, [setDraft])
   const [materialSurface, setMaterialSurface] = useState<MaterialSurface>('sidebar')
   const currentThemeMode = prefs.themeMode ?? (prefs.theme === 'light' ? 'light' : 'dark')
-  const systemTheme = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  const [systemTheme, setSystemTheme] = useState<'dark' | 'light'>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
   const resolvedAppearance = resolveAppearance({ theme: prefs.theme, themeMode: currentThemeMode, systemTheme, accent: prefs.accent, customAccent: prefs.customAccent, appearance: prefs.appearance })
-  const resolvedMaterial = resolveMaterial(prefs.material, readMaterialEnvironment(prefs.reduceTransparency))
+  // A transparent environment has no colour value for the native picker.
+  const effectiveTint = safeHex(resolvedAppearance.tokens['--effective-environment-tint'] ?? '')
+  const [systemMaterial, setSystemMaterial] = useState(() => readMaterialEnvironment())
+  const materialEnvironment = { ...systemMaterial, reducedTransparency: prefs.reduceTransparency || systemMaterial.reducedTransparency }
+  const resolvedMaterial = resolveMaterial(prefs.material, materialEnvironment)
   const resolvedGeometry = resolveGeometry(prefs.geometry)
+  const intensityDescription = resolvedGeometry.canAdjustIntensity ? undefined : 'geometry-intensity-hint'
   const selectedMaterial = resolvedMaterial.surfaces[materialSurface]
   const presetTheme = currentThemeMode === 'system' ? systemTheme : currentThemeMode
   const inheritedPreset = THEME_PRESETS.find((preset) => preset.theme === presetTheme && preset.accent === prefs.accent && (preset.accent !== 'custom' || preset.accentHex.toLowerCase() === prefs.customAccent.toLowerCase()))
@@ -1051,11 +1065,11 @@ function AppearanceSection({
   }, [profileId])
   useLayoutEffect(() => {
     const root = document.documentElement
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const readScheme = (): 'dark' | 'light' => scheme?.matches ? 'dark' : 'light'
     const apply = (config: AppearanceLookSettings) => {
-      const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
-      const effectiveSystemTheme = scheme ? (scheme.matches ? 'dark' : 'light') : systemTheme
       const appearance = resolveAppearance({ theme: config.theme, accent: config.accent, customAccent: config.customAccent,
-        appearance: config.appearance, themeMode: config.themeMode, systemTheme: effectiveSystemTheme })
+        appearance: config.appearance, themeMode: config.themeMode, systemTheme: readScheme() })
       root.dataset.theme = appearance.theme
       const geometry = resolveGeometry(config.geometry)
       const typography = resolveTypography(config.typography, textSize)
@@ -1076,10 +1090,11 @@ function AppearanceSection({
     // Track the newest committed saved appearance, but don't restore it between draft renders.
     restoreSavedPreview.current = () => apply(JSON.parse(savedAppearanceKey) as AppearanceLookSettings)
     const preview = JSON.parse(draftKey) as AppearanceLookSettings
+    setSystemTheme(readScheme())
     apply(preview)
-    if (draftKey === savedAppearanceKey) return
+    const hasPreview = draftKey !== savedAppearanceKey
     const media = [
-      '(prefers-color-scheme: dark)', '(forced-colors: active)', '(prefers-contrast: more)',
+      '(forced-colors: active)', '(prefers-contrast: more)',
       '(prefers-reduced-transparency: reduce)', '(prefers-reduced-motion: reduce)',
     ].map((query) => window.matchMedia?.(query))
     let frame: number | null = null
@@ -1091,12 +1106,27 @@ function AppearanceSection({
         apply(preview)
       })
     }
-    for (const query of media) query?.addEventListener?.('change', restoreDraftForEnvironment)
+    const syncEnvironment = () => {
+      // Root tokens change outside React. Keep the readouts and preset samples
+      // in sync, leaving the saved appearance to the shell when no draft exists.
+      setSystemMaterial(readMaterialEnvironment())
+      if (hasPreview) restoreDraftForEnvironment()
+    }
+    const syncScheme = () => {
+      // Refresh the controls even without a draft. A control rerender must
+      // not cancel the preview frame that follows the shell's saved colours.
+      setSystemTheme(readScheme())
+      if (hasPreview) restoreDraftForEnvironment()
+      else if (preview.themeMode === 'system') apply(preview)
+    }
+    scheme?.addEventListener?.('change', syncScheme)
+    for (const query of media) query?.addEventListener?.('change', syncEnvironment)
     return () => {
       if (frame !== null) cancelAnimationFrame(frame)
-      for (const query of media) query?.removeEventListener?.('change', restoreDraftForEnvironment)
+      scheme?.removeEventListener?.('change', syncScheme)
+      for (const query of media) query?.removeEventListener?.('change', syncEnvironment)
     }
-  }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, systemTheme, profileId])
+  }, [draftKey, savedAppearanceKey, textSize, reduceMotion, animatedTransitions, reduceTransparency, profileId])
   useLayoutEffect(() => () => {
     restoreSavedPreview.current?.()
     restoreSavedPreview.current = null
@@ -1320,7 +1350,7 @@ function AppearanceSection({
               customAccent: spatial && prefs.material.preset !== 'matte' ? prefs.customAccent : item.accentHex,
               appearance: spatial ? (prefs.material.preset !== 'matte' ? prefs.appearance : defaultPrefs.appearance) : { secondaryAccentMode: 'inherited' },
             })
-            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), readMaterialEnvironment(prefs.reduceTransparency))
+            const material = resolveMaterial(spatial && prefs.material.preset !== 'matte' ? prefs.material : productMaterial(item.profile!, prefs.material.values.tier), materialEnvironment)
             return <button type="button" key={item.id} className={`appearance-product-preset ${spatial ? 'is-spatial' : 'is-classic'} ${active ? 'is-active' : ''}`} data-tour="appearance-product-preset" aria-pressed={active} onClick={() => applyAppearance(item.profile!)}>
               <span
                 className="appearance-preview"
@@ -1469,31 +1499,38 @@ function AppearanceSection({
           }} aria-label="Reset geometry, typography and motion">Reset</button>
         </div>
         <div className="appearance-foundations-grid">
-          <div className="appearance-foundation-control">
+          <div className="appearance-foundation-control" role="group" aria-label="Geometry preset and intensity"
+            data-disabled-setting-owner="" aria-describedby={intensityDescription}>
             <label htmlFor="appearance-geometry-preset">Geometry preset</label>
-            <select id="appearance-geometry-preset" value={prefs.geometry.preset} onChange={(event) => setPref('geometry', { ...prefs.geometry, preset: event.target.value as Prefs['geometry']['preset'], overrides: {} })}>
+            <select id="appearance-geometry-preset" value={prefs.geometry.preset} onChange={(event) => setPref('geometry', selectGeometryPreset(prefs.geometry, event.target.value as Prefs['geometry']['preset']))}>
               {(['refined', 'soft', 'rounded', 'compact', 'custom'] as const).map((preset) => <option key={preset} value={preset}>{preset.charAt(0).toUpperCase() + preset.slice(1)}</option>)}
             </select>
             <small>Intensity {prefs.geometry.intensity}%</small>
-            <input id="appearance-geometry-intensity" aria-label="Geometry intensity" type="range" data-native-range-keys="true" min="0" max="100" step="5" value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
+            <input id="appearance-geometry-intensity" aria-label="Geometry intensity" disabled={!resolvedGeometry.canAdjustIntensity}
+              aria-describedby={intensityDescription} type="range" data-native-range-keys="true" min="0" max="100" step="5"
+              value={prefs.geometry.intensity} onChange={(event) => setPref('geometry', { ...prefs.geometry, intensity: Number(event.target.value) })} />
+            {intensityDescription && <small id={intensityDescription}>
+              {prefs.geometry.preset === 'custom' ? 'Adjust individual roles in Custom. Choose Soft, Rounded or Compact to use intensity.'
+                : prefs.geometry.preset === 'refined' ? 'Refined sets the starting radii. Choose Soft, Rounded or Compact to use intensity.'
+                  : 'All corners are customized. Reset a role to its preset to use intensity.'}
+            </small>}
           </div>
           <details className="appearance-foundation-advanced">
             <summary id="appearance-individual-corner-roles">Individual corner roles</summary>
+            {prefs.geometry.preset === 'custom' && <p id="geometry-custom-inheritance" className="settings-appearance-value">Unmodified roles use the Refined values.</p>}
             <div className="appearance-foundation-subgrid">
               {([
                 ['structural', 'Structural surfaces'], ['floating', 'Floating surfaces'], ['control', 'Controls'],
                 ['artwork', 'Artwork'], ['navigation', 'Navigation'], ['player', 'Player'],
               ] as const).map(([role, label]) => (
                 <div className="appearance-foundation-control appearance-geometry-role" key={role}>
-                  <label htmlFor={`geometry-role-${role}`}>{label} <small>{resolvedGeometry.values[role]} px{prefs.geometry.overrides[role] === undefined ? ' · preset' : ' · custom'}</small></label>
-                  <input id={`geometry-role-${role}`} aria-label={`${label} corner radius`} type="range" data-native-range-keys="true" min="0" max={GEOMETRY_ROLE_MAX[role]} step="1" value={resolvedGeometry.values[role]} onChange={(event) => setPref('geometry', { ...prefs.geometry, overrides: { ...prefs.geometry.overrides, [role]: Number(event.target.value) } })} />
+                  <label htmlFor={`geometry-role-${role}`}>{label} <small>{resolvedGeometry.values[role]} px{prefs.geometry.overrides[role] === undefined ? (prefs.geometry.preset === 'custom' ? ' · inherited' : ' · preset') : ' · custom'}</small></label>
+                  <input id={`geometry-role-${role}`} aria-label={`${label} corner radius`} aria-valuetext={`${resolvedGeometry.values[role]} pixels`} aria-describedby={prefs.geometry.preset === 'custom' ? 'geometry-custom-inheritance' : undefined} type="range" data-native-range-keys="true" min="0" max={GEOMETRY_ROLE_MAX[role]} step="1" value={resolvedGeometry.values[role]} onChange={(event) => setPref('geometry', { ...prefs.geometry, overrides: { ...prefs.geometry.overrides, [role]: Number(event.target.value) } })} />
                   {prefs.geometry.overrides[role] !== undefined && <button type="button" className="btn btn-secondary btn-sm" aria-label={`Reset ${label} corner radius to inherited`} onClick={(event) => {
                     const input = event.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="range"]')
-                    const overrides = { ...prefs.geometry.overrides }
-                    delete overrides[role]
-                    setPref('geometry', { ...prefs.geometry, overrides })
+                    setPref('geometry', resetGeometryRole(prefs.geometry, role))
                     input?.focus()
-                  }}>Reset to preset</button>}
+                  }}>{prefs.geometry.preset === 'custom' ? 'Reset to inherited' : 'Reset to preset'}</button>}
                 </div>
               ))}
             </div>
@@ -1662,11 +1699,15 @@ function AppearanceSection({
         <div className="settings-toggle-row">
           <span className="settings-toggle-info">
             <span className="settings-toggle-title">Environmental tint</span>
-            <span className="settings-toggle-desc">Immersive derives a restrained tint automatically. Choose a colour to override it.</span>
+            <span className="settings-toggle-desc" id="appearance-tint-status" aria-live="polite">
+              {prefs.appearance.environmentTint ? `Custom tint ${prefs.appearance.environmentTint.toUpperCase()}.`
+                : effectiveTint ? `Inherited from the secondary accent (${effectiveTint.toUpperCase()}).`
+                  : 'No environmental tint.'} Choose a colour to override it.
+            </span>
           </span>
           <input
             type="color" id="appearance-environment-tint" aria-label="Environmental tint colour"
-            value={prefs.appearance.environmentTint ?? '#6b7280'}
+            aria-describedby="appearance-tint-status" value={effectiveTint ?? '#6b7280'}
             onChange={(event) => setPref('appearance', { ...prefs.appearance, environmentTint: safeHex(event.target.value) })}
           />
           {prefs.appearance.environmentTint && <button type="button" className="btn btn-secondary" onClick={(event) => {
@@ -2522,14 +2563,15 @@ function DvrSection() {
 }
 
 function StorageSettingsSection() {
-  const { storageSummary, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
+  const { storageSummary, storageStatus, libraries, scanAllLibraries, scanning, refreshStorage, chooseFolder } = useLocalMedia()
   const toast = useToast()
   const isNativeStorage = inNativeShell()
   const refreshInFlight = useRef(false)
   const [refreshingVolumes, setRefreshingVolumes] = useState(false)
-  const volumes = storageSummary?.volumes ?? []
+  const currentStorageSummary = storageStatus === 'available' ? storageSummary : null
+  const volumes = currentStorageSummary?.volumes ?? []
   const hasConfiguredFolders = libraries.some((library) => library.folders.length > 0)
-  const canRefreshVolumes = isNativeStorage && (hasConfiguredFolders || volumes.length > 0)
+  const canRefreshVolumes = isNativeStorage && (hasConfiguredFolders || volumes.length > 0 || storageStatus === 'unavailable')
   const refreshVolumes = async () => {
     if (refreshInFlight.current) return
     refreshInFlight.current = true
@@ -2546,10 +2588,10 @@ function StorageSettingsSection() {
   useEffect(() => () => { pickerRequest.current = null }, [])
   const navigate = useNavigate()
   const isScanningAny = Object.values(scanning).some(Boolean)
-  const hasSummary = Boolean(storageSummary && storageSummary.totalDiskBytes > 0)
-  const totalFree = hasSummary && storageSummary ? formatBytesHelper(storageSummary.availableDiskBytes) : null
-  const totalDisk = hasSummary && storageSummary ? formatBytesHelper(storageSummary.totalDiskBytes) : null
-  const pctUsed = hasSummary && storageSummary && Number.isFinite(storageSummary.percentUsed) ? storageSummary.percentUsed.toFixed(1) : null
+  const hasSummary = Boolean(currentStorageSummary && currentStorageSummary.totalDiskBytes > 0)
+  const totalFree = hasSummary && currentStorageSummary ? formatBytesHelper(currentStorageSummary.availableDiskBytes) : null
+  const totalDisk = hasSummary && currentStorageSummary ? formatBytesHelper(currentStorageSummary.totalDiskBytes) : null
+  const pctUsed = hasSummary && currentStorageSummary && Number.isFinite(currentStorageSummary.percentUsed) ? currentStorageSummary.percentUsed.toFixed(1) : null
   const handleAddFolder = async () => {
     if (!isNativeStorage || pickerRequest.current) return
     const request = Symbol()
@@ -2652,18 +2694,22 @@ function StorageSettingsSection() {
               ? `${totalFree} free of ${totalDisk} (${pctUsed}% used)`
               : !inNativeShell()
                 ? 'Available in the desktop app'
+                : storageStatus === 'unavailable'
+                  ? 'Storage capacity is unavailable. Retry to check.'
+                  : storageStatus === 'checking'
+                    ? 'Checking storage capacity…'
                 : libraries.length
                   ? 'Capacity is unavailable for the configured folders'
                   : 'Add a media folder to see its storage capacity'}
           </span>
         </Row>
         <Row title="Media Indexed by Kinora" hint="Total bytes of personal movies and episodes currently indexed.">
-          <span className="muted">{storageSummary && storageSummary.mediaIndexedBytes > 0 ? `${formatBytesHelper(storageSummary.mediaIndexedBytes)} (${storageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
+          <span className="muted">{!isNativeStorage ? 'Available in the desktop app' : storageStatus === 'unavailable' ? 'Media index is unavailable. Retry to check.' : storageStatus === 'checking' ? 'Checking media index…' : currentStorageSummary && (currentStorageSummary.mediaIndexedBytes > 0 || currentStorageSummary.mediaItemCount > 0) ? `${formatBytesHelper(currentStorageSummary.mediaIndexedBytes)} (${currentStorageSummary.mediaItemCount} titles)` : 'No local files indexed yet'}</span>
         </Row>
         <Row title="Storage volumes" hint="Filesystems used by your configured media folders. Paths identify mount points, not individual folders.">
-          {volumes.length || canRefreshVolumes ? (
+          {volumes.length || canRefreshVolumes || storageStatus === 'checking' ? (
             <div className="settings-media-volumes">
-              {!volumes.length && <span className="muted" role="status">No configured media folder is currently available.</span>}
+              {!volumes.length && <span className="muted" role="status">{storageStatus === 'unavailable' ? 'Storage status unavailable. Retry to check volumes.' : storageStatus === 'checking' ? 'Checking storage volumes…' : 'No configured media folder is currently available.'}</span>}
               {volumes.map((vol) => (
                 <div key={vol.id} className="settings-media-volume">
                   <div className="settings-media-volume-location">
@@ -2683,7 +2729,7 @@ function StorageSettingsSection() {
                   aria-disabled={refreshingVolumes || undefined}
                   onClick={() => void refreshVolumes()}
                 >
-                  <Icon name="refresh" size={14} /> {refreshingVolumes ? 'Refreshing volumes…' : 'Refresh volumes'}
+                  <Icon name="refresh" size={14} /> {refreshingVolumes ? 'Refreshing volumes…' : storageStatus === 'unavailable' ? 'Retry storage check' : 'Refresh volumes'}
                 </button>
               )}
             </div>
@@ -2724,6 +2770,14 @@ function ProfilesSection() {
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
   const [profileDraftError, setProfileDraftError] = useState('')
   const profileDraftSaved = useRef(false)
+  const draftTicket = useRef<symbol | null>(null)
+  const switchTicket = useRef<symbol | null>(null)
+  useEffect(() => () => { draftTicket.current = null; switchTicket.current = null }, [])
+  const closeDraft = () => {
+    draftTicket.current = null
+    setNewOpen(false)
+    setEditingProfileId(null)
+  }
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchTarget, setPinSwitchTarget] = useState<{ id: string; name: string } | null>(null)
   const [pinSwitchInput, setPinSwitchInput] = useState('')
@@ -2794,19 +2848,24 @@ function ProfilesSection() {
     return () => clearInterval(timer)
   }, [pinDialogOpen])
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     const draftName = name.trim()
     if (!draftName || profileDraftSaved.current) return
     profileDraftSaved.current = true
+    const ticket = draftTicket.current = Symbol()
+    const current = () => draftTicket.current === ticket
     setProfileDraftError('')
     try {
       if (editingProfileId) {
-        updateProfile(editingProfileId, { name: draftName, isKids, avatarColor: color, avatarIcon: icon })
+        const pending = updateProfile(editingProfileId, { name: draftName, isKids, avatarColor: color, avatarIcon: icon }, current)
+        if (pending) await pending
+        if (!current()) return
       } else {
         addProfile(draftName, isKids, color, icon)
       }
     } catch(error) {
+      if (!current()) return
       profileDraftSaved.current = false
       setProfileDraftError(error instanceof ProfilePermissionError?error.message:'Could not save this profile. Your changes are still here. Try again.')
       return
@@ -2818,8 +2877,13 @@ function ProfilesSection() {
     setNewOpen(false)
   }
 
-  const handleRequestSwitch = (target: { id: string; name: string; isKids: boolean }) => {
-    const result = switchProfileWithPin(target.id)
+  const handleRequestSwitch = async (target: { id: string; name: string; isKids: boolean }) => {
+    const ticket = switchTicket.current = Symbol()
+    const current = () => switchTicket.current === ticket
+    const request = switchProfileWithPin(target.id)
+    const result = request.requiresRetirement ? await unlockProfile(target.id, '', current) : request
+    if (!current()) return
+    switchTicket.current = null
     if (result.requiresPin) {
       setPinSwitchTarget({ id: target.id, name: target.name })
       setPinSwitchInput('')
@@ -3161,11 +3225,11 @@ function ProfilesSection() {
 
       <Dialog
         open={newOpen}
-        onClose={() => { setNewOpen(false); setEditingProfileId(null) }}
+        onClose={closeDraft}
         title={editingProfileId ? 'Edit household profile' : 'Add household profile'}
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => { setNewOpen(false); setEditingProfileId(null) }}>Cancel</button>
+            <button type="button" className="btn btn-secondary" onClick={closeDraft}>Cancel</button>
             <button type="submit" form="new-profile-form" className="btn btn-primary">
               {editingProfileId ? 'Save changes' : 'Create profile'}
             </button>
@@ -3341,6 +3405,52 @@ function DataSection() {
   const [serverTargetUrl, setServerTargetUrl] = useState(clientSync.serverUrl || '')
   const [serverTargetPin, setServerTargetPin] = useState('')
   const [serverTargetFingerprint, setServerTargetFingerprint] = useState(clientSync.tlsFingerprint || '')
+  useLayoutEffect(() => { setServerTargetPin('') }, [backupProfileId, householdKidsMode])
+  const captureScanOwner = useProfileFeedbackOwner()
+  const serverScan = useRef<{ edited: boolean } | null>(null)
+  const [scanningServers, setScanningServers] = useState(false)
+  const [scanResult, setScanResult] = useState('')
+  useLayoutEffect(() => {
+    setScanningServers(false)
+    setScanResult('')
+    return () => { serverScan.current = null }
+  }, [backupProfileId, backupOwnerEpoch, platformMode, platformRead, supportsRemoteModes])
+  const pairingEdited = () => {
+    if (serverScan.current) serverScan.current.edited = true
+    else setScanResult('')
+  }
+  const scanServers = async () => {
+    const current = captureScanOwner()
+    if (!supportsRemoteModes || platformMode !== 'client' || platformRead !== 'confirmed' ||
+      serverScan.current || clientSync.status === 'connecting' || !current()) return
+    const request = { edited: false }
+    serverScan.current = request
+    setScanningServers(true)
+    setScanResult('Scanning local network for Kinora servers...')
+    try {
+      const [server] = await discoverKinoraServers(2)
+      if (serverScan.current !== request || !current()) return
+      if (!server) {
+        setScanResult('No Kinora servers detected on this scan. Check the network or enter the address manually.')
+      } else if (request.edited) {
+        setScanResult('A server was detected. Kinora kept your edits. Scan again to use a discovered address.')
+      } else {
+        const host = server.ip.includes(':') ? `[${server.ip}]` : server.ip
+        setServerTargetUrl(`https://${host}:${server.port}`)
+        setServerTargetFingerprint('')
+        setServerTargetPin('')
+        setScanResult('Server address detected. Verify the fingerprint on the server before entering its PIN.')
+      }
+    } catch {
+      if (serverScan.current === request && current()) setScanResult('Kinora server discovery could not be confirmed. Check the network and try again.')
+    } finally {
+      if (serverScan.current === request) {
+        serverScan.current = null
+        setScanningServers(false)
+        if (!current()) setScanResult('')
+      }
+    }
+  }
   const voiceControl = useVoiceAndAgentControl()
   const [testAgentCommand, setTestAgentCommand] = useState('')
   useLayoutEffect(()=>setTestAgentCommand(''),[backupProfileId,backupOwnerEpoch])
@@ -3467,7 +3577,7 @@ function DataSection() {
         buildProfile: safeValue(appInfo?.profile, /^(debug|release|development|production|staging)$/i),
         targetOs: safeValue(appInfo?.os, /^(android|linux|windows|macos|ios|freebsd)$/i),
         targetArch: safeValue(appInfo?.arch, /^(x86|x86_64|arm|aarch64|arm64|riscv64)$/i),
-        commitHash: safeValue(appInfo?.commitHash, /^[0-9a-f]{7,40}$/i),
+        commitShortId: safeValue(appInfo?.commitHash, /^[0-9a-f]{8}$/i),
       },
       display,
       sourceCounts,
@@ -3783,8 +3893,10 @@ function DataSection() {
                   id="settings-server-address" placeholder="https://192.168.1.50:5198"
                   value={serverTargetUrl}
                   onChange={(e) => {
+                    pairingEdited()
                     setServerTargetUrl(e.target.value)
                     setServerTargetFingerprint('')
+                    setServerTargetPin('')
                   }}
                   className="input-text"
                   style={{ flex: 1, padding: '6px 10px', fontSize: '13px' }}
@@ -3794,14 +3906,14 @@ function DataSection() {
                   id="settings-server-pin" placeholder="PIN"
                   maxLength={6}
                   value={serverTargetPin}
-                  onChange={(e) => setServerTargetPin(e.target.value)}
+                  onChange={(e) => { pairingEdited(); setServerTargetPin(e.target.value) }}
                   className="input-text"
                   style={{ width: '70px', padding: '6px 10px', fontSize: '13px', textAlign: 'center' }}
                 />
                 <button
                   type="button"
                   className="btn btn-primary btn-small"
-                  disabled={!serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
+                  disabled={scanningServers || !serverTargetUrl || !serverTargetPin || !serverTargetFingerprint || clientSync.status === 'connecting'}
                   onClick={async () => {
                     const cleanUrl = serverTargetUrl.trim().replace(/\/+$/, '')
                     const ok = await clientSync.pairWithServer(cleanUrl, serverTargetPin, serverTargetFingerprint)
@@ -3821,28 +3933,20 @@ function DataSection() {
                 <input
                   type="text"
                   value={serverTargetFingerprint}
-                  onChange={(e) => setServerTargetFingerprint(e.target.value)}
+                  onChange={(e) => { pairingEdited(); setServerTargetFingerprint(e.target.value) }}
                   className="input-text"
                   id="settings-server-fingerprint" placeholder="Copy from the Kinora Server screen"
                   style={{ width: '100%', padding: '6px 10px', fontSize: '13px' }}
                 />
               </label>
+              <span id="settings-server-scan-result" role="status">{scanResult}</span>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   type="button"
                   className="btn btn-ghost btn-small"
-                  onClick={async () => {
-                    toast('Scanning local network for Kinora servers...')
-                    const found = await discoverKinoraServers(2)
-                    if (found.length > 0 && found[0]) {
-                      const srv = found[0]
-                      setServerTargetUrl(`https://${srv.ip}:${srv.port}`)
-                      setServerTargetFingerprint('')
-                      toast(`Found ${srv.name} at ${srv.ip}:${srv.port}`)
-                    } else {
-                      toast('No Kinora servers detected on local network')
-                    }
-                  }}
+                  disabled={!supportsRemoteModes || scanningServers || clientSync.status === 'connecting'}
+                  aria-busy={scanningServers}
+                  onClick={scanServers}
                 >
                   <Icon name="search" size={14} />Scan LAN
                 </button>
@@ -3852,15 +3956,28 @@ function DataSection() {
                     className="btn btn-ghost btn-small"
                     disabled={clientSync.status === 'syncing'}
                     onClick={async () => {
+                      const current = captureScanOwner()
+                      if (!current()) return
                       toast('Synchronizing with Kinora Server...')
                       const synced = await clientSync.syncAll()
+                      if (!current()) return
                       toast(synced
                         ? 'Synchronized with Kinora Server'
-                        : 'Server sync was incomplete. Existing data remains available; try again.')
+                        : 'Server sync was incomplete. Check the connection and profile binding before retrying.')
                     }}
                   >
                     <Icon name="refresh" size={14} />{clientSync.status === 'syncing' ? 'Syncing...' : 'Sync Now'}
                   </button>
+                )}
+                {clientSync.status === 'error' && clientSync.authToken && clientSync.serverUrl === serverTargetUrl.trim().replace(/\/+$/, '') &&
+                  clientSync.tlsFingerprint === serverTargetFingerprint.replace(/:/g, '').trim().toUpperCase() && (
+                  <button type="button" className="btn btn-ghost btn-small" disabled={scanningServers}
+                    onClick={async () => {
+                      const current = captureScanOwner()
+                      if (!current()) return
+                      const connected = await clientSync.connect()
+                      if (current()) toast(connected ? 'Connected to Kinora Server' : 'Could not confirm the paired connection.')
+                    }}>Retry paired connection</button>
                 )}
                 {clientSync.status === 'connected' && (
                   <button
@@ -3875,6 +3992,9 @@ function DataSection() {
                   </button>
                 )}
               </div>
+              {clientSync.status === 'error' && <span role="status">{clientSync.authToken
+                ? 'Connection unavailable. Ask the server owner to check the device binding, then retry with the paired address and fingerprint.'
+                : 'Connection unavailable. Verify the address, fingerprint and PIN before pairing again.'}</span>}
             </div>
           </Row>
         )}
@@ -4294,7 +4414,7 @@ function DataSection() {
               <button type="button" className="btn btn-ghost btn-small" onClick={() => { if (store.resetLibrary('demo') === false) { toast('Could not restore sample activity.'); return } toast('Sample library restored') }}>Restore</button>
             </Row>
             <Row title="Restore sample sources" hint="Resets the Sources screen to its sample list.">
-              <button type="button" className="btn btn-ghost btn-small" onClick={() => { store.resetSources(); toast('Sample sources restored') }}>Restore</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => { toast(store.resetSources() ? 'Sample sources restored' : 'Could not restore sample sources. Check storage and reload before trying again.') }}>Restore</button>
             </Row>
           </>
         )}

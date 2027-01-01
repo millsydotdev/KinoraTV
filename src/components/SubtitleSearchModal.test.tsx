@@ -253,4 +253,122 @@ describe('SubtitleSearchModal', () => {
 
     expect(apply).not.toHaveBeenCalled()
   })
+  it('retires a pending application when a new search is submitted', async () => {
+    const first: openSubtitles.SubtitleSearchResult = {
+      id: 'old', fileName: 'Old.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/old.srt',
+    }
+    const next = { ...first, id: 'new', fileName: 'New.srt', downloadUrl: 'https://dl.opensubtitles.org/new.srt' }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValueOnce([first]).mockResolvedValueOnce([next])
+    let finish!: (value: string) => void
+    vi.mocked(openSubtitles.downloadSubtitleText)
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce('1\n00:00:01,000 --> 00:00:04,000\nNew cue\n')
+    const apply = vi.fn()
+    const close = vi.fn()
+    await act(async () => { root.render(<SubtitleSearchModal open mediaTitle="Title" onClose={close} onApplySubtitle={apply} />) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    const input = host.querySelector<HTMLInputElement>('.subtitle-input-query')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Different title')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(vi.mocked(openSubtitles.searchOpenSubtitles).mock.calls[1]?.[0]).toBe('Different title')
+    await act(async () => { finish('1\n00:00:01,000 --> 00:00:04,000\nOld cue\n') })
+    expect(apply).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('retires a pending download when a different item has the same title', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'same', fileName: 'Track.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/track.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValue([result])
+    let finish!: (value: string) => void
+    vi.mocked(openSubtitles.downloadSubtitleText).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const apply = vi.fn()
+    const close = vi.fn()
+    const props = { open: true, mediaTitle: 'Same title', onClose: close, onApplySubtitle: apply }
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaOwnerKey="profile-a:item-one" />) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaOwnerKey="profile-a:item-two" />) })
+    await act(async () => { finish('1\n00:00:01,000 --> 00:00:04,000\nOld cue\n') })
+    expect(apply).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('cancels application locally and allows retry without applying the late response', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'one', fileName: 'Track.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/track.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValue([result])
+    let finish!: (value: string) => void
+    vi.mocked(openSubtitles.downloadSubtitleText)
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce('1\n00:00:01,000 --> 00:00:04,000\nRetry cue\n')
+    const apply = vi.fn()
+    const close = vi.fn()
+    await act(async () => { root.render(<SubtitleSearchModal open mediaTitle="Title" onClose={close} onApplySubtitle={apply} />) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    await act(async () => {
+      Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('Cancel subtitle application'))!.click()
+    })
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('cancelled')
+    await act(async () => { finish('1\n00:00:01,000 --> 00:00:04,000\nOld cue\n') })
+    expect(apply).not.toHaveBeenCalled()
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a download failure and permits retry without closing the dialog', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'quota', fileId: 42, fileName: 'Track.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/track.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValue([result])
+    vi.mocked(openSubtitles.downloadSubtitleText)
+      .mockRejectedValueOnce(new Error('OpenSubtitles subtitle download quota or rate limit reached (HTTP 429).'))
+      .mockResolvedValueOnce('1\n00:00:01,000 --> 00:00:04,000\nRetry cue\n')
+    const apply = vi.fn()
+    const close = vi.fn()
+    await act(async () => { root.render(<SubtitleSearchModal open mediaTitle="Title" onClose={close} onApplySubtitle={apply} />) })
+    const button = host.querySelector<HTMLButtonElement>('.subtitle-card button')!
+    await act(async () => { button.click() })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('quota or rate limit')
+    expect(button.disabled).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => { button.click() })
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not show a retired variant failure for the same item and title', async () => {
+    const result: openSubtitles.SubtitleSearchResult = {
+      id: 'variant', fileName: 'Track.srt', language: 'en', format: 'srt',
+      downloadCount: 1, hearingImpaired: false, downloadUrl: 'https://dl.opensubtitles.org/track.srt',
+    }
+    vi.mocked(openSubtitles.searchOpenSubtitles).mockResolvedValue([result])
+    let fail!: (error: Error) => void
+    vi.mocked(openSubtitles.downloadSubtitleText).mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    const apply = vi.fn()
+    const close = vi.fn()
+    const props = { open: true, mediaTitle: 'Same title', onClose: close, onApplySubtitle: apply }
+    const firstOwner = { ref: 'item-one', variant: 'first' }
+    const nextOwner = { ref: 'item-one', variant: 'second' }
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaOwnerKey={firstOwner} />) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('.subtitle-card button')!.click() })
+    await act(async () => { root.render(<SubtitleSearchModal {...props} mediaOwnerKey={nextOwner} />) })
+    await act(async () => { fail(new Error('Old variant failure')) })
+    expect(host.querySelector('[role="alert"]')?.textContent ?? '').not.toContain('Old variant failure')
+    expect(apply).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
 })

@@ -16,6 +16,10 @@ export const TASK_RECEIPT_LABELS = {
   'recording-stop': 'Stop recording',
   'recording-cancel': 'Cancel scheduled recording',
   'recording-delete': 'Delete recording',
+  'recording-protect': 'Protect recording',
+  'recording-unprotect': 'Remove recording protection',
+  'recording-rule-save': 'Save series rule',
+  'recording-rule-delete': 'Remove series rule',
 } as const
 export type TaskReceiptKind = keyof typeof TASK_RECEIPT_LABELS
 export type TaskReceiptStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'unconfirmed'
@@ -127,5 +131,6 @@ export function receiptRecovery(kind: TaskReceiptKind): string {
   if (kind === 'provider-refresh') return 'Check the provider and its last successful catalogue read in Sources. Refresh again only if another read is needed.'
   if (kind === 'guide-refresh' || kind === 'guide-reimport') return 'Check the guide in Sources. Use its update or file import action if needed.'
   if (kind.startsWith('download-')) return 'Check the transfer in Downloads before retrying an action. A past request receipt is not the file status.'
+  if (kind.startsWith('recording-rule-')) return 'Check Series Rules in Recordings before trying the action again.'
   return 'Check the current recording or schedule in Recordings before trying the action again.'
 }

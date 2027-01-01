@@ -76,5 +76,7 @@ export function SkipToContent({ protectPlayerNotice, onFocusLane }: {
       onFocusLane(null)
     }
   }, [focused, protectPlayerNotice, onFocusLane])
-  return <a ref={owner} href="#main" className="skip-link" data-protect-player-notice={protectPlayerNotice || undefined} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>Skip to content</a>
+  return <a ref={owner} href="#main" className="skip-link" data-protect-player-notice={protectPlayerNotice || undefined}
+    onClick={event => event.currentTarget.ownerDocument.getElementById('main')?.focus({ preventScroll: true })}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>Skip to content</a>
 }

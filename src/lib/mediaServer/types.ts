@@ -158,6 +158,19 @@ export function ticksServerArtworkUrl(
   return `${baseUrl}/Items/${encodeURIComponent(itemId)}/Images/${suffix}?${query}`
 }
 
+// Read only explicit provider genre fields.
+export function readVideoGenres(raw: unknown, provider: MediaServerType): string[] {
+  if (!Array.isArray(raw)) return []
+  const genres: string[] = []
+  for (const entry of raw.slice(0, 64)) {
+    const value = provider === 'plex' ? entry && typeof entry === 'object' ? entry.tag : undefined : entry
+    if (typeof value !== 'string') continue
+    const text = value.trim()
+    if (text && text.length <= 128 && !/[\u0000-\u001f\u007f]/.test(text) && !genres.includes(text)) genres.push(text)
+  }
+  return genres
+}
+
 export interface MediaServerItem {
   id: string
   serverId: string
@@ -167,6 +180,7 @@ export interface MediaServerItem {
   title: string
   year?: number | null
   overview?: string
+  genres?: string[]
   posterUrl?: string | null
   backdropUrl?: string | null
   /** Last provider item DTO indication; not live entitlement or a download URL. */

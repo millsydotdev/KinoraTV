@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
-import { CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from './CastReceiverControls'
+import { CastDisconnectButton, CastTransportControls, CastVolumeControls, castSessionLabel, castDisconnectLabel } from './CastReceiverControls'
 import { castingManager, useCasting } from '../lib/casting/manager'
 import { receiverKey, sameReceiverIdentity, type CastMedia } from '../lib/casting/types'
 import { receiverSource } from '../lib/playback'
@@ -13,14 +13,15 @@ interface CastModalProps {
   open: boolean
   onClose: () => void
   media?: CastMedia | null
+  discoveryEnabled?: boolean
 }
 
-export function CastModal({ open, onClose, media }: CastModalProps) {
+export function CastModal({ open, onClose, media, discoveryEnabled = true }: CastModalProps) {
   const headingId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const [discoverySettled, setDiscoverySettled] = useState(false)
-  const discoveryAvailable = inNativeShell()
+  const discoveryAvailable = discoveryEnabled && inNativeShell()
   const { activeStream, playbackState, videoRef, pause: pauseLocal } = useUniversalPlayback()
   const { duration, currentTime } = usePlaybackTime()
   const {
@@ -118,7 +119,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
         <div className="cast-modal-header">
           <h2 className="cast-modal-title" id={headingId}>
             <Icon name="cast" size={20} />
-            <span>Cast to Device</span>
+            <span>{discoveryEnabled ? 'Cast to Device' : 'Active Cast Session'}</span>
           </h2>
           <button ref={closeRef} type="button" className="cast-close-btn" onClick={onClose} aria-label="Close casting menu">
             <Icon name="close" size={16} />
@@ -152,26 +153,20 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={disconnect}
-                  disabled={session.commandPending}
-                >
-                  {castDisconnectLabel(session)}
-                </button>
+                <CastDisconnectButton session={session} disconnect={disconnect} className="btn btn-secondary btn-small" />
               </div>
 
-              <CastTransportControls session={session} play={play} pause={pause} disconnect={disconnect}/>
-              <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>
+              {discoveryEnabled && <CastTransportControls session={session} play={play} pause={pause}/>}
+              {discoveryEnabled && <CastVolumeControls key={session.sessionId} session={session} setVolume={setVolume} toggleMute={toggleMute}/>}
+              {!discoveryEnabled && <p className="faint" role="status">Receiver discovery and new connections are disabled. This existing session can still be ended above.</p>}
               {session.lastAcknowledgedCommand&&<p role="status" className="faint">{session.lastAcknowledgedCommand}</p>}
 
             </div>
           )}
 
-          {discoveryAvailable && <h3 className="cast-section-title">Available receivers</h3>}
+          {discoveryEnabled && discoveryAvailable && <h3 className="cast-section-title">Available receivers</h3>}
 
-          <div className="cast-device-list">
+          {discoveryEnabled && <div className="cast-device-list">
             {!discoveryAvailable && devices.length === 0 ? (
               <div className="cast-discovery-state">
                 <h3>Casting is unavailable in this browser</h3>
@@ -238,7 +233,7 @@ export function CastModal({ open, onClose, media }: CastModalProps) {
                 )
               })
             )}
-          </div>
+          </div>}
         </div>
 
         {discoveryAvailable && (

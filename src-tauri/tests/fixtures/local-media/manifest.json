@@ -1,0 +1,52 @@
+{
+  "purpose": "synthetic regression-only fixtures; not a replacement for pinned retained-source tests",
+  "generator": "generate-local-media-fixtures.py",
+  "ffmpeg_version": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "source_preimage": {
+    "path": "src-tauri/src/local_media.rs",
+    "sha256": "0051c3ebfc4ff9ed4cf47d950324026ce8d3f1e9db60fc1520a0a2f865c78503",
+    "lineage_note": "supplied source owner states this file is byte-identical at PR #158 candidate 741dcf7c9815b56c217f4a86c3f0faa3fa41ed3a"
+  },
+  "retained_source_tests": {
+    "media_a": "e93f7ade117ef098a129a3a42219f7061e72b04cf3ed748ff612d85e3e1f5b35",
+    "media_b": "acb8dd45e062b156c062577330793bfba47741f06809a274fdd3b72fc07b6b9b",
+    "flac_bytes": 805369,
+    "flac": "7c0d4b1d621f55613870144e81d0bd9483325d6c151392596720f72bd2f16312",
+    "status": "unresolved; these synthetic fixtures do not satisfy retained-source provenance"
+  },
+  "video": {
+    "codec": "VP9",
+    "dimensions": "16x16",
+    "duration_seconds": 1,
+    "audio_streams": 0,
+    "synthetic": true
+  },
+  "audio": {
+    "codec": "FLAC",
+    "duration_seconds": 1,
+    "signal": "deterministic xorshift noise",
+    "embedded_artwork": "locally generated 2x2 PNG"
+  },
+  "files": {
+    "cover.png": {
+      "bytes": 84,
+      "sha256": "57d89bbef4a4102bb2e30a6998ad209445853fd7c5a024bbe0d07d963cb1458c"
+    },
+    "owner-a.webm": {
+      "bytes": 597,
+      "sha256": "f093a0ef4aefad2e0aafda3ade563a657da9d1f819c4287169298830711b38ba"
+    },
+    "owner-b.webm": {
+      "bytes": 589,
+      "sha256": "5db968640bdfc3e3dbc3ddddba4267e2ba427309407108bd06d1047e91aeabb9"
+    },
+    "synthetic-noise-cover.flac": {
+      "bytes": 23320,
+      "sha256": "c40d5267919defbf73a418a4fcd4313cde95b73ef366fc446a10aec80b55dc45"
+    },
+    "synthetic-noise-no-cover.flac": {
+      "bytes": 23162,
+      "sha256": "a4d661b7f1449baa9caa02c3ddebff00561f06602ade610788db66b1fc0a94c9"
+    }
+  }
+}

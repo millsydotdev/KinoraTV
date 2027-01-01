@@ -27,7 +27,7 @@ The configured defaults differ as follows. Verify actual runtime paths and mode 
 | **Data Directory (Linux)** | `~/.local/share/io.github.millsydotdev.kinora/` or browser storage | `~/.local/share/io.github.millsydotdev.kinora.staging/` | `~/.local/share/io.github.millsydotdev.kinora/` |
 | **Data Directory (macOS)** | `~/Library/Application Support/io.github.millsydotdev.kinora/` | `~/Library/Application Support/io.github.millsydotdev.kinora.staging/` | `~/Library/Application Support/io.github.millsydotdev.kinora/` |
 | **Data Directory (Windows)** | `%APPDATA%\io.github.millsydotdev.kinora\` | `%APPDATA%\io.github.millsydotdev.kinora.staging\` | `%APPDATA%\io.github.millsydotdev.kinora\` |
-| **Updater Endpoint** | Debug/configuration-dependent; do not exercise live updates in local smoke | `.../releases/download/staging-latest/latest.json` | `.../releases/latest/download/latest.json` |
+| **Updater Endpoint** | Debug/configuration-dependent; do not exercise live updates in local smoke | Disabled (`endpoints: []`); no staging update feed | `.../releases/latest/download/latest.json` |
 | **Build Mode (`__APP_ENV__`)** | `development` | `staging` for packaged Web bundle; verify dev mode separately | `production` |
 
 ---
@@ -59,7 +59,7 @@ Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inhe
 - `build.beforeDevCommand`: "npm run dev -- --mode staging"
 - `build.beforeBuildCommand`: "npm run build:staging"
 - `app.windows[0].title`: "Kinora [Staging]"
-- `plugins.updater.endpoints`: `["https://github.com/millsydotdev/KinoraTV/releases/download/staging-latest/latest.json"]`
+- `plugins.updater.endpoints`: `[]`; staging update discovery stays disabled until explicitly enabled in a separately reviewed change.
 
 ---
 
@@ -67,29 +67,27 @@ Staging configuration is defined in `src-tauri/tauri.staging.conf.json`. It inhe
 
 Automated staging builds and distributions are managed by `.github/workflows/staging.yml`.
 
-### Workflow Triggers
+### Triggers and signing
 
-1. **Push to `staging` branch**: Triggered whenever changes are merged into the staging integration branch.
-2. **Push to staging tags**: Triggered by tags matching `staging-*` or `v*-staging*`.
-3. **Manual Dispatch**: Triggered from GitHub Actions UI with `dry_run` defaulting to true. Branch and tag pushes can enter publication; do not use them as tests.
+The checked-in workflow builds on pushes to `staging`, tags matching `staging-*` or `v*-staging*`, and manual dispatch. Pushes and manual dry runs use `--no-sign`. Manual dispatch defaults to `dry_run: true`. Only an explicitly authorized manual dispatch with `dry_run: false` selects the signed build and requires a signing key. It cannot fall back to an unsigned release.
 
-### Pipeline Stages
+Do not push a branch or tag to test this workflow. Check the exact revision and obtain separate approval before a hosted run. Never inspect or copy private signing values into a receipt.
 
-1. **Quality Gate (`quality-gate`)**:
-   - Executes `bash scripts/quality-gate.sh` on Ubuntu 24.04.
-   - Enforces version check, TypeScript typecheck, Vitest frontend tests, multi-timezone invariance, and Rust engine tests.
-2. **Matrix Staging Build (`build-staging`)**:
-   - `linux-x64` (Ubuntu 24.04): produces `.deb`, `.rpm`, and `.AppImage`.
-   - `windows-x64` (Windows Latest): produces `.exe` (NSIS) and `.msi`.
-   - `macos-arm64` (macos-15): produces Apple Silicon `.dmg`.
-   - `macos-x64` (macos-15-intel): produces Intel x86_64 `.dmg`.
-   - Signs binaries when `TAURI_SIGNING_PRIVATE_KEY` is available; builds with `--no-sign` otherwise.
-   - Generates SHA-256 checksums per platform.
-3. **Artifact retrieval and separately authorized publication (`publish-staging`)**:
-   - Build jobs upload `kinora-staging-<platform>` artifacts with checksums (14-day retention). Publication consolidates packages into `staging-dist/`.
-   - When signed `.sig` payloads are present, generates `staging-dist/latest.json` targeting tag `staging-latest` via `scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest`; unsigned `--no-sign` runs omit `latest.json` cleanly.
-   - Publication requires a successful build, `dry_run` not true, and reviewed non-development changelog metadata; the current 0.7.0 development record does not satisfy publication. Do not change this guard to test a build.
-   - An authorized publication can update the `staging-latest` prerelease, including replacing prior staging assets. This is a separate release action, not proof of a safe retry, owner approval or production readiness.
+### Stages and evidence
+
+1. On Ubuntu 24.04, `quality-gate` installs Node 22 and stable Rust with rustfmt and Clippy, verifies the staging artifact operator and runs `bash scripts/quality-gate.sh`. Record unavailable native smoke separately.
+2. The four `build-staging` jobs read `src-tauri/target/<target>/release/bundle` and collect packages in `staging-platform/`.
+
+   | Platform | Target | Required packages |
+   |---|---|---|
+   | linux-x64 | x86_64-unknown-linux-gnu | deb, rpm, AppImage |
+   | windows-x64 | x86_64-pc-windows-msvc | MSI, NSIS |
+   | macos-arm64 | aarch64-apple-darwin | DMG |
+   | macos-x64 | x86_64-apple-darwin | DMG |
+
+3. `verify-staging` requires all four platform artifacts for the same run, attempt and commit. Compare the package paths, architecture, counts, byte sizes and SHA-256 values in each `staging-platform.json` with the downloaded files. Each required family must be present. Record extra packages and updater sidecars separately. Consolidation creates `staging-dist/staging-build-receipts.json` and the final hash step writes `SHA256SUMS-staging.txt` in that directory.
+4. Only the authorized non-dry manual run can enter `publish-staging` after successful verification. It checks version and reviewed release metadata. The current 0.7.0 development record does not satisfy that publication guard. Preserve the guard.
+5. The publication job consolidates signed packages and regenerates final hashes before uploading `staging-dist/*` to the prerelease. It does not generate or publish an updater `latest.json` feed while staging endpoints are disabled. Signed updater package pairs remain package artifacts; without the manifest and a configured endpoint, the staging app cannot discover or apply an update. The publication can replace prior staging assets. A package signature alone does not establish approval to publish or a successful upgrade.
 
 ---
 
@@ -113,7 +111,7 @@ The checked-in promotion readiness workflow is manually dispatched and read-only
 
 1. Use the [isolated, credential-free walkthrough](CONTRIBUTING.md#credential-free-local-checkout-and-staging-preparation) and the exact approved revision. Prepare only named changes, keep ordinary gates, and note any environmental blocker.
 2. Build the Web staging bundle for a browser distinction only. For installed behavior, on an authorized native host use the unsigned local command from Section 3. In the staged configuration the wrapper supplies the native override, and the configured `beforeBuildCommand` runs the staging Web build. Do not infer the dev server's mode from the override alone.
-3. For verification from CI, use approved run artifacts of the exact SHA/variant. The existing workflow can publish on a staging branch/tag trigger; do not push or dispatch it as a dry run. Artifact existence or a `staging-latest` name is not proof of identity, live update support or protected release permission. In GitHub Actions, open Staging Deployment, select the approved run with its exact head SHA/ref and successful target job, then download only its `kinora-staging-linux-x64`, `kinora-staging-windows-x64`, `kinora-staging-macos-arm64` or `kinora-staging-macos-x64` artifact while retained. Record the run URL/ID, SHA, version, variant, package filename and checksum. If missing or expired, report unavailable; do not substitute a release or start a new run without approval.
+3. In GitHub Actions, inspect an approved Staging Deployment run. Record its URL, ID, attempt, exact head SHA, ref, variant and successful target jobs. Download the four retained artifacts named `kinora-staging-<run-id>-<run-attempt>-<platform>` using the platform names in Section 4. Retention is 14 days. Record package names, versions and checksums. If an artifact is absent or expired, report it unavailable. Do not substitute a release or start another run without approval.
 4. Inspect matching version/build provenance and hashes, then run the isolated verification below. Keep test and failure notes with the actual package. Review/promotion is a separate owner decision under the existing protected workflow, not a direct merge or tag push.
 
 ---

@@ -88,7 +88,7 @@ function seed({ times, taskMode, consentMode, version }) {
   ]
   window.isTauri = true
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
-  const trace = window.kinora092 = { reads:0, unexpected:[], calls:[], refused: 0, releaseCancel:null }
+  const trace = window.kinora092 = { reads:0, unexpected:[], calls:[], refused: 0, releaseCancel:null, remoteMediaOwner:null, remoteMediaGeneration:0, remoteMedia:[] }
   let refuseRead = false
   trace.deletedStatus = null
   trace.promoteEvening = () => {
@@ -103,6 +103,26 @@ function seed({ times, taskMode, consentMode, version }) {
       if (command === 'app_info') return { version, os:'linux', arch:'x86_64', tauriVersion:'2.0.0' }
       if (command === 'load_sources') return { sources:[], guides:[], mappings:[], xtreamSources:[], notice:null }
       if (command === 'get_local_libraries') return []
+      // Model the typed owner bind/retire acknowledgement used by profile switches.
+      if (command === 'update_remote_media') {
+        const update = args?.update
+        if (update?.action === 'bind') {
+          const owner = typeof update.owner === 'string' && update.owner.length >= 1 && update.owner.length <= 256
+            ? update.owner : null
+          trace.remoteMediaOwner = owner
+          trace.remoteMedia = []
+          if (!Number.isSafeInteger(trace.remoteMediaGeneration + 1)) return null
+          trace.remoteMediaGeneration += 1
+          return owner === null ? 0 : trace.remoteMediaGeneration
+        }
+        if (update?.action === 'replace' && trace.remoteMediaOwner !== null
+          && Number.isSafeInteger(update.generation) && update.generation === trace.remoteMediaGeneration
+          && Array.isArray(update.media)) {
+          trace.remoteMedia = update.media.slice(0, 10000)
+          return trace.remoteMediaGeneration
+        }
+        return null
+      }
       if (command === 'dvr_get_rules') return [{
         id: 'owned-focus-rule', title: 'Owned Example Rule', channelId: null, recordType: 'all_episodes',
         paddingStartMins: 1, paddingEndMins: 2, retentionDays: null, keepMaxEpisodes: null,

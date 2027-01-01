@@ -343,7 +343,8 @@ export function PdfCanvasViewer({
               chars += item.str.length + separator.length
             }
             if (truncated) {
-              void reader.cancel().catch(() => {})
+              // PDF.js requires an Error reason before it marks the worker stream closed.
+              void reader.cancel(new Error('PDF page text limit reached')).catch(() => {})
               break
             }
           }
@@ -434,7 +435,7 @@ export function PdfCanvasViewer({
       cancelled = true
       const reader = textReader
       textReader = null
-      if (reader) void reader.cancel().catch(() => {})
+      if (reader) void reader.cancel(new Error('PDF page text extraction retired')).catch(() => {})
       try {
         activeTask?.cancel?.()
       } catch {
@@ -669,6 +670,7 @@ export function PdfCanvasViewer({
           ref={canvasRef}
           onKeyDown={handleCanvasKeyDown}
           className="pdf-reader-page-canvas"
+          role="img"
           tabIndex={0}
           aria-label={error && numPages === 0 ? 'PDF page unavailable' : `PDF page ${pageNumber} of ${title}`}
           aria-busy={!rasterCurrent && !error}

@@ -50,6 +50,8 @@ export function MetadataSources() {
     succeeded: 0,
     failed: 0,
     ambiguous: 0,
+    providerWarnings: 0,
+    skipped: 0,
     currentStage: 'Idle',
   })
   const [cacheStats, setCacheStats] = useState<ArtworkCacheStats | null>(null)
@@ -555,7 +557,9 @@ export function MetadataSources() {
             <span className="faint" style={{ fontSize: '0.82rem' }}>{progress.currentStage}</span>
             {progress.totalEligible > 0 && (
               <span className="faint tnum" style={{ fontSize: '0.78rem' }}>
-                {progress.processed} / {progress.totalEligible} processed ({progress.succeeded} matched, {progress.failed} failed)
+                {progress.processed} / {progress.totalEligible} processed ({progress.succeeded} matched, {progress.failed} failed
+                {progress.providerWarnings > 0 ? `, ${progress.providerWarnings} provider warning${progress.providerWarnings === 1 ? '' : 's'}` : ''}
+                {progress.skipped > 0 ? `, ${progress.skipped} skipped` : ''})
               </span>
             )}
           </div>

@@ -24,6 +24,7 @@ export type VoiceAction =
         | 'mute'
         | 'unmute'
         | 'toggle_mute'
+        | 'toggle_pip'
         | 'volume_up'
         | 'volume_down'
         | 'fullscreen'
@@ -68,6 +69,9 @@ export function parseVoiceIntent(rawTranscript: string): VoiceAction {
   }
   if (clean === 'toggle mute') {
     return { type: 'playback', command: 'toggle_mute' }
+  }
+  if (clean === 'picture in picture' || clean === 'toggle picture in picture' || clean === 'pip') {
+    return { type: 'playback', command: 'toggle_pip' }
   }
   if (clean === 'volume up' || clean === 'turn it up' || clean === 'louder') {
     return { type: 'playback', command: 'volume_up' }
@@ -164,6 +168,9 @@ export function executeVoiceAction(
       if (action.command === 'toggle_mute') {
         return dispatchKinoraCommand({ type: 'toggleMute', payload: {}, source: 'voice' }, { requireHandler: true })
       }
+      if (action.command === 'toggle_pip') {
+        return dispatchKinoraCommand({ type: 'togglePiP', payload: {}, source: 'voice' }, { requireHandler: true })
+      }
       if (action.command === 'fullscreen') {
         return false
       }
@@ -203,6 +210,7 @@ export class VoiceRecognitionController {
   private recognition: any = null
   private state: VoiceState = 'idle'
   private listeners = new Set<(state: VoiceState, transcript: string) => void>()
+  private failureNotice: string | null = null
   private lastTranscript = ''
   private finalTranscript = ''
   private timer:ReturnType<typeof setTimeout>|null=null
@@ -234,7 +242,7 @@ export class VoiceRecognitionController {
         this.lastTranscript=this.finalTranscript+interim
         this.notify()
       }
-      rec.onerror=()=>{if(this.recognition===rec)this.fail(rec)}
+      rec.onerror=(event: { error?: string } | undefined)=>{if(this.recognition===rec)this.fail(rec,event?.error)}
       rec.onend=()=>{
         if(this.recognition!==rec)return
         // The browser may end before it ever started. Neither that case nor
@@ -261,7 +269,18 @@ export class VoiceRecognitionController {
     rec.onstart=null;rec.onresult=null;rec.onerror=null;rec.onend=null
     if(abort){try{if(typeof rec.abort==='function')rec.abort();else rec.stop()}catch{/* Already stopped */}}
   }
-  private fail(rec:any){
+  public getFailureNotice(): string | null { return this.failureNotice }
+  private fail(rec:any, code?:string){
+    // Only display documented event categories. Browser diagnostics may
+    // contain private device or provider details.
+    switch (code) {
+      case 'not-allowed': this.failureNotice = 'Voice access was denied. Check browser microphone permission.'; break
+      case 'service-not-allowed': this.failureNotice = 'The browser denied the speech service.'; break
+      case 'audio-capture': this.failureNotice = 'No microphone input was available.'; break
+      case 'network': this.failureNotice = 'The speech service could not be reached.'; break
+      case 'no-speech': this.failureNotice = 'No speech was detected.'; break
+      default: this.failureNotice = 'Voice recognition did not complete.'
+    }
     this.detach(rec,true)
     this.state='error';this.lastTranscript='';this.finalTranscript=''
     this.notify()
@@ -274,13 +293,17 @@ export class VoiceRecognitionController {
     this.notify()
     // A subscriber can retire a pending owner synchronously before start.
     if(this.recognition!==rec||this.state!=='starting')return false
-    try{rec.start();return true}catch{if(this.recognition===rec)this.fail(rec);return false}
+    try{rec.start();return true}catch(error){
+      if(this.recognition===rec)this.fail(rec, error instanceof Error && error.name==='NotAllowedError' ? 'not-allowed' : undefined)
+      return false
+    }
   }
   /** Revocation detaches the actual callbacks before requesting stop. */
   public cancel():void{
     const rec=this.recognition
     if(rec)this.detach(rec,true)
     else this.clearTimer()
+    this.failureNotice=null
     this.state='idle';this.lastTranscript='';this.finalTranscript=''
   }
   public stop():void{

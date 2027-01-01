@@ -109,17 +109,17 @@ class CastingManager {
 
     try {
       if (isTauri()) {
-        const [discoveredDlna, discoveredKinora, discoveredCast] = await Promise.all([
-          discoverDlnaRenderers().catch(() => {
-            this.lastError = 'DLNA receiver discovery could not confirm current device admission. Scan again.'
-            return []
-          }),
-          discoverKinoraServers(1).catch(() => []),
-          discoverGoogleCast().catch(() => {
-            this.lastError = 'Google Cast discovery could not run on this network.'
-            return []
-          }),
+        const [dlna, kinora, google] = await Promise.allSettled([
+          discoverDlnaRenderers(), discoverKinoraServers(1), discoverGoogleCast(),
         ])
+        const warnings = []
+        if (dlna.status === 'rejected') warnings.push('DLNA receiver discovery could not confirm current device admission. Scan again.')
+        if (kinora.status === 'rejected') warnings.push('Kinora server discovery could not be confirmed. Scan again.')
+        if (google.status === 'rejected') warnings.push('Google Cast discovery could not run on this network.')
+        if (warnings.length) this.lastError = [this.lastError, ...warnings].filter(Boolean).join(' ')
+        const discoveredDlna = dlna.status === 'fulfilled' ? dlna.value : []
+        const discoveredKinora = kinora.status === 'fulfilled' ? kinora.value : []
+        const discoveredCast = google.status === 'fulfilled' ? google.value : []
 
         const dlnaDevices: CastDevice[] = discoveredDlna.map((d) => ({
           id: d.id,

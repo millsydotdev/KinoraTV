@@ -11,6 +11,8 @@ import { clearTraktTokens } from '../lib/trakt'
 import {createProfilePin,decodeStoredPinHash,verifyProfilePin} from '../lib/profilePin'
 import { hasDuplicateJsonKeys } from '../lib/jsonKeys'
 import { clearPodcastProfile } from './podcastSubscriptions'
+import { bindRemoteMediaOwner, isTauri, retireClientSyncProfile } from '../lib/native'
+import { retireClientProfileSession } from '../lib/clientSync'
 import {
   isValidPinFormat,
   isPinVerificationLockedOut,
@@ -64,12 +66,27 @@ export function isProfileStoreMutationAllowed(lease?:ProfileRestoreLease):boolea
   return lease===undefined
 }
 
-type PinActionResult = { success: boolean; requiresPin?: boolean; error?: string }
+type PinActionResult = { success: boolean; requiresRetirement?: boolean; requiresPin?: boolean; error?: string }
 const currentByDefault=()=>true
+const retirementFailure = 'Could not clear the previous remote catalogue. Check the desktop connection and try again.'
+
+// Revoke before committing a different profile or policy. A late acknowledgement
+// may clear a projection but it must never grant a late switch.
+async function retireRemoteCatalogue(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      bindRemoteMediaOwner(null).then(receipt => receipt === 0),
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 5000) }),
+    ])
+  } catch { return false }
+  finally { if (timer !== undefined) clearTimeout(timer) }
+}
 
 interface ProfileContextType {
   profiles: UserProfile[]
   activeProfile: UserProfile
+  remoteProjection?: { suspended: boolean }
   isKidsMode: boolean
   parentalPin: string | null
   setParentalPin: (pin: string | null, currentPin?: string, isCurrent?: () => boolean) => Promise<PinActionResult>
@@ -86,7 +103,7 @@ interface ProfileContextType {
   completeFactoryReset: (lease:ProfileRestoreLease) => boolean
   abortFactoryReset: (lease:ProfileRestoreLease) => void
   addProfile: (name: string, isKids?: boolean, avatarColor?: string, avatarIcon?: IconName, pin?: string) => UserProfile
-  updateProfile: (id: string, updates: Partial<UserProfile>) => void
+  updateProfile: (id: string, updates: Partial<UserProfile>, isCurrent?: () => boolean) => void | Promise<void>
   deleteProfile: (id: string) => Promise<boolean>
 }
 
@@ -182,7 +199,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   useEffect(()=>{
     const changed=(event:StorageEvent)=>{
       // External profile authority changes are never silently adopted.
-      if(event.storageArea===localStorage&&(event.key===null||event.key===PROFILES_KEY||event.key===ACTIVE_PROFILE_KEY))setRegistry({status:'unavailable'})
+      if(event.storageArea===localStorage&&(event.key===null||event.key===PROFILES_KEY||event.key===ACTIVE_PROFILE_KEY)){
+        retireClientProfileSession()
+        setRegistry({status:'unavailable'})
+      }
     }
     window.addEventListener('storage',changed)
     return ()=>window.removeEventListener('storage',changed)
@@ -214,7 +234,18 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
   latestParental.current = parentalPin
   const pinOperation = useRef<symbol|null>(null)
   const ownerEpoch=useRef(0)
+  // Deletion can await cleanup and fail without publishing a registry change.
+  // Surface both boundaries to consumers of getProfileOwnershipSnapshot.
+  const [, publishDeletionEpoch] = useState(0)
   const deletingProfile=useRef(false)
+  // Suspend binds as well as replacements. A deletion can span several awaits
+  // and publish an epoch for the old owner before it selects its fallback.
+  const [remoteProjection, setRemoteProjection] = useState({ suspended: false })
+  const suspendProjection = () => {
+    setRemoteProjection({ suspended: true })
+    // Publish a fresh binding even if cancellation keeps the previous owner.
+    return () => { if (mounted.current) setRemoteProjection({ suspended: false }) }
+  }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current=true
@@ -228,7 +259,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
   const lockRegistry=()=>{
     if(registryInvalid.current)return
     registryInvalid.current=true
-    queueMicrotask(()=>{if(mounted.current)onUnavailable()})
+    queueMicrotask(()=>{if(mounted.current){retireClientProfileSession();onUnavailable()}})
   }
   const isProfileOwnershipCurrent=()=>{
     if(!mounted.current||registryInvalid.current)return false
@@ -303,6 +334,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     factoryResetLease.current=null
     factoryEraseAuthorized.current=null
     registryInvalid.current=true // old callbacks cannot publish during remount
+    retireClientProfileSession()
     lease.release()
     onFactoryReset()
     return true
@@ -395,11 +427,16 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       if(result.receipt.status!=='ready')lockRegistry()
       throw Error('Could not confirm profile registry write.')
     }
+    const previous = currentProfile()
+    const incoming = result.receipt.profiles.find(profile => profile.id === nextActive)!
     registryReceipt.current=result.receipt
     ownerEpoch.current++
     // Both refs/state are published only from the exact durable receipt.
     latestProfiles.current=result.receipt.profiles
     latestActive.current=result.receipt.activeId
+    if (previous.id !== incoming.id || previous.createdAt !== incoming.createdAt || previous.isKids !== incoming.isKids) {
+      retireClientProfileSession()
+    }
     setOwnerState({profiles:result.receipt.profiles,activeId:result.receipt.activeId})
   }
   const activate=(id:string,nextProfiles=registryReceipt.current.profiles):PinActionResult=>{
@@ -426,22 +463,41 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       if(durable[0]!==registryReceipt.current.registryRaw||durable[1]!==latestActive.current||
         JSON.stringify(readParentalPin())!==JSON.stringify(latestParental.current)||deletingProfile.current)return {...stale(),requiresPin:false}
     }catch{return {...unavailable(),requiresPin:false}}
+    if (id !== latestActive.current && isTauri()) return { success: false, requiresRetirement: true }
     return activate(id)
   }
-  const switchProfile=(id:string)=>{switchProfileWithPin(id)}
+  const switchProfile=(id:string)=>{
+    if (switchProfileWithPin(id).requiresRetirement) void unlockProfile(id, '')
+  }
 
   const unlockProfile=async(id:string,enteredPin:string,isCurrent=currentByDefault):Promise<PinActionResult>=>{
     if(activeRestoreLease)return {success:false,error:RESTORE_BUSY}
     if(!isProfileOwnershipCurrent())return unavailable()
     const target=latestProfiles.current.find(p=>p.id===id)
     if(!target)return stale()
-    if(!needsPin(target))return isCurrent()?switchProfileWithPin(id):stale()
+    if (!needsPin(target)) {
+      if (!isCurrent()) return stale()
+      const result = switchProfileWithPin(id)
+      if (!result.requiresRetirement) return result
+      let owner: ReturnType<typeof beginPinOperation> = null
+      let resume: (() => void) | undefined
+      try {
+        owner = beginPinOperation(isCurrent)
+        if (!owner) return { success: false, error: 'Another profile change is in progress.' }
+        resume = suspendProjection()
+        if (!await retireRemoteCatalogue()) return { success: false, error: retirementFailure }
+        if (!owner.current()) return { ...stale(), requiresPin: false }
+        return activate(id)
+      } catch { return { ...stale(), requiresPin: false } }
+      finally { owner?.finish(); resume?.() }
+    }
     const parental=latestParental.current
     if(currentProfile().isKids&&!target.isKids&&parental.invalid)
       return {success:false,requiresPin:true,error:'Stored parental PIN data is unreadable. Restore valid PIN data before switching profiles.'}
     if(isPinVerificationLockedOut())return locked()
     if(!isValidPinFormat(enteredPin))return {success:false,requiresPin:true,error:'PIN must be exactly 4 numeric digits.'}
     let owner:ReturnType<typeof beginPinOperation>=null
+    let resume: (() => void) | undefined
     try{
       owner=beginPinOperation(isCurrent)
       if(!owner)return busy()
@@ -456,6 +512,11 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       if(!owner.current())return stale()
       if(result.status==='incorrect')return wrong()
       if(result.status!=='valid')return unavailable()
+      if (id !== latestActive.current && isTauri()) {
+        resume = suspendProjection()
+        if (!await retireRemoteCatalogue()) return { success: false, requiresPin: true, error: retirementFailure }
+        if (!owner.current()) return stale()
+      }
       if(result.upgradedPin&&!target.pin)persistParental(result.upgradedPin)
       // Upgrade a target-owned legacy PIN and publish its active marker
       // through one checked registry transaction, not two partial receipts.
@@ -467,7 +528,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       recordPinSuccess()
       return activated
     }catch{return {success:false,requiresPin:true,error:'Could not verify or save the PIN settings. Try again.'}}
-    finally{owner?.finish()}
+    finally{owner?.finish(); resume?.()}
   }
 
   const verifyParentalPin=async(pin:string,isCurrent=currentByDefault):Promise<boolean>=>{
@@ -551,7 +612,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     return newProfile
   }
 
-  const updateProfile = (id: string, updates: Partial<UserProfile>) => {
+  const updateProfile = (id: string, updates: Partial<UserProfile>, isCurrent = currentByDefault) => {
     if(activeRestoreLease)throw new ProfilePermissionError(RESTORE_BUSY)
     if(Object.prototype.hasOwnProperty.call(updates,'pin'))
       throw new ProfilePermissionError('Profile PIN changes require a separate secure setup flow.')
@@ -568,9 +629,18 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     if(updates.avatarColor!==undefined)sanitized.avatarColor=updates.avatarColor
     if(updates.avatarIcon!==undefined)sanitized.avatarIcon=updates.avatarIcon
     if(updates.isKids!==undefined)sanitized.isKids=updates.isKids
-    persistProfileEdit(current.map((profile) => (
-      profile.id === id ? { ...profile, ...sanitized, id: profile.id } : profile
-    )))
+    const next = current.map(profile => profile.id === id ? { ...profile, ...sanitized, id: profile.id } : profile)
+    if (id === latestActive.current && sanitized.isKids !== undefined && sanitized.isKids !== target.isKids && isTauri()) {
+      const owner = beginPinOperation(isCurrent)
+      if (!owner) throw new ProfilePermissionError('Another profile change is in progress.')
+      const resume = suspendProjection()
+      return retireRemoteCatalogue().then(retired => {
+        if (!retired) throw new ProfilePermissionError(retirementFailure)
+        if (!owner.current()) throw new ProfilePermissionError('Profile settings changed. Try again.')
+        persistProfileEdit(next)
+      }).finally(() => { owner.finish(); resume() })
+    }
+    persistProfileEdit(next)
   }
 
   const deleteProfile = async (id: string): Promise<boolean> => {
@@ -587,8 +657,14 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
     if(deletingActive&&needsPin(fallback))throw new ProfilePermissionError('Switch to another unlocked profile before deleting this active profile.')
     const preferenceWriteLease=reserveProfilePreferenceMutation()
     if(!preferenceWriteLease)return false
-    deletingProfile.current=true;ownerEpoch.current++
+    deletingProfile.current=true
+    const resume = deletingActive && isTauri() ? suspendProjection() : undefined
+    publishDeletionEpoch(++ownerEpoch.current)
     try{
+    if (resume && !await retireRemoteCatalogue()) return false
+    // Retire remote authorization before deleting local profile state. This
+    // IPC is revocation-only and preserves the server's retained profile data.
+    if(!await retireClientSyncProfile(target.id,target.createdAt))return false
     let scopedEntries: Array<[string, string]> = []
     try {
       const suffix = `.${id}`
@@ -628,7 +704,12 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       try{for(const [key,value] of scopedEntries)if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}catch{/* Unconfirmed cleanup remains a failure. */}
       return false
     }
-    }finally{deletingProfile.current=false;ownerEpoch.current++;preferenceWriteLease.release()}
+    } finally {
+      deletingProfile.current=false
+      resume?.()
+      publishDeletionEpoch(++ownerEpoch.current)
+      preferenceWriteLease.release()
+    }
   }
 
   return (
@@ -636,6 +717,7 @@ function ProfileOwnerProvider({initial,onUnavailable,onFactoryReset,children}:{i
       value={{
         profiles,
         activeProfile,
+        remoteProjection,
         isKidsMode: activeProfile.isKids,
         parentalPin: parentalPinHash || parentalPin.invalid ? '****' : null,
         setParentalPin,

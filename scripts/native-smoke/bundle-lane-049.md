@@ -77,8 +77,10 @@ extracted executable's process rather than a browser title. Actual native
 app_info and About must agree on product name, exact current SHA/version,
 environment, release profile, data directory and channel UI.
 
-One shared disposable HOME is intentional: production -> staging ->
-production reopen tests WebView storage markers across bundle identities and
+One shared disposable HOME is intentional: the operator launches production, then staging;
+it turns staging `Interface sounds` off, reopens production to check its saved updater
+preference, then reopens staging to verify the sound preference persisted. The
+production reopen also tests WebView storage markers across bundle identities and
 hashes each other lane's native XDG data/config/cache/state directory without
 following symlinks. Stage --server and --headless are attempted only against
 the disposable production sentinel and must exit 2 before changing anything.

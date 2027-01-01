@@ -184,7 +184,7 @@ try{
     const ink=Array.from(colorCtx.getImageData(0,0,1,1).data).slice(0,3)
     return {normal:pixels[0],hidden:pixels[1],restored:pixels[2],width:w,height:h,inner,ink}
    },{normal:'data:image/png;base64,'+bytes.toString('base64'),hidden:'data:image/png;base64,'+diagnostic.toString('base64'),restored:'data:image/png;base64,'+restoredBytes.toString('base64'),rect,crop})
-   const pixels=sampleInkPair({...pair,circle})
+   const pixels=sampleInkPair({...pair,circle,subpixelText:mask.kind==='text'&&!circle})
    const evidence={name,file,sha256:sha(bytes),hiddenFile,hiddenSha256:sha(diagnostic),restoredFile,restoredSha256:sha(restoredBytes),mask:mask.kind,svgProof:mask.svgProof,rect,crop,pixels};shots.push(evidence)
    assert.ok(pixels.valid,JSON.stringify(evidence))
    assert.ok(pixels.contrast>=4.5,JSON.stringify(evidence))

@@ -9,6 +9,10 @@ import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {deflateSync} from 'node:zlib'
 
+export function computedRoleMatches(expected, actual, elementTag, explicitRole=null) {
+ return actual===expected||(expected==='img'&&actual==='image'&&(elementTag==='IMG'||(elementTag==='CANVAS'&&explicitRole==='img')))
+}
+
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 function crc32(data){
  let crc=-1
@@ -121,21 +125,34 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
  const semantics=async(selector,role,label)=>{
   assert.equal(await js('return document.querySelectorAll(arguments[0]).length',selector),1)
   const id=await element(selector),actual={selector,role:await wd('GET',S+'/element/'+id+'/computedrole'),label:await wd('GET',S+'/element/'+id+'/computedlabel')}
-  if(role!==null)assert.equal(actual.role,role)
-  else assert.ok(typeof actual.role==='string'&&actual.role.length>0,'Native computed role unavailable')
+  const elementTag=await js('return document.querySelector(arguments[0])?.tagName??null',selector)
+  const explicitRole=await js('return document.querySelector(arguments[0])?.getAttribute("role")??null',selector)
+  const observed={...actual,elementTag,explicitRole};report.accessibility.push(observed)
+  if(role!==null)assert.ok(computedRoleMatches(role,actual.role,elementTag,explicitRole),'Unexpected native computed role: '+JSON.stringify(observed))
+  else assert.ok(typeof actual.role==='string'&&actual.role.length>0,'Native computed role unavailable: '+JSON.stringify(observed))
   if(Array.isArray(label))assert.ok(label.includes(actual.label),'Unexpected native computed label: '+JSON.stringify(actual))
   else assert.equal(actual.label,label)
-  report.accessibility.push(actual);return actual
+  return actual
  }
  const shiftTab=()=>wd('POST',S+'/actions',{actions:[{type:'key',id:'keyboard',actions:[
   {type:'keyDown',value:'\uE008'},{type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'},{type:'keyUp',value:'\uE008'}]}]})
  const active=selector=>js('return document.activeElement===document.querySelector(arguments[0])',selector)
  const tabTo=async selector=>{
-  for(let i=0;i<64;i++){
-   if(await active(selector))return
+  const target=await js('const e=document.querySelector(arguments[0]);if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex,disabled:e.matches(":disabled"),display:s.display,visibility:s.visibility,rect:{width:r.width,height:r.height}}',selector)
+  const tabStops=await js(`return [...document.querySelectorAll('*')].filter(e=>e.isConnected&&e.tabIndex>=0&&!e.matches(':disabled')&&!e.closest('[hidden],[inert]')&&getComputedStyle(e).display!=='none'&&getComputedStyle(e).visibility!=='hidden').length`)
+  const limit=Math.max(64,tabStops+1)
+  const initial=await js('const e=document.activeElement;return e instanceof Element?{tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex}:null')
+  const tabOrder=[]
+  if(await active(selector)){report.tabNavigation??=[];report.tabNavigation.push({selector,steps:0,tabStops,initial,target,tabOrder});return}
+  for(let i=0;i<limit;i++){
    await pressKey('\uE004')
+   const focus=await js('const e=document.activeElement,t=document.querySelector(arguments[0]);return {target:e===t,tag:e instanceof Element?e.tagName:null,id:e instanceof Element?(e.id||null):null,label:e instanceof Element?(e.getAttribute("aria-label")??e.textContent?.trim()??""):null,tabIndex:e instanceof HTMLElement?e.tabIndex:null}',selector)
+   tabOrder.push(focus)
+   if(focus.target){report.tabNavigation??=[];report.tabNavigation.push({selector,steps:i+1,tabStops,initial,target,tabOrder});return}
   }
-  assert.ok(await active(selector),'Trusted native Tab could not focus '+selector)
+  const final=await js('const e=document.activeElement;return e instanceof Element?{tag:e.tagName,label:e.getAttribute("aria-label")??e.textContent?.trim()??"",tabIndex:e.tabIndex}:null')
+  report.focusFailures.push({kind:'tab-to-exact-element',selector,attempts:limit,tabStops,initial,target,final,tabOrder})
+  assert.ok(await active(selector),'Trusted native Tab could not focus '+selector+' after '+limit+' attempts across '+tabStops+' visible enabled tab stops; '+JSON.stringify({initial,target,final}))
  }
  const modal=async(label,heading)=>{
   assert.ok(await until('document.querySelector('+Q(dialog)+')?.matches(":modal")&&document.querySelector('+Q(dialog)+')?.getAttribute("aria-label")==='+Q('Reading: '+label)))
@@ -238,7 +255,7 @@ export async function runReader258({app,FX,wd,S,go,until,js,jsAsync,pressKey,pre
   await modal(pdfTitle)
   const pdfPage=async(number,label)=>{
    assert.ok(await until("document.querySelector("+Q(canvas+"[data-rendered=true]")+")?.getAttribute('aria-label')==="+Q('PDF page '+number+' of '+pdfTitle)))
-   await semantics(canvas,null,'PDF page '+number+' of '+pdfTitle)
+  await semantics(canvas,'img','PDF page '+number+' of '+pdfTitle)
    await semantics(textRegion,'region','PDF page text')
    const raster=await jsAsync("const done=arguments[arguments.length-1],c=document.querySelector(arguments[0]),region=document.querySelector(arguments[1]);if(!c||!region||c.dataset.rendered!=='true'||c.getAttribute('aria-details')!==region.id)return done(null);const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let opaqueDark=0,opaqueLight=0;for(let i=0;i<data.length;i+=4){if(data[i+3]!==255)continue;if(Math.max(data[i],data[i+1],data[i+2])<120)opaqueDark++;if(Math.min(data[i],data[i+1],data[i+2])>240)opaqueLight++}const width=c.width,height=c.height;crypto.subtle.digest('SHA-256',data).then(bytes=>done({width,height,opaqueDark,opaqueLight,sha256:[...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('')})).catch(()=>done(null))",canvas,textRegion)
    assert.ok(raster&&raster.width>0&&raster.height>0&&raster.opaqueDark>0&&raster.opaqueLight>0,'Current PDF raster must contain opaque authored ink and opaque light background')

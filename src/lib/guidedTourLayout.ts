@@ -326,16 +326,19 @@ export function placeTourCallout({ targetRect, protectedRect, viewLeft, viewTop,
     const maxHeight = Math.min(Math.max(112, minimum), safeHeight)
     return { left: viewLeft, top: viewTop, safeWidth: width, maxHeight, arrowOffset: 0, placement: 'dock' }
   }
-  if (targetRect.left < viewLeft + safeWidth * 0.42 && rightSpace >= minimumSideWidth) {
+  // A centered target normally prefers a vertical lane. In short viewports
+  // use the wider clear side before docking across the target itself.
+  const noVerticalLane = Math.max(aboveSpace, belowSpace) < 64
+  if ((targetRect.left < viewLeft + safeWidth * 0.42 || (noVerticalLane && rightSpace >= leftSpace)) && rightSpace >= minimumSideWidth) {
     return { left: exclusion.right + 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: Math.min(sideWidth, rightSpace), maxHeight: viewBottom - verticalTop, placement: 'right' }
-  } else if (targetRect.right > viewLeft + safeWidth * 0.58 && leftSpace >= minimumSideWidth) {
+  } else if ((targetRect.right > viewLeft + safeWidth * 0.58 || noVerticalLane) && leftSpace >= minimumSideWidth) {
     const available = Math.min(sideWidth, leftSpace)
     return { left: exclusion.left - available - 16, top: verticalTop, arrowOffset: sideArrow, sideWidth: available, maxHeight: viewBottom - verticalTop, placement: 'left' }
   } else {
     const below = belowSpace >= height || (aboveSpace < height && belowSpace >= aboveSpace)
     // Never point an arrow into a nonexistent lane. A detached, scrollable
     // dock is honest when all available sides are too small for a callout.
-    if (Math.max(belowSpace,aboveSpace) < 64) {
+    if (noVerticalLane) {
       const maxHeight = Math.min(112,safeHeight)
       const visible = Math.min(height,maxHeight)
       return { left:viewLeft, top:below ? viewBottom-visible : viewTop, safeWidth:width, maxHeight, arrowOffset:0, placement:'dock' }

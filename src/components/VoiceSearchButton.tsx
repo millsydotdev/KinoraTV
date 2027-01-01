@@ -142,7 +142,7 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
         if(!current()){cancel();return}
         setState(next);setTranscript(text)
         if(next==='idle')complete(text)
-        else if(next==='error')complete(null,'Voice recognition did not complete or microphone was blocked. Type your search or try again.')
+        else if(next==='error')complete(null,`${controller.getFailureNotice() ?? 'Voice recognition did not complete.'} Type your search or try again.`)
       })
       if(!current()){cancel();return}
       if(!controller.start()&&!finished){cancel();showNotice('Voice recognition could not start. Type your search or try again.')}
@@ -197,6 +197,7 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
     focusMic();startCapture('browser',request.policy)
   }
   const busy=state==='starting'||state==='listening'||state==='processing'
+  const dismissLabel = confirmBrowser ? 'Dismiss browser voice consent' : reviewText !== null ? 'Dismiss voice command review' : null
   const reviewedAction=review.current?.action
   const reviewDescription=reviewedAction?.type==='navigate'?`Open ${reviewedAction.label}`
     :reviewedAction?.type==='tune_channel'?`Tune channel ${reviewedAction.query}`
@@ -205,18 +206,20 @@ export function VoiceSearchButton({onSearchQuery,onTuneChannel,onNextEpisode,onT
     if(e.key!=='Escape'||(!review.current&&!consent.current&&!held.current))return
     e.preventDefault();e.stopPropagation();held.current?.cancel();dismissConsent();dismissReview();focusMic()
   }}>
+    <span className="sr-only" role="status" aria-live="polite">{reviewText!==null?`Recognised voice command: ${reviewText}. Proposed action: ${reviewDescription}. Review before running it.`:''}</span>
     <button ref={micButton} type="button" className={`voice-search-btn ${busy?'listening':''}`}
-      onClick={toggleListening} aria-label="Search by voice"
+      onClick={toggleListening} aria-label={busy ? state === 'listening' ? 'Stop voice input' : 'Cancel voice input' : dismissLabel ?? 'Search by voice'}
       aria-busy={busy} aria-expanded={confirmBrowser||reviewText!==null}
-      title={mode==='unavailable'?'Voice search unavailable':busy?'Voice input pending. Click to stop.':mode==='offline'?'Search with offline voice':'Search with voice'}>
+      aria-controls={reviewText!==null?'voice-command-review':confirmBrowser?'voice-browser-consent':undefined}
+      title={dismissLabel ?? (mode==='unavailable'?'Voice search unavailable':busy?state==='listening'?'Voice input is listening. Click to stop.':state==='processing'?'Voice input is finishing. Click to cancel.':'Voice input is starting. Click to cancel.':mode==='offline'?'Search with offline voice':'Search with voice')}>
       <Icon name="mic" size={16}/>
     </button>
-    {confirmBrowser&&<div ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Browser voice recognition consent">
+    {confirmBrowser&&<div id="voice-browser-consent" ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Browser voice recognition consent">
       <p>Browser speech recognition may send microphone audio to your platform recognition service. For this capture only, choose whether to continue or type your search instead.</p>
       <button type="button" className="btn btn-secondary btn-small" onClick={confirmCapture}>Use browser recognition</button>
       <button type="button" className="btn btn-secondary btn-small" onClick={giveTypedFocus}>Use typed search instead</button>
     </div>}
-    {reviewText!==null&&<div ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Review voice command">
+    {reviewText!==null&&<div id="voice-command-review" ref={hud} className="voice-hud material-surface" data-material-surface="microphone" data-voice-interaction="active" role="group" aria-label="Review voice command">
       <p>Recognised voice command. Review before running it:</p>
       <div className="voice-transcript">{reviewText}</div>
       <p>{reviewDescription}</p>

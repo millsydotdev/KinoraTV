@@ -15,6 +15,12 @@ vi.mock('../lib/native', async (importOriginal) => {
     inNativeShell: vi.fn(),
     startRemoteServer: vi.fn(),
     stopRemoteServer: vi.fn(),
+    getClientSyncProfileAuthority: vi.fn(),
+    getClientSyncDeviceProfileBindings: vi.fn(),
+    bootstrapClientSyncProfileAuthority: vi.fn(),
+    refreshClientSyncOwnerProfiles: vi.fn(),
+    bindClientSyncDeviceProfile: vi.fn(),
+    migrateClientSyncLegacyLibrary: vi.fn(),
   }
 })
 
@@ -38,6 +44,12 @@ describe('RemoteControlModal', () => {
     vi.mocked(nativeModule.getRemoteServerStatus).mockResolvedValue(mockStatus)
     vi.mocked(nativeModule.startRemoteServer).mockResolvedValue(mockStatus)
     vi.mocked(nativeModule.stopRemoteServer).mockResolvedValue(true)
+    vi.mocked(nativeModule.getClientSyncProfileAuthority).mockResolvedValue({available:true,configured:false,generation:null,profiles:[],legacyLibraryAvailable:false})
+    vi.mocked(nativeModule.getClientSyncDeviceProfileBindings).mockResolvedValue([])
+    vi.mocked(nativeModule.bootstrapClientSyncProfileAuthority).mockResolvedValue({available:true,configured:true,generation:1,profiles:[],legacyLibraryAvailable:false})
+    vi.mocked(nativeModule.refreshClientSyncOwnerProfiles).mockResolvedValue({available:true,configured:true,generation:2,profiles:[],legacyLibraryAvailable:false})
+    vi.mocked(nativeModule.bindClientSyncDeviceProfile).mockResolvedValue({profileId:'default',profileCreatedAt:1,epoch:1,bindingGeneration:'a'.repeat(32)})
+    vi.mocked(nativeModule.migrateClientSyncLegacyLibrary).mockResolvedValue({available:true,configured:true,generation:2,profiles:[],legacyLibraryAvailable:false})
 
     host = document.createElement('div')
     document.body.append(host)
@@ -407,6 +419,36 @@ describe('RemoteControlModal', () => {
     expect(host.textContent).toContain('Test Phone')
   })
 
+  it('does not show a dispatched audit action as completed success', async () => {
+    vi.spyOn(nativeModule, 'getAuditLog').mockResolvedValue([
+      {
+        id: 'aud-success', timestamp: 1700000000, deviceId: 'dev-123', deviceName: 'Test Phone',
+        capability: 'RemoteControl', action: 'confirmed_action', details: '{}', status: 'success',
+      },
+      {
+        id: 'aud-dispatched', timestamp: 1700000001, deviceId: 'dev-123', deviceName: 'Test Phone',
+        capability: 'RemoteControl', action: 'queued_action', details: '{}', status: 'dispatched',
+      },
+    ])
+
+    await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+    const auditTabBtn = [...host.querySelectorAll<HTMLButtonElement>('.remote-tab-btn')]
+      .find((button) => button.textContent?.includes('Audit Log'))!
+    await act(async () => auditTabBtn.click())
+
+    const statusFor = (action: string) => {
+      const row = [...host.querySelectorAll<HTMLTableRowElement>('.audit-table tbody tr')]
+        .find((candidate) => candidate.textContent?.includes(action))!
+      return row.querySelector<HTMLTableCellElement>('td:last-child')!
+    }
+    const confirmedColor = statusFor('confirmed_action').style.color
+    const dispatchedColor = statusFor('queued_action').style.color
+    expect(statusFor('confirmed_action').textContent).toContain('success')
+    expect(statusFor('queued_action').textContent).toContain('dispatched')
+    expect(confirmedColor).toBe('#10b981')
+    expect(dispatchedColor).not.toBe(confirmedColor)
+  })
+
   it('allows renaming a trusted device inline and regenerating a 6-digit PIN', async () => {
     const mockDevice: nativeModule.TrustedDevice = {
       id: 'dev-456',
@@ -465,5 +507,57 @@ describe('RemoteControlModal', () => {
 
     expect(renameSpy).toHaveBeenCalledWith('dev-456', 'Kitchen iPad')
     expect(host.textContent).toContain('Kitchen iPad')
+  })
+
+  it('requires first-owner consent before bootstrapping and binds a ClientSync device through native owner approval', async () => {
+    const device = { id: 'sync-fixture', name: 'Synthetic client', deviceType: 'desktopClient',
+      capabilities: ['clientSync'], pairedAt: 1, lastSeenAt: 2, revoked: false } as nativeModule.TrustedDevice
+    vi.spyOn(nativeModule, 'getTrustedDevices').mockResolvedValue([device])
+    vi.spyOn(nativeModule, 'getAuditLog').mockResolvedValue([])
+    vi.mocked(nativeModule.getClientSyncProfileAuthority).mockResolvedValue({available:true,configured:false,generation:null,profiles:[],legacyLibraryAvailable:false})
+    vi.mocked(nativeModule.getClientSyncDeviceProfileBindings).mockResolvedValue([])
+    const bootstrap = vi.mocked(nativeModule.bootstrapClientSyncProfileAuthority).mockImplementation(async (profiles) => ({
+      available:true,configured:true,generation:1,profiles,legacyLibraryAvailable:false,
+    }))
+
+    await act(async () => root.render(<RemoteControlModal open onClose={() => {}} />))
+    const button = (label: RegExp) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => label.test(b.textContent?.trim() ?? ''))!
+    await act(async () => button(/^Trusted Devices/).click())
+    const setup = button(/^Set up native profile protection$/)
+    expect(setup.disabled).toBe(true)
+    expect(host.textContent).toContain('Existing server data remains unchanged')
+
+    const input = (label: string, value: string) => {
+      const element = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)
+      expect(element).not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+      setter?.call(element, value)
+      element?.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await act(async () => {
+      input('New native owner PIN', '5729')
+      input('Confirm native owner PIN', '5729')
+      const consent = host.querySelector<HTMLInputElement>('.remote-profile-security input[type="checkbox"]')
+      if (!consent) throw new Error('Expected first-owner security consent checkbox')
+      consent.click()
+    })
+    expect(setup.disabled).toBe(false)
+    await act(async () => setup.click())
+    expect(bootstrap).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ id: expect.any(String), createdAt: expect.any(Number) }),
+    ]), '5729', '5729')
+    expect(host.textContent).toContain('No personal data profile is bound')
+
+    const ownerPin = host.querySelector<HTMLInputElement>('input[aria-label="Native owner PIN"]')
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+      setter?.call(ownerPin, '5729')
+      ownerPin?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button(/^Bind personal data$/).click())
+    expect(nativeModule.bindClientSyncDeviceProfile).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ id: expect.any(String), createdAt: expect.any(Number) })]),
+      'sync-fixture', expect.any(String), 1, null, '5729',
+    )
   })
 })

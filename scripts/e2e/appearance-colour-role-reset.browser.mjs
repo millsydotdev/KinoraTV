@@ -193,7 +193,8 @@ try {
 
  // Actual native range keyboard ownership at the inherited receiver.
  await nav.press('ArrowRight')
- await expectRole('navigationSelection',40,'Custom')
+ assert.equal(await nav.getAttribute('step'),'1')
+ await expectRole('navigationSelection',36,'Custom')
  await expectRole('contentSelection',100,'Custom')
  await activateReset(reset('Reset Navigation selection to inherited'),nav,'pointer','03-pointer-role-reset')
  await expectRole('navigationSelection',35,'Inherited');await beforeToken(21)
@@ -235,7 +236,9 @@ try {
  assert.equal(await colourSource.inputValue(),'automatic')
  assert.equal(await tint.inputValue(),'#345678')
  await activateReset(reset('Clear tint'),tint,'pointer','10-tint-reset')
- assert.equal(await tint.inputValue(),'#6b7280')
+ assert.equal(await tint.inputValue(),'#37758c')
+ assert.match(await section.locator('#appearance-tint-status').innerText(),/Inherited from the secondary accent \(#37758C\)/)
+ assert.equal(await reset('Clear tint').count(),0)
  assert.equal(Number(await intensity()),.75);await beforeToken(6)
  assert.deepEqual(await snapshot(),baseline)
  await hit(bar.getByRole('button',{name:'Apply changes',exact:true}));await clean.waitFor()

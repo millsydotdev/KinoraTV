@@ -38,6 +38,46 @@ export interface PlaylistSource {
   error: string | null
 }
 
+type PlaylistPlaybackLineage = {
+  token: object
+  status: PlaylistSource['status']
+  op: number
+  lastAttempt: number
+  error: string | null
+}
+
+// Runtime-only lineage for an admitted playlist decoder. It is deliberately
+// absent from saved sources and copied only by the status-only import helpers.
+const playlistPlaybackLineage = new WeakMap<PlaylistSource, PlaylistPlaybackLineage>()
+
+const carryPlaylistPlaybackLineage = (from: PlaylistSource, to: PlaylistSource): PlaylistSource => {
+  const previous = playlistPlaybackLineage.get(from)
+  if (previous && from.status === previous.status && from.op === previous.op &&
+      from.lastAttempt === previous.lastAttempt && from.error === previous.error) playlistPlaybackLineage.set(to, {
+    token: previous.token,
+    status: to.status,
+    op: to.op,
+    lastAttempt: to.lastAttempt,
+    error: to.error,
+  })
+  return to
+}
+
+/** Capture an opaque runtime capability; callers can test it but never read its token. */
+export function capturePlaylistPlaybackLineage(source: PlaylistSource): (candidate: PlaylistSource) => boolean {
+  let state = playlistPlaybackLineage.get(source)
+  if (!state) {
+    state = { token: {}, status: source.status, op: source.op, lastAttempt: source.lastAttempt, error: source.error }
+    playlistPlaybackLineage.set(source, state)
+  }
+  const token = state.token
+  return candidate => {
+    const current = playlistPlaybackLineage.get(candidate)
+    return current?.token === token && candidate.status === current.status && candidate.op === current.op &&
+      candidate.lastAttempt === current.lastAttempt && candidate.error === current.error
+  }
+}
+
 /**
  * Validates a playlist address typed into Add Source: well-formed http(s), no embedded credentials,
  * not already added, and not a URL list. Guides use `checkGuideUrl` (guides.ts). Rust checks scheme,
@@ -252,7 +292,7 @@ export function toSaved(s: PlaylistSource): SavedSource {
 }
 
 export const begin = (list: PlaylistSource[], id: string, op: number, now: number): PlaylistSource[] =>
-  list.map((s) => (s.id === id ? { ...s, status: 'importing', op, lastAttempt: now } : s))
+  list.map((s) => (s.id === id ? carryPlaylistPlaybackLineage(s, { ...s, status: 'importing', op, lastAttempt: now }) : s))
 
 /** Replaces the source's channels wholesale, so a refresh never leaves stale entries behind. */
 export const succeed = (list: PlaylistSource[], id: string, op: number, report: PlaylistReport, now: number): PlaylistSource[] =>
@@ -262,7 +302,13 @@ export const succeed = (list: PlaylistSource[], id: string, op: number, report: 
   }))
 
 export const fail = (list: PlaylistSource[], id: string, op: number, message: string): PlaylistSource[] =>
-  list.map((s) => (s.id !== id || s.op !== op ? s : { ...s, status: 'failed', error: message }))
+  list.map((s) => (s.id !== id || s.op !== op ? s : carryPlaylistPlaybackLineage(s, { ...s, status: 'failed', error: message })))
+
+/** Finish a cancelled import without retiring the still-owned prior channel snapshot. */
+export const cancelImport = (list: PlaylistSource[], id: string, op: number, message: string, nextOp = op): PlaylistSource[] =>
+  list.map((s) => (s.id !== id || s.op !== op ? s : carryPlaylistPlaybackLineage(s, {
+    ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: message,
+  })))
 
 export const removeSource = (list: PlaylistSource[], id: string) => list.filter((s) => s.id !== id)
 
@@ -328,7 +374,7 @@ export async function runImport(
   } catch (e) {
     if (!isCurrent()) return playlistImportSuperseded
     if(e instanceof IngestError&&e.code==='cancelled'){
-      update(list=>list.map(row=>row.id===id&&row.op===op?{...row,status:row.lastSuccess?'parsed':'failed',error:'Refresh cancelled'}:row))
+      update(list=>cancelImport(list,id,op,'Refresh cancelled'))
       return {ok:false,error:'Refresh cancelled',cancelled:true}
     }
     const error = userMessage(e)

@@ -8,6 +8,8 @@ import { useFocusTrap } from '../lib/useFocusTrap'
 import { ToastContext } from './Toast'
 import { StoreContext, type Library, type Prefs } from '../state/store'
 import { useProfiles } from '../state/profiles'
+import { parseCustomArtworkRecords } from '../state/customArtwork'
+import { OPDS_CATALOGS_STORAGE_KEY, parseOpdsCatalogues } from '../state/opdsCatalogs'
 import {
   BackupRestoreError,
   decryptBackupPayload,
@@ -65,6 +67,27 @@ type BackupOwner={
 }
 const OWNER_KEYS=['kinora.active_profile.v1','kinora.profiles.v1','kinora.parental_pin_secure.v1','kinora.parental_pin.v1'] as const
 const ownerChanged='The active profile or backup review changed. Start again in the current profile.'
+
+// A missing household section is not an empty one. Keep the original document
+// for export and use the restore readers to reject data they cannot admit.
+function exportSection(key: string, name: string, valid: (raw: string, data: unknown) => boolean) {
+  const failure = new Error(`${name} could not be read safely. No vault file was created.`)
+  const read = () => {
+    try { return localStorage.getItem(key) } catch { throw failure }
+  }
+  const raw = read()
+  let data: unknown = null
+  if (raw !== null) {
+    try { data = JSON.parse(raw) } catch { throw failure }
+    if (!valid(raw, data)) throw failure
+  }
+  return {
+    data,
+    verify() {
+      if (read() !== raw) throw new Error(`${name} changed. No vault file was created. Retry the export.`)
+    },
+  }
+}
 const ownersMatch=(a:BackupOwner,b:BackupOwner)=>a.profileId===b.profileId&&
   a.profileEpoch?.profileId===b.profileEpoch?.profileId&&a.profileEpoch?.epoch===b.profileEpoch?.epoch&&
   a.durable.every((value,index)=>value===b.durable[index])
@@ -109,6 +132,18 @@ function availableRestoreSections(payload: KinoraBackupPayload | null): Required
     restoreOpds: included('opdsCatalogs', 'readingProgress'),
     restoreStalker: included('stalkerPortals'),
   }
+}
+
+function clearPasswordField(input: HTMLInputElement) {
+  input.value = ''
+  input.defaultValue = ''
+}
+
+// A parent close or wizard step change can detach the field before the
+// dialog's layout cleanup. React 19 calls this cleanup on that exact node.
+function clearPasswordOnDetach(input: HTMLInputElement | null) {
+  if (!input) return
+  return () => clearPasswordField(input)
 }
 
 export function EncryptedBackupModal({
@@ -189,6 +224,7 @@ export function EncryptedBackupModal({
 
   const resetReview=(error:string|null=null)=>{
     inspectedOwner.current=null
+    for (const input of dialogRef.current?.querySelectorAll<HTMLInputElement>('input[type="password"]') ?? []) clearPasswordField(input)
     setPassphrase('')
     setConfirmPassphrase('')
     setSelectedFile(null)
@@ -201,11 +237,15 @@ export function EncryptedBackupModal({
     setOptions(emptyRestoreSelection())
     if(fileInputRef.current)fileInputRef.current.value=''
   }
+  const close=()=>{resetReview();onClose()}
   useLayoutEffect(()=>{
     request.current=null
     setBusy(false)
-    if(open)resetReview()
-    return ()=>{request.current=null;inspectedOwner.current=null}
+    resetReview()
+    return ()=>{
+      request.current=null
+      inspectedOwner.current=null
+    }
   },[open,mode,activeId,renderedEpoch])
   const begin=()=>{
     if(request.current)return null
@@ -256,7 +296,6 @@ export function EncryptedBackupModal({
       let bouquetData: unknown = null
       let xtreamFallbackData: unknown = null
       let smartCollectionsData: unknown = null
-      let customArtworkData: unknown = null
 
       const bqRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(getBouquetStorageKey(profileId)) : null
       if (bqRaw !== null) {
@@ -275,15 +314,14 @@ export function EncryptedBackupModal({
         if (smartCollectionsData === null) throw new Error('Current profile smart collections could not be backed up safely.')
       }
 
-      try {
-        const artRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.custom_artwork.v1') : null
-        if (artRaw) customArtworkData = JSON.parse(artRaw)
-      } catch {}
+      const artwork = exportSection('kinora.custom_artwork.v1', 'Custom artwork',
+        (_, data) => parseCustomArtworkRecords(data) !== null)
+      const opds = exportSection(OPDS_CATALOGS_STORAGE_KEY, 'OPDS catalogues',
+        raw => parseOpdsCatalogues(raw) !== null)
 
       let mediaServersData: unknown = null
       let podcastData: unknown = null
       let podcastProgressData: unknown = null
-      let opdsData: unknown = null
       let stalkerData: unknown = null
       let platformConfigData: KinoraBackupPayload['platformConfig'] = undefined
       let whatsNewSeenData: string[] | undefined = undefined
@@ -306,11 +344,6 @@ export function EncryptedBackupModal({
       try {
         const podProgRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(podcastStorageKey(PODCAST_PROGRESS_STORAGE_KEY, profileId)) : null
         if (podProgRaw) podcastProgressData = JSON.parse(podProgRaw)
-      } catch {}
-
-      try {
-        const opdsRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('kinora.opds.catalogs.v1') : null
-        if (opdsRaw) opdsData = JSON.parse(opdsRaw)
       } catch {}
 
       try {
@@ -371,13 +404,13 @@ export function EncryptedBackupModal({
         bouquets: bouquetData,
         xtreamFallback: xtreamFallbackData,
         smartCollections: smartCollectionsData,
-        customArtwork: customArtworkData,
+        customArtwork: artwork.data,
         ...nativeConfiguration,
         mediaServers: mediaServersData,
         podcastSubscriptions: podcastData,
         podcastProgress: podcastProgressData,
         ...(localMusicPlaylists.length ? { localMusicPlaylists } : {}),
-        opdsCatalogs: opdsData,
+        opdsCatalogs: opds.data,
         readingProgress: readingProgressData,
         stalkerPortals: stalkerData,
         platformConfig: platformConfigData,
@@ -401,10 +434,12 @@ export function EncryptedBackupModal({
       const finishedSubtitle=readSubtitleAppearance(localStorage,profileId)
       if(finishedSubtitle.status!=='ready'||finishedSubtitle.raw!==subtitleAppearance.raw)
         throw new Error('Current profile subtitle appearance changed or is unavailable. No vault file was created. Retry the export.')
+      artwork.verify()
+      opds.verify()
       triggerBackupDownload(encryptedBuffer, 'kinora-vault')
-      recordBackupHistory('export', APP_VERSION, `Exported ${Array.isArray(nativeConfiguration.savedSources) ? nativeConfiguration.savedSources.length + ' sources' : 'browser profile data (native configuration excluded)'} and ${backupLibrary.favourites.length} favourites`,operation.owner.profileId)
-      toast('Encrypted backup (.kinorabackup) downloaded successfully.')
-      onClose()
+      recordBackupHistory('export', APP_VERSION, `Download requested: ${Array.isArray(nativeConfiguration.savedSources) ? nativeConfiguration.savedSources.length + ' sources' : 'browser profile data (native configuration excluded)'} and ${backupLibrary.favourites.length} favourites`,operation.owner.profileId)
+      toast('Encrypted backup download requested.')
+      close()
     } catch (err: unknown) {
       if(operation.current())setErrorMsg(err instanceof Error ? err.message : 'Encryption failed.')
     } finally {
@@ -455,6 +490,9 @@ export function EncryptedBackupModal({
         report.compatibility.migrationNeeded = true
       }
 
+      // Review and restore use the inspected payload. Back keeps the selected
+      // file but requires another explicit passphrase before a new inspection.
+      setPassphrase('')
       inspectedOwner.current=operation.owner
       setDecryptedPayload(payload)
       setInspectionReport(report)
@@ -593,7 +631,7 @@ export function EncryptedBackupModal({
       toast(setupSaved === false
         ? 'Encrypted backup restored, but Setup could not save completion. Resume Setup to finish; do not restore again.'
         : 'Encrypted backup restored and migrated successfully.')
-      onClose()
+      close()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Restore failed.'
       sourceRestoreStatus=err instanceof BackupRestoreError&&err.rollbackComplete
@@ -636,13 +674,13 @@ export function EncryptedBackupModal({
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault()
-        if (!busy) onClose()
+        if (!busy) close()
       }}
       onClick={(event) => {
         if (event.target !== event.currentTarget || busy) return
         const bounds = event.currentTarget.getBoundingClientRect()
         if (event.clientX < bounds.left || event.clientX > bounds.right ||
-          event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
+          event.clientY < bounds.top || event.clientY > bounds.bottom) close()
       }}
     >
       <div className="enc-backup-modal-content">
@@ -658,7 +696,7 @@ export function EncryptedBackupModal({
           <button
             type="button"
             className="enc-backup-close"
-            onClick={onClose}
+            onClick={close}
             aria-label="Close dialog"
             disabled={busy}
           >
@@ -680,6 +718,7 @@ export function EncryptedBackupModal({
                 </label>
                 <input
                   id="enc-pass"
+                  ref={clearPasswordOnDetach}
                   type="password"
                   className="enc-backup-input"
                   value={passphrase}
@@ -696,6 +735,7 @@ export function EncryptedBackupModal({
                 </label>
                 <input
                   id="enc-pass-confirm"
+                  ref={clearPasswordOnDetach}
                   type="password"
                   className="enc-backup-input"
                   value={confirmPassphrase}
@@ -712,7 +752,7 @@ export function EncryptedBackupModal({
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
-                onClick={onClose}
+                onClick={close}
                 disabled={busy}
               >
                 Cancel
@@ -762,6 +802,7 @@ export function EncryptedBackupModal({
                 </label>
                 <input
                   id="restore-pass"
+                  ref={clearPasswordOnDetach}
                   type="password"
                   className="enc-backup-input"
                   value={passphrase}
@@ -779,7 +820,7 @@ export function EncryptedBackupModal({
               <button
                 type="button"
                 className="btn btn-ghost btn-small"
-                onClick={onClose}
+                onClick={close}
                 disabled={busy}
               >
                 Cancel
@@ -1003,7 +1044,7 @@ export function EncryptedBackupModal({
               >
                 Back
               </button>
-              <button type="button" className="btn btn-ghost btn-small" onClick={onClose} disabled={busy}>Cancel</button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={close} disabled={busy}>Cancel</button>
               <button
                 type="button"
                 className="btn btn-primary btn-small"

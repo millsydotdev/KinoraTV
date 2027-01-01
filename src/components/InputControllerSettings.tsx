@@ -10,6 +10,11 @@ import {
   BINDABLE_ACTIONS,
   formatGamepadButtonName,
   getConnectedGamepadsSnapshot,
+  describeGamepads,
+  getGamepadReadStatus,
+  readGamepadSample,
+  setConnectedGamepadsSnapshot,
+  resetActionBindings,
   getEffectiveInputProfile,
   getLastInputActivity,
   INPUT_PROFILE_LABELS,
@@ -30,16 +35,33 @@ import './InputControllerSettings.css'
 
 export function InputControllerSettings() {
   const [config, setConfig] = useState<InputBindingConfig>(() => loadInputConfig())
+  const [readStatus, setReadStatus] = useState(getGamepadReadStatus)
   const [connectedPads, setConnectedPads] = useState<ConnectedGamepadInfo[]>(() => getConnectedGamepadsSnapshot())
   const [lastActivity, setLastActivity] = useState<InputActivityEvent | null>(() => getLastInputActivity())
   const [bindingAction, setBindingAction] = useState<InputAction | null>(null)
-  const [statusMessage, setStatusMessage] = useState<string>('')
+  // A null status follows the live controller sample after a manual scan.
+  // A remap receipt remains stable while the hardware list changes.
+  const [statusMessage, setStatusMessage] = useState<string | null>('')
+
+  const applyChange = (save: () => InputBindingConfig, success = '') => {
+    try {
+      setConfig(save())
+      setStatusMessage(success)
+      return true
+    } catch {
+      setStatusMessage('Kinora could not verify the control settings. Check storage and the selected input, then try again.')
+      return false
+    }
+  }
 
   // Sync live connected gamepads, input activity, and config updates
   useEffect(() => {
     const onPads = (e: Event) => {
       const list = (e as CustomEvent<ConnectedGamepadInfo[]>).detail
-      if (Array.isArray(list)) setConnectedPads(list)
+      if (Array.isArray(list)) {
+        setConnectedPads(list)
+        setReadStatus(getGamepadReadStatus())
+      }
     }
     const onActivity = (e: Event) => {
       const ev = (e as CustomEvent<InputActivityEvent>).detail
@@ -76,20 +98,16 @@ export function InputControllerSettings() {
         return
       }
       if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
-      const keyVal = e.key && e.key !== 'Unidentified' ? e.key : e.code
+      const keyVal = e.key === ' ' ? 'Space' : e.key && e.key !== 'Unidentified' ? e.key : e.code
       if (!keyVal) return
-      const updated = setCustomKeyBinding(bindingAction, keyVal)
-      setConfig(updated)
-      setStatusMessage(`Bound key "${keyVal}" to ${bindingAction}.`)
+      applyChange(() => setCustomKeyBinding(bindingAction, keyVal), `Bound key "${keyVal}" to ${bindingAction}.`)
       setBindingAction(null)
     }
 
     const onGamepadCapture = (e: Event) => {
       const detail = (e as CustomEvent<{ buttonIndex: number; buttonName: string }>).detail
       if (!detail || typeof detail.buttonIndex !== 'number') return
-      const updated = setCustomGamepadBinding(bindingAction, detail.buttonIndex)
-      setConfig(updated)
-      setStatusMessage(`Bound controller button "${detail.buttonName}" to ${bindingAction}.`)
+      applyChange(() => setCustomGamepadBinding(bindingAction, detail.buttonIndex), `Bound controller button "${detail.buttonName}" to ${bindingAction}.`)
       setBindingAction(null)
     }
 
@@ -108,36 +126,34 @@ export function InputControllerSettings() {
     Object.keys(config.customKeyBindings).length + Object.keys(config.customGamepadBindings).length
 
   const patchConfig = (patch: Partial<InputBindingConfig>) => {
-    const next = updateInputConfig(patch)
-    setConfig(next)
+    applyChange(() => updateInputConfig(patch), 'Control settings saved.')
   }
 
   const handleScanControllers = () => {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      setStatusMessage('Gamepad API is not available in this environment.')
-      return
-    }
-    const raw = navigator.getGamepads() || []
-    const found = Array.from(raw).filter((g): g is Gamepad => Boolean(g && g.connected))
-    if (found.length === 0) {
-      setStatusMessage('No controllers found yet. Wake your Xbox, PlayStation, or USB/Bluetooth gamepad by pressing any button.')
-    } else {
-      setStatusMessage(`Detected ${found.length} connected ${found.length === 1 ? 'controller' : 'controllers'}.`)
-    }
+    const { status, pads } = readGamepadSample()
+    const found = describeGamepads(pads)
+    setConnectedGamepadsSnapshot(found, status)
+    setStatusMessage(null)
   }
 
-  const handleResetAction = (action: InputAction) => {
-    let next = setCustomKeyBinding(action, null)
-    next = setCustomGamepadBinding(action, null)
-    setConfig(next)
-    setStatusMessage(`Reset ${action} to default bindings.`)
+  const scanResult = readStatus === 'unsupported'
+    ? 'Gamepad API is not available in this environment.'
+    : readStatus === 'blocked'
+      ? 'Controller detection could not be checked. Keyboard controls and the live input tester remain available.'
+      : connectedPads.length === 0
+        ? 'No controllers found yet. Wake your Xbox, PlayStation, or USB/Bluetooth gamepad by pressing any button.'
+        : `Detected ${connectedPads.length} connected ${connectedPads.length === 1 ? 'controller' : 'controllers'}.`
+
+  const handleResetAction = (action: InputAction, trigger: HTMLButtonElement) => {
+    if (applyChange(() => resetActionBindings(action), `Reset ${action} to default bindings.`)) {
+      const bind = trigger.parentElement?.querySelector<HTMLButtonElement>('[data-input-bind]')
+      bind?.focus()
+    }
   }
 
   const handleResetAll = () => {
     setBindingAction(null)
-    const next = resetInputConfig()
-    setConfig(next)
-    setStatusMessage('All remote and controller settings restored to defaults.')
+    applyChange(resetInputConfig, 'All remote and controller settings restored to defaults.')
   }
 
   const activeSpec = bindingAction
@@ -152,7 +168,12 @@ export function InputControllerSettings() {
           <span className="set-group-title">Connected Remotes &amp; Game Controllers</span>
         </div>
         <div className="set-group-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {connectedPads.length === 0 ? (
+          {readStatus === 'blocked' || readStatus === 'unsupported' ? (
+            <div className="input-empty-box" role="status">
+              {readStatus === 'blocked' ? 'Controller detection could not be checked.' : 'Gamepad API is not available in this environment.'}
+              {' '}Keyboard controls remain available.
+            </div>
+          ) : connectedPads.length === 0 ? (
             <div className="input-empty-box" data-testid="input-empty-controllers">
               <Icon name="gaming" size={20} />
               <div>
@@ -162,7 +183,7 @@ export function InputControllerSettings() {
                 <div>
                   Connect an Xbox, PlayStation (PS4 / PS5), Nintendo Switch, Fire TV, or USB/Bluetooth
                   gamepad and press any button to wake it. Firestick, Android TV, and PC IR / RF / CEC
-                  remotes work automatically without pairing here.
+                  remotes may work if the host recognizes their input.
                 </div>
               </div>
             </div>
@@ -320,11 +341,9 @@ export function InputControllerSettings() {
               <Icon name="refresh" size={14} />
               Scan for Controllers
             </button>
-            {statusMessage && (
-              <span className="faint" role="status" aria-live="polite" data-testid="input-status-msg">
-                {statusMessage}
-              </span>
-            )}
+            <span className="faint" role="status" aria-live="polite" data-testid="input-status-msg">
+              {statusMessage ?? scanResult}
+            </span>
           </div>
         </div>
       </div>
@@ -441,6 +460,8 @@ export function InputControllerSettings() {
                       type="button"
                       className={`btn btn-small ${isListening ? 'btn-primary' : 'btn-ghost'}`}
                       onClick={() => setBindingAction(isListening ? null : spec.action)}
+                      data-input-bind=""
+                      aria-label={`${isListening ? 'Cancel binding for' : 'Bind'} ${spec.label}`}
                       data-testid={`remap-bind-${spec.action}`}
                     >
                       {isListening ? 'Listening...' : 'Bind'}
@@ -449,7 +470,8 @@ export function InputControllerSettings() {
                       <button
                         type="button"
                         className="btn btn-ghost btn-small"
-                        onClick={() => handleResetAction(spec.action)}
+                        aria-label={`Reset ${spec.label}`}
+                        onClick={(event) => handleResetAction(spec.action, event.currentTarget)}
                         data-testid={`remap-reset-${spec.action}`}
                       >
                         Reset

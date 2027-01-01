@@ -3,7 +3,7 @@ import { verifiedPodcastAuthor } from '../lib/podcast/types'
 import { cataloguePublisherLabel, catalogueTrackPublisherLabel } from '../data/cataloguePublisher'
 import { useAudioTrackArtwork, useVisibleCover } from '../lib/audioTrackArtwork'
 import type { AudioTrackState } from '../state/mediaLibrary'
-import { audioCatalogue,ownedLocalMusicTracks } from '../lib/audioCatalogue'
+import { audioCatalogue, audioSearchRoute, ownedLocalMusicTracks } from '../lib/audioCatalogue'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { movies, series } from '../data/catalog'
@@ -158,7 +158,7 @@ const groupIcons: Record<Group, IconName> = { channels: 'live', tv: 'guide', fil
 const PER_GROUP = 8
 const RADIO_RESULTS_PER_PAGE = 24
 
-type Hit = { key: string; ref?: string; to: string; thumb: ReactNode; title: string; sub: string; badge?: ReactNode; sortYear?: number }
+type Hit = { key: string; ref?: string; to: string; state?: unknown; thumb: ReactNode; title: string; sub: string; badge?: ReactNode; sortYear?: number }
 
 function Highlight({ text, q }: { text: string; q: string }) {
   const i = q ? text.toLowerCase().indexOf(q) : -1
@@ -249,7 +249,8 @@ export function Search() {
 
   const toast = useToast()
   const profileId = store.activeProfile?.id ?? 'default'
-  const profileEpoch=useProfiles().getProfileOwnershipSnapshot()?.epoch??null
+  const searchOwner = useProfiles().getProfileOwnershipSnapshot()
+  const profileEpoch = searchOwner?.epoch ?? null
   const savedKey = profileId === 'default' ? 'kinora.saved_searches.v1' : `kinora.saved_searches.v1.${profileId}`
 
   const [savedSearchState, setSavedSearchState] = useState(() => loadSavedSearches(savedKey))
@@ -358,7 +359,8 @@ export function Search() {
         const page = kind === 'music' ? '/music' : '/audiobooks'
         return {
           key: `${kind}:${routeId}`,
-          to: localFile?`${page}?folder=${encodeURIComponent(localFile.libraryId)}&play=${encodeURIComponent(routeId)}`:`${page}?play=${encodeURIComponent(routeId)}`,
+          ...(localFile ? { to: `${page}?folder=${encodeURIComponent(localFile.libraryId)}&play=${encodeURIComponent(routeId)}` }
+            : audioSearchRoute(`${page}?play=${encodeURIComponent(routeId)}`, searchOwner, profileId)),
           thumb: <AudioSearchArtwork track={track} kind={kind} />,
           title: track.name,
           sub: savedResource ? cataloguePublisherLabel(savedResource) : catalogueTrackPublisherLabel(track),
@@ -1568,7 +1570,7 @@ export function Search() {
               <ul className={`results results-${g}`}>
                 {hits.map((h) => (
                   <li key={h.key}>
-                    <Link to={h.to} data-result className="card result" onClick={() => store.addRecentSearch(q.trim())}>
+                    <Link to={h.to} state={h.state} data-result className="card result" onClick={() => store.addRecentSearch(q.trim())}>
                       <span className="result-thumb">{h.thumb}</span>
                       <span className="result-text">
                         <span className={g === 'radio' ? 'result-radio-title-line' : undefined}

@@ -24,6 +24,7 @@ npm run lint:markdown
 npm run version:check
 npm run changelog:validate
 node --test scripts/version-guard.node-test.cjs
+node --test scripts/release-publication-guard.node-test.cjs
 node --test scripts/android-version.node-test.cjs
 echo "PASS: Security/IPC/CSP guard, authoritative version, and changelog are valid."
 
@@ -34,6 +35,7 @@ npm run typecheck
 npm run test:perf-budget
 node --test scripts/native-smoke/profile-fixture.test.mjs
 node --test scripts/native-smoke/cli.test.mjs
+node --test scripts/native-smoke/reader-258-role.test.mjs
 echo "PASS: TypeScript static compilation passed with 0 errors."
 
 # Gate 2: Frontend Unit, Component and Integration Suite (Vitest)

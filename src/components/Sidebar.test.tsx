@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { SidebarCustomizationSettings } from '../screens/settings/SidebarCustomizationSettings'
 import { StoreProvider } from '../state/store'
+import { ProfileProvider, useProfiles } from '../state/profiles'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -588,6 +589,93 @@ describe('Kinora Premium Sidebar Component Suite', () => {
     expect(shellPrimaryOrder().slice(0, 2)).toEqual(['Media Library', 'Home'])
     expect(moveHome('up').disabled).toBe(true)
     expect(document.activeElement).toBe(panel.querySelector('[aria-label="Remove Media Library from favourites"]'))
+  })
+
+  it('keeps sidebar changes unconfirmed on storage failure, then recovers after profile switching without cross-writing', async () => {
+    const key = 'kinora.sidebar.customization.v1.default'
+    const guestKey = 'kinora.sidebar.customization.v1.guest'
+    const original = JSON.stringify({ order: [], favorites: [], hidden: ['live:/live?view=channels'], density: 'comfortable' })
+    const guest = JSON.stringify({ order: [], favorites: [], hidden: ['discover'], density: 'compact' })
+    const profiles = ['default', 'guest'].map(id => ({
+      id, name: id, avatarColor: '#e50d24', avatarIcon: 'user', isKids: false, createdAt: 1,
+    }))
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+    localStorage.setItem('kinora.active_profile.v1', 'default')
+    localStorage.setItem(key, original)
+    localStorage.setItem(guestKey, guest)
+    const nativeSetItem = localStorage.setItem.bind(localStorage)
+    const originalSetItem = localStorage.setItem
+    let refuse = true
+    Object.defineProperty(localStorage, 'setItem', {
+      configurable: true,
+      writable: true,
+      value: (storageKey: string, value: string) => {
+        if (storageKey === key && refuse) throw new Error('Storage unavailable')
+        nativeSetItem(storageKey, value)
+      },
+    })
+    function SwitchProfile() {
+      const { switchProfile } = useProfiles()
+      return <button onClick={() => switchProfile('guest')}>Switch profile</button>
+    }
+    function SwitchBack() {
+      const { switchProfile } = useProfiles()
+      return <button onClick={() => switchProfile('default')}>Switch back</button>
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <ProfileProvider>
+            <StoreProvider>
+              <MemoryRouter initialEntries={['/']}>
+                <Sidebar open={false} onClose={() => {}} />
+                <SidebarCustomizationSettings />
+                <SwitchProfile />
+                <SwitchBack />
+              </MemoryRouter>
+            </StoreProvider>
+          </ProfileProvider>
+        )
+      })
+      const panel = container.querySelector<HTMLElement>('.settings-navigation-customization')!
+      const hideDiscover = () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Channels"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(container.querySelector('button[aria-label="Discover"]')).not.toBeNull()
+
+      await act(async () => hideDiscover().click())
+      expect(panel.querySelector('[role="status"]')?.textContent).toContain('Save not confirmed')
+      expect(hideDiscover().getAttribute('aria-pressed')).toBe('false')
+      expect(container.querySelector('button[aria-label="Discover"]')).not.toBeNull()
+      expect(localStorage.getItem(key)).toBe(original)
+      expect(localStorage.getItem(guestKey)).toBe(guest)
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Channels"]')?.getAttribute('aria-pressed')).toBe('true')
+
+      await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Switch profile')!.click())
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Discover"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(panel.querySelector<HTMLSelectElement>('select')?.value).toBe('compact')
+      expect(panel.querySelector('[role="status"]')).toBeNull()
+      expect(localStorage.getItem(guestKey)).toBe(guest)
+      expect(localStorage.getItem(key)).toBe(original)
+
+      await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Switch back')!.click())
+      expect(panel.querySelector('[role="status"]')?.textContent).toContain('Save not confirmed')
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')?.getAttribute('aria-pressed')).toBe('false')
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Channels"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(localStorage.getItem(key)).toBe(original)
+      expect(localStorage.getItem(guestKey)).toBe(guest)
+
+      refuse = false
+      await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Hide Discover"]')!.click())
+      expect(panel.querySelector('[role="status"]')).toBeNull()
+      expect(panel.querySelector<HTMLButtonElement>('[aria-label="Show Discover"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(container.querySelector('button[aria-label="Discover"]')).toBeNull()
+      expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+        order: [], favorites: [], hidden: ['live:/live?view=channels', 'discover'], density: 'comfortable',
+      })
+      expect(localStorage.getItem(guestKey)).toBe(guest)
+    } finally {
+      Object.defineProperty(localStorage, 'setItem', { configurable: true, writable: true, value: originalSetItem })
+    }
   })
 
   it('keeps a dock flyout open after the queued focus scroll but closes on further rail movement', async () => {

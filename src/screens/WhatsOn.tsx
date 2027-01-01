@@ -9,7 +9,7 @@ import { NOW_NEXT_EPG_WIDGET } from '../lib/contentWidgetRegistry'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { ChannelMark, StateBlock } from '../components/ui'
-import { clock, useNow } from '../lib/time'
+import { guideDetailClock, useNow } from '../lib/time'
 import { cleanChannelTitle } from '../state/playlists'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useProfiles } from '../state/profiles'
@@ -325,7 +325,7 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
                                 <strong>{programme.title}</strong>
                                 <span className="now-next-time tnum">
                                   {programme.start >= nextDay && <span>Tomorrow · </span>}
-                                  <time dateTime={new Date(programme.start).toISOString()}>{clock(programme.start, prefs.timeFormat)}</time>
+                                  <time dateTime={new Date(programme.start).toISOString()}>{guideDetailClock(programme.start, prefs.timeFormat)}</time>
                                   {programme.stopEstimated ? ' · End estimated' : ''}
                                 </span>
                               </span>
@@ -363,9 +363,9 @@ export function WhatsOn({ nowNext = false }: { nowNext?: boolean } = {}) {
                     return (
                       <li className="whats-on-item" key={`${channel.id}:${item.id}`}>
                         <span className="whats-on-clock tnum">
-                          <time dateTime={new Date(item.start).toISOString()}>{clock(item.start, prefs.timeFormat)}</time>
+                          <time dateTime={new Date(item.start).toISOString()}>{guideDetailClock(item.start, prefs.timeFormat)}</time>
                           <span aria-hidden="true">–</span>
-                          <time dateTime={new Date(item.stop).toISOString()}>{clock(item.stop, prefs.timeFormat)}</time>
+                          <time dateTime={new Date(item.stop).toISOString()}>{guideDetailClock(item.stop, prefs.timeFormat)}</time>
                         </span>
                         <div className="whats-on-identity">
                           <strong>{item.title}</strong>

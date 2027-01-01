@@ -59,7 +59,11 @@ import assert from 'node:assert/strict'
 const [file,sha]=process.argv.slice(2)
 const r=JSON.parse(fs.readFileSync(file,'utf8'))
 assert.equal(r.head,sha);assert.equal(r.failure,null)
-assert.equal(r.launches.length,3);assert.equal(r.headless.length,2)
+assert.equal(r.launches.length,4);assert.deepEqual(r.launches.map(({label})=>label),['production-first','staging-first','production-reopen','staging-reopen'])
+assert.equal(r.launches[1].interfaceSounds.ariaChecked,'false');assert.equal(r.launches[3].interfaceSounds.ariaChecked,'false')
+assert.deepEqual(r.headless.map(({flag,exit})=>[flag,exit]),[
+ ['--server',2],['--headless',2],['KINORA_MODE=server',2]
+])
 assert.ok(r.isolation.noNewPrivs&&r.finalIsolation.prodSentinelPreserved&&r.finalIsolation.stageSentinelPreserved)
 JS
   then status=1

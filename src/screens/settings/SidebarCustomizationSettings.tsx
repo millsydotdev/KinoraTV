@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon'
 export function SidebarCustomizationSettings() {
   const { activeProfile } = useProfiles()
   const profileId = activeProfile?.id ?? 'default'
-  const [customization, update] = useSidebarCustomization(profileId)
+  const [customization, update, saveWasNotConfirmed] = useSidebarCustomization(profileId)
 
   const editor = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<{ profileId: string; id: string; action: 'up' | 'down' | 'favourite' } | null>(null)
@@ -101,6 +101,7 @@ export function SidebarCustomizationSettings() {
   return (
     <div ref={editor} className="settings-navigation-customization" role="group" aria-label="Navigation customization">
       <p>Changes apply to this profile. Favourites stay above other destinations in their group. Home, Sources, and Help stay visible.</p>
+      {saveWasNotConfirmed && <p role="status" className="settings-navigation-save-error">Save not confirmed. Check storage and retry.</p>}
       <div className="settings-navigation-toolbar">
         <label className="settings-navigation-density">
           <span>Navigation density</span>

@@ -1,4 +1,4 @@
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -270,6 +270,62 @@ describe('Release manifest generation and asset verification scripts', () => {
     }
     expect(failed).toBe(true)
     expect(stderr).toContain('Minisign')
+  })
+
+  it.each([
+    ['cross-platform swap', /asset does not match/],
+    ['architecture swap', /asset does not match/],
+    ['duplicate platform asset', /more than one platform/],
+    ['unverified platform', /unsupported platform/],
+  ] as const)('refuses %s even when each file and its matching signature remain intact', (kind, expected) => {
+    const dir = buildReleaseFixture(PKG_VERSION)
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir], { cwd: REPO_ROOT })
+    const file = join(dir, 'latest.json')
+    const manifest = JSON.parse(readFileSync(file, 'utf8'))
+    const platforms = manifest.platforms
+    if (kind === 'cross-platform swap') {
+      const linux = platforms['linux-x86_64']
+      platforms['linux-x86_64'] = platforms['windows-x86_64']
+      platforms['windows-x86_64'] = linux
+    } else if (kind === 'architecture swap') {
+      const arm = platforms['darwin-aarch64']
+      platforms['darwin-aarch64'] = platforms['darwin-x86_64']
+      platforms['darwin-x86_64'] = arm
+    } else if (kind === 'duplicate platform asset') {
+      platforms['darwin-x86_64'] = platforms['darwin-aarch64']
+    } else {
+      platforms['unknown-device'] = platforms['windows-x86_64']
+    }
+    writeFileSync(file, JSON.stringify(manifest))
+    const result = spawnSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir],
+      { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toMatch(expected)
+    expect(result.stderr).not.toMatch(/SHA-256 mismatch|does not match .* on disk/)
+  })
+
+  it('uses the same compact ARM architecture marker as the generator', () => {
+    const dir = buildReleaseFixture()
+    const name = 'KinoraArm64.AppImage'
+    const sums = join(dir, 'SHA256SUMS.txt')
+    const data = Buffer.from('authored ARM64 test file')
+    const signature = Buffer.from(makeValidMinisignBase64(name))
+    writeFileSync(join(dir, name), data)
+    writeFileSync(join(dir, name + '.sig'), signature)
+    writeFileSync(sums, readFileSync(sums, 'utf8') + `${sha256(data)}  ${name}\n${sha256(signature)}  ${name}.sig\n`)
+    execFileSync(process.execPath, [releaseScript(dir, GEN_SCRIPT), '--dist-dir', dir])
+    const file = join(dir, 'latest.json')
+    const manifest = JSON.parse(readFileSync(file, 'utf8'))
+    expect(manifest.platforms['linux-aarch64'].url).toContain(name)
+    const verify = () => spawnSync(process.execPath, [releaseScript(dir, VERIFY_SCRIPT), '--dir', dir],
+      { cwd: REPO_ROOT, encoding: 'utf8', env: fixtureEnv })
+    expect(verify().status).toBe(0)
+    manifest.platforms['linux-x86_64'] = manifest.platforms['linux-aarch64']
+    delete manifest.platforms['linux-aarch64']
+    writeFileSync(file, JSON.stringify(manifest))
+    const swapped = verify()
+    expect(swapped.status).toBe(1)
+    expect(swapped.stderr).toContain('asset does not match')
   })
 
   it('rejects updater asset URLs that escape the release directory', () => {

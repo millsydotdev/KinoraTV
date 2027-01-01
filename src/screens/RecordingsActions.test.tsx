@@ -13,7 +13,13 @@ import { Recordings } from './Recordings'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const { toast, isTauri } = vi.hoisted(() => ({ toast: vi.fn(), isTauri: vi.fn(() => false) }))
-vi.mock('../lib/native', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/native')>()), isTauri }))
+vi.mock('../lib/native', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/native')>()),
+  isTauri,
+  // The synthetic native recorder has no published media. Explicitly
+  // acknowledge only the revocation before the household handoff.
+  bindRemoteMediaOwner: async (owner: string | null) => owner === null ? 0 : null,
+}))
 vi.mock('../components/Toast', () => ({ useToast: () => toast }))
 vi.mock('../components/PageHeader', () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }))
 
@@ -157,6 +163,117 @@ describe('Recordings action recovery', () => {
     expect(document.activeElement).toBe(search)
     expect(search.getAttribute('aria-label')).toBe('Filter series rules')
     unmount()
+  })
+
+  const privateRule: SeriesRule = {
+    id: 'owner-rule', title: 'Private family programme', channelId: null, recordType: 'all_episodes',
+    paddingStartMins: 1, paddingEndMins: 2, retentionDays: 7, keepMaxEpisodes: 3, isActive: true, createdAt: 42,
+  }
+
+  it.each(['pause', 'edit', 'delete', 'rejected deletion'])(
+    'retires late series-rule %s feedback across an owner change', async operation => {
+      isTauri.mockReturnValue(true)
+      const profileKey = 'kinora.profiles.v1', activeKey = 'kinora.active_profile.v1'
+      const profiles = localStorage.getItem(profileKey), active = localStorage.getItem(activeKey)
+      localStorage.setItem(profileKey, JSON.stringify([
+        { id: 'default', name: 'Owner', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
+        { id: 'qa_guest', name: 'Guest', avatarColor: '#345678', avatarIcon: 'user', isKids: false, createdAt: 2 },
+      ]))
+      localStorage.setItem(activeKey, 'default')
+      const previous = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)))
+      const receiptKeys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
+        .filter(key => key.startsWith('kinora.task_receipt.v1.') && !previous.has(key))
+      const request = deferred<SeriesRule | void>()
+      const submit = vi.fn(() => request.promise)
+      const { host, unmount } = mount({ ...storeWith([]), channels: [], seriesRules: [privateRule],
+        saveSeriesRule: submit, deleteSeriesRule: submit }, true)
+      const click = (label: string) => act(async () => {
+        ;[...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)!.click()
+      })
+      try {
+        await click('Series Rules (1)')
+        if (operation === 'edit') {
+          await click('Edit Rule')
+          await click('Save Changes')
+        } else await click(operation === 'pause' ? 'Pause Rule' : 'Delete Rule')
+        expect(submit).toHaveBeenCalledOnce()
+        expect(receiptKeys()).toHaveLength(1)
+        const raw = localStorage.getItem(receiptKeys()[0]!)!
+        expect(JSON.parse(raw)).toMatchObject({ profileId: 'default', status: 'running',
+          kind: operation === 'edit' || operation === 'pause' ? 'recording-rule-save' : 'recording-rule-delete' })
+        expect(raw).not.toContain(privateRule.title)
+        expect(raw).not.toContain(privateRule.id)
+        await click('Guest')
+        expect(localStorage.getItem(activeKey)).toBe('qa_guest')
+        expect(host.querySelector('[data-testid="series-rules-grid"]')).toBeNull()
+        if (operation === 'pause') await click('Owner')
+        await act(async () => {
+          if (operation === 'rejected deletion') request.reject(new Error('Lost response'))
+          else request.resolve(operation === 'pause' ? { ...privateRule, isActive: false }
+            : operation === 'edit' ? privateRule : undefined)
+        })
+        expect(toast).not.toHaveBeenCalled()
+      } finally {
+        unmount()
+        for (const key of receiptKeys()) localStorage.removeItem(key)
+        if (profiles === null) localStorage.removeItem(profileKey)
+        else localStorage.setItem(profileKey, profiles)
+        if (active === null) localStorage.removeItem(activeKey)
+        else localStorage.setItem(activeKey, active)
+      }
+    },
+  )
+
+  it('serializes conflicting rule actions and requires an exact pause acknowledgement', async () => {
+    const pending = deferred<SeriesRule>()
+    const paused = { ...privateRule, isActive: false }
+    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(paused)
+    const remove = vi.fn()
+    const { host, unmount } = mount({ ...storeWith([]), channels: [], seriesRules: [privateRule],
+      saveSeriesRule: save, deleteSeriesRule: remove })
+    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!
+    try {
+      await act(async () => button('Series Rules (1)').click())
+      const pause = button('Pause Rule'), edit = button('Edit Rule'), del = button('Delete Rule')
+      await act(async () => { pause.click(); del.click(); edit.click(); pause.click() })
+      expect(save).toHaveBeenCalledExactlyOnceWith(paused)
+      expect(remove).not.toHaveBeenCalled()
+      expect(host.querySelector('[role="dialog"]')).toBeNull()
+      expect([pause, edit, del].every(b => b.disabled)).toBe(true)
+      expect(host.querySelector('.recording-card [role="status"]')?.textContent).toContain('Pausing')
+      await act(async () => pending.resolve({ ...paused, createdAt: paused.createdAt + 1 }))
+      expect(toast).toHaveBeenCalledExactlyOnceWith('Could not confirm the series rule change. Check the current rule before trying again.')
+      expect([pause, edit, del].some(b => b.disabled)).toBe(false)
+      await act(async () => pause.click())
+      expect(toast).toHaveBeenLastCalledWith(`Paused series rule "${privateRule.title}"`)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('keeps the draft after a wrong retention acknowledgement and prevents edits while saving', async () => {
+    const pending = deferred<SeriesRule>()
+    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(privateRule)
+    const { host, unmount } = mount({ ...storeWith([]), channels: [], seriesRules: [privateRule], saveSeriesRule: save })
+    const button = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!
+    try {
+      await act(async () => button('Series Rules (1)').click())
+      await act(async () => button('Edit Rule').click())
+      await act(async () => button('Save Changes').click())
+      expect(save).toHaveBeenCalledExactlyOnceWith(privateRule)
+      const retention = host.querySelector<HTMLInputElement>('#rule-retention')!
+      expect(retention.disabled).toBe(true)
+      await act(async () => pending.resolve({ ...privateRule, retentionDays: 1 }))
+      expect(host.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('Could not confirm')
+      expect(toast).not.toHaveBeenCalled()
+      expect(retention.disabled).toBe(false)
+      expect(retention.value).toBe('7')
+      await act(async () => button('Save Changes').click())
+      expect(host.querySelector('[role="dialog"]')).toBeNull()
+      expect(toast).toHaveBeenCalledExactlyOnceWith(`Updated series rule for "${privateRule.title}"`)
+    } finally {
+      unmount()
+    }
   })
 
   it('discloses independent age and episode limits and their effect on saved recordings', async () => {
@@ -378,6 +495,80 @@ describe('Recordings action recovery', () => {
     } finally { partial.unmount() }
   })
 
+  it.each(['protect', 'unprotect', 'replacement', 'lost reply', 'switch owner'])(
+    'tracks a private protection request through its actual readback: %s', async operation => {
+      isTauri.mockReturnValue(true)
+      const profileKey = 'kinora.profiles.v1', activeKey = 'kinora.active_profile.v1'
+      const profiles = localStorage.getItem(profileKey), active = localStorage.getItem(activeKey)
+      localStorage.setItem(profileKey, JSON.stringify([
+        { id: 'default', name: 'Owner', avatarColor: '#234567', avatarIcon: 'user', isKids: false, createdAt: 1 },
+        { id: 'qa_guest', name: 'Guest', avatarColor: '#345678', avatarIcon: 'user', isKids: false, createdAt: 2 },
+      ]))
+      localStorage.setItem(activeKey, 'default')
+      const keys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
+      const previous = new Set(keys())
+      const receipts = () => keys().filter(key => key.startsWith('kinora.task_receipt.v1.') && !previous.has(key))
+      const protect = operation !== 'unprotect'
+      const completed: Recording = { ...recording, status: 'completed', filePath: '/fixture/private.m3u8', isProtected: !protect }
+      const request = deferred<Recording>()
+      const save = vi.fn(() => request.promise)
+      const { host, unmount } = mount({ ...storeWith([completed]), protectRecording: save }, true)
+      try {
+        const action = [...host.querySelectorAll('button')].find(el => el.textContent?.trim() === (protect ? 'Protect' : 'Unprotect'))!
+        await act(async () => { action.click(); action.click() })
+        expect(save).toHaveBeenCalledExactlyOnceWith(completed.id, protect)
+        expect(receipts()).toHaveLength(1)
+        const key = receipts()[0]!
+        const raw = localStorage.getItem(key)!
+        expect(JSON.parse(raw)).toMatchObject({ profileId: 'default', status: 'running',
+          kind: protect ? 'recording-protect' : 'recording-unprotect' })
+        await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+        const panel = () => host.querySelector('.ds-task-list')
+        expect(panel()?.textContent).toContain(protect ? 'Protect recording' : 'Remove recording protection')
+        expect(panel()?.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+        if (operation === 'switch owner') await act(async () => host.querySelector<HTMLButtonElement>('#guest-rec-profile')!.click())
+        await act(async () => {
+          if (operation === 'lost reply') request.reject(new Error('private transport detail'))
+          else request.resolve({ ...completed, createdAt: completed.createdAt + Number(operation === 'replacement'), isProtected: protect })
+        })
+        const receipt = localStorage.getItem(key)!
+        expect(receipts()).toHaveLength(1)
+        expect(raw + receipt + (panel()?.textContent ?? '')).not.toMatch(/Fixture Programme|rec-fixture|private/)
+        if (operation === 'switch owner') {
+          expect(toast).not.toHaveBeenCalled()
+          expect(receipt).toBe(raw)
+          expect(host.textContent).not.toContain('Protect recording')
+        } else {
+          const success = operation === 'protect' || operation === 'unprotect'
+          expect(JSON.parse(receipt).status).toBe(success ? 'completed' : 'unconfirmed')
+          expect(panel()?.textContent).toContain(success ? 'Done' : 'Not confirmed')
+          expect(panel()?.querySelector('[role="progressbar"]')).toBeNull()
+          if (!success) expect(toast).toHaveBeenCalledExactlyOnceWith('Could not confirm recording protection.')
+        }
+      } finally {
+        unmount()
+        for (const key of receipts()) localStorage.removeItem(key)
+        if (profiles === null) localStorage.removeItem(profileKey)
+        else localStorage.setItem(profileKey, profiles)
+        if (active === null) localStorage.removeItem(activeKey)
+        else localStorage.setItem(activeKey, active)
+      }
+    },
+  )
+
+  it('reports a lost protection reply without claiming success', async () => {
+    const completed: Recording = { ...recording, status: 'completed', filePath: '/fixture/playlist.m3u8', durationSecs: 71 }
+    const protect = vi.fn().mockRejectedValue(new Error('Authored lost reply'))
+    const view = mount({ ...storeWith([completed]), dvrAvailability: 'available', protectRecording: protect })
+    try {
+      const button = [...view.host.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Protect')!
+      await act(async () => button.click())
+      expect(protect).toHaveBeenCalledExactlyOnceWith(completed.id, true)
+      expect(toast).toHaveBeenCalledWith('Could not confirm recording protection.')
+      expect(toast).not.toHaveBeenCalledWith('"' + completed.title + '" is now protected from auto-cleanup')
+    } finally { view.unmount() }
+  })
+
   it('disables protection until the native receipt is readable and serializes duplicate clicks', async () => {
     isTauri.mockReturnValue(true)
     const partial: Recording = { ...recording, status: 'failed', scheduledCapture: true,
@@ -474,6 +665,7 @@ describe('Recordings action recovery', () => {
       expect(row()?.querySelector('[role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
       expect(row()?.textContent).not.toContain(recording.title)
       await click('#guest-rec-profile')
+      expect(localStorage.getItem(activeKey)).toBe('qa_guest')
       expect(host.querySelector('.ds-task-btn')).toBeNull()
       await act(async () => action.resolve({ acknowledged: cancelled, readback: [cancelled] }))
       expect(host.querySelector('.ds-task-btn')).toBeNull()

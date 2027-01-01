@@ -27,6 +27,7 @@ describe('Voice Command Subsystem', () => {
       expect(parseVoiceIntent('mute')).toEqual({ type: 'playback', command: 'mute' })
       expect(parseVoiceIntent('unmute')).toEqual({ type: 'playback', command: 'unmute' })
       expect(parseVoiceIntent('toggle mute')).toEqual({ type: 'playback', command: 'toggle_mute' })
+      expect(parseVoiceIntent('picture in picture')).toEqual({ type: 'playback', command: 'toggle_pip' })
       expect(parseVoiceIntent('volume up')).toEqual({ type: 'playback', command: 'volume_up' })
       expect(parseVoiceIntent('volume down')).toEqual({ type: 'playback', command: 'volume_down' })
       expect(parseVoiceIntent('fullscreen')).toEqual({ type: 'playback', command: 'fullscreen' })

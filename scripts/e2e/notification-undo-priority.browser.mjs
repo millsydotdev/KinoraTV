@@ -8,7 +8,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { captureOverlayFonts } from './overlay-204-browser-fonts.mjs'
 import { createOverlayAssetLedger } from './overlay-204-browser-assets.mjs'
-import { assertNoticeCapturedBoundary } from './overlay-204-notice-gesture.mjs'
+import { assertNoticeCapturedBoundary, noticeBoundaryY } from './overlay-204-notice-gesture.mjs'
 
 const origin = new URL(process.env.KINORA_E2E_ORIGIN).origin
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -50,7 +50,7 @@ const collection = { id:'owned-272',name:'Watch later together',items:[b.ref,una
 const screenshots = {}
 const tree=execFileSync('git',['rev-parse',head+'^{tree}'],{encoding:'utf8'}).trim()
 const anchors=Object.fromEntries(['src/App.tsx','src/components/Notifications.tsx','src/components/Notifications.css','src/components/Toast.tsx','src/lib/useBackdropDismiss.ts','src/lib/backdropStackOwner.ts','src/lib/overlayFocus.ts','src/screens/Library.tsx','src/screens/Library.css','src/state/uiState.tsx'].map(file=>[file,execFileSync('git',['rev-parse',head+':'+file],{encoding:'utf8'}).trim()]))
-const report={head,tree,anchors,delta,indexHash,width,height,version,touch,screenshots,fonts:null,drawerGeometry:[],backdrop:null,failure:null}
+const report={head,tree,anchors,delta,indexHash,width,height,version,touch,screenshots,fonts:null,drawerGeometry:[],backdrop:null,bellFocusDiagnostic:null,failure:null}
 const browser = await chromium.launch({ headless:true,chromiumSandbox:true,executablePath:process.env.KINORA_CHROMIUM })
 try {
   const context = await browser.newContext({ viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block' })
@@ -128,14 +128,187 @@ try {
       assert.ok(r.width>0&&r.height>0&&r.left>=v.left-1&&r.right<=v.left+v.width+1&&r.top>=v.top-1&&r.bottom<=v.top+v.height+1,JSON.stringify(receipt))
       report.drawerGeometry.push(receipt)
     }
+    if(!touch){
+      report.bellFocusDiagnostic={installed:false,snapshots:{},tabTraversal:null}
+      await page.evaluate(()=>{
+        const ids=new WeakMap();let nextId=0
+        const id=node=>{
+          if(!(node instanceof Node))return null
+          if(!ids.has(node))ids.set(node,`focus-node-${++nextId}`)
+          return ids.get(node)
+        }
+        const describe=node=>{
+          if(!(node instanceof Element))return node?{nodeType:node.nodeType,nodeName:node.nodeName}:null
+          const style=getComputedStyle(node),rect=node.getBoundingClientRect(),ancestors=[]
+          for(let parent=node;parent instanceof Element;parent=parent.parentElement){
+            const parentStyle=getComputedStyle(parent),parentRect=parent.getBoundingClientRect()
+            ancestors.push({id:id(parent),tag:parent.tagName,role:parent.getAttribute('role'),
+              className:typeof parent.className==='string'?parent.className:null,disabled:parent.matches(':disabled'),inert:parent.inert===true,
+              hidden:parent.hidden===true,ariaHidden:parent.getAttribute('aria-hidden'),display:parentStyle.display,visibility:parentStyle.visibility,
+              rect:{x:parentRect.x,y:parentRect.y,width:parentRect.width,height:parentRect.height}})
+          }
+          return {id:id(node),tag:node.tagName,role:node.getAttribute('role'),
+            className:typeof node.className==='string'?node.className:null,
+            connected:node.isConnected,disabled:node.matches(':disabled'),tabIndex:node instanceof HTMLElement?node.tabIndex:null,
+            inert:node.inert===true,hidden:node.hidden===true,ariaHidden:node.getAttribute('aria-hidden'),
+            display:style.display,visibility:style.visibility,rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},ancestors}
+        }
+        const events=[]
+        const record=event=>{
+          if(events.length>=1024)return
+          if((event.type==='keydown'||event.type==='keyup')&&!['Enter','Tab','Shift'].includes(event.key))return
+          events.push({type:event.type,trusted:event.isTrusted,key:event.key??null,shift:event.shiftKey??false,detail:event.detail??null,
+            observedAt:performance.now(),target:describe(event.target),relatedTarget:describe(event.relatedTarget??null),
+            active:describe(document.activeElement),hasFocus:document.hasFocus()})
+        }
+        for(const type of ['focusin','focusout','keydown','keyup','click'])document.addEventListener(type,record,true)
+        window.__notice204BellFocus={id,describe,events}
+      })
+      report.bellFocusDiagnostic.installed=true
+    }
+    const captureBellFocus=async(label,removeButton)=>{
+      const snapshot=await page.evaluate(()=>{
+        const diag=window.__notice204BellFocus
+        if(!diag)throw Error('Bell focus diagnostic was not installed before removal')
+        const describe=diag.describe
+        const bellNodes=[...document.querySelectorAll('button[aria-label^="Notifications and reminders,"]')]
+        const visible=element=>Boolean(element.isConnected&&element.getClientRects().length&&getComputedStyle(element).display!=='none'&&getComputedStyle(element).visibility!=='hidden')
+        const modalNodes=[...document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], .modal-backdrop, .ds-command-backdrop, .ds-context-menu[role="menu"]')]
+          .filter(visible).map(describe)
+        const overlaySelector=[
+          'dialog[open]','[role="dialog"]','[role="alertdialog"]','[role="menu"]','[role="listbox"]','#header-search-dropdown',
+          '.modal-backdrop','.ds-command-backdrop','[data-voice-interaction="active"]','.ds-notif-drawer','.ds-task-center.is-open',
+          '.header-profile-dropdown','.ds-drawer-panel','.ds-bottom-sheet','.player-drawer.is-open','.epg-drawer.is-open',
+          '.qcd-drawer.is-open','.home-side-hub:not(.is-collapsed)','.audio-now-playing-overlay','.ambient-screensaver',
+          '.ambient-screensaver-backdrop',
+        ].join(', ')
+        let topOverlay=null,topLayer=-Infinity
+        for(const candidate of document.querySelectorAll(overlaySelector)){
+          if(candidate.closest('[hidden], [inert], [aria-hidden="true"]'))continue
+          let layer=0,candidateVisible=true
+          for(let node=candidate;node&&node!==document.body;node=node.parentElement){
+            const style=getComputedStyle(node)
+            if(style.display==='none'||style.visibility==='hidden'){candidateVisible=false;break}
+            if(node instanceof HTMLDialogElement&&node.open){layer=Infinity;break}
+            layer=Math.max(layer,Number.parseInt(style.zIndex,10)||0)
+          }
+          if(candidateVisible&&layer>=topLayer){topOverlay=candidate;topLayer=layer}
+        }
+        const undoNodes=[...document.querySelectorAll('button')].filter(button=>/^Undo(?:\b|:)/.test(button.getAttribute('aria-label')??button.textContent?.trim()??'')).map(describe)
+        const toastNodes=[...document.querySelectorAll('.ds-toast-stack, .ds-toast-container, .kinora-glass-notice')].map(element=>({visible:visible(element),...describe(element)}))
+        const bell=bellNodes.length===1?bellNodes[0]:null,rect=bell?.getBoundingClientRect()
+        const hit=rect?document.elementsFromPoint(rect.x+rect.width/2,rect.y+rect.height/2).slice(0,8).map(describe):[]
+        return {observedAt:performance.now(),hasFocus:document.hasFocus(),active:describe(document.activeElement),bellCount:bellNodes.length,
+          bell:describe(bell),bellHitStack:hit,topOverlay:describe(topOverlay),visibleModalOrMenu:modalNodes,undoButtons:undoNodes,toastNodes,trustedEvents:diag.events.slice()}
+      })
+      snapshot.removeButton=await page.evaluate(()=>{
+        const diag=window.__notice204BellFocus
+        return diag?.describe(diag.removeButton)??null
+      })
+      report.bellFocusDiagnostic.snapshots[label]=snapshot
+      return snapshot
+    }
     await removeButton.waitFor()
+    if(!touch)await removeButton.evaluate(element=>{window.__notice204BellFocus.removeButton=element})
     const owner = await read(ownerKey), guest = await read(guestKey)
     const recordRemoval=async()=>{
+      if(!touch)await captureBellFocus('before-removal',removeButton)
       await activate(removeButton)
       await floatUndo.waitFor({state:'visible'})
       await removeButton.waitFor({state:'hidden'})
+      if(!touch)await captureBellFocus('after-removal-before-bell-focus',removeButton)
       assert.deepEqual((await read(ownerKey)).collections,[{...collection,items:[unavailableRef,a.ref]}])
-      await activate(bell)
+      await bell.waitFor({state:'visible'})
+      const bellCount=await page.locator('button[aria-label^="Notifications and reminders,"]').count()
+      const bellBefore=await bell.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {connected:el.isConnected,disabled:el.disabled,expanded:el.getAttribute('aria-expanded'),active:document.activeElement===el,
+        rect:{x:r.x,y:r.y,width:r.width,height:r.height},centerHit:{tag:hit?.tagName??null,exact:hit===el,inside:!!hit&&el.contains(hit)}}})
+      assert.ok(bellCount===1&&bellBefore.connected&&!bellBefore.disabled&&bellBefore.rect.width>0&&bellBefore.rect.height>0&&bellBefore.centerHit.inside,
+        'Unique notification bell must be connected, enabled, visible and hit-owned before activation')
+      if(touch){
+        await activate(bell)
+      }else{
+        await bell.focus()
+        const focused=await bell.evaluate(el=>document.activeElement===el)
+        const afterFocus=await captureBellFocus('after-programmatic-focus-attempt',removeButton)
+        report.bellActivationTrace={before:{count:bellCount,...bellBefore},focused,events:[],after:null,pageErrors:[...errors]}
+        if(!focused){
+          // Diagnostic only: trusted Tab evidence never satisfies this direct-focus precondition.
+          const tabStart=afterFocus.active?.id??null
+          const tabCount=await page.evaluate(()=>[...document.querySelectorAll('a[href],area[href],button,input,select,textarea,[tabindex]')]
+            .filter(element=>element.tabIndex>=0&&!element.matches(':disabled')&&!element.closest('[hidden],[inert],[aria-hidden="true"]')&&
+              getComputedStyle(element).display!=='none'&&getComputedStyle(element).visibility!=='hidden'&&element.getClientRects().length).length)
+          const tab={start:afterFocus.active,tabStopCount:tabCount,steps:[],stopReason:null}
+          if(!afterFocus.hasFocus)tab.stopReason='document-not-focused'
+          else if(afterFocus.visibleModalOrMenu.length)tab.stopReason='visible-modal-or-menu-present'
+          else if(!tabStart)tab.stopReason='no-active-element-identity'
+          else if(tabCount===0)tab.stopReason='no-native-tab-stops'
+          else if(tabCount>200)tab.stopReason='tab-stop-count-exceeds-diagnostic-bound'
+          else{
+            const seen=new Set([tabStart])
+            for(let index=0;index<Math.max(1,tabCount+1);index++){
+              const eventOffset=await page.evaluate(()=>window.__notice204BellFocus.events.length)
+              await page.keyboard.press('Tab')
+              const state=await page.evaluate(eventOffset=>{
+                const diag=window.__notice204BellFocus
+                const bellNodes=[...document.querySelectorAll('button[aria-label^="Notifications and reminders,"]')]
+                const active=document.activeElement,bell=bellNodes.length===1?bellNodes[0]:null
+                return {hasFocus:document.hasFocus(),active:diag.describe(active),bellCount:bellNodes.length,bell:diag.describe(bell),events:diag.events.slice(eventOffset)}
+              },eventOffset)
+              const trustedTabEvents=state.events.filter(event=>event.trusted&&event.key==='Tab'&&['keydown','keyup'].includes(event.type))
+              const step={index:index+1,active:state.active,bell:state.bell,bellFocused:Boolean(state.bell&&state.active?.id===state.bell.id),
+                hasFocus:state.hasFocus,trustedTabEvents}
+              tab.steps.push(step)
+              if(step.bellFocused){tab.stopReason='exact-bell-reached-by-trusted-tab';break}
+              if(!state.hasFocus){tab.stopReason='document-lost-focus';break}
+              if(!state.active?.id||seen.has(state.active.id)){tab.stopReason='focus-cycle-or-no-change';break}
+              seen.add(state.active.id)
+            }
+            tab.stopReason??='native-tab-stop-bound-reached'
+          }
+          tab.trustedEvents=await page.evaluate(()=>window.__notice204BellFocus.events.slice())
+          report.bellFocusDiagnostic.tabTraversal=tab
+        }
+        assert.equal(focused,true,'Exact notification bell must hold focus before keyboard activation')
+        await page.evaluate(()=>{
+          const bell=document.querySelector('button[aria-label^="Notifications and reminders,"]')
+          window.ownedNotice204BellEvents=[]
+          window.ownedNotice204BellController?.abort()
+          const controller=new AbortController();window.ownedNotice204BellController=controller
+          const record=event=>{
+            const path=event.composedPath()
+            if(event.type==='click'&&!path.includes(bell))return
+            const dialogs=[...document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]')]
+            const dialog=dialogs.length===1?dialogs[0]:null
+            const dialogClose=dialog?.querySelector('button[aria-label="Close notification center"]')??null
+            window.ownedNotice204BellEvents.push({type:event.type,trusted:event.isTrusted,key:event.key??null,detail:event.detail??null,targetExact:event.target===bell,bellInPath:path.includes(bell),
+              targetTag:event.target instanceof Element?event.target.tagName:null,
+              dialogCount:dialogs.length,dialogVisible:!!dialog&&!!dialog.getClientRects().length&&getComputedStyle(dialog).visibility!=='hidden',closeExact:event.target===dialogClose,activeCloseExact:document.activeElement===dialogClose,
+              activeTag:document.activeElement instanceof Element?document.activeElement.tagName:null})
+          }
+          for(const type of ['keydown','keyup','click'])window.addEventListener(type,record,{capture:true,signal:controller.signal})
+        })
+        await page.keyboard.press('Enter')
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        report.bellActivationTrace={...report.bellActivationTrace,
+          events:await page.evaluate(()=>{const events=window.ownedNotice204BellEvents??[];window.ownedNotice204BellController?.abort();delete window.ownedNotice204BellController;return events}),
+          after:await page.evaluate(()=>({dialogCount:document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]').length,
+            dialogVisible:!![...document.querySelectorAll('[role="dialog"][aria-label="Notification Center"]')].find(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden'),
+            bellExpanded:document.querySelector('button[aria-label^="Notifications and reminders,"]')?.getAttribute('aria-expanded')??null,
+            activeTag:document.activeElement instanceof Element?document.activeElement.tagName:null,
+            alertCount:document.querySelectorAll('[role="alert"]').length})),
+          pageErrors:[...errors]}
+        const bellEvents=report.bellActivationTrace.events
+        const enterDownIndex=bellEvents.findIndex(event=>event.type==='keydown'&&event.trusted&&event.key==='Enter'&&event.targetExact)
+        const trustedKeyboardClickIndex=bellEvents.findIndex(event=>event.type==='click'&&event.trusted&&event.targetExact&&event.bellInPath&&event.detail===0)
+        const enterUpIndex=bellEvents.findIndex((event,index)=>index>trustedKeyboardClickIndex&&event.type==='keyup'&&event.trusted&&event.key==='Enter'&&
+          (event.targetExact||(event.dialogCount===1&&event.dialogVisible&&event.closeExact&&event.activeCloseExact)))
+        const trustedKeyboardClick=trustedKeyboardClickIndex>enterDownIndex
+        const trustedEnterUpAfterOwnedOpen=enterUpIndex>trustedKeyboardClickIndex&&report.bellActivationTrace.after.dialogVisible
+        report.bellActivationTrace.keyboardActivation={trustedEnterDown:enterDownIndex>=0,trustedClick:trustedKeyboardClick,
+          trustedEnterUpAfterOwnedOpen,enterDownIndex,trustedKeyboardClickIndex,enterUpIndex}
+        assert.ok(enterDownIndex>=0&&trustedKeyboardClick&&trustedEnterUpAfterOwnedOpen,
+          'Exact bell must receive trusted Enter down, its trusted keyboard-generated click, then Enter up on the bell or the newly focused Close control: '+JSON.stringify(report.bellActivationTrace))
+      }
       await drawer.waitFor()
       await historyUndo.waitFor()
       assert.equal(await historyUndo.count(),1,'exactly one contextual history Undo for this receipt')
@@ -225,7 +398,16 @@ try {
         report.notificationAuthority.push({phase,receiptSha256:sha(beforeNotificationBytes),unread,bell:beforeBell,drawerBadge:retained?expectedBadge:null,unchanged:true})
       }
       await checkNotificationAuthority('before-physical-gesture',true)
-      const points=await drawer.evaluate(async(el,touch)=>{
+      const measuredTop=await drawer.evaluate(async el=>{
+        const backdrop=el.closest('.ds-notif-backdrop')
+        if(!backdrop||el.parentElement!==backdrop)throw Error('No exact physical Notification Center owner')
+        await Promise.all([el,backdrop].flatMap(node=>node.getAnimations())
+          .filter(animation=>Number.isFinite(animation.effect?.getComputedTiming().endTime))
+          .map(animation=>animation.finished.catch(()=>{})))
+        return el.getBoundingClientRect().top
+      })
+      const boundary=noticeBoundaryY(measuredTop,touch)
+      const points=await drawer.evaluate(async(el,{touch,measuredTop,boundary})=>{
         const backdrop=el.closest('.ds-notif-backdrop')
         if(!backdrop||el.parentElement!==backdrop)throw Error('No exact physical Notification Center owner')
         // A visible locator can precede the native drawer entrance settling.
@@ -245,10 +427,10 @@ try {
         if(!settled)throw Error('Actual drawer/backdrop geometry did not settle before input')
         const r=el.getBoundingClientRect(),scrim=backdrop.getBoundingClientRect()
         const x=Math.floor(r.left+r.width/2)
-        // A 2px start next to an interactive sheet can be retargeted by
-        // native touch adjustment. Start farther outside but still cross
-        // only 10–11px, within the unchanged 12px product movement slop.
-        const y=Math.floor(r.top)-(touch?8:2),innerY=Math.ceil(r.top)+(touch?2:3)
+        // Maximize distance from the sheet at touch-down while retaining
+        // one CSS pixel of interior clearance and the original 12px limit.
+        if(Math.abs(r.top-measuredTop)>.01)throw Error('Drawer moved after boundary measurement')
+        const {y,innerY}=boundary
         const boundarySpan=innerY-y
         if(y<0||boundarySpan<=0||boundarySpan>12||document.elementFromPoint(x,y)!==backdrop||
             !el.contains(document.elementFromPoint(x,innerY)))throw Error('No actual Notification Center backdrop-to-drawer boundary within tap slop')
@@ -283,7 +465,7 @@ try {
               pathOwners:eventPath.filter(node=>hasCapture(node,id)).map(describe)}})
         },true)
         return {x,y,innerY,boundarySpan,positive,settled,drawerTop:r.top,scrimTop:scrim.top}
-      },touch)
+      },{touch,measuredTop,boundary})
       report.backdrop={points,captured:[],retained:await drawer.isVisible()}
       let cdp
       const trace=()=>page.evaluate(()=>window.ownedNotice204)
@@ -319,6 +501,60 @@ try {
           assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true)
           await shot('204-captured-touch-drawer-retained')
           await checkNotificationAuthority('captured-inside-retained',true)
+          // A distinct ordinary touch wholly inside the drawer must also stay
+          // open. The boundary-crossing click above targets its captured
+          // backdrop; this receipt proves an in-drawer press/up/click route.
+          const innerPoint=await drawer.evaluate(el=>{
+            const r=el.getBoundingClientRect(),x=Math.floor(r.right-6),y=Math.floor(r.top+r.height/2)
+            const hit=document.elementFromPoint(x,y)
+            if(!el.contains(hit)||hit.closest('button,a,input,select,textarea,[role="button"]'))
+              throw Error('No safe non-interactive physical point inside the real drawer')
+            return {x,y}
+          })
+          await page.evaluate(()=>{
+            window.ownedNotice204Focus=[]
+            const describe=node=>{
+              if(!(node instanceof Element))return null
+              const drawer=document.querySelector('.ds-notif-drawer')
+              const focusable=node.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')
+              return {tag:node.tagName,hasId:Boolean(node.id),role:node.getAttribute('role'),
+                tabIndex:node instanceof HTMLElement?node.tabIndex:null,focusable,inDrawer:Boolean(drawer?.contains(node))}
+            }
+            for(const type of ['focusout','focusin'])document.addEventListener(type,event=>{
+              window.ownedNotice204Focus.push({type,target:describe(event.target),related:describe(event.relatedTarget),active:describe(document.activeElement)})
+            },true)
+          })
+          await page.evaluate(()=>{window.ownedNotice204.length=0})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:innerPoint.x,y:innerPoint.y,id:2,radiusX:1,radiusY:1}]})
+          await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+          await waitClick()
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+          const innerEvents=await trace()
+          const innerDownIndex=innerEvents.findIndex(e=>e.type==='pointerdown'&&e.trusted&&e.pointerType==='touch'&&e.primary&&e.button===0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer)
+          const innerDown=innerEvents[innerDownIndex]
+          const innerUpIndex=innerEvents.findIndex((e,i)=>i>innerDownIndex&&e.type==='pointerup'&&e.trusted&&e.pointerType==='touch'&&e.primary&&e.button===0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer&&e.pointerId===innerDown?.pointerId)
+          const innerUp=innerEvents[innerUpIndex]
+          const innerClickIndex=innerEvents.findIndex((e,i)=>i>innerUpIndex&&e.type==='click'&&e.trusted&&e.pointerType==='touch'&&e.button===0&&e.detail>0&&e.ownerCurrent&&e.hitDrawer&&!e.targetBackdrop&&e.target?.inDrawer&&e.pointerId===innerDown?.pointerId)
+          const innerClick=innerEvents[innerClickIndex]
+          assert.ok(innerDownIndex>=0&&innerUpIndex>innerDownIndex&&innerClickIndex>innerUpIndex&&
+              innerDown.pointerId===innerUp.pointerId&&innerDown.pointerId===innerClick.pointerId,
+            'A separate plain drawer touch must produce same-pointer trusted down, up, and click inside the drawer')
+          assert.equal(innerEvents.filter(e=>e.type==='pointerdown').length,1,'Plain drawer tap has exactly one physical press')
+          assert.ok(innerEvents.every(e=>e.trusted&&e.pointerType==='touch'&&e.pointerId===innerDown.pointerId&&e.ownerCurrent),
+            'Every plain drawer tap event belongs to the same current trusted touch owner')
+          assert.ok([innerDown,innerUp].every(e=>Math.abs(e.x-innerPoint.x)<=1&&Math.abs(e.y-innerPoint.y)<=1),
+            'Plain drawer touch down and release match the measured safe interior point')
+          assert.equal(await drawer.isVisible(),true,'A plain inside-drawer touch must not dismiss the Notification Center')
+          const focusEvidence=await page.evaluate(()=>{
+            const node=document.activeElement,drawer=document.querySelector('.ds-notif-drawer')
+            const focusable=node instanceof Element&&node.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])')
+            return {active:node instanceof Element?{tag:node.tagName,hasId:Boolean(node.id),role:node.getAttribute('role'),
+              tabIndex:node instanceof HTMLElement?node.tabIndex:null,focusable,inDrawer:Boolean(drawer?.contains(node))}:null,
+              transitions:window.ownedNotice204Focus??[]}
+          })
+          report.backdrop.innerTap={point:innerPoint,events:innerEvents,focus:focusEvidence,retained:true}
+          assert.equal(await drawer.evaluate(el=>el.contains(document.activeElement)),true,'Plain inside touch must keep focus in the modal')
+          await checkNotificationAuthority('plain-drawer-touch-retained',true)
           report.backdrop.aba=[]
           // Exact mounted drawer/backdrop remain the real Notification route.
           // These bounded adversarial mutations occur only after a genuine

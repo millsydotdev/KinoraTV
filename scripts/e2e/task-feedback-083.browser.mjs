@@ -109,7 +109,7 @@ try{
     // profile switching, rendered actions and control events remain real.
     window.isTauri=true
     window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}}
-    const seen=window.__098={libraries:[library],saveCalls:[],pendingSave:null,pending:new Map(),calls:[],resolutions:[],refuse:false,refusals:[],clearRefusals:[],refuseClear:false,unexpected:[],loads:0,remote:{running:true,port:5198,localIp:'127.0.0.1',pairingPin:'7492',serverUrl:'https://127.0.0.1:5198',tlsFingerprint:'AA'.repeat(32),connectedClients:0,mode:'server',trustedDevicesCount:0}}
+    const seen=window.__098={libraries:[library],saveCalls:[],pendingSave:null,pending:new Map(),calls:[],resolutions:[],refuse:false,refusals:[],clearRefusals:[],refuseClear:false,unexpected:[],loads:0,remoteMediaOwner:null,remoteMediaGeneration:0,remoteMedia:[],remote:{running:true,port:5198,localIp:'127.0.0.1',pairingPin:'7492',serverUrl:'https://127.0.0.1:5198',tlsFingerprint:'AA'.repeat(32),connectedClients:0,mode:'server',trustedDevicesCount:0}}
     const originalRemove=Storage.prototype.removeItem
     Storage.prototype.removeItem=function(key){
       if(this===localStorage&&seen.refuseClear&&key.startsWith('kinora.task_receipt.v1.')){seen.clearRefusals.push(key);throw new DOMException('Authored history removal refusal','QuotaExceededError')}
@@ -144,6 +144,23 @@ try{
        case 'get_local_media_catalogue':seen.loads++;return {movies:[],series:[],music:[],totalMediaBytes:0}
        case 'get_storage_volumes_info':return {volumes:[],totalDiskBytes:0,availableDiskBytes:0,usedDiskBytes:0,percentUsed:0,mediaIndexedBytes:0,mediaItemCount:0}
        case 'check_local_media_changes':case 'dvr_get_recordings':case 'dvr_get_rules':case 'get_downloads':return []
+       // Match the typed Tauri owner bind/retire acknowledgement used by profile switches.
+       case 'update_remote_media': {
+        const update=args?.update
+        if(update?.action==='bind'){
+         const owner=typeof update.owner==='string'&&update.owner.length>=1&&update.owner.length<=256?update.owner:null
+         seen.remoteMediaOwner=owner
+         seen.remoteMedia=[]
+         seen.remoteMediaGeneration+=1
+         return owner===null?0:seen.remoteMediaGeneration
+        }
+        if(update?.action==='replace'&&seen.remoteMediaOwner!==null&&Number.isSafeInteger(update.generation)&&
+           update.generation===seen.remoteMediaGeneration&&Array.isArray(update.media)){
+         seen.remoteMedia=update.media.slice(0,10000)
+         return seen.remoteMediaGeneration
+        }
+        return null
+       }
        case 'scan_local_library': {
         if(!seen.libraries.some(row=>row.id===args?.libraryId)){seen.unexpected.push(cmd+' invalid id');throw Error('Only an exact authored folder is authorized')}
         const n=seen.calls.length+1

@@ -290,6 +290,21 @@ describe('Design System Primitives', () => {
   })
 
   describe('Tooltip', () => {
+    it('consumes remote Back only for the focused open hint', async () => {
+      await act(async () => root.render(<Tooltip content="Navigation hint"><button type="button">Navigate</button></Tooltip>))
+      const button = host.querySelector('button')!
+      await act(async () => button.focus())
+      expect(document.body.querySelector('[role="tooltip"]')).not.toBeNull()
+      const back = (source: string) => window.dispatchEvent(new CustomEvent('kinora:input-action', {
+        detail: { action: 'back', source }, cancelable: true,
+      }))
+      await act(async () => { expect(back('keyboard')).toBe(true) })
+      await act(async () => { expect(back('remote')).toBe(false) })
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+      expect(document.activeElement).toBe(button)
+      expect(back('gamepad')).toBe(true)
+    })
+
     it('reveals tooltip on focus and hides on blur', async () => {
       await act(async () => {
         root.render(

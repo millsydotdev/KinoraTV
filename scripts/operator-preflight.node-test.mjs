@@ -155,3 +155,41 @@ test('release verifier dependencies select the combined Vitest fixture',()=>{
  }
  assert.ok(!planOperatorPreflight([{status:'M',file:'scripts/unrelated.cjs'}]).vitestTests.includes(suite))
 })
+
+test('qualified browser launch enters loopback isolation and drops privileges',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ assert.ok(launcher.includes('/usr/bin/sudo -n /usr/bin/unshare --net -- /usr/bin/env -u BASH_ENV -u ENV /bin/bash -p -c'))
+ assert.ok(launcher.includes('/usr/sbin/ip link set lo up'))
+  assert.ok(launcher.includes('uid="${SUDO_UID:?}"; gid="${SUDO_GID:?}"'))
+  assert.ok(launcher.includes('[[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ && "$uid" == "$1" && "$gid" == "$2" ]]'))
+ assert.ok(launcher.includes('--clear-groups --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all /usr/bin/env -i'))
+ assert.ok(launcher.includes('Chromium namespace or capability isolation failed'))
+ assert.ok(launcher.includes('ip -6 route show default'))
+ assert.ok(!launcher.includes('--no-sandbox'))
+})
+
+test('qualified real browser operators explicitly preserve Chromium sandbox',()=>{
+ const sources=['guide-catch-up','download-cleanup-090-current','p01-production-route-mount','specialist-education-language']
+ for(const name of sources){
+  const source=readFileSync(new URL('./e2e/'+name+'.browser.mjs',import.meta.url),'utf8')
+  assert.match(source,/chromiumSandbox:\s*(true|Boolean\(process\.env\.KINORA_CHROMIUM\))/)
+ }
+})
+
+test('qualified browser socket scratch stays short and private while evidence remains bound',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ assert.ok(launcher.includes('browser_tmp="$(/usr/bin/mktemp -d /tmp/kinora-browser.XXXXXXXX)"'))
+ assert.ok(launcher.includes('"HOME=$run/home" "TMPDIR=$browser_tmp"'))
+ assert.ok(launcher.includes("trap '/usr/bin/rm -rf -- \"$browser_tmp\"' EXIT"))
+})
+
+
+test('qualified local hosted visual operators bind every compiled dist byte before browser launch',()=>{
+ const launcher=readFileSync(new URL('./run-qualified-operator-preflight.sh',import.meta.url),'utf8')
+ const manifest='find dist -type f -print0 | sort -z | xargs -0 -r sha256sum > "$run/hosted-ui/dist-SHA256SUMS.txt"'
+ const nonempty='test -s "$run/hosted-ui/dist-SHA256SUMS.txt"'
+ const build=launcher.indexOf('run_browser npm run build')
+ const launch=launcher.indexOf('run_browser KINORA_VISUAL_EVIDENCE="$run/hosted-ui"')
+ const check=launcher.indexOf('sha256sum --check --quiet "$run/hosted-ui/dist-SHA256SUMS.txt"')
+ assert.ok(build>=0 && build<launcher.indexOf(manifest) && launcher.indexOf(manifest)<launcher.indexOf(nonempty) && launcher.indexOf(nonempty)<launcher.indexOf('for selected in') && launcher.indexOf('for selected in')<launch && launch<check)
+})

@@ -438,7 +438,7 @@ export function capturePodcastSourceOwner(profileId:string,feedUrl:string):()=>b
 }
 
 /** React views read the same receipt, never create a second source list. */
-export function usePodcastSourceReceipt(profileId:string):PodcastSourceReceipt {
+export function usePodcastSourceReceipt(profileId:string, retryRevision=0):PodcastSourceReceipt {
   const [revision,bump]=useState(0)
   useEffect(()=>{
     const changed=(event:Event)=>{if((event as CustomEvent<string>).detail===profileId)bump(v=>v+1)}
@@ -447,7 +447,7 @@ export function usePodcastSourceReceipt(profileId:string):PodcastSourceReceipt {
     bump(v=>v+1)
     return()=>{window.removeEventListener(PODCAST_SOURCE_RECEIPT_EVENT,changed);window.removeEventListener('storage',storage)}
   },[profileId])
-  return useMemo(()=>readPodcastSourceReceipt(profileId),[profileId,revision])
+  return useMemo(()=>readPodcastSourceReceipt(profileId),[profileId,revision,retryRevision])
 }
 
 export function getPodcastSubscriptions(profileId = 'default'): PodcastSubscription[] {

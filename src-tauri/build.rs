@@ -1,4 +1,39 @@
+// Cargo's Tauri build directives narrow the inputs that trigger this script.
+// The version embedded below must also follow the actual Git revision.
+fn git_text(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn watch_git_revision() {
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let mut refs = vec!["HEAD".to_owned(), "packed-refs".to_owned()];
+    if let Some(branch) = git_text(&["symbolic-ref", "-q", "HEAD"]) {
+        refs.push(branch);
+    }
+    for name in refs {
+        if let Some(path) = git_text(&["rev-parse", "--path-format=absolute", "--git-path", &name])
+        {
+            println!("cargo:rerun-if-changed={path}");
+        }
+    }
+    if let Some(root) = git_text(&["rev-parse", "--show-toplevel"]) {
+        let link = std::path::Path::new(&root).join(".git");
+        if link.is_file() {
+            println!("cargo:rerun-if-changed={}", link.display());
+        }
+    }
+}
+
 fn main() {
+    watch_git_revision();
     if let Ok(output) = std::process::Command::new("git")
         .args(["rev-parse", "--short=8", "HEAD"])
         .output()
@@ -183,6 +218,13 @@ fn main() {
             "client_server_request",
             "client_server_sse_connect",
             "client_server_sse_disconnect",
+            "get_client_sync_profile_authority",
+            "bootstrap_client_sync_profile_authority",
+            "refresh_client_sync_owner_profiles",
+            "bind_client_sync_device_profile",
+            "get_client_sync_device_bindings",
+            "retire_client_sync_profile",
+            "migrate_client_sync_legacy_library",
             "check_local_paths_exist",
             "discover_kinora_servers",
         ]),

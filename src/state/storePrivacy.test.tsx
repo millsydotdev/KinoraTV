@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { createSource } from './playlists'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileProvider, useProfiles } from './profiles'
 import { StoreProvider, useStore } from './store'
@@ -8,7 +9,14 @@ import { guardedFactoryLibraryErase } from './factoryLibraryErase'
 import type { RemoteChannelSummary, RemoteMediaItem } from '../lib/native'
 import { deriveChannelBadges } from '../lib/qualityBadges'
 
-const native = vi.hoisted(() => ({ updateRemoteLibrary: vi.fn(async () => true) }))
+const native = vi.hoisted(() => ({
+  isTauri: vi.fn(() => false),
+  clearTraktCredentialsVault: vi.fn(async () => true),
+  retireClientSyncProfile: vi.fn<(id: string, createdAt: number) => Promise<boolean>>(),
+  updateRemoteLibrary: vi.fn(async () => true),
+  bindRemoteMediaOwner: vi.fn<(owner: string | null) => Promise<number | null>>(),
+  updateRemoteMedia: vi.fn(async (_items: RemoteMediaItem[], _generation: number | null) => true),
+}))
 const sync = vi.hoisted(() => ({
   state: {
     status: 'disconnected' as 'disconnected' | 'connected', serverUrl: null, authToken: null, tlsFingerprint: null,
@@ -22,11 +30,17 @@ const sync = vi.hoisted(() => ({
 }))
 vi.mock('../lib/native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/native')>()),
+  isTauri: native.isTauri,
+  clearTraktCredentialsVault: native.clearTraktCredentialsVault,
+  retireClientSyncProfile: native.retireClientSyncProfile,
   updateRemoteLibrary: native.updateRemoteLibrary,
+  bindRemoteMediaOwner: native.bindRemoteMediaOwner,
+  updateRemoteMedia: native.updateRemoteMedia,
 }))
 vi.mock('../lib/clientSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/clientSync')>()),
   clientSyncManager: {
+    getCastPairingRevision: () => 0,
     getState: () => ({ ...sync.liveState, serverUrl: null, authToken: null }),
     subscribe: () => () => {},
     connect: vi.fn(async () => false),
@@ -57,6 +71,11 @@ describe('sample activity privacy', () => {
     ]))
     localStorage.setItem('kinora.active_profile.v1','default')
     native.updateRemoteLibrary.mockClear()
+    native.isTauri.mockReturnValue(false)
+    native.retireClientSyncProfile.mockReset().mockResolvedValue(true)
+    let generation = 0
+    native.bindRemoteMediaOwner.mockReset().mockImplementation(async owner => owner ? ++generation : 0)
+    native.updateRemoteMedia.mockClear()
     sync.state.status = 'disconnected'
     sync.liveState.status='disconnected';sync.liveState.library=null
     sync.state.channels = []
@@ -205,6 +224,146 @@ describe('sample activity privacy', () => {
     })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(native.updateRemoteLibrary).not.toHaveBeenCalled()
+  })
+
+  it('does not publish unsafe Xtream catalogue titles to the household remote while a child profile is active', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'child', name: 'Child', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
+    ]))
+    localStorage.setItem('kinora.active_profile.v1', 'child')
+    let switchProfile: ReturnType<typeof useProfiles>['switchProfile'] | undefined
+    const ProfileProbe = () => { switchProfile = useProfiles().switchProfile; return null }
+    await act(async () => {
+      root.render(<ProfileProvider><ProfileProbe /><StoreProvider initialDemo={false}><Probe onStore={(store) => { currentStore = store }} /></StoreProvider></ProfileProvider>)
+    })
+    const source = {
+      id: 'xt-household', name: 'Household provider', enabled: true, connected: true, connectionUnknown: false,
+      server: null, addedAt: 1, lastSuccess: 1, movies: 2, series: 0, liveChannels: 0,
+      hasLive: false, hasVod: true, hasSeries: false, hasEpg: false, hasCatchup: false,
+    }
+    const entry = (id: string, name: string) => ({ id, name, categoryId: null, year: null, plot: null, extension: 'mp4', artworkKey: '' })
+    await act(async () => currentStore!.addXtreamSource(source as never, { movies: [entry('safe', 'Family Film'), entry('unsafe', 'Adult Feature')], series: [] }))
+    await vi.waitFor(() => expect(native.updateRemoteMedia).toHaveBeenCalled())
+    const published = native.updateRemoteMedia.mock.calls.at(-1)?.[0] ?? []
+    expect(published.map(item => item.title)).toEqual(['Family Film'])
+    expect(published.some(item => item.title === 'Adult Feature')).toBe(false)
+
+    const beforeAdult = native.updateRemoteMedia.mock.calls.length
+    await act(async () => switchProfile?.('default'))
+    await vi.waitFor(() => expect(native.updateRemoteMedia.mock.calls.length).toBeGreaterThan(beforeAdult))
+    expect((native.updateRemoteMedia.mock.calls.at(-1)?.[0] ?? []).map(item => item.title)).toEqual(['Family Film', 'Adult Feature'])
+
+    const beforeChild = native.updateRemoteMedia.mock.calls.length
+    await act(async () => switchProfile?.('child'))
+    await vi.waitFor(() => expect(native.updateRemoteMedia.mock.calls.length).toBeGreaterThan(beforeChild))
+    expect((native.updateRemoteMedia.mock.calls.at(-1)?.[0] ?? []).map(item => item.title)).toEqual(['Family Film'])
+  })
+
+  async function mountAdultCatalogue() {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'child', name: 'Child', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
+    ]))
+    let profiles!: ReturnType<typeof useProfiles>
+    function ProfileProbe() { profiles = useProfiles(); return null }
+    const source = {
+      id: 'xt-household', name: 'Household provider', enabled: true, connected: true, connectionUnknown: false,
+      server: null, addedAt: 1, lastSuccess: 1, movies: 2, series: 0,
+    }
+    const movie = (id: string, name: string) => ({
+      id, name, sourceId: source.id, kind: 'movie' as const, categoryId: null, year: null, plot: null, extension: 'mp4', artworkKey: '',
+    })
+    native.isTauri.mockReturnValue(true)
+    await act(async () => root.render(<ProfileProvider><ProfileProbe /><StoreProvider initialDemo={false}
+      initialXtreamSources={[source]} initialXtreamCatalogue={{ movies: [movie('safe', 'Family Film'), movie('unsafe', 'Adult Feature')] }}>
+      <Probe onStore={store => { currentStore = store }} />
+    </StoreProvider></ProfileProvider>))
+    expect(native.bindRemoteMediaOwner).toHaveBeenLastCalledWith(JSON.stringify(['default', 1, false]))
+    expect(native.updateRemoteMedia.mock.calls.at(-1)?.[0].map(item => item.title)).toEqual(['Family Film', 'Adult Feature'])
+    native.bindRemoteMediaOwner.mockClear()
+    native.updateRemoteMedia.mockClear()
+    return () => profiles
+  }
+
+  it('keeps the adult catalogue retired throughout active deletion until the Kids fallback publishes', async () => {
+    const profiles = await mountAdultCatalogue()
+    let resolveCleanup!: (ok: boolean) => void
+    native.retireClientSyncProfile.mockReturnValueOnce(new Promise(resolve => { resolveCleanup = resolve }))
+    let result!: Promise<boolean>
+    await act(async () => { result = profiles().deleteProfile('default') })
+    try {
+      expect(native.retireClientSyncProfile).toHaveBeenCalledWith('default', 1)
+      expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+      expect(native.bindRemoteMediaOwner.mock.calls).toEqual([[null]])
+      expect(native.updateRemoteMedia).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => { resolveCleanup(true); expect(await result).toBe(true) })
+    }
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('child')
+    expect(native.bindRemoteMediaOwner.mock.calls).toEqual([[null], [JSON.stringify(['child', 2, true])]])
+    expect(native.updateRemoteMedia.mock.calls.map(([items, generation]) => [items.map(item => item.title), generation]))
+      .toEqual([[['Family Film'], 2]])
+  })
+
+  it('rebinds the still-active owner after a cancelled Kids handoff receives retirement acknowledgement', async () => {
+    const profiles = await mountAdultCatalogue()
+    let acknowledge!: (receipt: number) => void
+    native.bindRemoteMediaOwner.mockReturnValueOnce(new Promise(resolve => { acknowledge = resolve }))
+    let current = true
+    let result!: ReturnType<ReturnType<typeof useProfiles>['unlockProfile']>
+    await act(async () => { result = profiles().unlockProfile('child', '', () => current) })
+    try {
+      expect(native.bindRemoteMediaOwner.mock.calls).toEqual([[null]])
+      expect(native.updateRemoteMedia).not.toHaveBeenCalled()
+    } finally {
+      current = false
+      await act(async () => { acknowledge(0); expect((await result).success).toBe(false) })
+    }
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+    expect(native.bindRemoteMediaOwner.mock.calls).toEqual([[null], [JSON.stringify(['default', 1, false])]])
+    expect(native.updateRemoteMedia.mock.calls.map(([items, generation]) => [items.map(item => item.title), generation]))
+      .toEqual([[['Family Film', 'Adult Feature'], 2]])
+  })
+
+  it('retires the adult projection on a Kids switch even while the provider cannot be republished', async () => {
+    localStorage.setItem('kinora.profiles.v1', JSON.stringify([
+      { id: 'default', name: 'Owner', avatarColor: '#e50914', avatarIcon: 'user', isKids: false, createdAt: 1 },
+      { id: 'child', name: 'Child', avatarColor: '#10b981', avatarIcon: 'heart', isKids: true, createdAt: 2 },
+    ]))
+    let switchProfile!: ReturnType<typeof useProfiles>['switchProfile']
+    function ProfileProbe() { switchProfile = useProfiles().switchProfile; return null }
+    const pending = {
+      id: 'xt-pending', name: 'Pending', enabled: true, connected: false, connectionUnknown: true,
+      server: null, addedAt: 1, lastSuccess: 1, movies: 0, series: 0,
+    }
+    await act(async () => root.render(<ProfileProvider><ProfileProbe /><StoreProvider initialXtreamSources={[pending]}>
+      <Probe onStore={store => { currentStore = store }} />
+    </StoreProvider></ProfileProvider>))
+    expect(native.bindRemoteMediaOwner).toHaveBeenLastCalledWith(JSON.stringify(['default', 1, false]))
+    await act(async () => switchProfile('child'))
+    expect(native.bindRemoteMediaOwner).toHaveBeenLastCalledWith(JSON.stringify(['child', 2, true]))
+    expect(native.updateRemoteMedia).not.toHaveBeenCalled()
+    await act(async () => root.render(null))
+    expect(native.bindRemoteMediaOwner).toHaveBeenLastCalledWith(null)
+  })
+
+  it('publishes the new projection without waiting for an older owner to return, including A to B to A', async () => {
+    let switchProfile!: ReturnType<typeof useProfiles>['switchProfile']
+    function ProfileProbe() { switchProfile = useProfiles().switchProfile; return null }
+    let release!: (ok: boolean) => void
+    native.updateRemoteMedia.mockImplementationOnce(() => new Promise<boolean>(resolve => { release = resolve }))
+    await act(async () => root.render(<ProfileProvider><ProfileProbe /><StoreProvider><Probe onStore={store => { currentStore = store }} /></StoreProvider></ProfileProvider>))
+    expect(native.updateRemoteMedia).toHaveBeenLastCalledWith([], 1)
+    try {
+      await act(async () => switchProfile('guest'))
+      expect(native.updateRemoteMedia).toHaveBeenLastCalledWith([], 2)
+      await act(async () => switchProfile('default'))
+      expect(native.updateRemoteMedia).toHaveBeenLastCalledWith([], 3)
+    } finally {
+      await act(async () => release(false))
+    }
+    expect(native.updateRemoteMedia.mock.calls.map(([, generation]) => generation)).toEqual([1, 2, 3])
   })
 
   it('does not invent HD for paired channel summaries or change their supplied ordering', async () => {
@@ -691,6 +850,50 @@ describe('sample activity privacy', () => {
     expect(currentStore?.library.favourites).toContain('movie:remote-only')
     expect(sync.removeWatchProgress).not.toHaveBeenCalled()
     expect(sync.toggleLibraryItem).not.toHaveBeenCalled()
+  })
+
+  it.each(['completed', 'paused step', 'configured sources', 'configured without initial storage'])('requires readback before reporting migrated %s and retries the exact intent', async (kind) => {
+    const key = 'kinora.onboarding.v2'
+    const legacy = kind === 'completed' ? '{"done":true}' : kind === 'paused step' ? '{"done":false,"step":"guide"}' : null
+    if (legacy) localStorage.setItem('kinora.setup.v1', legacy)
+    const sources = legacy ? [] : [createSource('pl-existing', {
+      name: 'Already configured', origin: 'file', url: null, label: 'fixture.m3u',
+    }, { channels: [], skipped: 0, duplicates: 0, warnings: [], host: 'fixture.example' }, 1000)]
+    const original = localStorage.setItem.bind(localStorage)
+    const dropped = vi.spyOn(localStorage, 'setItem').mockImplementation((k, raw) => {
+      if (k === key && (legacy || kind === 'configured without initial storage' || JSON.parse(raw).legacyConfigured)) return
+      original(k, raw)
+    })
+    try {
+      await act(async () => root.render(<ProfileProvider><StoreProvider initialPlaylists={sources}><Probe onStore={value => { currentStore = value }} /></StoreProvider></ProfileProvider>))
+      expect(currentStore).toMatchObject({setupDone: false, setupStatus: 'recovery_required', setupPersistence: 'failed', setupRecoveryIssue: 'persistence_failed'})
+    } finally { dropped.mockRestore() }
+    await act(async () => { currentStore?.retrySetupPersistence() })
+    const expected = kind === 'completed' ? {status:'completed'} : legacy ? {status:'in_progress', step:'guide'} : {status:'not_started', legacyConfigured:true}
+    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toMatchObject({...expected, recoveryIssue:null, persistence:'durable'})
+    expect(currentStore).toMatchObject({setupDone: kind !== 'paused step', setupStatus:expected.status, setupPersistence:'durable'})
+    expect(localStorage.getItem('kinora.setup.v1')).toBe(legacy)
+  })
+
+  it('refuses to replay a failed initial migration over a newer profile checkpoint', async () => {
+    const key = 'kinora.onboarding.v2'
+    localStorage.setItem('kinora.setup.v1', '{"done":true}')
+    const original = localStorage.setItem.bind(localStorage)
+    const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((k, raw) => {
+      if (k === key) throw new Error('authored unavailable storage')
+      original(k, raw)
+    })
+    try {
+      await act(async () => root.render(<ProfileProvider><StoreProvider><Probe onStore={value => { currentStore = value }} /></StoreProvider></ProfileProvider>))
+      expect(currentStore?.setupRecoveryIssue).toBe('persistence_failed')
+      await act(async () => { currentStore?.retrySetupPersistence() })
+      expect(currentStore?.setupRecoveryIssue).toBe('persistence_failed')
+    } finally { blocked.mockRestore() }
+    const newer = JSON.stringify({version:2, status:'paused', step:'music', path:'advanced'})
+    localStorage.setItem(key, newer)
+    await act(async () => { currentStore?.retrySetupPersistence() })
+    expect(localStorage.getItem(key)).toBe(newer)
+    expect(currentStore).toMatchObject({ setupStatus: 'recovery_required', setupRecoveryIssue: 'storage_conflict' })
   })
 
   it('reports a failed setup write and retries the same progress durably', async () => {

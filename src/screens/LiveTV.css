@@ -1013,6 +1013,10 @@
 
 @media (pointer: coarse) {
   .fav-btn {
+    /* A touch target must not invisibly overlap the channel tune action. */
+    position: static;
+    flex: none;
+    opacity: 1;
     min-width: 44px;
     min-height: 44px;
   }

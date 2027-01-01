@@ -7,7 +7,8 @@ import {execFileSync,spawn,spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {physicalPackageBinary,assertLauncherIdentity} from './bundle-lane-049-identity.mjs'
+import {physicalPackageBinary,readLauncherIdentity} from './bundle-lane-049-identity.mjs'
+import {assertUpdaterLaneObservation} from './bundle-lane-049-updater-observation.mjs'
 
 const deadline=performance.now()+330_000
 const remaining=()=>{const ms=Math.floor(deadline-performance.now());assert.ok(ms>0,'overall native operator deadline expired');return ms}
@@ -80,7 +81,8 @@ const descriptor={
  staging:{identifier:stageId,name:'Kinora Staging',title:'Kinora [Staging]',environment:'Staging',packageName:'kinora-staging',binaryName:'kinora-staging',wrongEndpoint:prodEndpoint}
 }
 const report={head,tree,version,scope:'Actual unpacked unsigned Linux Debian packages; native WebDriver and X11 window. No installed-system, signature, physical-device or cross-platform claim.',isolation:{...isolation,hostNetworkNamespace:hostNet,hostPidNamespace:hostPid,overallLimitSeconds:330},network:{interfaces:net.map(link=>link.ifname),defaultIPv4:false,defaultIPv6:false},source:{},packages:{},launches:[],headless:[],failure:null}
-for(const file of ['src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/bundle-lane-049-identity.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
+for(const file of ['package.json','scripts/tauri-command.mjs','vite.config.ts','src/lib/native.ts','src-tauri/build.rs',
+ 'src-tauri/src/headless.rs','src-tauri/tauri.linux-speech.conf.json','src-tauri/tauri.conf.json','src-tauri/tauri.staging.conf.json','src-tauri/src/main.rs','src-tauri/src/lib.rs','src-tauri/src/updater.rs','src-tauri/src/remote_server.rs','src/screens/settings/SettingsSystemSections.tsx','scripts/native-smoke/bundle-lane-049.mjs','scripts/native-smoke/bundle-lane-049-identity.mjs','scripts/native-smoke/run-bundle-lane-049.sh','scripts/native-smoke/bundle-lane-049.md']){
  const bytes=fs.readFileSync(file);assert.equal(sha(bytes),sha(execFileSync('git',['show',head+':'+file])));report.source[file]=sha(bytes)
 }
 function fileTree(root){
@@ -117,14 +119,10 @@ function extract(lane){
  const desktopFiles=findFiles(path.join(root,'usr/share/applications'),'.desktop')
  assert.equal(desktopFiles.length,1)
  const desktop=fs.readFileSync(desktopFiles[0],'utf8')
- const section=desktop.split(/\r?\n/).filter(line=>line&&!line.startsWith('#'))
- const field=key=>section.find(line=>line.startsWith(key+'='))?.slice(key.length+1)
- assert.equal(field('Name'),def.name)
- const icon=field('Icon')
- assertLauncherIdentity(field('Exec'),icon,def.binaryName)
+ const {launcherName,launcherExec,icon}=readLauncherIdentity(desktop,def)
  const icons=findFiles(path.join(root,'usr/share/icons'),'.png').filter(file=>path.basename(file,'.png')===icon)
  assert.ok(icons.length>0,'declared package launcher icon must exist')
- report.packages[lane]={sha256:expected[lane],fields,executable:path.relative(root,binary),executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName:field('Name'),launcherExec:field('Exec'),icon,iconSha256:icons.map(file=>shaFile(file))}
+ report.packages[lane]={sha256:expected[lane],fields,executable:path.relative(root,binary),executableSha256:shaFile(binary),launcher:path.relative(root,desktopFiles[0]),launcherSha256:sha(desktop),launcherName,launcherExec,icon,iconSha256:icons.map(file=>shaFile(file))}
  return binary
 }
 const W='http://127.0.0.1:4444'
@@ -140,7 +138,7 @@ async function until(fn,ms=45000){
  while(performance.now()<end){try{const value=await fn();if(value)return value}catch(e){prior=e}await delay(200)}
  throw new Error('Bounded native readiness expired'+(prior?': '+prior.message:''))
 }
-async function launch(lane,binary,label,readSentinel,writeSentinel){
+async function launch(lane,binary,label,readSentinel,writeSentinel,soundPreference=null){
  const def=descriptor[lane],driverLog=fs.openSync(path.join(dir,label+'-driver.log'),'wx',0o600)
  const driver=spawn('tauri-driver',['--port','4444'],{env,detached:true,stdio:['ignore',driverLog,driverLog]})
  fs.closeSync(driverLog)
@@ -159,13 +157,21 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   await js("history.pushState({},'', '/settings/about');dispatchEvent(new PopStateEvent('popstate'))")
   await until(()=>js("return Boolean(document.querySelector('#set-updates'))"))
   const autoSelector='[role="switch"][aria-label="Automatic update checks"]'
-  const autoBefore=await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")',autoSelector))
-  assert.equal(autoBefore,label==='production-reopen'?'false':'true')
-  if(autoBefore==='true'){
-   const found=await wd('POST',session+'/element',{using:'css selector',value:autoSelector})
-   const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
-   await wd('POST',session+'/element/'+element+'/click',{})
-   await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")==="false"',autoSelector))
+  const switchPresent=await js('return Boolean(document.querySelector(arguments[0]))',autoSelector)
+  let autoBefore=null,autoAfter=null
+  if(lane==='production'){
+   assert.equal(switchPresent,true,'production updater switch must be present')
+   autoBefore=await until(()=>js('return document.querySelector(arguments[0])?.getAttribute("aria-checked")',autoSelector))
+   assert.equal(autoBefore,label==='production-reopen'?'false':'true')
+   if(autoBefore==='true'){
+    const found=await wd('POST',session+'/element',{using:'css selector',value:autoSelector})
+    const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+    await wd('POST',session+'/element/'+element+'/click',{})
+   }
+   autoAfter=await until(()=>js('const value=document.querySelector(arguments[0])?.getAttribute("aria-checked");return value==="false"?value:null',autoSelector))
+  }else{
+   assert.equal(lane,'staging')
+   assert.equal(switchPresent,false,'staging must not render updater controls')
   }
   const info=await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('app_info').then(done,error=>done({failure:String(error)}))")
   assert.equal(info.name,def.name);assert.equal(info.version,version);assert.equal(info.profile,'release');assert.equal(info.os,'linux')
@@ -178,8 +184,9 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   })
   assert.ok(ui.text.includes('v'+version+' (release) ['+def.environment+']'))
   assert.ok(ui.text.includes(def.name))
-  if(lane==='staging'){assert.equal(ui.channel,null);assert.ok(ui.text.includes('Staging channel (isolated from production)'))}
+  if(lane==='staging'){assert.equal(ui.channel,null);assert.ok(ui.text.includes('Staging updates are disabled until a signed staging manifest is available.'))}
   else assert.equal(ui.channel,'stable')
+  const controlCount=await js('return document.querySelector("#set-updates")?.querySelectorAll("button,[role=button],a,[role=link],select,input,[role=switch],[role=combobox],[role=checkbox]").length ?? -1')
   const windowId=await until(()=>{
    const ids=exec('xdotool',['search','--onlyvisible','--name','^'+def.title.replace(/[\[\]]/g,'\\$&')+'$'],env).split(/\s+/).filter(Boolean)
    for(const id of ids){
@@ -195,7 +202,28 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   // Exact wrong-lane native IPC must reject before its network request.
   // Do not invoke an admitted correct endpoint or native installer.
   const laneCheck=await jsAsync("const endpoint=arguments[0],done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('check_for_updates',{endpoint,allowPrereleases:true,force:true}).then(value=>done({unexpected:value}),error=>done({code:error?.code,message:error?.message}))",def.wrongEndpoint)
-  assert.deepEqual(laneCheck,{code:'blocked',message:"Update manifest is outside the installed bundle's release lane."})
+  const installCheck=lane==='staging'
+   ?await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('install_discovered_update',{manifestUrl:null,expectedVersion:'0.0.0',expectedCommit:'',allowPrereleases:false}).then(value=>done({unexpected:value}),error=>done({code:error?.code,message:error?.message}))")
+   :null
+  assertUpdaterLaneObservation({lane,label,switchPresent,autoBefore,autoAfter,channel:ui.channel,controlCount,uiText:ui.text,laneCheck,installCheck})
+  let interfaceSounds=null
+  if(soundPreference){
+   assert.equal(lane,'staging','staging preference check must use the staging package')
+   const selector='button[role="switch"][aria-label="Interface sounds"]'
+   await js("history.pushState({},'', '/settings/audio');dispatchEvent(new PopStateEvent('popstate'))")
+   let value=await until(()=>js('const e=document.querySelector(arguments[0]);return e?.getAttribute("aria-checked")??null',selector))
+   assert.ok(value==='true'||value==='false','staging interface-sound switch must be present')
+   if(soundPreference.set!==undefined&&value!==String(soundPreference.set)){
+    const found=await wd('POST',session+'/element',{using:'css selector',value:selector})
+    const element=found['element-6066-11e4-a52e-4f735466cecf']??found.ELEMENT
+    await wd('POST',session+'/element/'+element+'/click',{})
+    value=await until(()=>js('const v=document.querySelector(arguments[0])?.getAttribute("aria-checked");return v===arguments[1]?v:null',selector,String(soundPreference.set)))
+   }
+   assert.equal(value,String(soundPreference.expected),'staging interface-sound preference must persist at the expected value')
+   interfaceSounds={ariaChecked:value,set:soundPreference.set===undefined?null:String(soundPreference.set)}
+   await js("history.pushState({},'', '/settings/about');dispatchEvent(new PopStateEvent('popstate'))")
+   await until(()=>js('return Boolean(document.querySelector("#set-updates"))'))
+  }
   const sentinelKey='kinora.049.authored-profile-sentinel'
   const prior=await js('return localStorage.getItem(arguments[0])',sentinelKey)
   assert.equal(prior,readSentinel)
@@ -203,7 +231,7 @@ async function launch(lane,binary,label,readSentinel,writeSentinel){
   const screenshot=Buffer.from(await wd('GET',session+'/screenshot'),'base64')
   assert.ok(screenshot.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
   fs.writeFileSync(path.join(dir,label+'-about.png'),screenshot,{flag:'wx',mode:0o600})
-  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel??'staging-fixed',autoBefore,autoAfter:false,laneCheck,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
+  report.launches.push({label,lane,info:{...info,dataDir:path.relative(dir,info.dataDir)},windowTitle:def.title,actualWindowId:windowId,driverIsolation,nativeIsolation,channel:ui.channel,updaterControlCount:controlCount,autoBefore,autoAfter,laneCheck,installCheck,interfaceSounds,sentinelBefore:prior,sentinelAfter:writeSentinel??prior,screenshotSha256:sha(screenshot)})
  }finally{
   if(session)await wd('DELETE',session).catch(()=>{})
   try{process.kill(-driver.pid,'SIGTERM')}catch{}
@@ -233,18 +261,23 @@ try{
  const prodBefore=authoritySnapshot(prodId)
  const standalone=path.join(data,'kinora')
  assert.equal(fs.existsSync(standalone),false)
- for(const flag of ['--server','--headless']){
-  const refused=spawnSync(stage,[flag,'--data-dir',prodData],{env:{...env,KINORA_DATA_DIR:prodData},encoding:'utf8',timeout:Math.min(8000,remaining()),killSignal:'SIGKILL'})
+ for(const flag of ['--server','--headless','KINORA_MODE=server']){
+  const byEnv=flag==='KINORA_MODE=server'
+  const args=byEnv?[]:[flag,'--data-dir',prodData]
+  const refusalEnv={...env,KINORA_DATA_DIR:prodData}
+  if(byEnv)refusalEnv.KINORA_MODE='server'
+  const refused=spawnSync(stage,args,{env:refusalEnv,encoding:'utf8',timeout:Math.min(8000,remaining()),killSignal:'SIGKILL'})
   assert.equal(refused.error,undefined);assert.equal(refused.status,2);assert.match(refused.stderr,/Headless server mode is unavailable for this desktop bundle/)
   assert.deepEqual(authoritySnapshot(prodId),prodBefore);assert.equal(fs.existsSync(stageData),false);assert.equal(fs.existsSync(standalone),false)
   report.headless.push({flag,exit:refused.status,productionTree:prodBefore})
  }
- await launch('staging',stage,'staging-first',null,s)
+ await launch('staging',stage,'staging-first',null,s,{set:false,expected:false})
  assert.ok(fs.existsSync(stageData));assert.deepEqual(authoritySnapshot(prodId),prodBefore)
  fs.writeFileSync(path.join(stageData,'049-owned-staging-sentinel.txt'),s,{flag:'wx',mode:0o600})
  const stageBefore=authoritySnapshot(stageId)
  await launch('production',prod,'production-reopen',p,null)
  assert.deepEqual(authoritySnapshot(stageId),stageBefore)
+ await launch('staging',stage,'staging-reopen',s,null,{expected:false})
  assert.equal(fs.readFileSync(path.join(prodData,'049-owned-production-sentinel.txt'),'utf8'),p)
  assert.equal(fs.readFileSync(path.join(stageData,'049-owned-staging-sentinel.txt'),'utf8'),s)
  report.finalIsolation={productionBeforeStage:prodBefore,stagingBeforeProductionReopen:stageBefore,prodSentinelPreserved:true,stageSentinelPreserved:true,standaloneCreated:fs.existsSync(standalone)}

@@ -264,6 +264,22 @@ function finalHashes(output,ctx=context()) {
   const rootOwner=checkDirectory(output);
   const receipt=JSON.parse(readText(path.join(output,'staging-build-receipts.json')));
   assert.equal(receipt.version,2);assert.deepEqual(receipt.context,ctx);assert.deepEqual(receipt.platforms,Object.keys(platforms));
+  // A receipt and its output directory can lose the same package together.
+  // Recheck the platform contract even on unsigned runs without latest.json.
+  assert(Array.isArray(receipt.rows),'Invalid consolidated artifact rows');
+  const names=new Set();
+  for(const row of receipt.rows){
+    assert(row && Object.hasOwn(platforms,row.platform) && safe(row.path) &&
+      row.name===path.posix.basename(row.path),'Invalid consolidated artifact identity');
+    const name=row.name.toLowerCase();
+    assert(!names.has(name),'Flat artifact basename collision: '+row.name);
+    names.add(name);
+  }
+  for(const platform of Object.keys(platforms)){
+    const rows=receipt.rows.filter(row=>row.platform===platform)
+      .map(row=>({...row,family:kind(platform,row.path)}));
+    verifyRows(platform,receipt.mode,rows);
+  }
   const files=fs.readdirSync(output).sort();
   assert(!files.includes(checksums) && files.length>1,'Final output missing or stale checksum manifest');
   const latest=files.includes('latest.json');

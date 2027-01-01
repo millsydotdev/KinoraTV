@@ -1,3 +1,4 @@
+import { readVideoGenres } from './types'
 /**
  * Jellyfin Media Server Client Adapter for Kinora.
  *
@@ -257,6 +258,7 @@ export class JellyfinAdapter {
         title: String(it.Name || 'Untitled'),
         year,
         overview: typeof it.Overview === 'string' ? it.Overview : undefined,
+        genres: readVideoGenres(it.Genres, 'jellyfin'),
         posterUrl,
         backdropUrl,
         rating: typeof it.CommunityRating === 'number' ? it.CommunityRating.toFixed(1) : null,

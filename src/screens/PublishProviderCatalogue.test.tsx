@@ -6,7 +6,7 @@ import { StoreProvider, useStore, type XtreamSource } from '../state/store'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 const native = vi.hoisted(() => ({
-  publish: vi.fn(async (_items: Array<{ id: string }>) => true),
+  publish: vi.fn(async (_items: Array<{ id: string }>, _generation: number | null) => true),
   inShell: vi.fn(() => false),
   load: vi.fn<() => Promise<unknown>>(async () => null),
   cached: vi.fn<(sourceId: string) => Promise<unknown>>(async () => null),
@@ -15,6 +15,7 @@ const native = vi.hoisted(() => ({
 }))
 vi.mock('../lib/native', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/native')>(),
+  bindRemoteMediaOwner: async (owner: string | null) => owner ? 7 : null,
   updateRemoteMedia: native.publish,
   inNativeShell: native.inShell,
   loadSources: native.load,
@@ -57,6 +58,7 @@ it.each(['filter', 'clear'])('publishes the truthful provider snapshot: %s', asy
       <ProviderSwitch />
     </StoreProvider>))
     const last = () => native.publish.mock.lastCall?.[0].map(({ id }) => id)
+    expect(native.publish.mock.lastCall?.[1]).toBe(7)
     expect(last()).toEqual(['xt-published-a:101'])
     if (mode === 'clear') {
       await act(async () => host.querySelector('button')!.click())

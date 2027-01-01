@@ -438,6 +438,21 @@ export function useBackgroundTasks() {
   return ctx ?? defaultBackgroundTaskContext
 }
 
+function progressLabels(tasks: readonly BackgroundTask[], detail: TaskFeedbackDetail) {
+  const counts = new Map<string, number>()
+  const labels = tasks.map(task => {
+    const stage = detail !== 'essential' && task.stage ? `: ${task.stage}` : ''
+    const label = `Progress for ${task.name}${stage}`.replace(/\s+/g, ' ').trim()
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+    return label
+  })
+  // Only the visible running order can distinguish collisions without revealing hidden stages or IDs.
+  return new Map(tasks.map((task, index) => {
+    const label = labels[index]!
+    return [task.id, counts.get(label) === 1 ? label : `Active task ${index + 1} of ${tasks.length}. ${label}`] as const
+  }))
+}
+
 export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }: { detail?: TaskFeedbackDetail } = {}) {
   const { activeProfile: { id: profileId } } = useProfiles()
   const { tasks, activeTasks, clearCompleted, recheckTaskHistory, recheckPendingReceipt, forgetPendingReceipt, historyUnavailable } = useBackgroundTasks()
@@ -527,6 +542,8 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
 
   if (!hasTrigger) return null
 
+  const labels = open ? progressLabels(activeTasks, detail) : null
+
   return (
     <div className={`ds-task-center${open ? ' is-open' : ''}`} ref={box}>
       <button
@@ -615,7 +632,7 @@ export function BackgroundTaskTrigger({ detail = DEFAULT_TASK_FEEDBACK_DETAIL }:
                     <span className="ds-task-item-stage">Operation ID: <code>{t.id}</code></span>
                   )}
                   {t.status === 'running' && (
-                    <ProgressBar progress={typeof t.progress === 'number' && Number.isFinite(t.progress) ? t.progress : undefined} className="ds-task-progress" />
+                    <ProgressBar progress={typeof t.progress === 'number' && Number.isFinite(t.progress) ? t.progress : undefined} label={labels?.get(t.id)} className="ds-task-progress" />
                   )}
                 </li>
               )

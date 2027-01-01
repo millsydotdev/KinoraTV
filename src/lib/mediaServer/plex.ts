@@ -1,3 +1,4 @@
+import { readVideoGenres } from './types'
 /**
  * Plex Media Server Client Adapter for Kinora.
  *
@@ -189,6 +190,7 @@ export class PlexAdapter {
         title: String(it.title || 'Untitled'),
         year,
         overview: typeof it.summary === 'string' ? it.summary : undefined,
+        genres: readVideoGenres(it.Genre, 'plex'),
         posterUrl,
         backdropUrl,
         rating: typeof it.rating === 'number' ? it.rating.toFixed(1) : null,

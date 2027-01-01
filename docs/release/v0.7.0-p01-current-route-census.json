@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 1,
+  "scope": "Static route declarations from src/App.tsx only; not runtime reachability or a complete P01 inventory.",
+  "sourceBlob": "d7c36e4c6f0f5d744f970859e2fbeed6bd29a559",
+  "applicationVersion": "0.7.0",
+  "sourcePath": "src/App.tsx",
+  "sourceSha256": "3326837df323bc2efa61670d7bdbdbbb1b9102e05997106c2d2afdb8d936a55c",
+  "priorMapPath": "docs/design/spatial-glass-programme/SOURCE-ROUTE-MOUNT-MAP.json",
+  "priorMapSha256": "79db198e38989e042db2f26c39b258368435e8ce998c1e71e58fecdf36bbb9a3",
+  "priorMapSourceCommit": "dc31a9a40394e87edc35e1941b6136cd3a0dafbf",
+  "priorMapBranch": "v0.6.2",
+  "routeDeclarationCount": 45,
+  "productionScreenRouteCount": 42,
+  "developmentRouteCount": 1,
+  "redirectCount": 1,
+  "fallbackCount": 1,
+  "missingFromPriorMap": [
+    "/live/whats-on",
+    "/live/now-next"
+  ],
+  "routes": [
+    {
+      "path": "/",
+      "component": "Home",
+      "source": "src/screens/Home.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1042
+    },
+    {
+      "path": "/discover",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1043
+    },
+    {
+      "path": "/genres",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1044
+    },
+    {
+      "path": "/genres/:genreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1045
+    },
+    {
+      "path": "/genres/:genreId/:subgenreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1046
+    },
+    {
+      "path": "/live",
+      "component": "LiveTV",
+      "source": "src/screens/LiveTV.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1047
+    },
+    {
+      "path": "/live/whats-on",
+      "component": "WhatsOn",
+      "source": "src/screens/WhatsOn.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1048
+    },
+    {
+      "path": "/live/now-next",
+      "component": "WhatsOn",
+      "source": "src/screens/WhatsOn.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1049
+    },
+    {
+      "path": "/guide",
+      "component": "Navigate",
+      "source": null,
+      "kind": "redirect",
+      "condition": null,
+      "redirectTo": "/live",
+      "appLine": 1050
+    },
+    {
+      "path": "/recordings",
+      "component": "Recordings",
+      "source": "src/screens/Recordings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1051
+    },
+    {
+      "path": "/movies",
+      "component": "Movies",
+      "source": "src/screens/Movies.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1052
+    },
+    {
+      "path": "/movies/:id",
+      "component": "MovieDetail",
+      "source": "src/screens/MovieDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1053
+    },
+    {
+      "path": "/series",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1054
+    },
+    {
+      "path": "/series/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1055
+    },
+    {
+      "path": "/series/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1056
+    },
+    {
+      "path": "/tv-shows",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1057
+    },
+    {
+      "path": "/tv-shows/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1058
+    },
+    {
+      "path": "/tv-shows/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1059
+    },
+    {
+      "path": "/radio",
+      "component": "RadioScreen",
+      "source": "src/screens/RadioScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1060
+    },
+    {
+      "path": "/music",
+      "component": "MusicScreen",
+      "source": "src/screens/MusicScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1061
+    },
+    {
+      "path": "/podcasts",
+      "component": "PodcastsScreen",
+      "source": "src/screens/PodcastsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1062
+    },
+    {
+      "path": "/audiobooks",
+      "component": "AudiobooksScreen",
+      "source": "src/screens/AudiobooksScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1063
+    },
+    {
+      "path": "/documentaries",
+      "component": "DocumentariesScreen",
+      "source": "src/screens/DocumentariesScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1064
+    },
+    {
+      "path": "/education",
+      "component": "EducationScreen",
+      "source": "src/screens/EducationScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1065
+    },
+    {
+      "path": "/news",
+      "component": "NewsScreen",
+      "source": "src/screens/NewsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1066
+    },
+    {
+      "path": "/sports",
+      "component": "SportsScreen",
+      "source": "src/screens/SportsScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1067
+    },
+    {
+      "path": "/books",
+      "component": "BooksScreen",
+      "source": "src/screens/BooksScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1068
+    },
+    {
+      "path": "/culture",
+      "component": "CultureScreen",
+      "source": "src/screens/CultureScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1069
+    },
+    {
+      "path": "/gaming",
+      "component": "GamingScreen",
+      "source": "src/screens/GamingScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1070
+    },
+    {
+      "path": "/nature-science",
+      "component": "NatureScienceScreen",
+      "source": "src/screens/NatureScienceScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1071
+    },
+    {
+      "path": "/language",
+      "component": "LanguageScreen",
+      "source": "src/screens/LanguageScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1072
+    },
+    {
+      "path": "/archives",
+      "component": "ArchivesScreen",
+      "source": "src/screens/ArchivesScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1073
+    },
+    {
+      "path": "/search",
+      "component": "Search",
+      "source": "src/screens/Search.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1074
+    },
+    {
+      "path": "/library",
+      "component": "Library",
+      "source": "src/screens/Library.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1075
+    },
+    {
+      "path": "/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1076
+    },
+    {
+      "path": "/manage/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1077
+    },
+    {
+      "path": "/sources",
+      "component": "Sources",
+      "source": "src/screens/Sources.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1078
+    },
+    {
+      "path": "/sources/add",
+      "component": "AddSource",
+      "source": "src/screens/Sources.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1079
+    },
+    {
+      "path": "/settings",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1080
+    },
+    {
+      "path": "/settings/:section",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1081
+    },
+    {
+      "path": "/watch/:ref",
+      "component": "Player",
+      "source": "src/screens/Player.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1082
+    },
+    {
+      "path": "/setup",
+      "component": "Setup",
+      "source": "src/screens/Setup.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1083
+    },
+    {
+      "path": "/help",
+      "component": "HelpCentre",
+      "source": "src/screens/HelpCentre.tsx",
+      "kind": "production",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1084
+    },
+    {
+      "path": "/dev/material-lab",
+      "component": "MaterialLab",
+      "source": "src/screens/MaterialLab.tsx",
+      "kind": "development",
+      "condition": "import.meta.env.DEV",
+      "redirectTo": null,
+      "appLine": 1085
+    },
+    {
+      "path": "*",
+      "component": "NotFound",
+      "source": "src/App.tsx",
+      "kind": "fallback",
+      "condition": null,
+      "redirectTo": null,
+      "appLine": 1086
+    }
+  ]
+}

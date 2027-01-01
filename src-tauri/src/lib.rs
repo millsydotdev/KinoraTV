@@ -421,6 +421,12 @@ mod desktop {
         remote_mgr: tauri::State<'_, remote_server::RemoteServerManager>,
         app: tauri::AppHandle,
     ) -> Result<updater::UpdateCheckResult, ingest::IngestError> {
+        if !updater::UpdateBundleLane::from_identifier(&app.config().identifier).updates_enabled() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Blocked,
+                "Staging updates are disabled until a signed staging manifest is available.",
+            ));
+        }
         let current_version = app.package_info().version.to_string();
         let result = updater::check_for_updates_in_lane(
             &cache,
@@ -466,6 +472,13 @@ mod desktop {
     ) -> Result<UpdateInstallOutcome, ingest::IngestError> {
         use tauri::Emitter;
         use tauri_plugin_updater::UpdaterExt;
+
+        if !updater::UpdateBundleLane::from_identifier(&app.config().identifier).updates_enabled() {
+            return Err(ingest::IngestError::new(
+                ingest::ErrorCode::Blocked,
+                "Staging updates are disabled until a signed staging manifest is available.",
+            ));
+        }
 
         let allow_loopback = cfg!(dev) && cfg!(feature = "loopback-fixtures");
         let caps = updater::current_install_capabilities();
@@ -2847,6 +2860,115 @@ end run"#;
         Ok(manager.get_trusted_devices().await)
     }
 
+    /// Returns native-owned ClientSync owner/profile setup state. No PIN
+    /// verifier or device token is returned to the renderer.
+    #[tauri::command]
+    async fn get_client_sync_profile_authority(
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
+        Ok(manager.client_sync_profile_authority_status().await)
+    }
+
+    /// One-time, explicit local first-owner setup. The owner chooses and
+    /// confirms a fresh native PIN while importing the currently shown profile
+    /// identities. Existing local profile PIN records are never accepted as
+    /// native owner credentials.
+    #[tauri::command]
+    async fn bootstrap_client_sync_profile_authority(
+        profiles: Vec<remote_server::ClientSyncHostProfile>,
+        owner_pin: String,
+        owner_pin_confirmation: String,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
+        manager
+            .bootstrap_client_sync_profile_authority(profiles, &owner_pin, &owner_pin_confirmation)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Owner-authenticated refresh of profile identities. This call can only
+    /// retire old bindings or make identities eligible for a later owner bind.
+    #[tauri::command]
+    async fn refresh_client_sync_owner_profiles(
+        profiles: Vec<remote_server::ClientSyncHostProfile>,
+        expected_generation: Option<u64>,
+        owner_pin: String,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
+        manager
+            .refresh_client_sync_owner_profiles(&owner_pin, expected_generation, profiles)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Owner-authenticated binding. The supplied profile list is only an
+    /// import snapshot; native verifies the owner PIN and persists the list
+    /// and device binding under the same profile/device fences.
+    #[tauri::command]
+    async fn bind_client_sync_device_profile(
+        profiles: Vec<remote_server::ClientSyncHostProfile>,
+        device_id: String,
+        profile_id: String,
+        expected_generation: Option<u64>,
+        expected_epoch: Option<u64>,
+        owner_pin: String,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::ClientSyncPrincipal, String> {
+        manager
+            .owner_bind_client_sync_device(
+                &owner_pin,
+                &device_id,
+                &profile_id,
+                profiles,
+                expected_generation,
+                expected_epoch,
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Lists current server-owned device bindings for the local owner UI.
+    #[tauri::command]
+    async fn get_client_sync_device_bindings(
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<Vec<remote_server::ClientSyncDeviceProfileBinding>, String> {
+        Ok(manager.client_sync_device_profile_bindings().await)
+    }
+
+    /// Revokes remote access to one exact household profile identity. This
+    /// operation can only remove access; retained remote data is not deleted.
+    #[tauri::command]
+    async fn retire_client_sync_profile(
+        profile_id: String,
+        profile_created_at: u64,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<bool, String> {
+        manager
+            .retire_client_sync_profile(&profile_id, profile_created_at)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Explicitly copies retained singleton sync data into one selected profile.
+    #[tauri::command]
+    async fn migrate_client_sync_legacy_library(
+        owner_pin: String,
+        profile_id: String,
+        profile_created_at: u64,
+        expected_generation: Option<u64>,
+        manager: tauri::State<'_, remote_server::RemoteServerManager>,
+    ) -> Result<remote_server::ClientSyncProfileAuthorityStatus, String> {
+        manager
+            .migrate_legacy_client_sync_library(
+                &owner_pin,
+                &profile_id,
+                profile_created_at,
+                expected_generation,
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Revokes authorization for a paired mobile or client device.
     #[tauri::command]
     async fn revoke_trusted_device(
@@ -2948,11 +3070,10 @@ end run"#;
     /// Pushes VOD, Series, and Local Media summaries into the server cache for connected clients.
     #[tauri::command]
     async fn update_remote_media(
-        media: Vec<remote_server::RemoteMediaItem>,
+        update: remote_server::RemoteMediaUpdate,
         manager: tauri::State<'_, remote_server::RemoteServerManager>,
-    ) -> Result<bool, String> {
-        manager.update_media(media).await;
-        Ok(true)
+    ) -> Result<Option<u64>, String> {
+        Ok(manager.update_renderer_media(update).await)
     }
 
     /// Checks whether a bounded list of local folder paths exist on this machine (used by the
@@ -2967,7 +3088,9 @@ end run"#;
     async fn discover_kinora_servers(
         timeout_secs: Option<u64>,
     ) -> Result<Vec<remote_server::DiscoveredServer>, String> {
-        Ok(remote_server::discover_servers_on_lan(timeout_secs.unwrap_or(2)).await)
+        remote_server::discover_servers_on_lan(timeout_secs.unwrap_or(2))
+            .await
+            .map_err(|_| "Kinora server discovery could not be confirmed.".to_string())
     }
 
     /// The page origin allowed to read `kstream` responses: the dev server in `tauri dev`, otherwise
@@ -3341,6 +3464,13 @@ end run"#;
                 cast_dlna_media,
                 control_dlna_playback,
                 get_trusted_devices,
+                get_client_sync_profile_authority,
+                bootstrap_client_sync_profile_authority,
+                refresh_client_sync_owner_profiles,
+                bind_client_sync_device_profile,
+                get_client_sync_device_bindings,
+                retire_client_sync_profile,
+                migrate_client_sync_legacy_library,
                 revoke_trusted_device,
                 rename_trusted_device,
                 get_platform_mode,

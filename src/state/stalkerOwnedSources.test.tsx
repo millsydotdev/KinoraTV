@@ -6,10 +6,13 @@ import {MemoryRouter,Route,Routes} from 'react-router-dom'
 import {ToastProvider} from '../components/Toast'
 import {AddSource} from '../screens/Sources'
 import {LiveTV} from '../screens/LiveTV'
+import {issueChannelTuneRoute} from '../lib/channelTuneRoute'
 import {restoreSource} from './playlists'
 import {StoreProvider,useStore} from './store'
+import {ProfileProvider,useProfiles} from './profiles'
+import {seedProfileRegistryFixture} from './profileRegistry.fixture'
 import {loadStalkerVodItems,retainOwnedStalkerSources} from '../lib/stalker'
-import {IngestError,type OwnedStalkerSourceReceipt,type SavedSourceWriteLease,type SavedState} from '../lib/native'
+import {IngestError,parseOwnedStalkerSourceReceipt,type OwnedStalkerSourceReceipt,type SavedSourceWriteLease,type SavedState} from '../lib/native'
 
 const native=vi.hoisted(()=>({
   inNativeShell:vi.fn(()=>true),loadSources:vi.fn(),saveSources:vi.fn(),fetchPlaylist:vi.fn(),
@@ -90,6 +93,100 @@ describe('Stalker exact saved Source caller integration (mock transport)',()=>{
     await vi.waitFor(()=>expect(store.playlists.filter(row=>row.status==='parsed')).toHaveLength(2))
     expect(native.openStream).toHaveBeenCalledTimes(1)
     expect(native.openStream).not.toHaveBeenCalledWith(`stalker-owned://${b}/live/7?publication=${active.get(b)}`)
+  })
+  it.each(['current','hub preview','profile ABA','superseded','reassigned'])('holds a manual cold Guide tune only for its original publication (%s)',async mode=>{
+    const id='pl-stalker-manual-'+mode.replace(' ','-').toLowerCase()
+    durable.sources=[receipt(id,1).source]
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    native.refreshOwnedStalkerSource.mockImplementation(async(sourceId:string,_operationId:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{
+      await lease.ready;checkAdmission(lease,admission)
+      await held
+      const refreshed=put(sourceId)
+      if(mode==='reassigned'){
+        // Same channel number and portal, but its current raw stream now belongs to item 8.
+        refreshed.source.channels[0]!.key='stalker-live:8'
+        refreshed.source.channels[0]!.tvgId=`stalker:${sourceId}/8`
+        refreshed.catalogue.channels[0]!.id='8'
+      }
+      return parseOwnedStalkerSourceReceipt(refreshed,sourceId)
+    })
+    const route = mode === 'hub preview'
+      ? '/live?' + new URLSearchParams({ channel: restoreSource(durable.sources[0]!).channels[0]!.id, fromPlayer: '1' })
+      : '/live'
+    let profiles!:ReturnType<typeof useProfiles>
+    function Probe(){profiles=useProfiles();return <Consumer/>}
+    seedProfileRegistryFixture('guest')
+    host=document.body.appendChild(document.createElement('div'))
+    root=createRoot(host)
+    try{
+      await act(async()=>root.render(<MemoryRouter initialEntries={[route]}>
+        <ProfileProvider><StoreProvider><ToastProvider><Probe/><LiveTV/></ToastProvider></StoreProvider></ProfileProvider>
+      </MemoryRouter>))
+      await vi.waitFor(()=>expect(native.refreshOwnedStalkerSource).toHaveBeenCalledTimes(1))
+      const tune=host.querySelector<HTMLButtonElement>('.guide-channel-tune')!
+      expect(tune.getAttribute('aria-label')).toContain(id)
+      if (mode === 'hub preview') {
+        expect(host.textContent).not.toContain('Return to Player')
+        expect(native.openStream).not.toHaveBeenCalled()
+      }
+      await act(async()=>tune.click())
+      expect(host.textContent).toContain('Waiting for this Stalker source')
+      expect(native.openStream).not.toHaveBeenCalled()
+      if(mode==='profile ABA')await act(async()=>{
+        profiles.switchProfile('guest')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        profiles.switchProfile('default')
+      })
+      if(mode==='superseded')issueChannelTuneRoute(()=>undefined)
+      await act(async()=>{release();await held})
+      await vi.waitFor(()=>expect(store.playlists.find(row=>row.id===id)?.status).toBe('parsed'))
+      expect(active.has(id)).toBe(true)
+      const expected=`stalker-owned://${id}/live/${mode==='reassigned'?'8':'7'}?publication=${active.get(id)}`
+      expect(store.playlists.find(row=>row.id===id)?.channels[0]?.streamUrl).toBe(expected)
+      if(mode!=='current' && mode!=='hub preview'){
+        expect(native.openStream).not.toHaveBeenCalled()
+        await act(async()=>host.querySelector<HTMLButtonElement>('.guide-channel-tune')!.click())
+      }
+      expect(native.openStream).toHaveBeenCalledExactlyOnceWith(expected)
+    }finally{release()}
+  })
+  it('retires a pending cold Guide tune after a same-turn profile ABA before native publication',async()=>{
+    const id='pl-stalker-cold-route-profile'
+    durable.sources=[receipt(id,1).source]
+    let release!:()=>void
+    const held=new Promise<void>(resolve=>{release=resolve})
+    native.refreshOwnedStalkerSource.mockImplementation(async(sourceId:string,_operationId:string,lease:SavedSourceWriteLease,admission:()=>boolean)=>{
+      await lease.ready;checkAdmission(lease,admission)
+      await held
+      return put(sourceId)
+    })
+    const channel=restoreSource(durable.sources[0]!).channels[0]!
+    let profiles!:ReturnType<typeof useProfiles>
+    function Probe(){profiles=useProfiles();return <Consumer/>}
+    seedProfileRegistryFixture('guest')
+    host=document.body.appendChild(document.createElement('div'))
+    root=createRoot(host)
+    try{
+      await act(async()=>root.render(<MemoryRouter initialEntries={['/live?channel='+encodeURIComponent(channel.id)]}>
+        <ProfileProvider><StoreProvider><ToastProvider><Probe/><LiveTV/></ToastProvider></StoreProvider></ProfileProvider>
+      </MemoryRouter>))
+      await vi.waitFor(()=>expect(native.refreshOwnedStalkerSource).toHaveBeenCalledTimes(1))
+      expect(store.playlists.some(row=>row.id===id)).toBe(true)
+      expect(native.openStream).not.toHaveBeenCalled()
+      const epoch=profiles.getProfileOwnershipSnapshot()!.epoch
+      await act(async()=>{
+        profiles.switchProfile('guest')
+        expect(profiles.getProfileOwnershipSnapshot()?.profileId).toBe('guest')
+        profiles.switchProfile('default')
+      })
+      expect(profiles.activeProfile.id).toBe('default')
+      expect(profiles.getProfileOwnershipSnapshot()?.epoch).toBeGreaterThan(epoch)
+      await act(async()=>{release();await held})
+      await vi.waitFor(()=>expect(store.playlists.find(row=>row.id===id)?.status).toBe('parsed'))
+      expect(active.has(id)).toBe(true)
+      expect(native.openStream).not.toHaveBeenCalled()
+    }finally{release()}
   })
   it('cold restores two identical portal URLs by source ID, keeps failed refresh and removes only acknowledged owner',async()=>{
     const a='pl-stalker-cold-a',b='pl-stalker-cold-b'

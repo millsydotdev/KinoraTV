@@ -9,6 +9,7 @@ const { chromium } = await import(pathToFileURL(path.join(modules,'playwright-co
 const cloud = process.env.KINORA_CHROMIUM ? null : (await import(pathToFileURL(path.join(modules,'@sparticuz/chromium/build/esm/index.js')))).default
 const base = new URL(process.env.KINORA_E2E_ORIGIN ?? 'http://127.0.0.1:4191').origin
 assert.equal(new URL(base).hostname,'127.0.0.1')
+const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version
 const adaptation = process.env.KINORA_184_ADAPTATION ?? ''
 assert.ok(['','tv','touch'].includes(adaptation))
 const tv=adaptation==='tv', touch=adaptation==='touch'
@@ -18,7 +19,7 @@ if(adaptation){
  assert.equal(served.status,200)
  assert.deepEqual(Buffer.from(await served.arrayBuffer()),readFileSync('dist/index.html'))
 }
-const browser = await chromium.launch({headless:true,args:cloud?.args,executablePath:process.env.KINORA_CHROMIUM ?? await cloud.executablePath()})
+const browser = await chromium.launch({headless:true,chromiumSandbox:Boolean(process.env.KINORA_CHROMIUM),args:cloud?.args,executablePath:process.env.KINORA_CHROMIUM ?? await cloud.executablePath()})
 try {
  const context = await browser.newContext({viewport,hasTouch:touch,serviceWorkers:'block',reducedMotion:'reduce'})
  const page = await context.newPage()
@@ -26,23 +27,36 @@ try {
  await page.route('**/*', r => new URL(r.request().url()).origin === base ? r.continue() : r.abort())
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message))
- await page.addInitScript(({tv,touch})=>{
-   if (localStorage.getItem('kinora.version.v1')) return
-   localStorage.setItem('kinora.version.v1','0.6.2')
-   localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
-   localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:['0.6.2'],features:[],pendingVersions:[],deferredVersions:[]}))
-   if(tv||touch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({
-     viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',
-     textSize:touch?'large':'standard',contextualGuidance:false,
-     ...(touch?{typography:{version:1,textScale:150}}:{}),
-   }))
+ await page.addInitScript(({tv,touch,version})=>{
+   if (!localStorage.getItem('kinora.version.v1')) {
+     localStorage.setItem('kinora.profiles.v1',JSON.stringify([{id:'default',name:'Authored tour fixture',avatarColor:'#117976',avatarIcon:'user',isKids:false,createdAt:1}]))
+     localStorage.setItem('kinora.active_profile.v1','default')
+     localStorage.setItem('kinora.version.v1',version)
+     localStorage.setItem('kinora.onboarding.v2',JSON.stringify({version:2,status:'completed',path:'easy',step:'done',interests:[],completedSteps:[],unresolvedRequirements:[],pendingOperations:[],startedAt:1,updatedAt:2,completedAt:2,legacyConfigured:false}))
+     localStorage.setItem('kinora.whats_new_seen.v2.default',JSON.stringify({versions:[version],features:[],pendingVersions:[],deferredVersions:[]}))
+     if(tv||touch)localStorage.setItem('kinora.prefs.v2',JSON.stringify({
+       viewMode:tv?'tv':'desktop',layoutMode:tv?'tv':'standard',
+       textSize:touch?'large':'standard',contextualGuidance:false,
+       ...(touch?{typography:{version:1,textScale:150}}:{}),
+     }))
+   }
    window.tourAdaptationInput=[]
    window.addEventListener('kinora:input-action',e=>{
      const {action,source,rawInput}=e.detail??{}
      if(window.tourAdaptationInput.length<50)window.tourAdaptationInput.push({action,source,rawInput})
    })
+   window.overlay204TrustedInput=[]
+   for(const type of ['keydown','keyup','click','pointerdown','pointerup','pointercancel'])document.addEventListener(type,event=>{
+     if(window.overlay204TrustedInput.length>=100)return
+     const element=event.target instanceof Element?event.target:null
+     const control=element?.closest('button,a,[role="button"]')
+     window.overlay204TrustedInput.push({type,trusted:event.isTrusted,key:event.key??null,
+       controlTag:control?.tagName??null,controlId:control?.id??null,
+       controlClass:typeof control?.className==='string'?control.className:null,
+       pointerType:event.pointerType??null,pointerId:Number.isInteger(event.pointerId)?event.pointerId:null})
+   },true)
 
- },{tv,touch})
+ },{tv,touch,version})
  const hit=l=>touch?l.tap():l.click()
  await page.goto(base+'/help')
  await hit(page.getByRole('button',{name:'Guided tour: Appearance and accessibility',exact:true}))
@@ -102,6 +116,7 @@ try {
  assert.equal(paused.status,'paused')
  assert.equal(paused.stepId,JSON.parse(before).stepId)
  assert.equal(new URL(page.url()).pathname,'/settings/appearance')
+ const trustedInput=await page.evaluate(()=>window.overlay204TrustedInput.filter(e=>e.trusted))
  if(adaptation){
    await page.goto(base+'/help')
    await hit(page.getByRole('button',{name:'Resume Appearance and accessibility tour',exact:true}))
@@ -110,11 +125,25 @@ try {
    assert.equal(JSON.parse(await read()).stepId,paused.stepId)
    assert.equal(JSON.parse(await read()).status,'in_progress')
    assert.deepEqual(await protectedBytes(),untouched)
+   assert.ok(await page.evaluate(()=>window.overlay204TrustedInput.some(e=>e.trusted&&e.type==='click')),'Resuming after navigation must retain actual trusted click evidence')
    if(process.env.KINORA_CAPTURE_DIR){
       mkdirSync(process.env.KINORA_CAPTURE_DIR,{recursive:true})
       await page.screenshot({path:path.join(process.env.KINORA_CAPTURE_DIR,`184-${adaptation}-resumed.png`),animations:'disabled'})
    }
  }
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({adaptation:adaptation||'desktop-escape',foregroundBeforeTour:true,routeRetained:true,exactStep:paused.stepId,protectedState:true}))
+ const trustedClicks=trustedInput.filter(e=>e.type==='click').length
+ assert.ok(trustedClicks>=3,'Trusted clicks must open the tour, advance to the preview and open/dismiss its dialog')
+ if(touch){
+   assert.ok(trustedInput.some(e=>e.type==='pointerdown'&&e.pointerType==='touch')&&trustedInput.some(e=>e.type==='pointerup'&&e.pointerType==='touch'),
+     'Touch dismissal must retain its actual trusted pointer down/up evidence')
+ }else{
+   assert.ok(trustedInput.some(e=>e.type==='keydown'&&e.key===(tv?'Backspace':'Escape')),
+     'Keyboard dismissal must retain its actual trusted key evidence')
+ }
+ console.log(JSON.stringify({adaptation:adaptation||'desktop-escape',foregroundBeforeTour:true,routeRetained:true,
+   exactStep:paused.stepId,protectedState:true,trustedInput:{clicks:trustedClicks,
+     pointerDowns:trustedInput.filter(e=>e.type==='pointerdown').length,
+     pointerUps:trustedInput.filter(e=>e.type==='pointerup').length,
+     keyboardKeys:trustedInput.filter(e=>e.type==='keydown').map(e=>e.key)}}))
 } finally { await browser.close() }

@@ -6,6 +6,7 @@ import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router-d
 import { BROWSER_VOICE_START_TIMEOUT_MS, BROWSER_VOICE_TERMINAL_TIMEOUT_MS, BROWSER_VOICE_STOP_TIMEOUT_MS } from '../lib/voiceCommand'
 import { VoiceSearchButton } from './VoiceSearchButton'
 import { voiceAndAgentManager } from '../lib/voiceAndAgent'
+import { registerCommandHandler } from '../lib/commands'
 import * as native from '../lib/native'
 import { handleRemoteBack } from '../lib/remoteNav'
 import { getTopOverlay } from '../lib/overlayFocus'
@@ -52,6 +53,127 @@ describe('VoiceSearchButton component', () => {
     const btn = host.querySelector('.voice-search-btn')
     expect(btn).toBeTruthy()
     expect(btn?.getAttribute('aria-label')).toBe('Search by voice')
+  })
+
+  it('announces the available voice-input action as capture changes state', async () => {
+    let recognition: { onstart: (() => void) | null; start: () => void; stop: () => void; abort: () => void } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      start = () => {}
+      stop = () => {}
+      abort = () => {}
+      constructor() { recognition = this }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
+    try {
+      await act(async () => root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>))
+      await startBrowser()
+      const button = host.querySelector<HTMLButtonElement>('.voice-search-btn')!
+      expect(button.getAttribute('aria-label')).toBe('Cancel voice input')
+      expect(button.title).toBe('Voice input is starting. Click to cancel.')
+
+      await act(async () => recognition?.onstart?.())
+      expect(button.getAttribute('aria-label')).toBe('Stop voice input')
+      expect(button.title).toBe('Voice input is listening. Click to stop.')
+
+      await act(async () => button.click())
+      expect(button.getAttribute('aria-label')).toBe('Cancel voice input')
+      expect(button.title).toBe('Voice input is finishing. Click to cancel.')
+      await act(async () => button.click())
+      expect(button.getAttribute('aria-label')).toBe('Search by voice')
+    } finally { delete (window as any).SpeechRecognition }
+  })
+
+  it.each([
+    ['not-allowed', 'Check browser microphone permission'],
+    ['service-not-allowed', 'The browser denied the speech service'],
+    ['audio-capture', 'No microphone input was available'],
+    ['network', 'The speech service could not be reached'],
+    ['no-speech', 'No speech was detected'],
+  ])('announces the consent toggle and a safe recovery for %s', async (error, reason) => {
+    const start = vi.fn()
+    let recognition!: Fake
+    class Fake {
+      start = start
+      abort = vi.fn()
+      onerror: ((event: {error: string; message: string}) => void) | null = null
+      constructor() { recognition = this }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', {value: Fake, configurable: true})
+    voiceAndAgentManager.updateConfig({microphoneEnabled: true})
+    const onSearch = vi.fn()
+    try {
+      await act(async () => root.render(<MemoryRouter><VoiceSearchButton onSearchQuery={onSearch}/></MemoryRouter>))
+      const mic = host.querySelector<HTMLButtonElement>('.voice-search-btn')!
+      await act(async () => mic.click())
+      expect(mic.getAttribute('aria-label')).toBe('Dismiss browser voice consent')
+      expect(document.getElementById(mic.getAttribute('aria-controls')!)).toBe(host.querySelector('[role="group"]'))
+      await act(async () => mic.click())
+      expect(host.querySelector('[role="group"]')).toBeNull()
+      expect(start).not.toHaveBeenCalled()
+      await startBrowser()
+      await act(async () => recognition.onerror?.({error, message: 'private platform diagnostic'}))
+      const alert = host.querySelector('[role="alert"]')!
+      expect(alert.textContent).toContain(reason)
+      expect(alert.textContent).toContain('Type your search')
+      expect(host.textContent).not.toContain('private platform diagnostic')
+      expect(mic.getAttribute('aria-label')).toBe('Search by voice')
+      expect(mic.hasAttribute('aria-controls')).toBe(false)
+      expect(start).toHaveBeenCalledOnce()
+      expect(onSearch).not.toHaveBeenCalled()
+    } finally { delete (window as any).SpeechRecognition }
+  })
+
+  it('requires Run approval before dispatching a reviewed picture-in-picture command', async () => {
+    let recognition: {
+      onstart: (() => void) | null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+      abort: () => void
+    } | null = null
+    class FakeSpeechRecognition {
+      onstart: (() => void) | null = null
+      onresult: ((event: { resultIndex: number; results: Array<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null = null
+      onend: (() => void) | null = null
+      start = () => {}
+      stop = () => {}
+      abort = () => {}
+      constructor() { recognition = this }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FakeSpeechRecognition, configurable: true })
+    voiceAndAgentManager.updateConfig({ microphoneEnabled: true })
+    const handlePiP = vi.fn()
+    const unregister = registerCommandHandler('togglePiP', handlePiP)
+    try {
+      await act(async () => root.render(<MemoryRouter><VoiceSearchButton /></MemoryRouter>))
+      await startBrowser()
+      await act(async () => recognition?.onstart?.())
+      await act(async () => {
+        recognition?.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'picture in picture' } }] })
+        recognition?.onend?.()
+      })
+
+      const review = host.querySelector('[aria-label="Review voice command"]')!
+      expect(review.textContent).toContain('picture in picture')
+      expect(review.textContent).toContain('Playback: toggle pip')
+      expect(review.textContent).toContain('Run voice command')
+      expect(host.querySelector('.voice-search-btn')?.getAttribute('aria-label')).toBe('Dismiss voice command review')
+      expect(handlePiP).not.toHaveBeenCalled()
+
+      const run = [...review.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Run voice command')!
+      await act(async () => run.click())
+      expect(handlePiP).toHaveBeenCalledOnce()
+      const dispatchedCall = handlePiP.mock.calls[0]
+      expect(dispatchedCall).toBeDefined()
+      expect(dispatchedCall?.[0]).toMatchObject({ type: 'togglePiP', source: 'voice' })
+      expect(host.querySelector('[aria-label="Review voice command"]')).toBeNull()
+    } finally {
+      unregister()
+      delete (window as any).SpeechRecognition
+    }
   })
 
   it('displays tooltip message when clicked outside speech recognition support', async () => {
@@ -176,6 +298,8 @@ describe('VoiceSearchButton component', () => {
     expect(onNextEpisode).not.toHaveBeenCalled()
     const review=host.querySelector('[aria-label="Review voice command"]')!
     expect(review.textContent).toContain('next episode')
+    expect(host.querySelector('.voice-btn-wrap > [role="status"][aria-live="polite"]')?.textContent).toContain('Proposed action: Playback: next episode')
+    expect(host.querySelector('.voice-search-btn')?.getAttribute('aria-controls')).toBe('voice-command-review')
     const run=[...review.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Run voice command')!
     expect(run).toBeTruthy()
     await act(async()=>run.click())
@@ -406,6 +530,7 @@ describe('VoiceSearchButton component', () => {
       }
       expect(host.querySelector('.voice-search-btn')?.getAttribute('aria-busy')).toBe('false')
       expect(host.textContent).toMatch(/did not complete|No voice input was captured/)
+      expect(host.textContent).not.toContain('microphone was blocked')
       expect(onSearch).not.toHaveBeenCalled()
       if(scenario!=='interim-only')expect(abort).toHaveBeenCalledOnce()
       await act(async()=>{lateStart?.();lateResult?.({resultIndex:0,results:[{isFinal:true,0:{transcript:'search for late'}}]});lateEnd?.()})

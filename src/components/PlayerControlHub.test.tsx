@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PICTURE_SETTINGS, DEFAULT_AB_LOOP } from '../lib/videoGeometry'
 import { DEFAULT_SUBTITLE_STYLES } from '../lib/subtitles'
+import { initGlobalRemoteNav } from '../lib/remoteNav'
 import type { ControlHubCategoryId } from '../lib/playerOverlayController'
 import { PlayerControlHub, type PlayerControlHubProps } from './PlayerControlHub'
 
@@ -132,6 +133,59 @@ describe('PlayerControlHub context and capability groups', () => {
     expect(button('Monochrome').getAttribute('aria-pressed')).toBe('true')
     expect(button('Standard').getAttribute('aria-pressed')).toBe('false')
     expect(host.querySelector<HTMLElement>('.pch-cal-swatch')!.style.filter).toContain('saturate(0)')
+  })
+
+  it('leaves Home and ArrowRight on the focused caption range for native handling', () => {
+    const previousMode = document.documentElement.dataset.mode
+    document.documentElement.dataset.mode = 'tv'
+    const cleanup = initGlobalRemoteNav()
+    try {
+      host.id = 'main'
+      function ControlledHub() {
+        const [subStyles, setSubStyles] = useState(DEFAULT_SUBTITLE_STYLES)
+        return <PlayerControlHub {...baseProps('subtitles')} subStyles={subStyles}
+          onChangeSubStyles={(next) => setSubStyles(previous => ({
+            ...previous,
+            fontSizePercent: next.fontSizePercent,
+            outline: next.outline,
+          }))} />
+      }
+      act(() => root.render(<ControlledHub />))
+      const row = [...host.querySelectorAll('label.pch-slider-row')]
+        .find(label => label.textContent?.includes('Font Size'))
+      const slider = row?.querySelector<HTMLInputElement>('input[type="range"]')
+      expect(slider).not.toBeNull()
+      expect(slider?.getAttribute('data-native-range-keys')).toBe('true')
+      expect(slider?.getAttribute('min')).toBe('75')
+      expect(slider?.getAttribute('max')).toBe('175')
+      expect(slider?.getAttribute('step')).toBe('5')
+
+      const next = document.createElement('button')
+      next.textContent = 'Following focus target'
+      host.appendChild(next)
+      vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({left:10,right:110,top:10,bottom:50,width:100,height:40} as DOMRect)
+      vi.spyOn(next, 'getBoundingClientRect').mockReturnValue({left:130,right:230,top:10,bottom:50,width:100,height:40} as DOMRect)
+      slider!.focus()
+      expect(document.activeElement).toBe(slider)
+      const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      expect(valueSetter).toBeTypeOf('function')
+      for (const [key, nativeValue] of [['Home', '75'], ['ArrowRight', '80']]) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        slider!.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(slider)
+        act(() => {
+          valueSetter!.call(slider, nativeValue)
+          slider!.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(slider!.value).toBe(nativeValue)
+        expect(document.activeElement).toBe(slider)
+      }
+    } finally {
+      cleanup()
+      if (previousMode === undefined) delete document.documentElement.dataset.mode
+      else document.documentElement.dataset.mode = previousMode
+    }
   })
 
   it('announces the session telemetry toggle without changing its label', () => {
@@ -283,6 +337,45 @@ describe('PlayerControlHub context and capability groups', () => {
     const flat = { eqBass: 0, eqLowMid: 0, eqMid: 0, eqPresence: 0, eqTreble: 0 }
     await act(async () => root.render(<PlayerControlHub {...baseProps('audio')} eqBands={flat} />))
     expect(host.querySelector('.pch-eq-console button[aria-pressed="true"]')?.textContent).toBe('Flat')
+  })
+
+  it('distinguishes a retained DSP preference from confirmed Web Audio graph application', async () => {
+    await act(async () => {
+      root.render(<PlayerControlHub {...baseProps('audio')} dialogueBoost audioEnhancerApplication="unavailable" />)
+    })
+    expect(host.textContent).toContain('Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Dialogue Boost: Web Audio unavailable; preferences kept')
+    expect(host.textContent).not.toContain('Dialogue Boost: On')
+    expect(host.textContent).toContain('This reports graph application only, not audible output.')
+    expect(host.textContent).not.toContain('audible output confirmed')
+  })
+
+  it('announces the controlled DSP toggle state even when graph application is unavailable', async () => {
+    function Fixture() {
+      const [dialogueBoost, setDialogueBoost] = useState(false)
+      const [nightMode, setNightMode] = useState(false)
+      const [autoLoudness, setAutoLoudness] = useState(false)
+      return <PlayerControlHub {...baseProps('audio')} {...{
+        dialogueBoost,
+        onToggleDialogueBoost: () => setDialogueBoost(value => !value),
+        nightMode,
+        onToggleNightMode: () => setNightMode(value => !value),
+        autoLoudness,
+        onToggleAutoLoudness: () => setAutoLoudness(value => !value),
+      }} audioEnhancerApplication="unavailable" />
+    }
+    const button = (prefix: string) => [...host.querySelectorAll<HTMLButtonElement>('.pch-grid-2 button')]
+      .find(item => item.textContent?.startsWith(prefix))!
+    await act(async () => root.render(<Fixture />))
+    const dialogue = button('Dialogue Boost:')
+    const night = button('Night Mode:')
+    const compression = button('Dynamic-range compression:')
+    expect([dialogue, night, compression].map(item => item.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false'])
+    await act(async () => { dialogue.click(); night.click(); compression.click() })
+    expect([dialogue, night, compression].map(item => item.getAttribute('aria-pressed'))).toEqual(['true', 'true', 'true'])
+    expect(host.textContent).toContain('Dialogue Boost: Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Night Mode: Web Audio unavailable; preferences kept')
+    expect(host.textContent).toContain('Dynamic-range compression: Web Audio unavailable; preferences kept')
   })
 
   it('does not claim an audio output device is active when the endpoint is unknown', async () => {

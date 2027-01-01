@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AudioPlayerBar } from './AudioPlayerBar'
 import { DISCOVERED_RESOURCES, UNKNOWN_CATALOGUE_PUBLISHER } from '../data/discoveredResources'
@@ -8,10 +9,13 @@ import { IngestError } from '../lib/native'
 import { mediaServerManager } from '../lib/mediaServer'
 import * as playback from '../lib/playback'
 import * as dashAudio from '../lib/dashAudio'
-import { StoreProvider } from '../state/store'
+import { StoreProvider, useStore } from '../state/store'
 import { PlaybackProvider, useUniversalPlayback, type UniversalPlaybackContextValue } from '../state/playbackContext'
 import type { AudioTrackState, QueuedMusicReplay } from '../state/mediaLibrary'
 import { deleteCustomArtwork, saveCustomArtwork, clearCustomArtworksForTesting } from '../state/customArtwork'
+import { registerMediaSessionHandlers } from '../lib/mediaSession'
+import { requestAudioNowPlaying } from '../lib/audioNowPlaying'
+import { reportInputActivity, resetInputModality } from '../lib/inputManager'
 
 const native = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -119,8 +123,10 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     })
     host.remove()
     document.body.replaceChildren()
+    window.history.replaceState({}, '', '/')
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+    resetInputModality()
   })
 
   // Deterministic component-only decoder event emulation. The compiled browser
@@ -756,6 +762,98 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     } finally {
       if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
       else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('does not let retiring audio cleanup clear a newer Media Session owner', async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      metadata: null as MediaMetadata | null,
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    const newerPlay = vi.fn()
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={{ ...sampleTrack, mediaType: 'music' }} isPlaying
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+      await settle()
+      expect(handlers.has('play')).toBe(true)
+
+      const unregisterNewerOwner = registerMediaSessionHandlers({
+        onPlay: newerPlay,
+        onPause: () => {},
+        onSeekForward: () => {},
+        onSeekBackward: () => {},
+        onSeekTo: () => {},
+        onPreviousTrack: () => {},
+        onNextTrack: () => {},
+        onStop: () => {},
+      })
+      const newerMetadata = { title: 'Current owner' } as MediaMetadata
+      session.metadata = newerMetadata
+      session.playbackState = 'playing'
+      const newerHandlers = new Map(handlers)
+      const newerPlayHandler = handlers.get('play')
+      expect(newerPlayHandler).toBeDefined()
+
+      await act(async () => root.render(null))
+      expect([...handlers]).toEqual([...newerHandlers])
+      expect(handlers.get('play')).toBe(newerPlayHandler)
+      expect(session.metadata).toBe(newerMetadata)
+      expect(session.playbackState).toBe('playing')
+      await act(async () => newerPlayHandler!({ action: 'play' }))
+      expect(newerPlay).toHaveBeenCalledTimes(1)
+      unregisterNewerOwner()
+      expect(handlers.has('play')).toBe(false)
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+    }
+  })
+
+  it('clears its metadata, playback state, and all transport actions on current-owner cleanup', async () => {
+    const handlers = new Map<MediaSessionAction, MediaSessionActionHandler>()
+    const session = {
+      setActionHandler: (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+        if (handler) handlers.set(action, handler)
+        else handlers.delete(action)
+      },
+      metadata: null as MediaMetadata | null,
+      playbackState: 'none',
+    }
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaSession')
+    const previousMetadata = Object.getOwnPropertyDescriptor(globalThis, 'MediaMetadata')
+    Object.defineProperty(globalThis, 'MediaMetadata', {
+      value: class TestMediaMetadata { constructor(readonly init: MediaMetadataInit) {} },
+      configurable: true,
+    })
+    Object.defineProperty(navigator, 'mediaSession', { value: session, configurable: true })
+    try {
+      await act(async () => root.render(<AudioPlayerBar track={{ ...sampleTrack, mediaType: 'music' }} isPlaying
+        queue={[{ ...sampleTrack, id: 'queued-next', mediaType: 'music' }]}
+        onPlayNext={() => {}}
+        volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />))
+      await settle()
+      expect(session.metadata).not.toBeNull()
+      expect(session.playbackState).toBe('playing')
+      for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto']) {
+        expect(handlers.has(action as MediaSessionAction)).toBe(true)
+      }
+
+      await act(async () => root.render(null))
+      expect(session.metadata).toBeNull()
+      expect(session.playbackState).toBe('none')
+      expect(handlers.size).toBe(0)
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'mediaSession', previous)
+      else Reflect.deleteProperty(navigator, 'mediaSession')
+      if (previousMetadata) Object.defineProperty(globalThis, 'MediaMetadata', previousMetadata)
+      else Reflect.deleteProperty(globalThis, 'MediaMetadata')
     }
   })
 
@@ -1414,6 +1512,23 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(toggle).toHaveBeenCalledTimes(1)
   })
 
+  it('preserves HLS routing when the guarded stream bridge omits its optional format', async () => {
+    const nativeUrl = `kstream://localhost/${'a'.repeat(32)}`
+    native.openStream.mockResolvedValueOnce({ url: nativeUrl, session: 61 })
+    const attach = vi.spyOn(playback, 'attachHlsMedia').mockResolvedValue(() => {})
+    const track = { ...sampleTrack, streamUrl: 'https://radio.example.com/live.m3u8?fixture=1' }
+
+    await act(async () => root.render(
+      <AudioPlayerBar track={track} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />,
+    ))
+    await settle()
+
+    const media = host.querySelector('audio')!
+    expect(native.openStream).toHaveBeenCalledWith(track.streamUrl)
+    expect(attach).toHaveBeenCalledWith(media, nativeUrl, expect.any(Function), expect.any(AbortSignal))
+    expect(media.getAttribute('src')).not.toBe(nativeUrl)
+  })
+
   it('clears play intent after a fatal HLS error while keeping the engine message', async () => {
     let failHls: ((message: string) => void) | undefined
     native.openStream.mockResolvedValueOnce({ url: 'kstream://localhost/audio-hls-handle', session: 43, format: 'hls' })
@@ -1549,6 +1664,47 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
     expect(overlay.parentElement).toBe(document.body)
   })
 
+  it('returns focus to the current route when the page that opened shared Now Playing has unmounted', async () => {
+    function SourceRoute() {
+      const navigate = useNavigate()
+      return <main>
+        <button type="button" onClick={(event) => requestAudioNowPlaying(sampleTrack.id, event.currentTarget)}>Open Now Playing</button>
+        <button type="button" onClick={() => navigate('/podcasts')}>Go to Podcasts</button>
+      </main>
+    }
+    function PodcastsRoute() {
+      return <main>
+        <h1 className="page-title" tabIndex={-1} data-nav-default="true">Podcasts</h1>
+        <button type="button">Browse podcasts</button>
+      </main>
+    }
+    await act(async () => root.render(<MemoryRouter initialEntries={['/radio']}>
+      <Routes>
+        <Route path="/radio" element={<SourceRoute />} />
+        <Route path="/podcasts" element={<PodcastsRoute />} />
+      </Routes>
+      <AudioPlayerBar track={sampleTrack} isPlaying volume={0.8} onTogglePlay={() => {}} onStop={() => {}} onVolumeChange={() => {}} />
+    </MemoryRouter>))
+    await settle()
+
+    const opener = document.querySelector<HTMLButtonElement>('main button')!
+    await act(async () => opener.click())
+    await settle()
+    expect(document.querySelector('[role="dialog"][aria-label="Now Playing: Example Jazz FM"]')).not.toBeNull()
+
+    await act(async () => document.querySelector<HTMLButtonElement>('main button:nth-of-type(2)')!.click())
+    await settle()
+    expect(opener.isConnected).toBe(false)
+    window.history.replaceState({}, '', '/podcasts')
+    reportInputActivity({ action: 'down', source: 'keyboard', profile: 'keyboard', deviceLabel: 'route-focus-test', rawInput: 'ArrowDown' })
+    const close = document.querySelector<HTMLButtonElement>('[aria-label="Close now playing overlay"]')!
+    await act(async () => close.click())
+    await settle()
+
+    expect(document.activeElement).toBe(document.querySelector('.page-title'))
+    window.history.replaceState({}, '', '/')
+  })
+
   it('closes the Rust stream session explicitly on Stop and enforces mutual exclusion with active video', async () => {
     const ctxBox: { current: UniversalPlaybackContextValue | null } = { current: null }
     const onStop = vi.fn()
@@ -1617,6 +1773,69 @@ describe('AudioPlayerBar lifecycle, Web Audio DSP, portal, and mutual exclusion'
 
     expect(native.closeStream).toHaveBeenCalledWith(42)
     expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('retires the mounted audio owner before video opens a replacement stream', async () => {
+    const ctxBox: { current: UniversalPlaybackContextValue | null } = { current: null }
+    const storeBox: { current: ReturnType<typeof useStore> | null } = { current: null }
+
+    function Harness() {
+      const ctx = useUniversalPlayback()
+      const store = useStore()
+      useEffect(() => {
+        ctxBox.current = ctx
+        storeBox.current = store
+      })
+      const audio = store.mediaLibrary
+      return (
+        <>
+          <video ref={ctx.videoRef} />
+          <AudioPlayerBar
+            track={audio.currentAudio}
+            profileId={store.activeProfile.id}
+            isPlaying={audio.isAudioPlaying}
+            volume={audio.audioVolume}
+            onTogglePlay={audio.toggleAudioPlay}
+            onStop={audio.stopAudio}
+            onVolumeChange={audio.setAudioVolume}
+          />
+        </>
+      )
+    }
+
+    native.openStream
+      .mockResolvedValueOnce({ url: 'kstream://localhost/audio-owner', session: 42, format: 'direct' })
+      .mockResolvedValueOnce({ url: 'kstream://localhost/video-owner', session: 43, format: 'direct' })
+
+    await act(async () => root.render(
+      <StoreProvider>
+        <PlaybackProvider>
+          <Harness />
+        </PlaybackProvider>
+      </StoreProvider>,
+    ))
+    await settle()
+
+    await act(async () => storeBox.current?.mediaLibrary.playAudio(sampleTrack))
+    await settle()
+    expect(storeBox.current?.mediaLibrary.currentAudio).toEqual(sampleTrack)
+    expect(native.openStream).toHaveBeenNthCalledWith(1, sampleTrack.streamUrl)
+    expect(document.querySelector('audio')).not.toBeNull()
+
+    await act(async () => ctxBox.current?.playStream({
+      ref: 'channel:replacement-tv',
+      streamUrl: 'https://video.example.com/replacement.m3u8',
+      title: 'Replacement TV',
+      isLive: true,
+    }))
+    await settle()
+
+    expect(storeBox.current?.mediaLibrary.currentAudio).toBeNull()
+    expect(ctxBox.current?.activeStream?.title).toBe('Replacement TV')
+    expect(native.closeStream).toHaveBeenCalledWith(42)
+    expect(native.openStream).toHaveBeenNthCalledWith(2, 'https://video.example.com/replacement.m3u8')
+    expect(native.closeStream.mock.invocationCallOrder[0]).toBeLessThan(native.openStream.mock.invocationCallOrder[1]!)
+    expect(document.querySelector('audio')).toBeNull()
   })
 
   it('exposes skip, speed, seek, and auto-advance transport controls for podcast tracks', async () => {

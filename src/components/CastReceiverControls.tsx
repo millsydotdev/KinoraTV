@@ -16,11 +16,23 @@ export function castSessionLabel(session: CastSession): string {
 }
 
 export function castDisconnectLabel(session: CastSession): string {
-  return session.device.protocol === 'kinora' ? 'End local tracking' : session.device.protocol === 'dlna' ? 'Request receiver stop' : 'Disconnect'
+  return session.device.protocol === 'kinora' ? 'End local tracking' : session.device.protocol === 'dlna' ? 'Request receiver stop' : 'Stop cast playback'
 }
 
-export function CastTransportControls({session,play,pause,disconnect}:{
-  session:CastSession;play:()=>void;pause:()=>void;disconnect:()=>void
+export function CastDisconnectButton({ session, disconnect, className }: {
+  session: CastSession; disconnect: () => void; className: string
+}) {
+  const label = castDisconnectLabel(session)
+  return (
+    <button type="button" className={className} disabled={session.commandPending}
+      onClick={disconnect} aria-label={label}>
+      {label}
+    </button>
+  )
+}
+
+export function CastTransportControls({session,play,pause}:{
+  session:CastSession;play:()=>void;pause:()=>void
 }) {
   if(session.device.protocol==='kinora')return <p className="faint">This paired receiver acknowledged delivery. Remote playback controls and telemetry are not available here. Ending local tracking does not stop the receiver.</p>
   const dlna=session.device.protocol==='dlna'
@@ -31,7 +43,6 @@ export function CastTransportControls({session,play,pause,disconnect}:{
     </> : <button type="button" className="btn btn-secondary btn-small" onClick={session.state==='playing'?pause:play} aria-label={session.state==='playing'?'Pause cast playback':'Play cast playback'}>
       <Icon name={session.state==='playing'?'pause':'play'} size={14}/><span>{session.state==='playing'?'Pause':'Play'}</span>
     </button>}
-    <button type="button" className="btn btn-ghost btn-small" disabled={session.commandPending} onClick={disconnect} aria-label={dlna?'Request receiver stop':'Stop cast playback'}><Icon name="close" size={14}/><span>{dlna?'Stop request':'Stop'}</span></button>
   </div>
 }
 

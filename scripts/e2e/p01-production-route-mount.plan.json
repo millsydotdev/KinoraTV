@@ -1,0 +1,1135 @@
+{
+  "schema": "kinora-runtime-route-mount-witness-plan/v1",
+  "baseline": {
+    "repository": "millsydotdev/KinoraTV",
+    "source_commit": "d737711771b268f13d9a217382bf37695de623e9",
+    "source_map": "scripts/p01-production-inventory.mjs and src/App.tsx at source_commit",
+    "route_census": "docs/design/spatial-glass-programme/SOURCE-ROUTE-MOUNT-MAP.json (historical static 2026-12-07; use current App source map rows below for exact 45 entries)",
+    "source_tree": "d7a598dcecee74f2281ce0cf4f84fb43a3004348"
+  },
+  "execution": {
+    "script": "scripts/e2e/p01-production-route-mount.browser.mjs",
+    "required_environment": [
+      "KINORA_E2E_ORIGIN (127.0.0.1 production preview)",
+      "KINORA_E2E_EXPECTED_SHA (exact checked-out 40-character SHA)",
+      "PW_REQUIRE (path to the locked Playwright package manifest)",
+      "KINORA_CHROMIUM (path to the hosted Chrome binary)",
+      "KINORA_E2E_RESULT (required JSON receipt path)",
+      "KINORA_E2E_EVIDENCE_DIR (required screenshot directory)"
+    ],
+    "fixture_policy": "Fresh disposable Chromium context. Seed only the authored default demo profile, completed onboarding, empty library, and demo mode. Block every non-loopback request. Do not use user data or provider URLs.",
+    "receipt_output": "KINORA_E2E_RESULT",
+    "capture_output": "KINORA_E2E_EVIDENCE_DIR"
+  },
+  "route_count": 45,
+  "route_records": [
+    {
+      "route_pattern": "/",
+      "component": "Home",
+      "source": "src/screens/Home.tsx",
+      "fixture_path": "/",
+      "disposition": "route_mount",
+      "expected_final_path": "/",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/discover",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "fixture_path": "/discover",
+      "disposition": "route_mount",
+      "expected_final_path": "/discover",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/genres",
+      "component": "DiscoverScreen",
+      "source": "src/screens/DiscoverScreen.tsx",
+      "fixture_path": "/genres",
+      "disposition": "route_mount",
+      "expected_final_path": "/genres",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/genres/:genreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "fixture_path": "/genres/action",
+      "disposition": "route_mount",
+      "expected_final_path": "/genres/action",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/genres/:genreId/:subgenreId",
+      "component": "GenreBrowseScreen",
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "fixture_path": "/genres/action/action-martial-arts",
+      "disposition": "route_mount",
+      "expected_final_path": "/genres/action/action-martial-arts",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/live",
+      "component": "LiveTV",
+      "source": "src/screens/LiveTV.tsx",
+      "fixture_path": "/live",
+      "disposition": "route_mount",
+      "expected_final_path": "/live",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/live/whats-on",
+      "component": "WhatsOn",
+      "source": "src/screens/WhatsOn.tsx",
+      "fixture_path": "/live/whats-on",
+      "disposition": "route_mount",
+      "expected_final_path": "/live/whats-on",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/live/now-next",
+      "component": "WhatsOn",
+      "source": "src/screens/WhatsOn.tsx",
+      "fixture_path": "/live/now-next",
+      "disposition": "route_mount",
+      "expected_final_path": "/live/now-next",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/guide",
+      "component": "Navigate",
+      "source": "src/App.tsx",
+      "fixture_path": "/guide",
+      "disposition": "redirect",
+      "expected_final_path": "/live",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/recordings",
+      "component": "Recordings",
+      "source": "src/screens/Recordings.tsx",
+      "fixture_path": "/recordings",
+      "disposition": "route_mount",
+      "expected_final_path": "/recordings",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/movies",
+      "component": "Movies",
+      "source": "src/screens/Movies.tsx",
+      "fixture_path": "/movies",
+      "disposition": "route_mount",
+      "expected_final_path": "/movies",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/movies/:id",
+      "component": "MovieDetail",
+      "source": "src/screens/MovieDetail.tsx",
+      "fixture_path": "/movies/low-orbit",
+      "disposition": "route_mount",
+      "expected_final_path": "/movies/low-orbit",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/series",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "fixture_path": "/series",
+      "disposition": "route_mount",
+      "expected_final_path": "/series",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/series/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "fixture_path": "/series/ninth-ward",
+      "disposition": "route_mount",
+      "expected_final_path": "/series/ninth-ward",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/series/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "fixture_path": "/series/ninth-ward/episode/s1e1",
+      "disposition": "route_mount",
+      "expected_final_path": "/series/ninth-ward/episode/s1e1",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/tv-shows",
+      "component": "SeriesBrowse",
+      "source": "src/screens/SeriesBrowse.tsx",
+      "fixture_path": "/tv-shows",
+      "disposition": "route_mount",
+      "expected_final_path": "/tv-shows",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/tv-shows/:id",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "fixture_path": "/tv-shows/ninth-ward",
+      "disposition": "route_mount",
+      "expected_final_path": "/tv-shows/ninth-ward",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/tv-shows/:id/episode/:epId",
+      "component": "SeriesDetail",
+      "source": "src/screens/SeriesDetail.tsx",
+      "fixture_path": "/tv-shows/ninth-ward/episode/s1e1",
+      "disposition": "route_mount",
+      "expected_final_path": "/tv-shows/ninth-ward/episode/s1e1",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/radio",
+      "component": "RadioScreen",
+      "source": "src/screens/RadioScreen.tsx",
+      "fixture_path": "/radio",
+      "disposition": "route_mount",
+      "expected_final_path": "/radio",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/music",
+      "component": "MusicScreen",
+      "source": "src/screens/MusicScreen.tsx",
+      "fixture_path": "/music",
+      "disposition": "route_mount",
+      "expected_final_path": "/music",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/podcasts",
+      "component": "PodcastsScreen",
+      "source": "src/screens/PodcastsScreen.tsx",
+      "fixture_path": "/podcasts",
+      "disposition": "route_mount",
+      "expected_final_path": "/podcasts",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/audiobooks",
+      "component": "AudiobooksScreen",
+      "source": "src/screens/AudiobooksScreen.tsx",
+      "fixture_path": "/audiobooks",
+      "disposition": "route_mount",
+      "expected_final_path": "/audiobooks",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/documentaries",
+      "component": "DocumentariesScreen",
+      "source": "src/screens/DocumentariesScreen.tsx",
+      "fixture_path": "/documentaries",
+      "disposition": "route_mount",
+      "expected_final_path": "/documentaries",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/education",
+      "component": "EducationScreen",
+      "source": "src/screens/EducationScreen.tsx",
+      "fixture_path": "/education",
+      "disposition": "route_mount",
+      "expected_final_path": "/education",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/news",
+      "component": "NewsScreen",
+      "source": "src/screens/NewsScreen.tsx",
+      "fixture_path": "/news",
+      "disposition": "route_mount",
+      "expected_final_path": "/news",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/sports",
+      "component": "SportsScreen",
+      "source": "src/screens/SportsScreen.tsx",
+      "fixture_path": "/sports",
+      "disposition": "route_mount",
+      "expected_final_path": "/sports",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/books",
+      "component": "BooksScreen",
+      "source": "src/screens/BooksScreen.tsx",
+      "fixture_path": "/books",
+      "disposition": "route_mount",
+      "expected_final_path": "/books",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/culture",
+      "component": "CultureScreen",
+      "source": "src/screens/CultureScreen.tsx",
+      "fixture_path": "/culture",
+      "disposition": "route_mount",
+      "expected_final_path": "/culture",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/gaming",
+      "component": "GamingScreen",
+      "source": "src/screens/GamingScreen.tsx",
+      "fixture_path": "/gaming",
+      "disposition": "route_mount",
+      "expected_final_path": "/gaming",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/nature-science",
+      "component": "NatureScienceScreen",
+      "source": "src/screens/NatureScienceScreen.tsx",
+      "fixture_path": "/nature-science",
+      "disposition": "route_mount",
+      "expected_final_path": "/nature-science",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/language",
+      "component": "LanguageScreen",
+      "source": "src/screens/LanguageScreen.tsx",
+      "fixture_path": "/language",
+      "disposition": "route_mount",
+      "expected_final_path": "/language",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/archives",
+      "component": "ArchivesScreen",
+      "source": "src/screens/ArchivesScreen.tsx",
+      "fixture_path": "/archives",
+      "disposition": "route_mount",
+      "expected_final_path": "/archives",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/search",
+      "component": "Search",
+      "source": "src/screens/Search.tsx",
+      "fixture_path": "/search",
+      "disposition": "route_mount",
+      "expected_final_path": "/search",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/library",
+      "component": "Library",
+      "source": "src/screens/Library.tsx",
+      "fixture_path": "/library",
+      "disposition": "route_mount",
+      "expected_final_path": "/library",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "fixture_path": "/artwork",
+      "disposition": "route_mount",
+      "expected_final_path": "/artwork",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/manage/artwork",
+      "component": "ArtworkLibraryScreen",
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "fixture_path": "/manage/artwork",
+      "disposition": "route_mount",
+      "expected_final_path": "/manage/artwork",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/sources",
+      "component": "Sources",
+      "source": "src/screens/Sources.tsx",
+      "fixture_path": "/sources",
+      "disposition": "route_mount",
+      "expected_final_path": "/sources",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/sources/add",
+      "component": "AddSource",
+      "source": "src/screens/Sources.tsx",
+      "fixture_path": "/sources/add",
+      "disposition": "route_mount",
+      "expected_final_path": "/sources/add",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/settings",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "fixture_path": "/settings",
+      "disposition": "route_mount",
+      "expected_final_path": "/settings",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/settings/:section",
+      "component": "Settings",
+      "source": "src/screens/Settings.tsx",
+      "fixture_path": "/settings/appearance",
+      "disposition": "route_mount",
+      "expected_final_path": "/settings/appearance",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/watch/:ref",
+      "component": "Player",
+      "source": "src/screens/Player.tsx",
+      "fixture_path": "/watch/movie%3A__route-witness-unknown__",
+      "disposition": "route_mount",
+      "expected_final_path": "/watch/movie%3A__route-witness-unknown__",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/setup",
+      "component": "Setup",
+      "source": "src/screens/Setup.tsx",
+      "fixture_path": "/setup",
+      "disposition": "route_mount",
+      "expected_final_path": "/setup",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/help",
+      "component": "HelpCentre",
+      "source": "src/screens/HelpCentre.tsx",
+      "fixture_path": "/help",
+      "disposition": "route_mount",
+      "expected_final_path": "/help",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "/dev/material-lab",
+      "component": "MaterialLab",
+      "source": "src/screens/MaterialLab.tsx",
+      "fixture_path": "/dev/material-lab",
+      "disposition": "exclude_production_dev_only",
+      "expected_final_path": "/dev/material-lab",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    },
+    {
+      "route_pattern": "*",
+      "component": "NotFound",
+      "source": "src/App.tsx",
+      "fixture_path": "/__kinora-route-witness-not-found__",
+      "disposition": "route_mount",
+      "expected_final_path": "/__kinora-route-witness-not-found__",
+      "mount_selector": "main#main",
+      "mount_signal": "main visible and .route-skeleton status absent after settle; record heading/role/status counts, do not infer feature success"
+    }
+  ],
+  "screen_module_count": 52,
+  "screen_modules": [
+    {
+      "source": "src/screens/ArchivesScreen.tsx",
+      "route_references": [
+        "/archives"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/ArtworkLibraryScreen.tsx",
+      "route_references": [
+        "/artwork",
+        "/manage/artwork"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/AudiobookFeedShelf.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/AudiobooksScreen.tsx",
+      "route_references": [
+        "/audiobooks"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/BooksScreen.tsx",
+      "route_references": [
+        "/books"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/CultureScreen.tsx",
+      "route_references": [
+        "/culture"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/DiscoverScreen.tsx",
+      "route_references": [
+        "/discover",
+        "/genres"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/DocumentariesScreen.tsx",
+      "route_references": [
+        "/documentaries"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/EducationScreen.tsx",
+      "route_references": [
+        "/education"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/GamingScreen.tsx",
+      "route_references": [
+        "/gaming"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/GenreBrowseScreen.tsx",
+      "route_references": [
+        "/genres/:genreId",
+        "/genres/:genreId/:subgenreId"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/HelpCentre.tsx",
+      "route_references": [
+        "/help"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Home.tsx",
+      "route_references": [
+        "/"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/LanguageScreen.tsx",
+      "route_references": [
+        "/language"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Library.tsx",
+      "route_references": [
+        "/library"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/LiveTV.tsx",
+      "route_references": [
+        "/live"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/LocalMediaTab.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/LocalMusicPlaylists.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/LocalSmartMusicPlaylists.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/MaterialLab.tsx",
+      "route_references": [
+        "/dev/material-lab"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/MediaServerMusicPanel.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/MetadataSources.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/MovieDetail.tsx",
+      "route_references": [
+        "/movies/:id"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Movies.tsx",
+      "route_references": [
+        "/movies"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/MusicScreen.tsx",
+      "route_references": [
+        "/music"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/NatureScienceScreen.tsx",
+      "route_references": [
+        "/nature-science"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/NewsFeedPanel.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/NewsScreen.tsx",
+      "route_references": [
+        "/news"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/OpdsSources.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Player.tsx",
+      "route_references": [
+        "/watch/:ref"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/PodcastSources.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/PodcastsScreen.tsx",
+      "route_references": [
+        "/podcasts"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/RadioScreen.tsx",
+      "route_references": [
+        "/radio"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Recordings.tsx",
+      "route_references": [
+        "/recordings"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Search.tsx",
+      "route_references": [
+        "/search"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SeriesBrowse.tsx",
+      "route_references": [
+        "/series",
+        "/tv-shows"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SeriesDetail.tsx",
+      "route_references": [
+        "/series/:id",
+        "/series/:id/episode/:epId",
+        "/tv-shows/:id",
+        "/tv-shows/:id/episode/:epId"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Settings.tsx",
+      "route_references": [
+        "/settings",
+        "/settings/:section"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Setup.tsx",
+      "route_references": [
+        "/setup"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/Sources.tsx",
+      "route_references": [
+        "/sources",
+        "/sources/add"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SourcesMasterDiscovery.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SourcesPersonalTab.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SourcesTechnicalTab.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SportsSchedulePanel.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/SportsScreen.tsx",
+      "route_references": [
+        "/sports"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/ViewingHabitsTab.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/WhatsOn.tsx",
+      "route_references": [
+        "/live/whats-on",
+        "/live/now-next"
+      ],
+      "component_level": "route root",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/settings/SettingsCastingSection.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/settings/SettingsPrimitives.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/settings/SettingsSystemSections.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/settings/SidebarCustomizationSettings.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    },
+    {
+      "source": "src/screens/settings/SettingsThemeChoices.tsx",
+      "route_references": [],
+      "component_level": "nested screen module; mount through owning route state",
+      "mount_evidence": "pending runtime; use specific component test/e2e receipts separately"
+    }
+  ],
+  "conditional_shell_observations": [
+    {
+      "surface": "aside.sidebar",
+      "source": "src/App.tsx:1031",
+      "selector": "aside.sidebar",
+      "expected_route_classes": "visible on normal route; absent for /setup and /watch/:ref"
+    },
+    {
+      "surface": "route skeleton",
+      "source": "src/App.tsx:1040-1042; src/components/design-system/Feedback.tsx:205",
+      "selector": "main#main .route-skeleton[role=\"status\"]",
+      "expected": "present only while lazy route pending; record settled removal"
+    },
+    {
+      "surface": "home live/library panel",
+      "source": "src/screens/Home.tsx:70,429-435",
+      "open_action": "button[aria-label=\"Open Live & Library panel\"]",
+      "open_state": "[role=\"dialog\"][aria-label=\"Live TV and Library\"]",
+      "close_action": "button[aria-label=\"Close panel\"]"
+    },
+    {
+      "surface": "movies browse sort",
+      "source": "src/screens/Movies.tsx:817",
+      "selector": "select[aria-label=\"Sort\"]",
+      "action": "select a real second option and record value before/after"
+    },
+    {
+      "surface": "unsupported sample playback",
+      "source": "src/screens/Player.tsx:2566",
+      "fixture": "unknown authored-free ref movie:__route-witness-unknown__; demo catalog cannot resolve it",
+      "status": "text \"Nothing to play here\" when no source/item resolves; record visible Back to Home action; no decoder proof"
+    },
+    {
+      "surface": "modal/overlay states",
+      "source": "src/App.tsx:1138-1192",
+      "selectors": "use existing component E2E receipts for palette, shortcuts, WhatsNew, GuidedTourHost, remote, Trakt, downloads, ambient screensaver; root sweep records only visible role/status counts"
+    },
+    {
+      "surface": "audio player bar",
+      "source": "src/App.tsx:1105-1137; src/components/AudioPlayerBar.tsx:1760",
+      "selector": "aside[aria-label=\"Audio Playback Bar\"]",
+      "observation": "record actual render per route; child component may return null without current audio; no playback success inferred"
+    },
+    {
+      "surface": "remote hint bar",
+      "source": "src/App.tsx:1019-1022,1092-1103; src/components/RemoteHintBar.tsx:55",
+      "selector": "[data-testid=\"remote-hint-bar\"]",
+      "observation": "record actual visibility against TV/remote/gamepad and overlay conditions; default desktop fixture need not mount"
+    },
+    {
+      "surface": "open modal surfaces",
+      "source": "src/App.tsx:1138-1187; src/components/Dialog.tsx:40-68",
+      "selector": "dialog[open], [role=\"dialog\"]",
+      "observation": "record names/open state during route sweep; per-modal open interactions remain mapped to existing specialist E2E files",
+      "existing_focused_e2e": [
+        "scripts/e2e/remote-hub-status.browser.mjs",
+        "scripts/e2e/downloads-filter-tabs.browser.mjs",
+        "scripts/e2e/trakt-preference-persistence.browser.mjs",
+        "scripts/e2e/guided-tour.browser.mjs"
+      ]
+    },
+    {
+      "surface": "ambient screensaver",
+      "source": "src/App.tsx:303,1188-1197; src/components/AmbientScreensaver.tsx:63-80",
+      "selector": "[role=\"region\"][aria-label=\"Ambient screensaver\"]",
+      "observation": "not forced by default fixture; requires feature flag and inactivity timer setup, so mark missing unless an approved isolated browser fixture enables it",
+      "existing_focused_e2e": "src/components/AmbientScreensaver.test.tsx only; no production mounted E2E route evidence found"
+    },
+    {
+      "surface": "command palette",
+      "source": "src/App.tsx:1138; shortcut handler src/App.tsx:839-854; src/components/design-system/CommandPalette.tsx:321",
+      "open_action": "Control+k",
+      "selector": "[role=\"dialog\"][aria-label=\"Command Palette\"]",
+      "close_action": "Escape",
+      "coverage": "script opens and dismisses; browser-only"
+    },
+    {
+      "surface": "shortcuts modal",
+      "source": "src/App.tsx:1139; shortcut handler src/App.tsx:866-873; src/components/design-system/ShortcutsModal.tsx:79",
+      "open_action": "? key",
+      "selector": "dialog[open] with title Controls & Shortcuts",
+      "close_action": "Escape",
+      "coverage": "script opens and dismisses; browser-only"
+    }
+  ],
+  "separate_gates": {
+    "browser_mounted_routes": "covered by this future script if it passes on exact SHA",
+    "native_tauri_commands": "not invoked by browser; require exact native runner/device and permissions",
+    "physical_remote_tv_touchscreen": "not exercised by Chromium emulation; remains separate owner evidence",
+    "hosted_ci": "not invoked by this script; exact SHA hosted run remains separate"
+  },
+  "existing_action_e2e_refs": [
+    "scripts/e2e/browse-screens.cdp.mjs",
+    "scripts/e2e/home-persistent-audio.browser.mjs",
+    "scripts/e2e/mobile-drawer-history.browser.mjs",
+    "scripts/e2e/setup-flow.cdp.mjs",
+    "scripts/e2e/player-control-capabilities.browser.mjs",
+    "scripts/e2e/remote-hub-status.browser.mjs",
+    "scripts/e2e/task-feedback-083.browser.mjs",
+    "scripts/e2e/downloads-filter-tabs.browser.mjs",
+    "scripts/e2e/trakt-preference-persistence.browser.mjs",
+    "scripts/e2e/guided-tour.browser.mjs"
+  ],
+  "runtime_route_count_excluding_dev_only": 44,
+  "settings_module_states": [
+    {
+      "source": "src/screens/settings/SettingsCastingSection.tsx",
+      "state_path": "/settings/casting",
+      "mount": "CastingSettings selected by Settings section id"
+    },
+    {
+      "source": "src/screens/settings/SettingsPrimitives.tsx",
+      "state_path": "shared Settings controls",
+      "mount": "helper components consumed by SettingsCastingSection and SettingsSystemSections; not standalone screen"
+    },
+    {
+      "source": "src/screens/settings/SettingsSystemSections.tsx",
+      "state_paths": [
+        "/settings/about",
+        "/settings/labs",
+        "/settings/notifications",
+        "/settings/shortcuts",
+        "/settings/privacy"
+      ],
+      "mount": "section renderer selects named child by active Settings section"
+    },
+    {
+      "source": "src/screens/settings/SettingsThemeChoices.tsx",
+      "state_path": "/settings/appearance",
+      "mount": "rendered within Appearance section"
+    },
+    {
+      "source": "src/screens/settings/SidebarCustomizationSettings.tsx",
+      "state_path": "/settings/appearance",
+      "mount": "rendered within Appearance section"
+    }
+  ],
+  "settings_state_cases": [
+    {
+      "path": "/settings/appearance",
+      "label": "Appearance",
+      "module_sources": [
+        "src/screens/settings/SettingsThemeChoices.tsx",
+        "src/screens/settings/SidebarCustomizationSettings.tsx",
+        "src/screens/Settings.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsThemeChoices.tsx",
+          "role": "radiogroup",
+          "name": "Theme mode",
+          "scope": {
+            "role": "region",
+            "name": "Theme"
+          }
+        },
+        {
+          "source": "src/screens/settings/SidebarCustomizationSettings.tsx",
+          "role": "group",
+          "name": "Navigation customization"
+        }
+      ],
+      "open_disclosures": [
+        {
+          "selector": "details.appearance-customize",
+          "summary": "Fine-tune colours, surfaces, type, motion and layout",
+          "source": "src/screens/Settings.tsx"
+        }
+      ]
+    },
+    {
+      "path": "/settings/casting",
+      "label": "Casting & Displays",
+      "module_sources": [
+        "src/screens/settings/SettingsCastingSection.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsCastingSection.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "Casting Feature Flag"
+        }
+      ]
+    },
+    {
+      "path": "/settings/about",
+      "label": "About Kinora",
+      "module_sources": [
+        "src/screens/settings/SettingsSystemSections.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsSystemSections.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "This build"
+        }
+      ]
+    },
+    {
+      "path": "/settings/labs",
+      "label": "Labs & Feature Flags",
+      "module_sources": [
+        "src/screens/settings/SettingsSystemSections.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsSystemSections.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "Playback & Audio DSP"
+        }
+      ]
+    },
+    {
+      "path": "/settings/notifications",
+      "label": "Notifications",
+      "module_sources": [
+        "src/screens/settings/SettingsSystemSections.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsSystemSections.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "Programme Reminders"
+        }
+      ]
+    },
+    {
+      "path": "/settings/shortcuts",
+      "label": "Remotes, Gamepads & Shortcuts",
+      "module_sources": [
+        "src/screens/settings/SettingsSystemSections.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsSystemSections.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "Playback & Navigation Shortcuts"
+        }
+      ]
+    },
+    {
+      "path": "/settings/privacy",
+      "label": "Privacy & Security",
+      "module_sources": [
+        "src/screens/settings/SettingsSystemSections.tsx",
+        "src/screens/settings/SettingsPrimitives.tsx"
+      ],
+      "mount_checks": [
+        {
+          "source": "src/screens/settings/SettingsSystemSections.tsx",
+          "viaSource": "src/screens/settings/SettingsPrimitives.tsx",
+          "role": "region",
+          "name": "Security & Network Boundaries"
+        }
+      ]
+    }
+  ]
+}

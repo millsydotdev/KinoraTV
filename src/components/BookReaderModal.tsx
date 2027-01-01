@@ -434,7 +434,10 @@ export function BookReaderModal({
       const step = event.key === 'ArrowRight' ? 1 : -1
       event.preventDefault()
       event.stopPropagation()
-      goToSection(Math.max(0, Math.min(totalPages - 1, currentPage + step)))
+      // A repeated key at the first or last section still belongs to the
+      // reader, but must not reset the current scroll position or bookmark.
+      const destination = currentPage + step
+      if (destination >= 0 && destination < totalPages) goToSection(destination)
     }
   }
 
@@ -963,7 +966,7 @@ export function BookReaderModal({
             className="book-reader-tool-btn"
             onClick={() => goToSection(Math.max(0, currentPage - 1))}
             disabled={currentPage === 0}
-            aria-label="Previous page"
+            aria-label={isComicMode ? 'Previous page' : 'Previous section'}
           >
             <Icon name="left" size={16} />
             <span>Previous</span>
@@ -983,7 +986,7 @@ export function BookReaderModal({
             className="book-reader-tool-btn"
             onClick={() => goToSection(Math.min(totalPages - 1, currentPage + 1))}
             disabled={currentPage === totalPages - 1}
-            aria-label="Next page"
+            aria-label={isComicMode ? 'Next page' : 'Next section'}
           >
             <span>Next</span>
             <Icon name="right" size={16} />

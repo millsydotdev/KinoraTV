@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
 import { access, mkdir, readFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { preview } from 'vite'
 import path from 'node:path'
 // Exercise the built application with disposable profiles, no upstream requests.
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const tools = path.resolve(root, process.env.KINORA_BROWSER_TOOLS ?? '../.kinora-browser-tools/node_modules')
+const tools = process.env.KINORA_BROWSER_TOOLS
+assert.ok(tools, 'Set KINORA_BROWSER_TOOLS to the qualified Playwright node_modules directory')
+assert.ok(process.env.KINORA_CHROMIUM, 'Set KINORA_CHROMIUM to the qualified sandboxed Chromium binary')
+await access(process.env.KINORA_CHROMIUM)
 const safeDataSearch=process.env.KINORA_222_DATA_SEARCH==='1'
 const staleAnchor=process.env.KINORA_222_STALE_ANCHOR
 assert.ok(!staleAnchor || ['baseline','candidate'].includes(staleAnchor))
@@ -23,15 +25,14 @@ assert.ok(!historyOwner||['baseline','candidate'].includes(historyOwner))
 assert.ok([safeDataSearch,staleAnchor,soundMetadata,castAvailability,audioLanguage,historyOwner].filter(Boolean).length<=1,'Use one opt-in per run')
 const revision=(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)?execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim():null
 const evidence=process.env.KINORA_E2E_EVIDENCE_DIR
+const safeDataDelta=safeDataSearch?createHash('sha256').update(execFileSync('git',['diff','--binary','HEAD'],{cwd:root})).digest('hex'):null
+if(safeDataSearch)assert.equal(safeDataDelta,process.env.KINORA_E2E_EXPECTED_DIFF_SHA)
 const audioDelta=audioLanguage?createHash('sha256').update(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','package.json','index.html'],{cwd:root})).digest('hex'):null
 if(audioLanguage)assert.equal(audioDelta,process.env.KINORA_202_AUDIO_PRODUCT_DELTA)
 if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 
 await access(path.join(root, 'dist/index.html')).catch(() => { throw new Error('Run npm run build first') })
 const { chromium } = await import(pathToFileURL(path.join(tools, 'playwright-core/index.mjs')))
-const require = createRequire(path.join(tools, '..', 'package.json'))
-const packed = process.env.KINORA_CHROMIUM ? null : require('@sparticuz/chromium')
-const bin = packed?.default ?? packed
 const server = await preview({ root, configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true, open: false } })
 let browser
 try {
@@ -39,7 +40,7 @@ try {
   assert.ok(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
   if(safeDataSearch||staleAnchor||soundMetadata||castAvailability||audioLanguage||historyOwner)assert.deepEqual(Buffer.from(await (await fetch(origin+((audioLanguage||historyOwner)?'/settings/appearance':'/settings/data'))).arrayBuffer()),await readFile(path.join(root,'dist/index.html')))
-  browser = await chromium.launch({ headless: true, args: bin?.args?.filter(arg => arg !== '--single-process'), executablePath: process.env.KINORA_CHROMIUM ?? await bin.executablePath() })
+  browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: process.env.KINORA_CHROMIUM })
   for (const [width,height,touch] of [[1440,900,false],[390,844,true]]) {
     const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion:'reduce',serviceWorkers:'block'})
     try {
@@ -68,6 +69,18 @@ try {
         await page.goto(origin+'/settings/data')
         const input=page.getByRole('combobox',{name:'Find a setting',exact:true}).filter({visible:true})
         await input.waitFor()
+        await input.fill('no such control')
+        const noResultsPopup=page.locator('.settings-search-results')
+        await noResultsPopup.waitFor()
+        assert.equal(await noResultsPopup.getByRole('status').textContent(),'No matching settings.')
+        assert.equal(await input.getAttribute('aria-expanded'),'true')
+        assert.equal(await input.getAttribute('aria-controls'),await noResultsPopup.getAttribute('id'))
+        await input.press('Escape')
+        assert.equal(await input.inputValue(),'')
+        assert.equal(await input.getAttribute('aria-expanded'),'false')
+        assert.equal(await input.getAttribute('aria-controls'),null)
+        await noResultsPopup.waitFor({state:'detached'})
+        assert.equal(await input.evaluate(element=>document.activeElement===element),true)
         for(const [query,label,id,group,buttonName] of cases){
           const groupButton=page.getByRole('button',{name:group,exact:true}).and(page.locator('button.collapsible-trigger'))
           if(await groupButton.getAttribute('aria-expanded')==='true')await activate(groupButton)

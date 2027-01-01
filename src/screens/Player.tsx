@@ -44,6 +44,7 @@ import { PlayerRecoveryStage, type RecoveryPhase } from '../components/PlayerRec
 import { QuickChannelDrawer } from '../components/QuickChannelDrawer'
 import { StreamTelemetry, describeTelemetryPipeline } from '../components/StreamTelemetry'
 import { NumericZapHUD } from '../components/NumericZapHUD'
+import { issueChannelTuneRoute, readChannelTuneRoute } from '../lib/channelTuneRoute'
 import { BingeCountdownOverlay } from '../components/BingeCountdownOverlay'
 import { loadBingeSettings } from '../lib/bingeMode'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -66,6 +67,7 @@ import {
 } from '../lib/subtitles'
 import { InactivityGuard } from '../lib/inactivityGuard'
 import { InactivityPromptOverlay } from '../components/InactivityPromptOverlay'
+import { usePairedPlayback } from '../lib/usePairedPlayback'
 import { SyncPlayModal } from '../components/SyncPlayModal'
 import { calculateClockDrift, syncPlayManager } from '../lib/syncPlay'
 import { chapterMarkers, chapterAt, type ChapterInfo } from '../lib/chapters'
@@ -277,7 +279,22 @@ function playerDrawerCanHandleTab(): boolean {
 
 export function Player() {
   const { ref = '' } = useParams()
-  const { xtreamSources } = useStore()
+  const { xtreamSources, findChannel } = useStore()
+  const { currentChannelReturn } = useUniversalPlayback()
+  const state = useLocation().state as { returnToActiveChannel?: unknown } | null
+  if (state?.returnToActiveChannel !== undefined) {
+    const channel = ref.startsWith('channel:') ? findChannel(ref.slice('channel:'.length)) : undefined
+    // Check before PlayerScreen mounts. Its effects can stop background
+    // audio or record a view even if a later decoder admission is refused.
+    if (!channel || currentChannelReturn(ref, channel) !== state.returnToActiveChannel) {
+      return <div className="page">
+        <StateBlock icon="play" title="This channel session has ended"
+          action={<Link to="/live" className="btn btn-primary">Open Guide</Link>}>
+          Select a channel in Guide to start playback.
+        </StateBlock>
+      </div>
+    }
+  }
   const providerId = /^(?:movie|episode):xt:([^:]+):/.exec(ref)?.[1]
   const disabledProvider = providerId === 'kinora-server'
     ? undefined
@@ -856,6 +873,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     isTimeshiftDelayed,
     aspectRatio,
     pictureSettings,
+    audioEnhancerApplication,
     abLoop,
     watchdogState,
     selectedServerId: contextSelectedServerId,
@@ -886,6 +904,10 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     cancelRetry,
     dismissFallbackNotice,
   } = playbackCtx
+  const audioEnhancerApplicationLabel = (requested: boolean) => audioEnhancerApplication === 'graph-applied' ? 'Web Audio graph applied' :
+    audioEnhancerApplication === 'unavailable' ? 'Web Audio unavailable; preferences kept' :
+    audioEnhancerApplication === 'error' ? 'Web Audio application failed; preferences kept' :
+    audioEnhancerApplication === 'requested' || requested ? 'Requested; application unconfirmed' : 'Off'
 
   // Sample controls are explicitly local and cannot touch a retained real
   // decoder or its live DSP settings, even while browsing over a dock.
@@ -1238,6 +1260,24 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
     }
     if (unavailableActiveLesson) playbackCtx.stopPlayback()
     if (!item || !hasRealStream || (isHistoryOwnedVideo && !entryProfileMatches)) return
+    // Returning from Guide may only reveal the still-admitted live stream.
+    // Never use a stale history entry as authority to open a replacement.
+    const intent = location.state as { channelTuneToken?: string; returnToActiveChannel?: string } | null
+    if (intent?.returnToActiveChannel) {
+      // A recovered mirror can have a different URL from its catalogue
+      // member. Only restore presentation of this exact live occurrence.
+      if (!channelItem || activeStream?.channel !== channelItem || !activeStream.sourceAdmission?.() ||
+          playbackCtx.currentChannelReturn(item.ref, channelItem) !== intent.returnToActiveChannel) return
+      setPipMode('fullscreen')
+      return () => { setPipMode('docked') }
+    }
+    const token = intent?.channelTuneToken
+    const routeOwner = token === undefined ? undefined : readChannelTuneRoute(token)
+    if (token !== undefined && (!routeOwner || routeOwner() !== channelItem)) return
+    const channelOwner = channelItem
+      ? store.captureChannelTune({ id: channelItem.id, sourceId: channelItem.sourceId })
+      : undefined
+    if (channelOwner && channelOwner() !== channelItem) return
     if (awaitingResumeChoice) return
     setPipMode('fullscreen')
 
@@ -1255,6 +1295,9 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         title: item.title,
         subtitle: channelItem ? (programme?.title ?? undefined) : ('series' in item && item.series ? ('title' in item.series ? item.series.title : item.series.name) : undefined),
         channel: channelItem ?? undefined,
+        sourceAdmission: channelOwner && channelItem ? () => channelOwner.retainsStream(channelItem) : undefined,
+        sourceAdmissionDiagnostics: channelOwner && channelItem ? () => channelOwner.diagnoseStreamRetention(channelItem) : undefined,
+        sourceOwner: channelOwner?.owner ?? null,
         isLive: channelItem !== null,
         duration: metadataDurationSec,
         position: isHistoryOwnedVideo
@@ -1417,17 +1460,47 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   const applyingSyncRef = useRef(false)
   const lastBroadcastSyncStatusRef = useRef<string | null>(null)
-  const syncPlayMode = isSyncPlayEnabled
+  const syncOwner = isSyncPlayEnabled ? recordingProfiles.getProfileOwnershipSnapshot() : null
+  const syncMedia = syncOwner?.profileId === profileId && entryProfileMatches && ownsExistingStream && !isRestricted
+    ? item?.ref : undefined
+  useLayoutEffect(() => {
+    if (!isSyncPlayEnabled) return
+    return () => {
+      syncPlayManager.leaveRoom()
+      lastBroadcastSyncStatusRef.current = null
+      applyingSyncRef.current = false
+    }
+  }, [isSyncPlayEnabled, syncMedia, profileId, syncOwner?.epoch, location.key])
+  const ownsSyncMedia = useCallback(() => {
+    if (!syncMedia || !recordingProfiles.isProfileOwnershipCurrent() || activeStream?.sourceAdmission?.() === false) return false
+    const now = recordingProfiles.getProfileOwnershipSnapshot()
+    return now?.profileId === profileId && now.epoch === syncOwner?.epoch
+  }, [syncMedia, profileId, syncOwner?.epoch, recordingProfiles, activeStream])
+  const pairedControls = usePairedPlayback(
+    syncMedia && syncOwner && !store.isKidsMode && !channelItem && !activeStream?.isLive &&
+    activeStream?.historyOwner?.ref === syncMedia && activeStream.historyOwner.profileId === profileId &&
+    playbackCtx.telemetryOwner && (item?.kind === 'movie' || item?.kind === 'episode') ? {
+      mediaRef: syncMedia, streamUrl: activeStream.streamUrl, stream: activeStream, attempt: playbackCtx.telemetryOwner,
+      serverEdition: () => mediaServerManager.pairedEdition(playbackCtx.mediaServerSourceEvidence),
+      route: location.key, profile: profileId, profileEpoch: syncOwner.epoch, videoRef,
+      admitted: () => ownsSyncMedia() && playbackCtx.telemetryReady === true &&
+        playbackCtx.telemetryStateCurrent === true && canSeek && abLoop.b === null,
+      play: playbackCtx.play, pause: playbackCtx.pause, seek: contextSeek,
+    } : null,
+  )
+  const ownsSyncRoom = useCallback(() => (
+    ownsSyncMedia() && syncPlayManager.getRoom()?.mediaRef === syncMedia
+  ), [ownsSyncMedia, syncMedia])
 
   const seek = useCallback((to: number) => {
     if (!canSeek || !videoRef.current?.seekable.length) return
     const target = Math.min(durationSec - 1, Math.max(0, to))
     contextSeek(target)
-    if (!applyingSyncRef.current && syncPlayMode && syncPlayManager.getRoom()) {
+    if (!applyingSyncRef.current && isSyncPlayEnabled && ownsSyncRoom()) {
       const stateStr = playback.state.status === 'playing' ? 'playing' : 'paused'
       syncPlayManager.sendAction('SEEK', target, stateStr)
     }
-  }, [canSeek, durationSec, contextSeek, syncPlayMode, playback.state.status, videoRef])
+  }, [canSeek, durationSec, contextSeek, isSyncPlayEnabled, ownsSyncRoom, playback.state.status, videoRef])
 
   const seekRef = useRef(seek)
   seekRef.current = seek
@@ -1439,6 +1512,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
   useEffect(() => {
     if (!isSyncPlayEnabled) return
     const unsub = syncPlayManager.onAction((action) => {
+      if (!ownsSyncRoom() || action.mediaRef !== syncMedia) return
       if (action.type !== 'PLAY' && action.type !== 'PAUSE' && action.type !== 'SEEK') return
       applyingSyncRef.current = true
       const drift = calculateClockDrift(
@@ -1460,16 +1534,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
       }, 150)
     })
     return unsub
-  }, [isSyncPlayEnabled, playbackCtx])
+  }, [isSyncPlayEnabled, playbackCtx, ownsSyncRoom, syncMedia])
 
   useEffect(() => {
-    if (!isSyncPlayEnabled || !syncPlayManager.getRoom() || applyingSyncRef.current) return
+    if (!isSyncPlayEnabled || !ownsSyncRoom() || applyingSyncRef.current) return
     const status = playback.state.status
     if (status !== 'playing' && status !== 'paused') return
     if (lastBroadcastSyncStatusRef.current === status) return
     lastBroadcastSyncStatusRef.current = status
     syncPlayManager.sendAction(status === 'playing' ? 'PLAY' : 'PAUSE', posRef.current, status)
-  }, [isSyncPlayEnabled, playback.state.status])
+  }, [isSyncPlayEnabled, playback.state.status, ownsSyncRoom])
 
   // Channel recall history recording
   useEffect(() => {
@@ -1502,24 +1576,29 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   const takeScreenshot = async () => {
     const video = videoRef.current
-    if (!video) return
+    const owner = feedbackOwner
+    const isCurrentOwner = () => liveFeedbackOwner.current === owner &&
+      !intentOwner.current.invalidated && entryProfileMatches && !isRestricted
+    if (!video || !isCurrentOwner()) return
     try {
       setShutterFlash(true)
       window.setTimeout(() => setShutterFlash(false), 200)
 
       const result = await captureVideoFrame(video)
+      if (!isCurrentOwner()) return
       const itemTitle = channelItem?.name || (item && 'title' in item ? (item as any).title : 'Stream')
       const filename = generateScreenshotFilename(itemTitle, pos)
 
       const copied = await copyFrameToClipboard(result.blob)
+      if (!isCurrentOwner()) return
       if (copied) {
         toast(`Frame copied to clipboard (${result.width}x${result.height})`)
       } else {
         downloadFrame(result.blob, filename)
-        toast(`Snapshot saved: ${filename}`)
+        toast(`Snapshot download requested: ${filename}`)
       }
     } catch {
-      toast('Could not capture frame from video')
+      if (isCurrentOwner()) toast('Could not capture frame from video')
     }
   }
 
@@ -1995,17 +2074,17 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
 
   // Channel stepping
   const channelList = store.channels
-  const currentChannelIndex = channelItem ? channelList.findIndex((c) => c.id === channelItem.id || c.memberIds?.includes(channelItem.id)) : -1
 
   const stepChannel = useCallback((delta: number) => {
-    if (currentChannelIndex < 0 || channelList.length === 0) return
-    const nextIndex = (currentChannelIndex + delta + channelList.length) % channelList.length
-    const nextChan = channelList[nextIndex]
+    if (!channelItem) return
+    const result = store.channelTuning.step(channelItem.id, delta < 0 ? -1 : 1)
+    const resolve = result.status === 'matched' ? store.captureChannelTune({ id: result.channel.id, sourceId: result.channel.sourceId }) : undefined
+    const nextChan = resolve?.()
     if (nextChan) {
       dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
-      navigate(`/watch/${encodeURIComponent(channelRef(nextChan.id))}`)
+      navigate(`/watch/${encodeURIComponent(channelRef(nextChan.id))}`, { state: { channelTuneToken: issueChannelTuneRoute(resolve!) } })
     }
-  }, [currentChannelIndex, channelList, navigate])
+  }, [channelItem, store, navigate])
 
   // OS Media Session Synchronization (MPRIS / SMTC / macOS Now Playing)
   useEffect(() => {
@@ -2100,11 +2179,16 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         return
       }
 
-      showControls()
       const t = e.target as HTMLElement | null
       if (t && (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable)) {
         if (e.key !== 'Escape') return
       }
+
+      // Let focused native controls, especially range inputs, complete their
+      // own keydown/change cycle before changing player HUD state. Dispatching
+      // SHOW_HUD here can rerender the overlay between Home and ArrowRight and
+      // lose the slider's real focus.
+      showControls()
 
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -2960,8 +3044,11 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           disabled={mosaicOpen || subtitleSearchOpen || syncPlayOpen || inactivityPromptOpen || castOpen}
           foregroundOwnsInput={controlHubOwnsChannelInput}
           onTune={(ch) => {
+            const resolve = store.captureChannelTune({ id: ch.id, sourceId: ch.sourceId })
+            const current = resolve()
+            if (!current) return
             dispatchOverlay({ type: 'OPEN_HUB', level: 'compact' })
-            navigate(`/watch/${encodeURIComponent(channelRef(ch.id))}`)
+            navigate(`/watch/${encodeURIComponent(channelRef(current.id))}`, { state: { channelTuneToken: issueChannelTuneRoute(resolve) } })
           }}
         />
       )}
@@ -3930,33 +4017,33 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
                         onSelect={() => {
                           const next = !dialogueBoost
                           setDialogueBoost(next)
-                          toast(next ? 'Dialogue Clarity Boost enabled' : 'Dialogue Clarity Boost disabled')
+                          toast(next ? 'Dialogue Clarity Boost requested' : 'Dialogue Clarity Boost preference disabled')
                           close()
                         }}
                       >
-                        Dialogue Boost {dialogueBoost ? '(Active)' : '(Off)'}
+                        Dialogue Boost {dialogueBoost ? `(${audioEnhancerApplicationLabel(dialogueBoost)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={nightMode}
                         onSelect={() => {
                           const next = !nightMode
                           setNightMode(next)
-                          toast(next ? 'Night Mode compression enabled' : 'Night Mode compression disabled')
+                          toast(next ? 'Night Mode compression requested' : 'Night Mode preference disabled')
                           close()
                         }}
                       >
-                        Night Mode {nightMode ? '(Active)' : '(Off)'}
+                        Night Mode {nightMode ? `(${audioEnhancerApplicationLabel(nightMode)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={autoLoudness}
                         onSelect={() => {
                           const next = !autoLoudness
                           setAutoLoudness(next)
-                          toast(next ? 'Auto-Loudness Normalization enabled' : 'Auto-Loudness disabled')
+                          toast(next ? 'Dynamic-range compression requested' : 'Dynamic-range compression preference disabled')
                           close()
                         }}
                       >
-                        Auto-Loudness (EBU R128) {autoLoudness ? '(Active)' : '(Off)'}
+                        Dynamic-range compression {autoLoudness ? `(${audioEnhancerApplicationLabel(autoLoudness)})` : '(Off)'}
                       </MenuOption>
                       <MenuOption
                         selected={eqPreset !== 'flat'}
@@ -4303,6 +4390,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
               pictureSettings={pictureSettings}
               onChangePictureSettings={(next) => setPictureSettings(next)}
               isAudioEnhancerEnabled={isAudioEnhancerEnabled}
+              audioEnhancerApplication={audioEnhancerApplication}
               audioTracks={
                 hasRealStream
                   ? playback.tracks.audio.map((t) => ({ id: t.id, label: t.label }))
@@ -5049,6 +5137,7 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
           <div className="force-dark cinema-portal-context"><SubtitleSearchModal
             open={subtitleSearchOpen}
             onClose={() => setSubtitleSearchOpen(false)}
+            mediaOwnerKey={feedbackOwner}
             mediaTitle={item?.kind === 'episode' ? (item.series && 'title' in item.series ? item.series.title : item.title) : item?.title || ''}
             season={item?.kind === 'episode' && item.item && 'season' in item.item ? (item.item as { season: number }).season : undefined}
             episode={item?.kind === 'episode' && item.item && 'episode' in item.item ? (item.item as { episode: number }).episode : undefined}
@@ -5058,14 +5147,21 @@ function PlayerScreen({ savedVideoItem, recordingVideoItem, catchupVideoItem }: 
         return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
       })()}
 
+      {pairedControls?.room && !syncPlayOpen && (
+        <button type="button" className="syncplay-session-indicator" onClick={() => setSyncPlayOpen(true)}>
+          {pairedControls.offline ? 'SyncPlay offline' : 'Paired SyncPlay'} · Manage
+        </button>
+      )}
       {/* SyncPlay Co-Watching Group Modal (portaled to body) */}
       {isSyncPlayEnabled && syncPlayOpen && (() => {
         const modal = (
           <div className="force-dark cinema-portal-context"><SyncPlayModal
             open={syncPlayOpen}
             onClose={() => setSyncPlayOpen(false)}
-            mediaRef={item?.ref || activeStream?.ref || ''}
-            mediaTitle={item?.title || activeStream?.title || ''}
+            paired={pairedControls}
+            mediaRef={syncMedia}
+            mediaTitle={syncMedia ? item?.title : undefined}
+            isMediaCurrent={ownsSyncMedia}
             currentPositionSec={pos}
             isPlaying={playback.state.status === 'playing'}
             onSeek={(targetSec) => seek(targetSec)}

@@ -193,6 +193,154 @@ describe('clientSyncManager', () => {
     expect(clientSyncManager.getState().error).toBeNull()
   })
 
+  const ownedLibrary = { favourites: ['movie:private'], watchlist: ['movie:owned'], watchProgress: [] }
+  const serverReply = (input: RequestInfo | URL, status = 200, library: unknown = ownedLibrary) => {
+    const personal = String(input).endsWith('/api/library')
+    return { ok: !personal || status === 200, status: personal ? status : 200,
+      json: async () => personal ? library : [] } as Response
+  }
+  async function syncOwnedLibrary() {
+    clientSyncManager.setServerConfig('https://192.0.2.1:5198', 'fixture-owner', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input)) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(true)
+    expect(clientSyncManager.getState().library).toEqual(ownedLibrary)
+  }
+
+  async function expectPersonalWritesBlocked() {
+    const requests = vi.fn().mockResolvedValue({ ok: true, status: 200 } as Response)
+    globalThis.fetch = requests
+    expect(await clientSyncManager.syncWatchProgress('movie:private', 'Fixture', 10, 100)).toBe(false)
+    expect(await clientSyncManager.removeWatchProgress('movie:private')).toBe(false)
+    expect(await clientSyncManager.toggleLibraryItem('mark_watched', 'movie:private')).toBe(false)
+    expect(requests).not.toHaveBeenCalled()
+  }
+
+  it('lets only the winning initial sync admit the paired owner and start events', async () => {
+    clientSyncManager.setServerConfig('https://192.0.2.1:5198', 'fixture-owner', 'AA'.repeat(32))
+    const streams = vi.fn()
+    vi.stubGlobal('EventSource', class {
+      constructor() { streams() }
+      close() {}
+    })
+    const waiting: Array<(response: Response) => void> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/api/info')) return { ok: true, json: async () => ({ appName: 'Kinora', version: '0.7.0', mode: 'server' }) } as Response
+      if (String(input).endsWith('/api/library')) return new Promise<Response>(resolve => waiting.push(resolve))
+      return serverReply(input)
+    }) as typeof fetch
+    try {
+      const opening = clientSyncManager.connect()
+      await vi.waitFor(() => expect(waiting).toHaveLength(1))
+      const retry = clientSyncManager.syncAll()
+      await vi.waitFor(() => expect(waiting).toHaveLength(2))
+      waiting[0]!(serverReply('/api/library'))
+      expect(await opening).toBe(false)
+      expect(clientSyncManager.getState()).toMatchObject({ status: 'syncing', library: null })
+      expect(streams).not.toHaveBeenCalled()
+      waiting[1]!(serverReply('/api/library'))
+      expect(await retry).toBe(true)
+      expect(clientSyncManager.getState()).toMatchObject({ status: 'connected', library: ownedLibrary })
+      expect(streams).toHaveBeenCalledTimes(1)
+    } finally {
+      clientSyncManager.disconnect()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('retains the library on playback-only refusal but retires a revoked pairing on a room request', async () => {
+    await syncOwnedLibrary()
+    const owner = clientSyncManager.getSyncPlayOwnerRevision()
+    const request = { action: 'capabilities' }
+    const refused = (status: number) => ({ ok: false, status, json: async () => ({ ok: false }) }) as Response
+    globalThis.fetch = vi.fn(async () => refused(403))
+    expect(await clientSyncManager.requestSyncPlay(request)).toMatchObject({ _httpStatus: 403 })
+    expect(clientSyncManager.getSyncPlayOwnerRevision()).toBe(owner)
+    expect(clientSyncManager.getState()).toMatchObject({ status: 'connected', library: ownedLibrary })
+    let reply!: (res: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>(resolve => { reply = resolve }))
+    const stale = clientSyncManager.requestSyncPlay(request)
+    clientSyncManager.disconnect()
+    await syncOwnedLibrary()
+    reply(refused(401))
+    expect(await stale).toBeNull()
+    expect(clientSyncManager.getState()).toMatchObject({ status: 'connected', library: ownedLibrary })
+    const current = clientSyncManager.getSyncPlayOwnerRevision()
+    globalThis.fetch = vi.fn(async () => refused(401))
+    expect(await clientSyncManager.requestSyncPlay(request)).toBeNull()
+    expect(clientSyncManager.getState()).toMatchObject({ status: 'error', authToken: null, library: null })
+    expect(clientSyncManager.getSyncPlayOwnerRevision()).toBeGreaterThan(current)
+    await expectPersonalWritesBlocked()
+  })
+
+  it.each([401, 403])('retires the paired owner on library denial %s, even with a held older successful read', async status => {
+    await syncOwnedLibrary()
+    tauriMock.isTauri.mockReturnValueOnce(true)
+    expect(clientSyncManager.canUsePairedSyncPlay()).toBe(true)
+    const revision = clientSyncManager.getSyncPlayOwnerRevision()
+    const events: number[] = []
+    const release = clientSyncManager.subscribe(() => events.push(clientSyncManager.getSyncPlayOwnerRevision()))
+    let done!: (res: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/api/library')
+      ? new Promise<Response>(resolve => { done = resolve }) : serverReply(input)) as typeof fetch
+    const old = clientSyncManager.syncAll()
+    try {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input, status)) as typeof fetch
+      expect(await clientSyncManager.syncAll()).toBe(false)
+      done(serverReply('/api/library'))
+      expect(await old).toBe(false)
+      expect(clientSyncManager.getState()).toMatchObject({ status: 'error', library: null, lastSyncTime: null })
+      expect(clientSyncManager.getState().error).toMatch(/profile|pair/i)
+      expect(clientSyncManager.getSyncPlayOwnerRevision()).toBeGreaterThan(revision)
+      expect(clientSyncManager.canUsePairedSyncPlay()).toBe(false)
+      expect(events.at(-1)).toBe(clientSyncManager.getSyncPlayOwnerRevision())
+      expect(clientSyncManager.getState().authToken).toBe(status === 401 ? null : 'fixture-owner')
+      await expectPersonalWritesBlocked()
+    } finally { release() }
+  })
+
+  it.each(['unavailable', 'malformed', 'network'])('withdraws the paired library on %s and ignores older decoded bytes until retry', async failure => {
+    await syncOwnedLibrary()
+    let release!: () => void
+    let started!: () => void
+    const decoding = new Promise<void>(resolve => { started = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/api/library')
+      ? { ok: true, status: 200, json: () => new Promise(resolve => { release = () => resolve(ownedLibrary); started() }) } as Response
+      : serverReply(input)) as typeof fetch
+    const old = clientSyncManager.syncAll()
+    await decoding
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (failure === 'network' && String(input).endsWith('/api/library')) throw Error('Authored transport failure')
+      return serverReply(input, failure === 'unavailable' ? 503 : 200, {})
+    }) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(false)
+    release()
+    expect(await old).toBe(false)
+    expect(clientSyncManager.getState()).toMatchObject({ status: 'connected', library: null })
+    expect(clientSyncManager.getState().error).toMatch(/incomplete|failed/i)
+    expect(await clientSyncManager.requestLibraryMembership('watchlist', 'movie:owned', false)).toBe('failed')
+    await expectPersonalWritesBlocked()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input)) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(true)
+    expect(clientSyncManager.getState().library).toEqual(ownedLibrary)
+  })
+
+  it('retires the library on a refused membership write, but not on a denial for a replaced connection', async () => {
+    await syncOwnedLibrary()
+    let finish!: (res: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>(resolve => { finish = resolve }))
+    const old = clientSyncManager.removeWatchProgress('movie:owned')
+    clientSyncManager.setServerConfig('https://192.0.2.2:5198', 'fixture-replacement', 'BB'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input)) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(true)
+    finish({ ok: false, status: 403 } as Response)
+    expect(await old).toBe(false)
+    expect(clientSyncManager.getState().status).toBe('connected')
+    expect(clientSyncManager.getState().library).toEqual(ownedLibrary)
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 403 } as Response))
+    expect(await clientSyncManager.requestLibraryMembership('watchlist', 'movie:owned', false)).toBe('stale')
+    expect(clientSyncManager.getState()).toMatchObject({ status: 'error', library: null })
+  })
+
   it('reports an incomplete initial sync instead of connecting successfully', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -296,6 +444,8 @@ describe('clientSyncManager', () => {
 
   it('syncs watch progress to remote server', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input)) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(true)
 
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
     globalThis.fetch = fetchSpy
@@ -312,6 +462,8 @@ describe('clientSyncManager', () => {
 
   it('toggles library items on remote server', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => serverReply(input)) as typeof fetch
+    expect(await clientSyncManager.syncAll()).toBe(true)
 
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response)
     globalThis.fetch = fetchSpy
@@ -435,17 +587,18 @@ describe('clientSyncManager', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
+  // Synthetic fixed-length fixture only; never use a real session credential here.
   it('opens and closes a proxied stream session on the server without exposing upstream URLs', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/test-session-fixture-00000000000/fedcba9876543210fedcba9876543210'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         ok: true,
         channelId: 'ch-1',
-        sessionKey: '0123456789abcdef0123456789abcdef',
-        proxyPath: '/api/stream/h/0123456789abcdef0123456789abcdef/fedcba9876543210fedcba9876543210',
+        sessionKey: 'test-session-fixture-00000000000',
+        proxyPath: '/api/stream/h/test-session-fixture-00000000000/fedcba9876543210fedcba9876543210',
         streamUrl: proxyUrl,
         format: 'hls',
       }),
@@ -454,7 +607,7 @@ describe('clientSyncManager', () => {
 
     const opened = await clientSyncManager.openServerStream('ch-1')
     expect(opened?.streamUrl).toBe(proxyUrl)
-    expect(opened?.sessionKey).toBe('0123456789abcdef0123456789abcdef')
+    expect(opened?.sessionKey).toBe('test-session-fixture-00000000000')
     expect(opened?.format).toBe('hls')
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://192.168.1.50:5198/api/stream/open',
@@ -470,12 +623,12 @@ describe('clientSyncManager', () => {
     const resolvedUrl = await clientSyncManager.resolveStreamUrl('ch-1')
     expect(resolvedUrl).toBe(proxyUrl)
 
-    await clientSyncManager.closeServerStream('0123456789abcdef0123456789abcdef')
+    await clientSyncManager.closeServerStream('test-session-fixture-00000000000')
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://192.168.1.50:5198/api/stream/close',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ sessionKey: '0123456789abcdef0123456789abcdef' }),
+        body: JSON.stringify({ sessionKey: 'test-session-fixture-00000000000' }),
       })
     )
   })
@@ -483,14 +636,14 @@ describe('clientSyncManager', () => {
   it('opens proxied media stream without exposing bearer tokens in browser artwork URLs', async () => {
     clientSyncManager.setServerConfig('https://192.168.1.50:5198', 'tok-abc', 'AA'.repeat(32))
 
-    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const proxyUrl = 'https://192.168.1.50:5198/api/stream/h/test-session-fixture-00000000000/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const fetchSpy = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         ok: true,
         mediaId: 'mov-1',
-        sessionKey: '0123456789abcdef0123456789abcdef',
-        proxyPath: '/api/stream/h/0123456789abcdef0123456789abcdef/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        sessionKey: 'test-session-fixture-00000000000',
+        proxyPath: '/api/stream/h/test-session-fixture-00000000000/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         streamUrl: proxyUrl,
         format: 'direct',
       }),

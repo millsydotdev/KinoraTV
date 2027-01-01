@@ -186,6 +186,84 @@ describe('DownloadsModal', () => {
     }
   })
 
+  it('reconciles a rejected pause acknowledgement as paused when native readback proves the effect', async () => {
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    const item = { ...mockItems[0]!, status: 'downloading' as const }
+    const paused = { ...item, status: 'paused' as const }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([item])
+      .mockResolvedValueOnce([paused])
+    vi.mocked(nativeModule.pauseDownload).mockRejectedValueOnce(new Error('synthetic checkpoint acknowledgement lost'))
+
+    try {
+      await act(async () => root.render(
+        <ProfileProvider>
+          <BackgroundTaskProvider>
+            <BackgroundTaskTrigger />
+            <DownloadsModal open onClose={() => {}} />
+          </BackgroundTaskProvider>
+        </ProfileProvider>,
+      ))
+      const pause = host.querySelector<HTMLButtonElement>('[aria-label="Pause Interstellar"]')!
+      await act(async () => pause.click())
+      await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve() })
+
+      expect(host.querySelector('.download-status-badge')?.textContent).toBe('Paused')
+      expect(host.querySelector('.downloads-modal [role="alert"]')).toBeNull()
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskCenter = host.querySelector('.ds-task-pop')!
+      expect(taskCenter.textContent).toContain('Pause download')
+      expect(taskCenter.textContent).toContain('Download paused.')
+      expect(taskCenter.textContent).not.toContain('Failed')
+      expect(taskCenter.textContent).not.toContain('Could not pause this download.')
+      expect(nativeModule.getDownloads).toHaveBeenCalledTimes(2)
+      expect(nativeModule.pauseDownload).toHaveBeenCalledWith(item.id)
+    } finally {
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
+  it('keeps a rejected pause acknowledgement unconfirmed when native readback is unavailable', async () => {
+    const oldReceipts = new Set(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!))
+    const item = { ...mockItems[0]!, status: 'downloading' as const }
+    vi.mocked(nativeModule.getDownloads)
+      .mockResolvedValueOnce([item])
+      .mockRejectedValueOnce(new Error('synthetic inventory readback unavailable'))
+    vi.mocked(nativeModule.pauseDownload).mockRejectedValueOnce(new Error('synthetic checkpoint acknowledgement lost'))
+
+    try {
+      await act(async () => root.render(
+        <ProfileProvider>
+          <BackgroundTaskProvider>
+            <BackgroundTaskTrigger />
+            <DownloadsModal open onClose={() => {}} />
+          </BackgroundTaskProvider>
+        </ProfileProvider>,
+      ))
+      const pause = host.querySelector<HTMLButtonElement>('[aria-label="Pause Interstellar"]')!
+      await act(async () => pause.click())
+      await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve() })
+
+      const modalError = host.querySelector('.downloads-modal [role="alert"]')?.textContent
+      expect(modalError).toContain('Pause could not be confirmed. Check the download’s current status before trying again.')
+      expect(host.textContent).toContain('Showing last checked status; files and progress are not currently verified.')
+      await act(async () => host.querySelector<HTMLButtonElement>('.ds-task-btn')!.click())
+      const taskCenter = host.querySelector('.ds-task-pop')!
+      expect(taskCenter.textContent).toContain('Not confirmed')
+      expect(taskCenter.textContent).toContain('The download outcome could not be checked. Open Downloads to check its current state.')
+      expect(taskCenter.textContent).not.toContain('Failed')
+      expect(taskCenter.textContent).not.toContain('Done')
+      expect(nativeModule.getDownloads).toHaveBeenCalledTimes(2)
+      expect(nativeModule.pauseDownload).toHaveBeenCalledWith(item.id)
+    } finally {
+      for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)) {
+        if (key.startsWith('kinora.task_receipt.v1.') && !oldReceipts.has(key)) localStorage.removeItem(key)
+      }
+    }
+  })
+
   it('reports real free download space and does not mistake a failed probe for a full disk', async () => {
     vi.mocked(nativeModule.getDownloadStorageCapacity)
       .mockResolvedValueOnce({ status: 'available', availableBytes: 0, totalBytes: 1024 })

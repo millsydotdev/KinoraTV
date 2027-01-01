@@ -10,6 +10,22 @@ export interface MusicHistoryEntry {
 
 export const musicHistoryStorageKey = (profileId: string) => `kinora.music_history.v1.${profileId}`
 
+// Music history is optional browser persistence. It must not make importing or
+// server-rendering a screen depend on the browser Storage global being present.
+// Access is also inside the try block because privacy modes may throw while
+// resolving the browser's localStorage getter.
+export function getMusicHistoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  try {
+    // Process globals can exist in newer Node versions. Only a browser window
+    // is an authority for profile-scoped history; never consult Node's global.
+    if (typeof window === 'undefined') return null
+    const storage = window.localStorage
+    return storage ?? null
+  } catch {
+    return null
+  }
+}
+
 const CREDENTIAL_QUERY = /(?:^|[?&])(?:api_?key|x-plex-token|x-emby-token|x-mediabrowser-token|token|access_token|authorization|auth|password|secret)=/i
 
 export function isPersistableMusicHistoryTrack(track: unknown): track is AudioTrackState {
@@ -54,9 +70,12 @@ export function sanitizeMusicHistoryTrack(track: AudioTrackState): AudioTrackSta
 }
 
 export function readMusicHistory(
-  storage: Pick<Storage, 'getItem'>,
+  storage: Pick<Storage, 'getItem'> | null,
   profileId: string,
 ): { raw: string | null; entries: MusicHistoryEntry[]; unavailable: boolean } {
+  // On the server there is no browser history to read. Treat that as an empty
+  // initial projection; browser reads keep their existing validation behavior.
+  if (!storage) return { raw: null, entries: [], unavailable: typeof window !== 'undefined' }
   try {
     const raw = storage.getItem(musicHistoryStorageKey(profileId))
     if (raw === null) return { raw: null, entries: [], unavailable: false }
@@ -110,10 +129,11 @@ export function recordMusicHistoryEntry(
 }
 
 export function writeMusicHistory(
-  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null,
   profileId: string,
   entries: readonly MusicHistoryEntry[],
 ): boolean {
+  if (!storage) return false
   try {
     const key = musicHistoryStorageKey(profileId)
     const raw = JSON.stringify(entries.slice(0, MAX_MUSIC_HISTORY))

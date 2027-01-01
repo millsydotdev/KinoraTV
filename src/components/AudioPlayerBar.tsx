@@ -7,7 +7,7 @@ import { mediaServerManager, parseMediaServerMusicStreamRef } from '../lib/media
 import { MediaServerCatalogueAccessError } from '../lib/mediaServer/transport'
 import { attachHlsMedia } from '../lib/playback'
 import { attachDashAudio, isDashAudioManifest, isLocalDashPreview } from '../lib/dashAudio'
-import { clearMediaSessionPositionState, updateMediaSessionPositionState } from '../lib/mediaSession'
+import { clearMediaSessionPositionState, registerMediaSessionHandlers, updateMediaSessionPositionState } from '../lib/mediaSession'
 import { useUniversalPlayback } from '../state/playbackContext'
 import { useOptionalUIState } from '../state/uiState'
 import { Icon } from './Icon'
@@ -21,6 +21,7 @@ import { getEpisodePlaybackProgress, saveEpisodePlaybackProgress } from '../stat
 import { isAudiobookPositionSeekable } from '../lib/audiobookBookmarks'
 import { useAudioTrackArtwork } from '../lib/audioTrackArtwork'
 import { OPEN_AUDIO_NOW_PLAYING, type AudioNowPlayingRequest } from '../lib/audioNowPlaying'
+import { restoreRouteFocus } from '../lib/remoteNav'
 import './AudioPlayerBar.css'
 
 const AUDIO_OPEN_FALLBACK = 'Stream playback unavailable or blocked by network.'
@@ -698,6 +699,7 @@ export function AudioPlayerBar({
         return
       }
     }
+    let unregisterMediaSession = () => {}
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
@@ -707,31 +709,34 @@ export function AudioPlayerBar({
         })
       }
       ms.playbackState = isPlaying ? 'playing' : 'paused'
-      ms.setActionHandler('play', () => {
-        if (ownsAudioAction() && !playIntentRef.current) transportToggleRef.current()
+      unregisterMediaSession = registerMediaSessionHandlers({
+        onPlay: () => {
+          if (ownsAudioAction() && !playIntentRef.current) transportToggleRef.current()
+        },
+        onPause: () => {
+          if (ownsAudioAction() && playIntentRef.current) transportToggleRef.current()
+        },
+        onPreviousTrack: canPlayPrevious || track.mediaType !== 'radio' ? () => { if (ownsAudioAction()) handlePrevious() } : undefined,
+        onNextTrack: queue.length > 0 && onPlayNext ? () => { if (ownsAudioAction()) onPlayNext() } : undefined,
+        onSeekBackward: track.mediaType !== 'radio' ? (offset) => seekRelative(-1, offset) : undefined,
+        onSeekForward: track.mediaType !== 'radio' ? (offset) => seekRelative(1, offset) : undefined,
+        onSeekTo: track.mediaType !== 'radio' ? (time) => {
+          if (ownsAudioAction()) handleSeek(time)
+        } : undefined,
+        seekBackwardFallbackSec: 15,
+        seekForwardFallbackSec: 30,
+      }, () => {
+        try {
+          ms.metadata = null
+          ms.playbackState = 'none'
+        } catch {}
       })
-      ms.setActionHandler('pause', () => {
-        if (ownsAudioAction() && playIntentRef.current) transportToggleRef.current()
-      })
-      ms.setActionHandler('previoustrack', canPlayPrevious || track.mediaType !== 'radio' ? () => { if (ownsAudioAction()) handlePrevious() } : null)
-      ms.setActionHandler('nexttrack', queue.length > 0 && onPlayNext ? () => { if (ownsAudioAction()) onPlayNext() } : null)
-      ms.setActionHandler('seekbackward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(-1, seekOffset) : null)
-      ms.setActionHandler('seekforward', track.mediaType !== 'radio' ? ({ seekOffset }) => seekRelative(1, seekOffset) : null)
-      ms.setActionHandler('seekto', track.mediaType !== 'radio' ? (details) => {
-        if (ownsAudioAction() && typeof details.seekTime === 'number') handleSeek(details.seekTime)
-      } : null)
     } catch {
       // Safe ignore on platforms without full MediaSession support
     }
     return () => {
       ownsRelativeSeek = false
-      try {
-        ms.metadata = null
-        ms.playbackState = 'none'
-      } catch {}
-      for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
-        try { ms.setActionHandler(action, null) } catch {}
-      }
+      unregisterMediaSession()
     }
   }, [track, profileId, isPlaying, canPlayPrevious, queue.length, onPlayNext, handlePrevious])
 
@@ -1172,7 +1177,7 @@ export function AudioPlayerBar({
           if (opened) {
             if (opened.session > 0) sessionRef.current = opened.session
             src = opened.url
-            transport = opened.format ?? (transport === 'dash' ? 'dash' : 'direct')
+            transport = opened.format ?? transport
             directAudioBridge = native && /\bLinux\b/i.test(navigator.userAgent) && opened.format === 'direct'
               && (currentTrack.mediaType === 'podcast' || currentTrack.mediaType === 'audiobook' || (currentTrack.mediaType === 'music' && !localTrack))
           }
@@ -1576,7 +1581,15 @@ export function AudioPlayerBar({
       nowPlayingFocusFrame.current = null
       const opener = preferCompact ? visibleNowPlayingOpener(compact, page) : visibleNowPlayingOpener(page, compact)
       const active = document.activeElement
-      if (!opener || (active?.isConnected && active !== opener && active !== document.body && active !== document.documentElement)) return
+      if (!opener) {
+        // The route that opened Now Playing may have unmounted while the shared
+        // player stayed open. Return focus to the current route in that case.
+        if (!active?.isConnected || active === document.body || active === document.documentElement) {
+          restoreRouteFocus(window.location.pathname, { revealFallback: false })
+        }
+        return
+      }
+      if (active?.isConnected && active !== opener && active !== document.body && active !== document.documentElement) return
       opener.focus({ preventScroll: true })
     })
   }

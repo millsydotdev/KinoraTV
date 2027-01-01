@@ -15,6 +15,8 @@ import { PodcastsScreen } from './PodcastsScreen'
 import { BooksScreen } from './BooksScreen'
 import { MusicScreen } from './MusicScreen'
 import { RadioScreen } from './RadioScreen'
+import { GamepadController } from '../lib/gamepadNav'
+import { setConnectedGamepadsSnapshot } from '../lib/inputManager'
 import { Setup } from './Setup'
 import { AddSource, Sources } from './Sources'
 
@@ -105,7 +107,7 @@ function SetupTestNavigation() {
 const settle = async (rounds = 10) => { for (let i = 0; i < rounds; i++) await act(async () => { await Promise.resolve() }) }
 function SetupConcurrentSourceProbe() {
   const store = useStore()
-  return <button type="button" onClick={() => store.addPlaylist({
+  return <button type="button" data-setup-draft={Object.values(store.setupDraft).some(Boolean) ? 'present' : 'empty'} onClick={() => store.addPlaylist({
     name: 'Concurrent Owned', origin: 'file', url: null, label: 'concurrent-owned.m3u',
   }, report)}>Fixture add unrelated playlist</button>
 }
@@ -208,6 +210,94 @@ describe('a new user', () => {
     await click('Advanced Setup')
 
     expect(document.activeElement).toBe(document.getElementById('setup-studio-title'))
+  })
+
+  it('keeps a focused setup field visible on window and visual viewport resize without rotating', async () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+    const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 360, width: 390, scale: 1 })
+    const windowAdd = vi.spyOn(window, 'addEventListener')
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+    try {
+      await mount('/setup')
+      await click('TV')
+      await click('Easy Setup')
+      const field = document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/channels.m3u"]')!
+      field.focus()
+      const scrollIntoView = vi.fn()
+      field.scrollIntoView = scrollIntoView
+      const windowRemove = vi.spyOn(window, 'removeEventListener')
+      const resizeHandlers = windowAdd.mock.calls
+        .filter(([type]) => type === 'resize')
+        .map(([, handler]) => handler)
+      vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({
+        x: 0, y: 420, top: 420, right: 300, bottom: 460, left: 0, width: 300, height: 40,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+
+      await act(async () => {
+        viewport.height = 250
+        viewport.dispatchEvent(new Event('resize'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+
+      expect(document.activeElement).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+      const mountedRoot = root
+      await act(async () => mountedRoot.unmount())
+      root = createRoot(document.createElement('div'))
+      expect(resizeHandlers.length).toBeGreaterThan(0)
+      expect(resizeHandlers.some((handler) => windowRemove.mock.calls.some(([type, removed]) => type === 'resize' && removed === handler))).toBe(true)
+      windowRemove.mockRestore()
+      windowAdd.mockRestore()
+    } finally {
+      if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth)
+      else Reflect.deleteProperty(window, 'innerWidth')
+      if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport)
+      else Reflect.deleteProperty(window, 'visualViewport')
+    }
+  })
+
+  it('keeps a focused setup field visible when the mobile visual viewport scrolls without rotating', async () => {
+    const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+    const originalViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 360, width: 390, scale: 1 })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+    try {
+      await mount('/setup')
+      await click('TV')
+      await click('Easy Setup')
+      const field = document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/channels.m3u"]')!
+      field.focus()
+      const scrollIntoView = vi.fn()
+      field.scrollIntoView = scrollIntoView
+      vi.spyOn(field, 'getBoundingClientRect').mockReturnValue({
+        x: 0, y: 420, top: 420, right: 300, bottom: 460, left: 0, width: 300, height: 40,
+        toJSON: () => ({}),
+      })
+
+      await act(async () => {
+        viewport.offsetTop = 500
+        viewport.dispatchEvent(new Event('scroll'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))
+      })
+
+      expect(document.activeElement).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' })
+    } finally {
+      if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth)
+      else Reflect.deleteProperty(window, 'innerWidth')
+      if (originalViewport) Object.defineProperty(window, 'visualViewport', originalViewport)
+      else Reflect.deleteProperty(window, 'visualViewport')
+    }
   })
 
   it('puts paths before optional interests on a phone and restores desktop order on resize', async () => {
@@ -346,6 +436,7 @@ describe('a new user', () => {
     const writes=native.saveSources.mock.calls.length
     const busyButton=[...document.querySelectorAll<HTMLButtonElement>('.setup-row')].find(el=>el.textContent?.includes('United States'))
     expect(busyButton?.disabled).toBe(true)
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Adding selected playlist...')
     native.loadSources.mockResolvedValueOnce({...native.saveSources.mock.calls.at(-1)![3],notice:null})
     await act(async()=>reject(new Error('Authored storage refusal')));await settle()
     expect(text()).toContain('Kinora read the playlist but could not save it')
@@ -413,6 +504,7 @@ describe('a new user', () => {
     await click('Easy Setup')
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/old-index')
     await click('Load Source Index')
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Reading source index...')
     await setInput('input[placeholder*="github.com"]', 'https://github.com/example-org/new-index')
 
     await act(async () => { finishIndex(sampleIndex); await Promise.resolve() })
@@ -763,6 +855,52 @@ describe('a new user', () => {
     expect(native.fetchGuide).not.toHaveBeenCalled()
   })
 
+  it.each(['playlist', 'guide'])('retires an old %s busy indicator across a same-turn profile round trip', async kind => {
+    seedProfileRegistryFixture('second')
+    const guide = kind === 'guide'
+    const fetch = guide ? native.fetchGuide : native.fetchPlaylist
+    let releaseOld!: () => void
+    let releaseNew!: () => void
+    fetch.mockReturnValueOnce(new Promise(resolve => { releaseOld = () => resolve(null) }))
+      .mockReturnValueOnce(new Promise(resolve => { releaseNew = () => resolve(null) }))
+    await mount('/setup', true)
+    try {
+      await click('TV')
+      await click('Easy Setup')
+      if (guide) await click('Skip this step')
+      const input = guide ? 'input[placeholder*="epg.xml.gz"]' : 'input[placeholder*="channels.m3u"]'
+      const address = guide ? 'https://fixture.invalid/guide.xml.gz' : 'https://fixture.invalid/channel.m3u'
+      const add = guide ? 'Add XMLTV Guide' : 'Add Playlist'
+      const pending = guide ? 'Reading guide...' : 'Adding playlist...'
+      await setInput(input, address)
+      await click(add)
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(text()).toContain(pending)
+      expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain(pending)
+      const epoch = profileControls!.getProfileOwnershipSnapshot()!.epoch
+      await act(async () => {
+        profileControls!.switchProfile('second')
+        expect(profileControls!.getProfileOwnershipSnapshot()?.profileId).toBe('second')
+        profileControls!.switchProfile('default')
+      })
+      expect(profileControls!.activeProfile.id).toBe('default')
+      expect(profileControls!.getProfileOwnershipSnapshot()!.epoch).toBeGreaterThan(epoch)
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(address)
+      expect(text()).not.toContain(pending)
+      await click(add)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await act(async () => releaseOld())
+      expect(text()).toContain(pending)
+      expect(text()).not.toContain('needs the Kinora desktop app')
+      await act(async () => releaseNew())
+      expect(text()).not.toContain(pending)
+      expect(text()).toContain(add)
+      expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2')!).pendingOperations).toEqual([])
+    } finally {
+      await act(async () => { releaseOld(); releaseNew() })
+    }
+  })
+
   it('does not let a pending guide import move the next profile through Setup', async () => {
     let finishGuide = () => {}
     native.fetchGuide.mockImplementationOnce(() => new Promise((resolve) => {
@@ -775,6 +913,7 @@ describe('a new user', () => {
     await setInput('input[placeholder*="epg.xml.gz"]', 'https://epg.example.com/guide.xml.gz')
     await click('Add XMLTV Guide')
     expect(text()).toContain('Reading guide...')
+    expect(document.querySelector('[aria-labelledby="setup-title"] [role="status"]')?.textContent).toContain('Reading guide...')
 
     let nextProfileId = ''
     await act(async () => { nextProfileId = profileControls!.addProfile('Kids', true).id })
@@ -1129,6 +1268,134 @@ describe('a new user', () => {
     expect(localStorage.getItem('kinora.onboarding.v2')).not.toContain('primary-only')
   })
 
+  it.each([
+    ['Cancel setup', 'cancelled'],
+    ['Set up later', 'deferred'],
+    ['Go to Home', 'completed'],
+    ['Save and leave', 'paused'],
+    ['Reset setup progress', 'not_started'],
+    ['Retry reset', 'not_started'],
+  ] as const)('retires only the current private draft after confirmed recovery of %s', async (action, status) => {
+    seedProfileRegistryFixture('second')
+    await mount('/setup', true, true)
+    const key = 'kinora.onboarding.v2'
+    const input = 'input[placeholder*="channels.m3u"]'
+    const draft = () => document.querySelector('[data-setup-draft]')?.getAttribute('data-setup-draft')
+    const enter = async (owner: string) => {
+      await click('TV')
+      await click('Easy Setup')
+      await setInput(input, `https://fixture.invalid/channels.m3u?draft=${owner}`)
+      expect(draft()).toBe('present')
+    }
+    const switchTo = async (id: string) => {
+      await act(async () => { profileControls!.switchProfile(id) })
+      await settle()
+      expect(profileControls!.activeProfile.id).toBe(id)
+    }
+    if (status === 'cancelled') {
+      await switchTo('second')
+      await enter('second')
+      await switchTo('default')
+      expect(draft()).toBe('empty')
+    }
+    await enter('default')
+    if (status === 'deferred') await click('Back')
+    if (status === 'completed') {
+      await click('Skip this step')
+      await click('Skip guide')
+      await click('Continue setup')
+      await click('Continue without configuring')
+    }
+    const before = localStorage.getItem(key)
+    const write = localStorage.setItem.bind(localStorage)
+    let silent = false
+    const refusal = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) return write(name, value)
+      if (!silent) throw new Error('Fixture storage unavailable')
+    })
+    try {
+      await click(status === 'not_started' ? 'Cancel setup' : action)
+      expect(text()).toContain('Setup needs attention')
+      expect(draft()).toBe('present')
+      if (action === 'Retry reset') await click('Reset setup progress')
+      // Retain the ordinary thrown refusal for terminal cases so the
+      // original implementation reaches the stale-draft assertion.
+      silent = status === 'paused' || action === 'Retry reset'
+      await click('Retry saving progress')
+      expect(text()).toContain('Setup needs attention')
+      expect(localStorage.getItem(key)).toBe(before)
+      expect(draft()).toBe('present')
+    } finally {
+      refusal.mockRestore()
+    }
+    await click(action === 'Reset setup progress' ? action : 'Retry saving progress')
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ status, persistence: 'durable' })
+    expect(localStorage.getItem(key)).not.toContain('fixture.invalid')
+    expect(draft()).toBe(status === 'paused' ? 'present' : 'empty')
+    if (status === 'cancelled' || status === 'paused') {
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(status === 'paused' ? 'https://fixture.invalid/channels.m3u?draft=default' : '')
+    }
+    if (status === 'cancelled') {
+      await switchTo('second')
+      expect(document.querySelector<HTMLInputElement>(input)!.value).toBe('https://fixture.invalid/channels.m3u?draft=second')
+      expect(localStorage.getItem(key + '.second')).not.toContain('fixture.invalid')
+    }
+  })
+
+  it.each([
+    ['Cancel setup', 'cancelled', 'ignored write'],
+    ['Cancel setup', 'cancelled', 'denied readback'],
+    ['Save and leave', 'paused', 'ignored write'],
+    ['Save and leave', 'paused', 'denied readback'],
+  ] as const)('keeps Setup and its draft on an unconfirmed first %s (%s, %s)', async (action, status, failure) => {
+    await mount('/setup', true, true)
+    await click('TV')
+    await click('Easy Setup')
+    const input = 'input[placeholder*="channels.m3u"]'
+    const url = 'https://fixture.invalid/channels.m3u?draft=first'
+    await setInput(input, url)
+    const key = 'kinora.onboarding.v2'
+    const draft = () => document.querySelector('[data-setup-draft]')?.getAttribute('data-setup-draft')
+    const read = localStorage.getItem.bind(localStorage)
+    const write = localStorage.setItem.bind(localStorage)
+    const before = read(key)
+    expect(JSON.parse(before!).status).toBe('in_progress')
+    expect(draft()).toBe('present')
+    let attempted = false
+    let checked = false
+    const writer = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name !== key) return write(name, value)
+      attempted = true
+      if (failure === 'denied readback') write(name, value)
+    })
+    const reader = vi.spyOn(localStorage, 'getItem').mockImplementation((name) => {
+      if (name === key && attempted) {
+        checked = true
+        if (failure === 'denied readback') throw new Error('Fixture checkpoint unavailable')
+      }
+      return read(name)
+    })
+    try {
+      await click(action)
+      expect(attempted).toBe(true)
+      expect(checked).toBe(true)
+      expect(document.querySelector('#setup-recovery-title')?.textContent).toBe('Setup needs attention')
+      expect(draft()).toBe('present')
+      if (failure === 'ignored write') expect(read(key)).toBe(before)
+      else expect(JSON.parse(read(key)!).status).toBe(status)
+      expect(read(key)).not.toContain('fixture.invalid')
+    } finally {
+      reader.mockRestore()
+      writer.mockRestore()
+    }
+    await click('Retry saving progress')
+    expect(document.querySelector('#setup-recovery-title')).toBeNull()
+    expect(JSON.parse(read(key)!)).toMatchObject({ status, persistence: 'durable', recoveryIssue: null })
+    expect(read(key)).not.toContain('fixture.invalid')
+    expect(draft()).toBe(status === 'paused' ? 'present' : 'empty')
+    expect(document.querySelector<HTMLInputElement>(input)!.value).toBe(status === 'paused' ? url : '')
+  })
+
   it('stays in Setup recovery when saving before leave fails', async () => {
     await mount('/setup')
     await click('Easy Setup')
@@ -1151,6 +1418,46 @@ describe('a new user', () => {
     expect(document.activeElement?.textContent).toBe('Make Kinora yours')
     expect(JSON.parse(localStorage.getItem('kinora.onboarding.v2') ?? '{}')).toMatchObject({ status: 'paused', step: 'appearance' })
   }, 15_000)
+
+  it.each(['Retry saving progress', 'Reset setup progress'])('explains a changed migration checkpoint on %s without offering to overwrite it', async (action) => {
+    const key = 'kinora.onboarding.v2'
+    localStorage.setItem('kinora.setup.v1', '{"done":true}')
+    const write = localStorage.setItem.bind(localStorage)
+    const dropped = vi.spyOn(localStorage, 'setItem').mockImplementation((name, raw) => {
+      if (name !== key) write(name, raw)
+    })
+    try {
+      await mount('/setup')
+      expect(text()).toContain('Retry saving progress')
+    } finally { dropped.mockRestore() }
+    const newer = JSON.stringify({version:2, status:'paused', path:'easy', step:'guide'})
+    localStorage.setItem(key, newer)
+    await click(action)
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Setup progress changed elsewhere')
+    expect(text()).not.toContain('Retry saving progress')
+    expect(text()).not.toContain('Reset setup progress')
+    expect(localStorage.getItem(key)).toBe(newer)
+  })
+
+  it.each(['Retry saving progress', 'Reset setup progress', 'repaired record'])('does not overwrite a newer checkpoint on %s after recovery opens', async (action) => {
+    const key = 'kinora.onboarding.v2'
+    if (action === 'repaired record') localStorage.setItem(key, '{corrupt')
+    await mount('/setup')
+    if (action !== 'repaired record') {
+      const write = localStorage.setItem.bind(localStorage)
+      const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((name, raw) => {
+        if (name !== key) write(name, raw)
+      })
+      try { await click('Set up later') } finally { blocked.mockRestore() }
+      expect(text()).toContain('Retry saving progress')
+    }
+    const newer = JSON.stringify({version:2, status:'paused', path:'advanced', step:'books'})
+    localStorage.setItem(key, newer)
+    await click(action === 'repaired record' ? 'Reset setup progress' : action)
+    expect(localStorage.getItem(key)).toBe(newer)
+    expect(text()).toContain('Setup progress changed elsewhere')
+    expect(text()).not.toContain('Reset setup progress')
+  })
 
   it('stays in Setup recovery when deferring Setup fails', async () => {
     await mount('/setup')
@@ -1636,6 +1943,34 @@ describe('a new user', () => {
       media.mockRestore()
     }
   }, 20_000)
+
+  it('reports a blocked gamepad check separately from an empty result and recovers without an extra probe', async () => {
+    const old = Object.getOwnPropertyDescriptor(navigator, 'getGamepads')
+    const getPads = vi.fn().mockImplementationOnce(() => { throw new DOMException('private detail', 'SecurityError') })
+      .mockReturnValueOnce([]).mockReturnValueOnce([{ connected: true, index: 0, id: 'Xbox', axes: [], buttons: [] }])
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getPads })
+    const controller = new GamepadController({ onAction: vi.fn() })
+    localStorage.setItem('kinora.onboarding.v2', JSON.stringify({
+      version: 2, status: 'in_progress', path: 'advanced', step: 'devices', interests: [],
+      startedAt: 1, updatedAt: 1, completedAt: null, legacyConfigured: false,
+    }))
+    try {
+      controller.syncConnectedSnapshot()
+      await mount('/setup')
+      expect(getPads).toHaveBeenCalledTimes(1)
+      expect(text()).toContain('Controller detection could not be checked')
+      expect(text()).not.toMatch(/private detail|has not detected a controller/)
+      act(() => { controller.syncConnectedSnapshot() })
+      expect(text()).toContain('has not detected a controller')
+      act(() => { controller.syncConnectedSnapshot() })
+      expect(text()).toContain('1 controller detected')
+      expect(getPads).toHaveBeenCalledTimes(3)
+    } finally {
+      act(() => setConnectedGamepadsSnapshot([]))
+      if (old) Object.defineProperty(navigator, 'getGamepads', old)
+      else Reflect.deleteProperty(navigator, 'getGamepads')
+    }
+  })
 
   it('presents truthful capability-gated Devices and controls setup without auto-probing', async () => {
     localStorage.setItem('kinora.onboarding.v2', JSON.stringify({

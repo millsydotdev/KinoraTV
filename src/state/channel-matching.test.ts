@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { catchupRef } from '../data/refs'
 import type { Channel, Programme } from '../data/types'
 import type { GuideMatch } from './guides'
-import { canonicalTvgId, combineChannels } from './channel-matching'
+import { canonicalTvgId, combineChannels, projectGuideChannels } from './channel-matching'
 import type { PlaylistSource } from './playlists'
 import { getCatchupWatchRef } from '../lib/xtreamCatchup'
 
@@ -26,6 +26,48 @@ const sources = [
 ] as PlaylistSource[]
 
 describe('automatic channel matching', () => {
+  it('preserves a merged owner for Guide-only changes without admitting replaced or ambiguous inputs', () => {
+    const one = channel('pl-uk', 'first', 'one.uk')
+    const peer = channel('pl-world', 'peer', 'one.uk')
+    const other = channel('pl-world', 'other', 'other.uk')
+    const raw = [one, peer, other]
+    const before = projectGuideChannels(raw, sources, new Map())
+    expect(before.rows[0]?.memberIds).toEqual([one.id, peer.id])
+    const matches = new Map<string, GuideMatch>([[other.id, { state: 'matched', guide: 'gd-uk', channel: 'other.uk', manual: false }]])
+    expect(projectGuideChannels(raw, sources, matches, before)).toBe(before)
+    expect(projectGuideChannels([...raw], sources, matches, before).rows[0]).not.toBe(before.rows[0])
+    expect(projectGuideChannels(raw, [...sources], matches, before).rows[0]).not.toBe(before.rows[0])
+    const duplicated = [one, { ...peer, id: one.id }]
+    const unsafe = projectGuideChannels(duplicated, sources, new Map())
+    expect(projectGuideChannels(duplicated, sources, new Map(), unsafe)).not.toBe(unsafe)
+  })
+
+  it('invalidates a resolved Guide identity change even when the row members stay the same', () => {
+    const one = channel('pl-uk', 'one', 'one.uk')
+    const raw = [one]
+    const initial = projectGuideChannels(raw, sources, new Map())
+    const firstMatch = new Map<string, GuideMatch>([[one.id, {
+      state: 'matched', guide: 'gd-uk', channel: 'One.uk (original)', manual: false,
+    }]])
+    const afterFirstMatch = projectGuideChannels(raw, sources, firstMatch, initial)
+    expect(afterFirstMatch).toBe(initial)
+
+    // StoreProvider refreshes the comparison baseline even when it retains the
+    // row projection, so a later changed binding is compared with this match.
+    const baseline = { ...afterFirstMatch, matches: firstMatch }
+    const changedMatch = new Map<string, GuideMatch>([[one.id, {
+      state: 'matched', guide: 'gd-uk', channel: 'One.uk (updated)', manual: false,
+    }]])
+    const afterChangedMatch = projectGuideChannels(raw, sources, changedMatch, baseline)
+    expect(afterChangedMatch).not.toBe(baseline)
+    expect(afterChangedMatch.rows).not.toBe(baseline.rows)
+    expect(afterChangedMatch.rows[0]).toBe(one)
+
+    const lostMatch = projectGuideChannels(raw, sources, new Map(), afterChangedMatch)
+    expect(lostMatch).not.toBe(afterChangedMatch)
+    expect(lostMatch.rows).not.toBe(afterChangedMatch.rows)
+  })
+
   it('keeps the archive provider source when a preferred playlist channel is combined with Xtream', () => {
     const playlist = channel('pl-uk', 'bbc', 'bbc.one.uk', 'BBC One')
     const xtream = {

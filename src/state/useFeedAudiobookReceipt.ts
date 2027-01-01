@@ -27,5 +27,13 @@ export function useFeedAudiobookReceipt(profileId:string,enabled=true){
     try {receipt=readFeedAudiobookReceipt(localStorage,profileId)}
     catch {receipt={status:'unavailable'}}
   }
-  return {receipt,refresh}
+  const current=()=>{
+    if(!enabled||receipt.status!=='ready')return false
+    try{
+      const latest=readFeedAudiobookReceipt(localStorage,profileId)
+      return latest.status==='ready'&&latest.raw===receipt.raw
+    }
+    catch{return false}
+  }
+  return {receipt,refresh,current}
 }

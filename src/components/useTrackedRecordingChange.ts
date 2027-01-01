@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
-import type { Recording } from '../lib/native'
-import type { TaskReceiptKind } from '../lib/taskReceipts'
+import type { Recording, SeriesRule } from '../lib/native'
+import { TASK_RECEIPT_LABELS, type TaskReceiptKind } from '../lib/taskReceipts'
 import { useProfiles } from '../state/profiles'
 import { recordingCaptureFeedback, type RecordingCaptureReceipt } from '../lib/recordingCaptureFeedback'
 import { useBackgroundTasks } from './BackgroundTaskCenter'
@@ -14,8 +14,13 @@ type RecordingExpectation = {
   captureExpected?: Recording
 }
 const statuses = { start: 'recording', schedule: 'scheduled', stop: 'completed', cancel: 'cancelled' } as const
-const names = { start: 'Start recording', schedule: 'Schedule recording', stop: 'Stop recording', cancel: 'Cancel scheduled recording' } as const
-const receiptKinds = { start: 'recording-start', schedule: 'recording-schedule', stop: 'recording-stop', cancel: 'recording-cancel' } as const satisfies Record<RecordingExpectation['action'], TaskReceiptKind>
+type RuleExpectation = { action: 'save-rule' | 'delete-rule'; rule: SeriesRule }
+const receiptKinds = {
+  start: 'recording-start', schedule: 'recording-schedule', stop: 'recording-stop', cancel: 'recording-cancel',
+  'save-rule': 'recording-rule-save', 'delete-rule': 'recording-rule-delete',
+} as const satisfies Record<RecordingExpectation['action'] | RuleExpectation['action'], TaskReceiptKind>
+const ruleFields = ['id', 'createdAt', 'title', 'channelId', 'isActive', 'recordType',
+  'paddingStartMins', 'paddingEndMins', 'retentionDays', 'keepMaxEpisodes'] as const satisfies readonly (keyof SeriesRule)[]
 const results = { start: 'Recorder reports capture in progress.', schedule: 'Recording scheduled.', stop: 'Capture stopped.', cancel: 'Scheduled recording cancelled.' } as const
 
 /** Connect one user action to one authoritative DVR response, never to another programme or profile. */
@@ -28,7 +33,7 @@ export function useTrackedRecordingChange(profileId: string) {
   const epoch = profiles.getProfileOwnershipSnapshot()?.epoch
   useLayoutEffect(() => () => { lifetime.current++ }, [profileId, epoch, profiles.activeProfile.createdAt])
 
-  return useCallback(async (target: RecordingExpectation, action: () => Promise<Recording | RecordingCaptureReceipt | void>) => {
+  return useCallback(async (target: RecordingExpectation | RuleExpectation, action: () => Promise<Recording | RecordingCaptureReceipt | SeriesRule | void>) => {
     const view = lifetime.current
     const owner = latest.current
     const expected = owner.getProfileOwnershipSnapshot()
@@ -41,11 +46,17 @@ export function useTrackedRecordingChange(profileId: string) {
         && snapshot?.profileId === expected?.profileId && snapshot?.epoch === expected?.epoch
     }
     if (!isCurrent()) return { ok: false as const, message: 'Recording request ownership unavailable.', error: null, isCurrent }
-    const task = startTask(names[target.action], 'Waiting for the recorder…', undefined, 'profile', receiptKinds[target.action])
-    let report: Recording | RecordingCaptureReceipt | void
+    const kind = receiptKinds[target.action]
+    const task = startTask(TASK_RECEIPT_LABELS[kind], 'Waiting for the recorder…', undefined, 'profile', kind)
+    const ruleUnconfirmed = 'Could not confirm the series rule change. Check the current rule before trying again.'
+    let report: Recording | RecordingCaptureReceipt | SeriesRule | void
     try {
       report = await action()
     } catch (error) {
+      if ('rule' in target) {
+        unconfirmTask(task, ruleUnconfirmed)
+        return { ok: false as const, message: ruleUnconfirmed, error, isCurrent }
+      }
       const isCaptureChange = target.action === 'stop' || target.action === 'cancel'
       const message = isCaptureChange
         ? 'The recorder could not confirm this request. Check the current recording state before retrying.'
@@ -53,6 +64,20 @@ export function useTrackedRecordingChange(profileId: string) {
       if (isCaptureChange) unconfirmTask(task, message)
       else failTask(task, message)
       return { ok: false as const, message, error, isCurrent }
+    }
+    if ('rule' in target) {
+      // Removal acknowledges by resolving void. Saving returns the exact persisted rule.
+      const saved = report
+      const confirmed = target.action === 'delete-rule'
+        ? saved === undefined
+        : saved && typeof saved === 'object' && 'recordType' in saved
+          && ruleFields.every(field => saved[field] === target.rule[field])
+      if (!confirmed) {
+        unconfirmTask(task, ruleUnconfirmed)
+        return { ok: false as const, message: ruleUnconfirmed, error: null, isCurrent }
+      }
+      completeTask(task, target.action === 'delete-rule' ? 'Series rule removed.' : 'Series rule saved.')
+      return { ok: true as const, warning: false as const, isCurrent }
     }
     if (target.action === 'stop' || target.action === 'cancel') {
       if (target.captureExpected && report && 'acknowledged' in report) {
@@ -73,7 +98,7 @@ export function useTrackedRecordingChange(profileId: string) {
       unconfirmTask(task, message)
       return { ok: false as const, message, error: null, isCurrent }
     }
-    if (report && 'acknowledged' in report) report = undefined
+    if (report && ('acknowledged' in report || 'recordType' in report)) report = undefined
     const sameTarget = report && typeof report.id === 'string' && report.id.length > 0
       && report.channelId === target.channelId
       && (target.recordingId === undefined || report.id === target.recordingId)

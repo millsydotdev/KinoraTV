@@ -2,11 +2,13 @@
 // Allows instant channel jump via remote number keys (0-9) or desktop keyboard.
 // Strictly adheres to typography standards: zero em-dashes across all code and comments.
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { createChannelTuningIndex } from '../lib/channelTuning'
 import type { Channel } from '../data/types'
 import { ChannelMark } from './ui'
 import { isInputCaptureMode, loadInputConfig } from '../lib/inputManager'
 import { cleanChannelTitle, parseChannelMetadata } from '../state/playlists'
+import { useProfiles } from '../state/profiles'
 import './NumericZapHUD.css'
 
 export interface NumericZapHUDProps {
@@ -21,13 +23,19 @@ export function NumericZapHUD({ channels, onTune, disabled = false, foregroundOw
   const [active, setActive] = useState<boolean>(false)
   const timerRef = useRef<number | null>(null)
   const digitsRef = useRef<string>('')
-  const channelsRef = useRef<Channel[]>(channels)
+  const tuningIndex = useMemo(() => createChannelTuningIndex(channels), [channels])
+  const tuningRef = useRef(tuningIndex)
   const onTuneRef = useRef<(channel: Channel) => void>(onTune)
   const foregroundRef = useRef(foregroundOwnsInput)
   const disabledRef = useRef(disabled)
+  const profiles = useProfiles()
+  const owner = profiles.getProfileOwnershipSnapshot()
+  const profileId = owner?.profileId
+  const profileEpoch = owner?.epoch
+  const profilesRef = useRef(profiles)
 
   digitsRef.current = digits
-  channelsRef.current = channels
+  tuningRef.current = tuningIndex
   onTuneRef.current = onTune
   foregroundRef.current = foregroundOwnsInput
   disabledRef.current = disabled
@@ -54,22 +62,30 @@ export function NumericZapHUD({ channels, onTune, disabled = false, foregroundOw
     setActive(false)
   }, [clearTimer])
 
+  useLayoutEffect(() => {
+    profilesRef.current = profiles
+  }, [profiles])
+
+  useLayoutEffect(() => {
+    if (digitsRef.current) dismiss()
+  }, [tuningIndex, profileId, profileEpoch, dismiss])
+
   const findMatch = useCallback((dig: string): Channel | null => {
     if (!dig) return null
-    return (
-      channelsRef.current.find(
-        (c) => String(c.number) === dig
-      ) ?? null
-    )
+    const result = tuningRef.current.resolveNumber(dig)
+    return result.status === 'matched' ? result.channel : null
   }, [])
 
   const executeTune = useCallback(() => {
     const currentDig = digitsRef.current
     const targetChannel = findMatch(currentDig)
     // A pending digit buffer is not permission to tune after a foreground owner takes focus.
-    if (targetChannel && !yieldsToInputOwner(document.activeElement)) onTuneRef.current(targetChannel)
+    // A profile handoff can precede React committing the new owner and clearing the digits.
+    const current = profilesRef.current.getProfileOwnershipSnapshot()
+    if (targetChannel && !yieldsToInputOwner(document.activeElement) && profilesRef.current.isProfileOwnershipCurrent() &&
+        current?.profileId === profileId && current?.epoch === profileEpoch) onTuneRef.current(targetChannel)
     dismiss()
-  }, [findMatch, dismiss, yieldsToInputOwner])
+  }, [findMatch, dismiss, yieldsToInputOwner, profileId, profileEpoch])
 
   // Reset auto-commit countdown whenever digits change
   useEffect(() => {

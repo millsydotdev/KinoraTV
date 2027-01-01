@@ -54,19 +54,24 @@ describe('kinoraCapabilities unified service', () => {
     expect(kinoraCapabilities.getAuditLog()[0]).toMatchObject({ status: 'error' })
   })
 
-  it('dispatches capability search results once and includes media kind', () => {
-    const navSpy = vi.fn()
-    const unregister = kinoraCapabilities.registerDelegates({ navigate: navSpy })
+  it('runs the capability search delegate once and dispatches one typed search command with media kind', () => {
+    const searchSpy = vi.fn(() => [{ id: 'movie-1', title: 'Cosmos', kind: 'movie' as const, route: '/movies/movie-1' }])
+    const unregister = kinoraCapabilities.registerDelegates({ searchMedia: searchSpy })
     const commandHandler = vi.fn()
     const unregisterCommand = registerCommandHandler('searchMedia', commandHandler)
 
-    const result = kinoraCapabilities.search('volume up', { mediaKind: 'movie' })
-    expect(result.ok).toBe(true)
-    expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { query: 'volume up', mediaKind: 'movie' } }))
-    expect(navSpy).not.toHaveBeenCalled()
-
-    unregister()
-    unregisterCommand()
+    try {
+      const result = kinoraCapabilities.search('  Cosmos  ', { mediaKind: 'movie' })
+      expect(result.ok).toBe(true)
+      expect(result.data?.hits).toEqual([{ id: 'movie-1', title: 'Cosmos', kind: 'movie', route: '/movies/movie-1' }])
+      expect(searchSpy).toHaveBeenCalledOnce()
+      expect(searchSpy).toHaveBeenCalledWith('Cosmos', 'movie')
+      expect(commandHandler).toHaveBeenCalledOnce()
+      expect(commandHandler).toHaveBeenCalledWith(expect.objectContaining({ payload: { query: 'Cosmos', mediaKind: 'movie' } }))
+    } finally {
+      unregister()
+      unregisterCommand()
+    }
   })
 
   it('preserves explicit add and remove actions for library delegates', () => {
@@ -194,6 +199,32 @@ describe('kinoraCapabilities unified service', () => {
     unregisterCurrent()
     expect(kinoraCapabilities.search('test', { openResults: false }).data?.hits).toEqual([])
     expect(oldSearch).not.toHaveBeenCalled()
+  })
+
+  it('restores the remaining delegate when the newer owner cleans up first', () => {
+    const firstSearch = vi.fn(() => [])
+    const secondSearch = vi.fn(() => [])
+    const unregisterFirst = kinoraCapabilities.registerDelegates({ searchMedia: firstSearch })
+    const unregisterSecond = kinoraCapabilities.registerDelegates({ searchMedia: secondSearch })
+
+    try {
+      kinoraCapabilities.search('test', { openResults: false })
+      expect(secondSearch).toHaveBeenCalledOnce()
+      expect(firstSearch).not.toHaveBeenCalled()
+
+      unregisterSecond()
+      kinoraCapabilities.search('test', { openResults: false })
+      expect(firstSearch).toHaveBeenCalledOnce()
+      expect(secondSearch).toHaveBeenCalledOnce()
+
+      unregisterFirst()
+      kinoraCapabilities.search('test', { openResults: false })
+      expect(firstSearch).toHaveBeenCalledOnce()
+      expect(secondSearch).toHaveBeenCalledOnce()
+    } finally {
+      unregisterSecond()
+      unregisterFirst()
+    }
   })
 
   it('queries live EPG through registered delegate and returns structured hits', () => {

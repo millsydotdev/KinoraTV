@@ -4,7 +4,7 @@ export const ONBOARDING_LEGACY_KEY = 'kinora.setup.v1'
 export type OnboardingStatus = 'not_started' | 'in_progress' | 'paused' | 'deferred' | 'completed' | 'cancelled' | 'recovery_required'
 export type OnboardingPath = 'easy' | 'advanced' | null
 export type OnboardingInterest = 'tv' | 'films' | 'music' | 'radio' | 'podcasts' | 'books' | 'audiobooks'
-export type OnboardingRecoveryIssue = 'corrupt_record' | 'unsupported_version' | 'storage_unavailable' | 'persistence_failed'
+export type OnboardingRecoveryIssue = 'corrupt_record' | 'unsupported_version' | 'storage_unavailable' | 'storage_conflict' | 'persistence_failed'
 export type OnboardingPersistence = 'durable' | 'session_only' | 'failed' | 'corrupted'
 
 export interface OnboardingRecord {
@@ -27,7 +27,7 @@ export interface OnboardingRecord {
 
 const statusValues = new Set<OnboardingStatus>(['not_started', 'in_progress', 'paused', 'deferred', 'completed', 'cancelled', 'recovery_required'])
 const interestValues = new Set<OnboardingInterest>(['tv', 'films', 'music', 'radio', 'podcasts', 'books', 'audiobooks'])
-const recoveryIssueValues = new Set<OnboardingRecoveryIssue>(['corrupt_record', 'unsupported_version', 'storage_unavailable', 'persistence_failed'])
+const recoveryIssueValues = new Set<OnboardingRecoveryIssue>(['corrupt_record', 'unsupported_version', 'storage_unavailable', 'storage_conflict', 'persistence_failed'])
 
 export function onboardingStorageKey(profileId: string): string {
   return profileId === 'default' ? 'kinora.onboarding.v2' : `kinora.onboarding.v2.${profileId}`
@@ -84,7 +84,7 @@ function parseRecord(raw: string, now: number): OnboardingRecord | null {
       legacyConfigured: value.legacyConfigured === true,
       recoveryIssue,
       recoveryResumeStatus: value.status === 'recovery_required' ? value.recoveryResumeStatus ?? null : null,
-      persistence: recoveryIssue === 'persistence_failed' || recoveryIssue === 'storage_unavailable'
+      persistence: recoveryIssue === 'persistence_failed' || recoveryIssue === 'storage_unavailable' || recoveryIssue === 'storage_conflict'
         ? 'failed'
         : recoveryIssue ? 'corrupted' : 'durable',
     }
@@ -114,26 +114,26 @@ export function loadOnboardingRecord(
   }
   if (current !== null) {
     const parsed = parseRecord(current, now)
-    if (parsed) return parsed
+    if (parsed) return observeCheckpoint(parsed, key, current)
     let issue: OnboardingRecoveryIssue = 'corrupt_record'
     try {
       const version = (JSON.parse(current) as { version?: unknown }).version
       if (typeof version === 'number' && version !== ONBOARDING_VERSION) issue = 'unsupported_version'
     } catch { /* Keep the corrupt record untouched for recovery. */ }
-    return recoveryRecord(now, issue)
+    return observeCheckpoint(recoveryRecord(now, issue), key, current)
   }
 
   const record = emptyOnboardingRecord(now)
+  let legacyRaw: string | null | undefined
   if (profileId === 'default') {
-    let legacyRaw: string | null
     try { legacyRaw = storage.getItem(ONBOARDING_LEGACY_KEY) } catch { return recoveryRecord(now, 'storage_unavailable') }
     if (legacyRaw !== null) {
       try {
         const parsed: unknown = JSON.parse(legacyRaw)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return recoveryRecord(now, 'corrupt_record')
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return observeCheckpoint(recoveryRecord(now, 'corrupt_record'), key, null, legacyRaw)
         const legacy = parsed as { done?: unknown; step?: unknown }
-        if (legacy.done !== undefined && typeof legacy.done !== 'boolean') return recoveryRecord(now, 'corrupt_record')
-        if (legacy.step !== undefined && typeof legacy.step !== 'string') return recoveryRecord(now, 'corrupt_record')
+        if (legacy.done !== undefined && typeof legacy.done !== 'boolean') return observeCheckpoint(recoveryRecord(now, 'corrupt_record'), key, null, legacyRaw)
+        if (legacy.step !== undefined && typeof legacy.step !== 'string') return observeCheckpoint(recoveryRecord(now, 'corrupt_record'), key, null, legacyRaw)
         if (legacy.done === true) {
           record.status = 'completed'
           record.completedAt = now
@@ -143,15 +143,60 @@ export function loadOnboardingRecord(
           record.startedAt = now
         }
       } catch {
-        return recoveryRecord(now, 'corrupt_record')
+        return observeCheckpoint(recoveryRecord(now, 'corrupt_record'), key, null, legacyRaw)
       }
     } else {
       record.legacyConfigured = existingConfiguration
     }
   }
 
-  try { storage.setItem(key, JSON.stringify(record)) } catch { return recoveryRecord(now, 'persistence_failed') }
+  observeCheckpoint(record, key, null, legacyRaw)
+  return persistOnboardingRecord(storage, profileId, record, record)
+}
+
+// Keep the exact observed checkpoint outside the JSON record. A retry after a
+// failed write may still see its own bytes if only the readback was denied.
+interface Checkpoint {
+  key: string
+  previous: string | null
+  legacy?: string | null
+  attempted?: string
+}
+const checkpoints = new WeakMap<OnboardingRecord, Checkpoint>()
+
+function observeCheckpoint(record: OnboardingRecord, key: string, previous: string | null, legacy?: string | null) {
+  checkpoints.set(record, { key, previous, legacy })
   return record
+}
+
+export function persistOnboardingRecord(
+  storage: Pick<Storage, 'getItem' | 'setItem'>, profileId: string,
+  current: OnboardingRecord, next: OnboardingRecord,
+  stillOwned: () => boolean = () => true,
+): OnboardingRecord {
+  const key = onboardingStorageKey(profileId)
+  const expected = checkpoints.get(current)
+  if (!expected || expected.key !== key) return recoveryRecord(next.updatedAt, 'storage_unavailable')
+  let previous: string | null
+  try {
+    previous = storage.getItem(key)
+    if ((previous !== expected.previous && previous !== expected.attempted) ||
+        (previous === null && expected.legacy !== undefined && storage.getItem(ONBOARDING_LEGACY_KEY) !== expected.legacy)) {
+      return recoveryRecord(next.updatedAt, 'storage_conflict')
+    }
+  } catch { return recoveryRecord(next.updatedAt, 'storage_unavailable') }
+  if (!stillOwned()) return recoveryRecord(next.updatedAt, 'storage_unavailable')
+  const attempted = JSON.stringify(next)
+  try {
+    storage.setItem(key, attempted)
+    if (storage.getItem(key) === attempted) return observeCheckpoint(next, key, attempted)
+  } catch { /* Keep the exact retry intent if writing or confirmation failed. */ }
+  const failure: OnboardingRecord = {
+    ...next, status: 'recovery_required', recoveryIssue: 'persistence_failed',
+    recoveryResumeStatus: next.status, persistence: 'failed',
+  }
+  checkpoints.set(failure, { key, previous, legacy: expected.legacy, attempted })
+  return failure
 }
 
 function recoveryRecord(now: number, issue: OnboardingRecoveryIssue): OnboardingRecord {
@@ -167,7 +212,7 @@ export function updateOnboardingRecord(record: OnboardingRecord, changes: Partia
 }
 
 export function shouldOfferOnboarding(record: OnboardingRecord): boolean {
-  return !record.legacyConfigured && (record.status === 'not_started' || record.status === 'in_progress' || record.status === 'paused' || record.status === 'recovery_required')
+  return record.status === 'recovery_required' || (!record.legacyConfigured && (record.status === 'not_started' || record.status === 'in_progress' || record.status === 'paused'))
 }
 
 export function claimAutomaticSetupOpen(profileId: string, setupDone: boolean, status: OnboardingStatus, pathname: string, offeredProfiles: Set<string>): boolean {

@@ -8,10 +8,17 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { guideProofExpression, readFixtureStart } from './guide-profile-proof.mjs'
 import { readCaptionRaster } from './caption-raster.mjs'
-import { nativeControlActionableSource } from './control-readiness.mjs'
+import { serialize091PreWakeReceipt } from './diagnostic-receipts.mjs'
+import { nativeControlActionableSource, sourceRefreshPreferenceReceiptSource } from './control-readiness.mjs'
 import { initialPlaybackProbeScript, volumePlanScript, volumePointerReadyScript, volumeFocusedScript, volumeReceiptScript } from './initial-playback-trace.mjs'
 import { actuateCurrentSettingsSearch, nativeSearchPointerBrowserScripts } from './settings-search-pointer.mjs'
-import { evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { measureGuideScroll, evaluateGuideMemory, evaluateMemoryBudget, evaluateScrollBudget, readPerformanceBudget, summarizeProcessSamples } from './performance-budget.mjs'
+import { evaluateHevcFixture } from './format-evidence.mjs'
+import { evaluateVideoQualitySample } from './video-quality-evidence.mjs'
+import { runSleepOwnerHandoff091 } from './sleep-owner-handoff-091.mjs'
+import { installHevcFrameProbe } from './hevc-frame-probe.mjs'
+import { identifyNativeBinary } from './native-binary-identity.mjs'
+import { readOwnedProcessTree } from './owned-process-tree.mjs'
 const [, , app, phase, kind] = process.argv
 const historyWitness = process.env.KINORA_NATIVE_FRESH_HISTORY ?? 'real'
 if (!['real', 'legacy-probe'].includes(historyWitness) || (historyWitness === 'legacy-probe' && phase !== 'fresh')) {
@@ -20,22 +27,42 @@ if (!['real', 'legacy-probe'].includes(historyWitness) || (historyWitness === 'l
 }
 const phases = new Set([
   'fresh', 'soak', 'formats', 'playback', 'guide', 'bigplaylist', 'associate', 'release-perf', 'perf',
+  'staging-fixture',
   'discovery', 'restart', 'offline', 'offline-all', 'fullscreen', 'removeguide', 'removal', 'dst',
   'migration', 'future', 'corrupt', 'release', 'release-restart', 'recovery', 'guide-edge',
   'guide-errors', 'realguide', 'discovery-more', 'discovery-stale-offline', 'perms', 'release-player',
   'release-offline', 'release-removal', 'external-link',
   'settings-storage',
   'input-ownership',
-  'dvr', 'dvr-075', 'sleep-night-091', 'reader-258', 'podcast-credit-251', 'podcast-seek-250',
+  'dvr', 'dvr-075', 'sleep-night-091', 'sleep-owner-handoff-091', 'reader-258', 'podcast-credit-251', 'podcast-seek-250',
   'download-090-start', 'download-090-resume', 'download-090-offline',
   'source-file-239-add', 'source-file-239-remove', 'source-file-239-cold',
 ])
-if (!phases.has(phase) || !['dev', 'release'].includes(kind) || (phase==='podcast-seek-250'||phase==='reader-258')&&kind!=='dev') {
+if (!phases.has(phase) || !['dev', 'release', 'staging'].includes(kind) ||
+    (phase === 'staging-fixture') !== (kind === 'staging') ||
+    (phase==='podcast-seek-250'||phase==='reader-258')&&kind!=='dev') {
   console.error('Unsupported native smoke phase or build kind: %s (%s)', phase, kind)
   console.error('Supported phases: %s', [...phases].join(', '))
   process.exit(2)
 }
 if (app === '--check-phase') process.exit(0)
+if (phase === 'staging-fixture') {
+  assert.equal(process.env.KINORA_051_DISPOSABLE, '1', 'Explicit disposable staging fixture admission required')
+  assert.equal(process.env.KINORA_NATIVE_APP_LOG_CAPTURE, '1', 'Native stdout/stderr capture wrapper required')
+  assert.match(process.env.KINORA_051_STAGE_BINARY_SHA256 ?? '', /^[a-f0-9]{64}$/)
+  const root = fs.realpathSync(process.env.KINORA_SMOKE_DIR)
+  const owner = path.join(root, 'env-ci-staging-fixture')
+  assert.equal(fs.realpathSync(process.env.XDG_DATA_HOME), path.join(owner, 'data'))
+  assert.equal(fs.realpathSync(process.env.XDG_CACHE_HOME), path.join(owner, 'cache'))
+  assert.equal(fs.realpathSync(process.env.XDG_CONFIG_HOME), path.join(owner, 'config'))
+  assert.equal(fs.realpathSync(process.env.KINORA_NATIVE_APP_LOG_DIR), owner)
+  assert.deepEqual(fs.readdirSync(path.join(owner, 'data')), [], 'Staging fixture requires a fresh isolated data owner')
+  const fixture = path.join(root, 'fx')
+  assert.equal(fs.realpathSync(fixture), fixture)
+  for (const relative of ['channels.m3u', 'master.m3u8', 'hls/index.m3u8']) {
+    assert.ok(fs.lstatSync(path.join(fixture, relative)).isFile(), 'Authored staging playback fixture is required')
+  }
+}
 if (phase === 'podcast-seek-250') {
   assert.equal(kind,'dev')
   assert.equal(process.env.KINORA_250_DISPOSABLE,'1','Explicit disposable native manual seek admission required')
@@ -72,6 +99,25 @@ const W = 'http://127.0.0.1:4444'
 const STORE = `${process.env.XDG_DATA_HOME}/io.github.millsydotdev.kinora/sources`
 const FX = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/fx`
 const SETTINGS_MEDIA_PATH = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/disposable media/${'nested-library/'.repeat(8)}Films`
+let playback076 = null
+if (phase === 'playback') {
+  // Use only the ffmpeg-authored disposable MP4 fixture generated by
+  // make-fixtures.sh. Seed a local library in the CI-owned XDG data root so
+  // this phase can exercise the supported scan and local playback UI.
+  const folder = path.join(FX, 'playback-local-076')
+  const file = path.join(folder, 'Fixture Local VOD.mp4')
+  const librariesPath = path.join(STORE, 'local_libraries.json')
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  fs.copyFileSync(path.join(FX, 'progressive.mp4'), file)
+  fs.mkdirSync(STORE, { recursive: true, mode: 0o700 })
+  const libraries = fs.existsSync(librariesPath) ? JSON.parse(fs.readFileSync(librariesPath, 'utf8')) : []
+  assert.ok(Array.isArray(libraries), 'Disposable local library manifest must be an array')
+  assert.ok(!libraries.some(row => row.id === 'native_playback_local_076'), 'Local VOD fixture owner must be unique')
+  libraries.push({ id: 'native_playback_local_076', name: 'Native Playback 076', mediaType: 'movies',
+    folders: [folder], lastScannedAt: null, autoScan: false, scanIntervalHours: 6 })
+  fs.writeFileSync(librariesPath, JSON.stringify(libraries), { mode: 0o600 })
+  playback076 = { folder, file }
+}
 if (phase === 'settings-storage') {
   fs.mkdirSync(SETTINGS_MEDIA_PATH, { recursive: true })
   fs.mkdirSync(STORE, { recursive: true })
@@ -121,6 +167,16 @@ if (phase === 'dvr-075') {
 const results = []
 const cspBeforeReload = []
 const isProfiling = phase === 'perf' || phase === 'release-perf'
+const nativeBinaryIdentity = await identifyNativeBinary(app)
+if (phase === 'staging-fixture') {
+  assert.equal(nativeBinaryIdentity.sha256, process.env.KINORA_051_STAGE_BINARY_SHA256, 'Exact extracted staging binary hash required')
+  assert.equal(path.basename(nativeBinaryIdentity.path), 'kinora-staging', 'Exact staging package executable required')
+}
+const launcherIdentity = {
+  pid: Number(process.env.KINORA_NATIVE_DRIVER_PID),
+  startTimeTicks: Number(process.env.KINORA_NATIVE_DRIVER_STARTTIME),
+}
+let measuredAppRoot = null
 const guideOrigin = isProfiling ? await readFixtureStart(fs.createReadStream(`${FX}/guide-big.xml.gz`)) : null
 const guideProof = {}
 const profileStartedAt = new Date().toISOString()
@@ -129,12 +185,12 @@ const profileSamples = []
 const profileTrace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/profile-${kind}-${Date.now()}.json`
 const ok = (name, pass, detail = '') => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'}  [${kind}:${phase}] ${name}${detail ? '  ' + String(detail).slice(0, 220) : ''}`) }
 const note = (name, value) => console.log(`NOTE  [${kind}:${phase}] ${name}: ${value}`)
-async function wd(method, path, body) {
-  const r = await fetch(W + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  const j = await r.json(); if (j.value && j.value.error) throw new Error(`${method} ${path}: ${j.value.error} ${j.value.message}`); return j.value
-}
+const {createWebDriverTransport,WebDriverTransportError}=await import('./webdriver-transport.mjs')
+const driverTransport=createWebDriverTransport(W)
+const wd=driverTransport.wd
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const s = await wd('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'tauri:options': { application: app } } } })
+const launchApp = process.env.KINORA_NATIVE_APP_LAUNCH ?? app
+const s = await wd('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'tauri:options': { application: launchApp } } } })
 const S = `/session/${s.sessionId}`
 const js = (script, ...args) => wd('POST', `${S}/execute/sync`, { script, args })
 const jsAsync = (script, ...args) => wd('POST', `${S}/execute/async`, { script, args })
@@ -142,12 +198,14 @@ const nav = (p) => js(`history.pushState({}, '', arguments[0]); dispatchEvent(ne
 const go = async (p) => { await nav(p); await wait(700); if (isProfiling) recordProfileSample(`navigation:${p}`) }
 const until = async (cond, ms = 15000) => {
   const end = Date.now() + ms
-  while (Date.now() < end) {
+  while (end-Date.now()>200) {
     try {
-      const v = await js(`try { return (${cond}) } catch { return null }`)
+      const v = await wd('POST', `${S}/execute/sync`, {script:`try { return (${cond}) } catch { return null }`,args:[]},{timeoutMs:end-Date.now()})
       if (v) return v
-    } catch {}
-    await wait(200)
+    } catch(error) {
+      if(error instanceof WebDriverTransportError || driverTransport.isPoisoned())throw error
+    }
+    await wait(Math.min(200,Math.max(0,end-Date.now())))
   }
   return null
 }
@@ -174,6 +232,7 @@ const nativeControlState = (selector,options={}) => js(`const options=arguments[
   const ancestors=[],scrollParents=[],clips=[];let visible=!collapsed,busy=false;
   const routeMatches=!options.route||location.pathname+location.search===options.route;
   const textMatches=!options.text||(e.querySelector('.collapsible-title')?.textContent.trim()??e.textContent.trim())===options.text;
+  const ownerCardMatches=!options.ownerCardText||e.closest('.local-library-card')?.querySelector('h3.lib-name')?.textContent.trim()===options.ownerCardText;
   const body=e.closest('.collapsible-body-content'),grid=body?.closest('.collapsible-body-grid');
   const disclosure=options.fullHit&&grid?{open:grid.classList.contains('is-open'),height:body.clientHeight,contentHeight:body.scrollHeight,gridRows:getComputedStyle(grid).gridTemplateRows}:null;
   if(disclosure&&(!disclosure.open||disclosure.height+1<disclosure.contentHeight))busy=true;
@@ -189,14 +248,19 @@ const nativeControlState = (selector,options={}) => js(`const options=arguments[
     if(n!==e&&(n===document.scrollingElement||/^(auto|scroll|overlay)$/.test(cs.overflowY)||/^(auto|scroll|overlay)$/.test(cs.overflowX))&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1)){
       const p=n.getBoundingClientRect();scrollParents.push({class:n.className,tag:n.tagName,top:p.top,bottom:p.bottom,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft,clientHeight:n.clientHeight,scrollHeight:n.scrollHeight})}}
   const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
-  const actionable=(${nativeControlActionableSource})(e,options);
+  const native076Link=typeof options.native076Href==='string'&&options.route==='/library?tab=local'&&routeMatches&&
+    e.matches('a[href]')&&e.getAttribute('href')===options.native076Href&&
+    ((options.native076Href==='/sources?section=local-folders'&&e.textContent.trim()==='Manage local folders in Sources')||
+      (options.native076Href.startsWith('/watch/')&&e.getAttribute('title')==='Play Fixture Local VOD'&&e.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()==='Fixture Local VOD'))&&
+    e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]');
+  const actionable=(${nativeControlActionableSource})(e,options)||native076Link;
   const hitOwned=!!hit&&(hit===e||e.contains(hit));
   // For an expanded Settings disclosure, the target's full box must
   // fit its clipping ancestors, not merely have a positive layout rect.
   const hits=options.fullHit?[.15,.5,.85].flatMap(rx=>[.15,.5,.85].map(ry=>{const px=Math.round(r.left+r.width*rx),py=Math.round(r.top+r.height*ry),h=document.elementFromPoint(px,py);return {x:px,y:py,owned:!!h&&(h===e||e.contains(h)),tag:h?.tagName??null}})):[];
   const fullyHit=!options.fullHit||clips.every(c=>c.contained)&&hits.every(h=>h.owned);
-  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned&&fullyHit&&routeMatches&&textMatches;
-  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,fullyHit,routeMatches,textMatches,disclosure,clips,hits,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector,options)
+  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned&&fullyHit&&routeMatches&&textMatches&&ownerCardMatches;
+  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,fullyHit,routeMatches,textMatches,ownerCardMatches,disclosure,clips,hits,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector,options)
 const clickStableNative = async (selector,label,{scroll=false,...options}={}) => {
   const deadline=Date.now()+10000
   let actual=null,prior=null,stable=0,scrolled=false
@@ -233,11 +297,14 @@ const clickStableNative = async (selector,label,{scroll=false,...options}={}) =>
       const hovered=await nativeControlState(selector,options)
       assert.ok(hovered.ready&&hovered.point.x===point.x&&hovered.point.y===point.y,'Actual '+label+' lost its fully hit-testable position after native hover')
     }
-    assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],hit=document.elementFromPoint(p.x,p.y);
-      if(!e||!hit||!(hit===e||e.contains(hit)))return false;
+    assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],options=arguments[2],hit=document.elementFromPoint(p.x,p.y);
+      if(!e||!hit||!(hit===e||e.contains(hit))||
+         (options.ownerCardText&&e.closest('.local-library-card')?.querySelector('h3.lib-name')?.textContent.trim()!==options.ownerCardText)||
+         (options.route&&location.pathname+location.search!==options.route)||
+         (options.native076Href&&(e.getAttribute('href')!==options.native076Href||e.getAttribute('aria-disabled')==='true'||e.closest('[inert],[hidden],[aria-hidden="true"]'))))return false;
       window.__NativeClickProbe?.controller.abort();const controller=new AbortController(),probe={controller,count:0,expected:e};window.__NativeClickProbe=probe;
       e.addEventListener('click',event=>{if(event.isTrusted&&(event.target===e||e.contains(event.target)))probe.count++},{capture:true,signal:controller.signal});
-      return true`,selector,point),'Exact native control moved before pointer interaction')
+      return true`,selector,point,options),'Exact native control moved before pointer interaction')
     await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[...(!options.fullHit?[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]:[]),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
     assert.equal(await js('return window.__NativeClickProbe?.count??0'),1,'Actual '+label+' did not receive exactly one trusted pointer click')
   }catch(error){
@@ -255,30 +322,38 @@ const capture = async (name) => {
 const setValue = (sel, v) => js(`const i = document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, arguments[1]); i.dispatchEvent(new Event('input', { bubbles: true })); return true`, sel, v)
 const text = () => js('return document.body.innerText')
 const pill = (name) => js(`return [...document.querySelectorAll('.source-row')].find(r => r.querySelector('strong')?.textContent.includes(arguments[0]))?.querySelector('.pill')?.textContent ?? ''`, name)
-const rssSnapshot = () => { try {
-  const rows = execFileSync('ps', ['-eo', 'pid=,ppid=,rss=,args=']).toString().trim().split('\n').map((line) => {
-    const [, pid, ppid, kb, command] = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)/) ?? []
-    return pid ? [pid, ppid, command.split('/').at(-1), kb] : []
-  }).filter((row) => row.length)
-  const mine = new Set(rows.filter((r) => r[2] === 'kinora').map((r) => r[0]))
-  let added
-  do {
-    added = false
-    for (const [pid, ppid] of rows) if (mine.has(ppid) && !mine.has(pid)) { mine.add(pid); added = true }
-  } while (added)
-  const countProcEntries = (pid, folder) => { try { return fs.readdirSync(`/proc/${pid}/${folder}`).length } catch { return null } }
-  return rows.filter(([pid]) => mine.has(pid)).map(([pid, ppid, process, kb]) => ({
-    pid: Number(pid), ppid: Number(ppid), process, rssBytes: Number(kb) * 1024,
-    fdCount: countProcEntries(pid, 'fd'), threadCount: countProcEntries(pid, 'task'),
-  }))
-} catch { return [] } }
-const rss = () => rssSnapshot().map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
+const processOwnershipSnapshot = () => {
+  const snapshot = readOwnedProcessTree({
+    launcher: launcherIdentity,
+    executablePath: nativeBinaryIdentity.path,
+    expectedAppRoot: isProfiling || phase === 'soak' ? measuredAppRoot : null,
+  })
+  if (snapshot.status === 'owned' && (isProfiling || phase === 'soak') && !measuredAppRoot) {
+    measuredAppRoot = { pid: snapshot.root.pid, startTimeTicks: snapshot.root.startTimeTicks }
+  }
+  return snapshot
+}
+const rssSnapshot = () => {
+  const ownership = processOwnershipSnapshot()
+  return ownership.status === 'owned' ? ownership.processes : []
+}
+const rss = () => {
+  const ownership = processOwnershipSnapshot()
+  return ownership.status === 'owned'
+    ? ownership.processes.map(({ process, rssBytes }) => `${process} ${Math.round(rssBytes / 1048576)} MB`).join(', ') || 'unavailable'
+    : `unavailable (${ownership.reason})`
+}
 const rssSummary = summarizeProcessSamples
+const processOwnershipFailures = (samples) => samples.flatMap((sample) => sample.processOwnership?.status === 'owned'
+  ? []
+  : [`process ownership unavailable at ${sample.label ?? `${sample.elapsedSeconds ?? 0}s`}: ${sample.processOwnership?.reason ?? 'no receipt'}`])
 const recordProfileSample = (label) => {
-  const sample = { label, elapsedSeconds: Math.round((Date.now() - profileStarted) / 1000), processes: rssSnapshot() }
+  const ownership = processOwnershipSnapshot()
+  const sample = { label, elapsedSeconds: Math.round((Date.now() - profileStarted) / 1000), processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }
   profileSamples.push(sample)
   fs.writeFileSync(profileTrace, JSON.stringify({
     startedAt: profileStartedAt,
+    nativeBinaryIdentity,
     environment: { platform: process.platform, release: os.release(), architecture: os.arch(), cpu: os.cpus()[0]?.model ?? 'unknown' },
     guideProof,
     samples: profileSamples,
@@ -294,11 +369,10 @@ assert.deepEqual(rssSummary([{ processes: [{ process: 'kinora', rssBytes: 100, f
 const timed = (action, ready) => jsAsync(`const done = arguments[arguments.length - 1]; const t0 = performance.now();
   (${action})(); const check = () => { let r = false; try { r = (${ready})() } catch {} if (r) done(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 60000) done(-1); else requestAnimationFrame(check) }; requestAnimationFrame(check)`)
 /** Scrolls an element for ~2 s and reports frame times plus actual distance scrolled. */
-const scrollFrames = (sel, dx, dy) => jsAsync(`const done = arguments[arguments.length - 1]; const el = document.querySelector(arguments[0]); const dx = arguments[1]; const dy = arguments[2];
-  if (dx > 0 && el.scrollWidth > el.clientWidth && el.scrollLeft > (el.scrollWidth - el.clientWidth) * 0.4) el.scrollLeft = 0;
-  if (dy > 0 && el.scrollHeight > el.clientHeight && el.scrollTop > (el.scrollHeight - el.clientHeight) * 0.4) el.scrollTop = 0;
-  const startLeft = el.scrollLeft, startTop = el.scrollTop; const times = []; let last = performance.now(); const t0 = last;
-  const step = () => { const now = performance.now(); times.push(now - last); last = now; el.scrollBy(dx, dy); if (now - t0 < 2000) requestAnimationFrame(step); else { times.sort((a, b) => a - b); done({ frames: times.length, median: Math.round(times[times.length >> 1]), p95: times[Math.floor(times.length * 0.95)], max: Math.round(times[times.length - 1]), distancePx: Math.round(dx ? el.scrollLeft - startLeft : el.scrollTop - startTop) }) } }; requestAnimationFrame(step)`, sel, dx, dy)
+const scrollFrames = (sel, dx, dy) => jsAsync(
+  `(${measureGuideScroll})(document.querySelector(arguments[0]), arguments[1], arguments[2], arguments[arguments.length - 1])`,
+  sel, dx, dy,
+)
 const fileInput = (name, content, b64 = false) => js(`const data = arguments[2] ? Uint8Array.from(atob(arguments[1]), c => c.charCodeAt(0)) : arguments[1];
   const dt = new DataTransfer(); dt.items.add(new File([data], arguments[0])); const i = document.querySelector('input[type=file]'); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); return true`, name, content, b64)
 const addUrl = async (url, name, opts = {}) => {
@@ -316,12 +390,22 @@ const addUrl = async (url, name, opts = {}) => {
   return r
 }
 const watch = async (name, beforeRoute) => {
+  const aes=name==='Fixture AES'&&phase==='playback'
+  if(aes)note('AES stage','navigate catalogue begin')
   await go('/live?view=channels')
+  if(aes)note('AES stage','catalogue arrived, locate fixture begin')
   const href = await until(`[...document.querySelectorAll('a.channel-card-primary')].find(a => a.textContent.includes(${JSON.stringify(name)}))?.getAttribute('href')`)
-  const id = href && new URLSearchParams(href.split('?')[1]).get('channel')
+  const id = typeof href==='string' ? new URLSearchParams(href.split('?')[1]).get('channel') : null
+  if(typeof id!=='string'||id.length===0)throw new Error('Expected channel identity did not resolve')
   const route=`/watch/${encodeURIComponent('channel:' + id)}`
+  if(aes)note('AES stage','fixture identity resolved, navigate watch begin')
   if(beforeRoute)await beforeRoute(route,id)
   await go(route)
+  if(aes){
+    const owner=await until(`location.pathname===${JSON.stringify(route)}&&document.querySelector('.player-heading-identity h1')?.textContent?.trim()==='Fixture AES'&&document.querySelector('video.player-video')?.getAttribute('aria-label')==='Fixture AES video'`)
+    if(!owner)throw new Error('AES exact watch route and video owner did not resolve')
+    note('AES stage','exact watch owner arrived')
+  }
   return id
 }
 const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
@@ -337,7 +421,7 @@ const playing = (ms = 25000, past = 1.5) => until(`(() => { const v = document.q
 const status = () => js(`return document.querySelector('.player-status')?.textContent ?? ''`)
 const noSecrets = async () => {
   const html = await js('return document.documentElement.outerHTML')
-  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', 'PROFILETOKEN', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
+  const found = ['PLAYLISTTOKEN', 'STREAMTOKEN', 'KEYTOKEN', 'ICONTOKEN', 'GUIDETOKEN', 'PROFILETOKEN', 'KINORA_STAGING_FIXTURE_SECRET_051', '127.0.0.1', 'test-streams.mux.dev'].filter((x) => html.includes(x))
   ok('no tokens or upstream addresses in the page', found.length === 0, found.join(','))
 }
 const S1 = 'http://127.0.0.1:18765'
@@ -348,6 +432,30 @@ try {
   const ready = await until(`location.href !== 'about:blank' && document.querySelector('.sidebar, .setup')`, 30000)
   ok('app starts', !!ready)
   await js(`window.__csp = window.__csp || []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI))`).catch(() => {})
+
+  if (phase === 'staging-fixture') {
+    const info = await jsAsync("const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('app_info').then(done,error=>done({failure:String(error)}))")
+    const expectedData = path.join(fs.realpathSync(process.env.XDG_DATA_HOME), 'io.github.millsydotdev.kinora.staging')
+    assert.equal(info.name, 'Kinora Staging')
+    assert.equal(info.version, JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version)
+    assert.equal(info.profile, 'release')
+    assert.equal(info.commitHash, process.env.KINORA_051_EXPECTED_SHA.slice(0, 8))
+    assert.equal(path.resolve(info.dataDir), expectedData)
+    assert.equal(fs.realpathSync(info.dataDir), info.dataDir)
+    const sentinelUrl = `${S1}/channels.m3u?token=KINORA_STAGING_FIXTURE_SECRET_051`
+    const added = await addUrl(sentinelUrl, 'Authored staging fixture')
+    ok('staging package reads and saves the authored synthetic source', /Playlist read: 6 channels/.test(added ?? ''))
+    await go('/live?view=channels')
+    const channelVisible = await until(`[...document.querySelectorAll('.channel-wordmark')].some(e=>e.textContent.trim()==='Fixture HLS')`)
+    ok('staging package browses the authored source channel', !!channelVisible)
+    await watch('Fixture HLS')
+    const firstPlaybackTime = Number(await playing(30000, 1.5))
+    await wait(1500)
+    const advancing = await js("const v=document.querySelector('video.player-video');return v&&!v.paused?{currentTime:v.currentTime,readyState:v.readyState}:null")
+    ok('staging package advances actual synthetic HLS playback', Number.isFinite(firstPlaybackTime) && advancing?.readyState >= 2 && advancing.currentTime > firstPlaybackTime + 0.5, advancing ? `readyState=${advancing.readyState}` : 'player not active')
+    await noSecrets()
+    ok('staging app identity and isolated data owner match the extracted package', info.name === 'Kinora Staging' && info.dataDir === expectedData)
+  }
 
   if (phase === 'fresh') {
     await js(`window.__keyboardErrors = []; window.addEventListener('error', e => window.__keyboardErrors.push(e.message))`)
@@ -833,16 +941,18 @@ try {
     const v = 'document.querySelector("video.player-video")'
     const start = await js(`return ${v}.currentTime`); const began = Date.now()
     let worst = 0
-    const samples = [{ elapsedSeconds: 0, processes: rssSnapshot() }]
+    const ownership = processOwnershipSnapshot()
+    const samples = [{ elapsedSeconds: 0, processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }]
     const trace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/soak-${kind}-${Date.now()}.json`
-    const saveTrace = () => fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, samples, memoryByProcess: rssSummary(samples) }, null, 2))
+    const saveTrace = () => fs.writeFileSync(trace, JSON.stringify({ durationSeconds: secs, nativeBinaryIdentity, samples, memoryByProcess: rssSummary(samples) }, null, 2))
     saveTrace()
     ok('the Kinora process RSS is measurable', samples[0].processes.some((p) => p.process === 'kinora'), rss())
     for (let at = 0; at < secs; at += 30) {
       await wait(30000)
       const t = await js(`return ${v}.currentTime`)
       const lag = (Date.now() - began) / 1000 - (t - start); worst = Math.max(worst, lag)
-      const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processes: rssSnapshot() }
+      const ownership = processOwnershipSnapshot()
+      const sample = { elapsedSeconds: Math.round((Date.now() - began) / 1000), processOwnership: ownership, processes: ownership.status === 'owned' ? ownership.processes : [] }
       samples.push(sample)
       saveTrace()
       note(`after ${at + 30} s`, `position ${t.toFixed(1)}, behind ${lag.toFixed(1)} s, ${rss()}, status "${await status()}"`)
@@ -850,10 +960,12 @@ try {
     note('memory trace', trace)
     const memoryByProcess = rssSummary(samples)
     note('memory summary', JSON.stringify(memoryByProcess))
+    const ownershipFailures = processOwnershipFailures(samples)
+    ok('soak samples remain tied to the launched process tree', ownershipFailures.length === 0, ownershipFailures.join('; ') || 'all samples owned')
     if (process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
       const budget = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
       if (budget.memory) {
-        const failures = evaluateMemoryBudget(memoryByProcess, budget.memory)
+        const failures = [...evaluateMemoryBudget(memoryByProcess, budget.memory), ...ownershipFailures]
         ok('memory performance budget', failures.length === 0, failures.join('; ') || 'within configured limits')
       }
     }
@@ -865,11 +977,44 @@ try {
     const v = 'document.querySelector("video.player-video")'
     await watch('Format fMP4')
     ok('fMP4/CMAF plays', !!(await playing(30000, 2)), await status())
-    await watch('Format HEVC')
-    const hevc = await playing(20000, 1)
-    note('HEVC on this system', hevc ? 'plays' : `does not play: ${await status()}`)
+    const priorSource = await js(`return ${v}?.currentSrc ?? ''`)
+    const fixtureLogPath = path.join(process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke', 'fixture.log')
+    const priorFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
+    const hevcId = await watch('Format HEVC')
+    const expectedSource = await until(`(() => { const v = ${v}; return v?.currentSrc && v.currentSrc !== ${JSON.stringify(priorSource)} ? v.currentSrc : null })()`)
+    const priorDecodedFrames = await js(`const v = ${v}; const q = v?.getVideoPlaybackQuality?.(); return Math.max(q?.totalVideoFrames ?? 0, v?.webkitDecodedFrameCount ?? 0)`)
+    const frameProbe = await js(`const install = ${installHevcFrameProbe.toString()}; const probe = install(${v}, arguments[0]); window.__hevcFrameProbe = probe; return { supported: probe.supported, expectedSource: probe.expectedSource }`, expectedSource)
+    const hevcTime = await playing(20000, 1)
+    const hevcMedia = await js(`return (() => { const v = ${v}; const q = v?.getVideoPlaybackQuality?.(); return { source: v?.currentSrc ?? '', readyState: v?.readyState ?? 0, width: v?.videoWidth ?? 0, height: v?.videoHeight ?? 0, decodedFrames: Math.max(q?.totalVideoFrames ?? 0, v?.webkitDecodedFrameCount ?? 0), paused: v?.paused ?? true } })()`)
     const support = await js(`return MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')`)
-    ok('HEVC result agrees with what the system reports, or says why', !!hevc === support || (await status()).length > 0, `reported ${support}`)
+    const hevcRecovery = await js(`return (() => { const r = document.querySelector('[data-testid="player-recovery-stage"]'); return r ? { phase: r.dataset.recoveryPhase ?? '', diagnosis: r.querySelector('.recovery-diagnosis')?.textContent ?? '' } : null })()`)
+    const routeMatches = await js(`return location.pathname === ${JSON.stringify(`/watch/${encodeURIComponent('channel:' + hevcId)}`)}`)
+    const sourceFrame = await js(`return (() => { const v = ${v}; const p = window.__hevcFrameProbe; return { bound: Boolean(p?.observedSource && p.observedSource === v?.currentSrc), presentedFrames: p?.presentedFrames ?? 0, playheadSeconds: p?.playheadSeconds ?? 0 } })()`)
+    await js('window.__hevcFrameProbe?.cancel?.(); delete window.__hevcFrameProbe; return true')
+    const currentFixtureLines = fs.existsSync(fixtureLogPath) ? fs.readFileSync(fixtureLogPath, 'utf8').split(/\r?\n/) : []
+    const hevcFixturePaths = currentFixtureLines.slice(priorFixtureLines.length).flatMap((line) => {
+      const fields = line.split(' ')
+      return fields[1] === 'GET' && fields[2] ? [fields[2].split('?', 1)[0]] : []
+    })
+    const hevcFixtureRequested = hevcFixturePaths.includes('/hevc/index.m3u8')
+    const hevcFixtureMediaFetched = hevcFixturePaths.includes('/hevc/init.mp4') && hevcFixturePaths.some((requestPath) => /^\/hevc\/seg\d+\.m4s$/.test(requestPath))
+    const hevcResult = evaluateHevcFixture({
+      mimeSupported: support,
+      sourceChanged: Boolean(hevcMedia.source && hevcMedia.source !== priorSource),
+      routeMatches,
+      fixtureRequested: hevcFixtureRequested,
+      fixtureMediaFetched: hevcFixtureMediaFetched,
+      playheadSeconds: Number(hevcTime ?? 0),
+      paused: hevcMedia.paused,
+      readyState: hevcMedia.readyState,
+      width: hevcMedia.width,
+      height: hevcMedia.height,
+      decodedFrameDelta: hevcMedia.decodedFrames - priorDecodedFrames,
+      presentedCurrentSource: frameProbe.supported && sourceFrame.bound && sourceFrame.presentedFrames > 0 && sourceFrame.playheadSeconds > 1,
+      recoveryPhase: hevcRecovery?.phase ?? '',
+      diagnosis: hevcRecovery?.diagnosis ?? '',
+    })
+    ok('HEVC fixture decodes or is explicitly refused as unsupported', hevcResult.passed, `${hevcResult.outcome}; fixture requests playlist/init/segment ${hevcFixtureRequested}/${hevcFixtureMediaFetched}; source changed ${hevcMedia.source !== priorSource}; selected route matches ${routeMatches}; current-source frame callback ${sourceFrame.bound}; MIME support ${support}; playhead ${hevcTime ?? 'no advance'}; frames before/after ${priorDecodedFrames}/${hevcMedia.decodedFrames}; recovery ${hevcRecovery?.phase ?? 'none'}: ${hevcRecovery?.diagnosis ?? await status()}`)
     await watch('Format Alternate')
     ok('separate audio and subtitle renditions play', !!(await playing(30000, 1)), await status())
     await clickSel('[aria-label="Audio"]'); await wait(300)
@@ -903,8 +1048,33 @@ try {
     ok('closing it clears Watching', !(await js(`return document.querySelector('.watching')`)) && !(await text()).includes('Now Playing'))
   }
 
+  if (phase === 'sleep-owner-handoff-091') {
+    await runSleepOwnerHandoff091({kind,S1,FX,go,until,js,jsAsync,addUrl,setValue,clickStableNative,pointerClickText,pressKey,capture,note,wait})
+  }
+
   if (phase === 'sleep-night-091') {
     assert.equal(kind,'dev')
+    await js(`window.__091AdmissionRetirements=[];
+      window.__KINORA_NATIVE_SMOKE_DIAGNOSTICS__={onLiveAdmissionRetired(receipt){
+        if(window.__091AdmissionRetirements.length<8)window.__091AdmissionRetirements.push(receipt)
+      }};return true`)
+    // This URL source is eligible for normal background refresh. In a fresh profile, no prior refresh timestamp means the product's scheduler uses its 5-second minimum delay. Keep this bounded sleep/night fixture focused on the selected decoder by choosing the real “Manual only” preference before adding the URL source; no source or stream state is injected, and all HLS/audio assertions remain live.
+    await go('/settings/sources')
+    const refreshScheduleSelector='select[aria-label="Automatic refresh schedule"]'
+    assert.ok(await until(`!!document.querySelector(${JSON.stringify(refreshScheduleSelector)})`,15000),'Automatic refresh setting missing')
+    await clickStableNative(refreshScheduleSelector,'091-manual-refresh-schedule',{route:'/settings/sources',nativeRefreshSelect:true})
+    await pressKey('\uE010') // End: Manual only is the final option.
+    await pressKey('\uE007') // Enter the selected preference.
+    assert.equal(await until(`document.querySelector(${JSON.stringify(refreshScheduleSelector)})?.value==='manual'`,5000),true,
+      'Bounded sleep/night fixture must disable scheduled URL refresh through the Settings control')
+    const refreshPreferenceReceipt=await until(`(()=>{const store=window.__kinora_store,profile=store?.activeProfile?.id;if(typeof profile!=='string')return null;
+      const key=profile==='default'?'kinora.prefs.v2':'kinora.prefs.v2.'+profile;let saved;
+      try{saved=JSON.parse(localStorage.getItem(key)??'null')}catch{return null}
+      const control=document.querySelector(${JSON.stringify(refreshScheduleSelector)})?.value;
+      return (${sourceRefreshPreferenceReceiptSource})(control,store.prefs?.refreshSchedule,saved?.refreshSchedule)})()`,5000)
+    assert.deepEqual(refreshPreferenceReceipt,{controlMatches:true,storeMatches:true,persistedMatches:true},
+      'Manual refresh must be visible in the control, active store and exact profile preference storage')
+    note('091 fixture refresh schedule',JSON.stringify(refreshPreferenceReceipt))
     const formatUrl=S1+'/formats.m3u'
     assert.match(await addUrl(formatUrl,'091 Formats')??'',/Playlist read: 7 channels/)
     assert.ok(await until(`location.pathname==='/sources'`,15000),'Formats preview never received durable Add Source acknowledgement')
@@ -952,16 +1122,17 @@ try {
           if(window.__091MediaObserver)window.__091MediaObserver.abort();
           window.__091MediaObserver=new AbortController();
           const generation=window.__091MediaObserver;
-          for(const type of ['playing','timeupdate'])document.addEventListener(type,e=>{
+          for(const type of ['loadstart','loadedmetadata','canplay','playing','timeupdate','waiting','stalled','pause','error','emptied','seeking','seeked'])document.addEventListener(type,e=>{
             const v=e.target;if(!e.isTrusted||!(v instanceof HTMLVideoElement))return;
-            if(!window.__091Presented.has(v)){
+            if((type==='playing'||type==='timeupdate')&&!window.__091Presented.has(v)){
               window.__091Presented.set(v,0);
               if(typeof v.requestVideoFrameCallback==='function'){
                 const next=(_at,m)=>{if(generation.signal.aborted)return;window.__091Presented.set(v,m.presentedFrames);if(v.isConnected)v.requestVideoFrameCallback(next)};
                 v.requestVideoFrameCallback(next)
               }
             }
-            if(window.__091MediaEvents.length<500)window.__091MediaEvents.push({type,video:v,src:v.currentSrc,time:v.currentTime})
+            if(window.__091MediaEvents.length<500)window.__091MediaEvents.push({type,trusted:e.isTrusted,video:v,src:v.currentSrc,time:v.currentTime,at:Date.now(),
+              ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null})
           },{capture:true,signal:generation.signal})`)
         // Open the actual selected channel via its existing application
         // player route, now bound to a verified present card/native owner.
@@ -998,13 +1169,19 @@ try {
       window.__091Graph=video=>{const s=byVideo.get(video),n=s?.compressors[0];
         return {inputs:s?.inputs.length??0,compressors:s?.compressors.length??0,ratio:n?.ratio.value??null,threshold:n?.threshold.value??null,state:n?.context.state??null}}`)
     await open091('night-mode')
+    const nightOwner091=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video');
+      if(!p||!v||!v.currentSrc)return null;
+      window.__091NightPlayer=p;window.__091NightVideo=v;window.__091NightSource=v.currentSrc;window.__091NightEventStart=window.__091MediaEvents?.length??0;
+      return {route:location.pathname,playerClass:p.className,source:v.currentSrc,ready:v.readyState,playing:!v.paused,time:v.currentTime,width:v.videoWidth,height:v.videoHeight}`)
+    assert.ok(nightOwner091,'Exact native night-mode player owner missing after real playback admission')
+    note('091 actual night-mode playback owner',JSON.stringify(nightOwner091))
     const options=()=>pointerClickSel('[aria-label="Playback options"]')
     const choose=label=>pointerClickText('button',label)
     await options();await choose('Night Mode (Off)')
     const compressed=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===12&&g.threshold===-24?g:null})()`,10000)
     assert.ok(compressed,'Night Mode did not apply to a real running Web Audio graph')
     await capture('091-native-night-on.png')
-    await options();await choose('Night Mode (Active)')
+    await options();await choose('Night Mode (Web Audio graph applied)')
     const neutral=await until(`(()=>{const g=window.__091Graph(document.querySelector('video.player-video'));return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===1&&g.threshold===-24?g:null})()`,10000)
     assert.ok(neutral,'Night Mode Off did not restore neutral real graph')
     ok('actual native Web Audio night compression on/off',true,JSON.stringify({compressed,neutral}))
@@ -1015,15 +1192,128 @@ try {
     // app state injection, animation override or retry of a failed click.
     const clickReady091=(selector,label)=>clickStableNative(selector,'091-'+label)
     await capture('091-native-night-off.png')
+    const recoverNightOwner091=async()=>{
+      const recovery=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),stage=document.querySelector('[data-testid="player-recovery-stage"]');
+        return {active:!!p?.classList.contains('is-recovering')&&!!stage,routeMatches:location.pathname===${JSON.stringify(formatPath)},
+          phase:stage?.getAttribute('data-recovery-phase')??null,hasVideo:!!v,ready:v?.readyState??null,paused:v?.paused??null,time:v?.currentTime??null}`)
+      if(!recovery.active)return false
+      const currentFormatOwner=await readFormatOwner()
+      const before=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),stage=document.querySelector('[data-testid="player-recovery-stage"]');
+        const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,hasSource:!!e.src,
+          sameNightVideo:e.video===window.__091NightVideo,sameNightSource:e.src===window.__091NightSource,
+          time:e.time,ready:e.ready,network:e.network,paused:e.paused,seeking:e.seeking,width:e.width,height:e.height,error:e.error,at:e.at}));
+        const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({routeMatches:location.pathname===${JSON.stringify(formatPath)},route:location.pathname,playerClasses:p?.className??null,samePlayer:p===window.__091NightPlayer,sameVideo:v===window.__091NightVideo,
+          sameNightSource:v?.currentSrc===window.__091NightSource,video:v?{hasSource:!!v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,
+            time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,recoveryPhase:stage?.getAttribute('data-recovery-phase')??null,
+          recoveryStagePresent:!!stage,fallbackNoticePresent:!!document.querySelector('.player-fallback-banner'),
+          recoveryText:stage?.textContent??null,fallbackNoticeText:document.querySelector('.player-fallback-banner')?.textContent??null,
+          liveStatusText:document.querySelector('.player-live-badge')?.textContent??null,
+          active:document.activeElement instanceof Element?{tag:document.activeElement.tagName,hasId:Boolean(document.activeElement.id),
+            label:document.activeElement.getAttribute('aria-label'),text:document.activeElement.textContent,
+            focusable:document.activeElement.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+            inPlayer:Boolean(p?.contains(document.activeElement))}:null,
+          retryText:document.querySelector('[data-testid="recovery-retry-btn"]')?.textContent??null,
+          retryButtonPresent:!!document.querySelector('[data-testid="recovery-retry-btn"]'),
+          retryButtonEnabled:!!document.querySelector('[data-testid="recovery-retry-btn"]')&&!document.querySelector('[data-testid="recovery-retry-btn"]').disabled,
+          liveStatusPresent:!!document.querySelector('.player-live-badge'),
+          events,mediaEventMark:window.__091MediaEvents?.length??0}`)
+      note('091 exact admitted owner entered actual recovery',JSON.stringify({savedOwnerUnchanged:JSON.stringify(currentFormatOwner)===JSON.stringify(formatOwner),recovery,before}))
+      assert.deepEqual(currentFormatOwner,formatOwner,'Persisted Format Live source/channel identity changed before supported recovery')
+      await clickStableNative('[data-testid="recovery-channels-btn"]','091-recovery-choose-channel',{route:formatPath})
+      assert.ok(await until(`location.pathname===${JSON.stringify(formatPath)}&&!!document.querySelector('[data-testid="bh-level-browse"]')`,10000),
+        'Actual Choose Channel recovery control did not open the owned broadcast browser')
+      const card=await js(`const cards=[...document.querySelectorAll('.bh-channel-grid > .bh-ch-card')];
+        const matches=cards.map((card,index)=>({card,index,label:card.querySelector('button.bh-ch-card-select strong')?.textContent.trim()??''}))
+          .filter(row=>row.label==='Format Live');
+        return {count:matches.length,index:matches.length===1?matches[0].index+1:null,label:matches.length===1?matches[0].label:null}`)
+      assert.equal(card.count,1,'Recovery browser must show one exact Format Live card')
+      const selector=`.bh-channel-grid > .bh-ch-card:nth-child(${card.index}) > button.bh-ch-card-select`
+      let state=null,previous=null,stable=0
+      const deadline=Date.now()+10000
+      while(Date.now()<deadline){
+        state=await nativeControlState(selector,{route:formatPath})
+        stable=state.ready&&previous?.ready&&['left','top','width','height'].every(key=>Math.abs(state.rect[key]-previous.rect[key])<=.25)?stable+1:state.ready?1:0
+        if(stable>=3)break
+        previous=state;await wait(100)
+      }
+      assert.ok(state?.ready&&stable>=3,'Exact recovery Format Live card did not settle as a native hit target: '+JSON.stringify(state))
+      const mediaMark=await js('return window.__091MediaEvents?.length??0')
+      assert.ok(await js(`const rows=[...document.querySelectorAll(arguments[0])],target=rows.length===1?rows[0]:null;if(!target)return false;
+        window.__091RecoveryTune?.controller.abort();const controller=new AbortController(),events=[];
+        const exactRows=()=>[...document.querySelectorAll('.bh-channel-grid > .bh-ch-card button.bh-ch-card-select')]
+          .filter(button=>button.querySelector('strong')?.textContent.trim()==='Format Live');
+        const record=event=>{const matches=exactRows(),path=event.composedPath();if(!path.some(node=>node instanceof Element&&node.matches?.('.bh-ch-card-select')&&node.querySelector('strong')?.textContent.trim()==='Format Live'))return;
+          events.push({type:event.type,trusted:event.isTrusted,detail:event.detail??null,exactUnique:matches.length===1,
+            targetOwned:matches.length===1&&matches[0].contains(event.target),route:location.pathname})};
+        for(const type of ['pointerdown','pointerup','click','dblclick'])window.addEventListener(type,record,{capture:true,signal:controller.signal});
+        window.__091RecoveryTune={controller,events,target};return true`,selector),'Exact recovery card identity changed before real pointer input')
+      const point=state.point
+      await js('const v=document.querySelector("video.player-video"),frames=v?Math.max(v.getVideoPlaybackQuality?.().totalVideoFrames??0,v.webkitDecodedFrameCount??0,window.__091Presented.get(v)??0):0;window.__091RecoveryFrameMark={video:v,frames};return true')
+      await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[
+        {type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y},{type:'pointerDown',button:0},{type:'pointerUp',button:0},
+        {type:'pause',duration:100},{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
+      const tune=await js(`const state=window.__091RecoveryTune;return state?{events:state.events,dialog:null,route:location.pathname,cardCount:document.querySelectorAll('.bh-channel-grid > .bh-ch-card button.bh-ch-card-select').length}:null`)
+      const ownedClicks=tune?.events?.filter(event=>event.type==='click'&&event.trusted&&event.exactUnique&&event.targetOwned)??[]
+      const ownedDouble=tune?.events?.filter(event=>event.type==='dblclick'&&event.trusted&&event.detail===2&&event.exactUnique&&event.targetOwned)??[]
+      note('091 actual trusted exact-channel recovery selection',JSON.stringify({selector,point,tune}))
+      assert.equal(ownedClicks.length,2,'Exact Format Live recovery card must receive two trusted owned clicks')
+      assert.equal(ownedDouble.length,1,'Exact Format Live recovery card must receive one trusted native double click')
+      await js('window.__091RecoveryTune?.controller.abort();delete window.__091RecoveryTune;return true')
+      const fresh=await until(`(()=>{const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),events=(window.__091MediaEvents??[]).slice(${mediaMark});
+        const nativeMedia=v?.currentSrc&&(v.currentSrc.startsWith('blob:')||v.currentSrc.startsWith('kstream://localhost/')||v.currentSrc.startsWith('http://kstream.localhost/'));
+        const frames=v?Math.max(v.getVideoPlaybackQuality?.().totalVideoFrames??0,v.webkitDecodedFrameCount??0,window.__091Presented.get(v)??0):0;
+        const updates=events.filter(e=>e.trusted&&e.video===v&&e.src===v.currentSrc&&e.type==='timeupdate'&&Number.isFinite(e.time));
+        const first=updates.find((a,i)=>updates.slice(i+1).some(b=>b.at>a.at&&b.time>a.time));
+        const second=first?updates.find(b=>b.at>first.at&&b.time>first.time):null;
+        const frameMark=window.__091RecoveryFrameMark?.video===v?window.__091RecoveryFrameMark.frames:0,frameDelta=frames-frameMark;
+        if(location.pathname!==${JSON.stringify(formatPath)}||!p||!v||p.classList.contains('is-recovering')||!nativeMedia||v.paused||v.readyState<2||v.currentTime<=1||!v.videoWidth||!v.videoHeight||frameDelta<=0||!first||!second)return null;
+        return {route:location.pathname,source:v.currentSrc,ready:v.readyState,paused:v.paused,time:v.currentTime,width:v.videoWidth,height:v.videoHeight,
+          frames,frameMark,frameDelta,advancingTimes:[first.time,second.time],advancingAt:[first.at,second.at]}})()`,30000)
+      note('091 fresh exact playback after supported recovery',JSON.stringify(fresh))
+      assert.ok(fresh,'Supported exact-channel recovery must establish a fresh current decoder and trusted advancing media before HUD checks')
+      const graph=await until(`(()=>{const v=document.querySelector('video.player-video'),g=window.__091Graph(v);return g.inputs===1&&g.compressors===1&&g.state==='running'&&g.ratio===1&&g.threshold===-24?g:null})()`,10000)
+      assert.ok(graph,'Recovered current decoder must restore the exact neutral real Web Audio graph')
+      const owner=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video');if(!p||!v||!v.currentSrc)return null;
+        window.__091NightPlayer=p;window.__091NightVideo=v;window.__091NightSource=v.currentSrc;window.__091NightEventStart=window.__091MediaEvents?.length??0;
+        return {route:location.pathname,playerClass:p.className,source:v.currentSrc,ready:v.readyState,playing:!v.paused,time:v.currentTime,width:v.videoWidth,height:v.videoHeight}`)
+      note('091 recovered night-mode playback owner',JSON.stringify({owner,graph}))
+      assert.ok(owner,'Exact current native owner missing after supported channel recovery')
+      await capture('091-native-night-recovered.png')
+      return true
+    }
+    await recoverNightOwner091()
     // Wake the actual current player via two different trusted mouse positions.
     // Reusing a prior center point (or a second WebDriver mouse ID) can be a
     // no-op. Observe real movement on the admitted shell before clicking.
     const reveal091=async(label='programme-hud')=>{
+      await js('delete window.__091WakePre;return true')
+      const hiddenBefore091=await until(`(()=>{const ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');if(!p||!v||!v.currentSrc||!b||p.classList.contains('is-recovering'))return null;const cs=getComputedStyle(b);if(!p.classList.contains('controls-hidden')||!(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01))return null;window.__091WakePre={p,v,src:v.currentSrc};const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({samePlayer:true,sameVideo:true,source:v.currentSrc,hiddenClass:true,opacity:cs.opacity,visibility:cs.visibility,pointerEvents:cs.pointerEvents})})()`,10000)
+      if(!hiddenBefore091){
+        const currentFormatOwner=await readFormatOwner()
+        const visibility=await js(`const p=document.querySelector('.player'),v=document.querySelector('video.player-video'),b=p?.querySelector('.player-bottom'),s=b?getComputedStyle(b):null,
+          stage=document.querySelector('[data-testid="player-recovery-stage"]'),retry=document.querySelector('[data-testid="recovery-retry-btn"]'),live=document.querySelector('.player-live-badge'),active=document.activeElement;
+          const events=(window.__091MediaEvents??[]).slice(window.__091NightEventStart??0).slice(-32).map(e=>({type:e.type,hasSource:!!e.src,sameNightVideo:e.video===window.__091NightVideo,sameNightSource:e.src===window.__091NightSource,
+            time:e.time,ready:e.ready,network:e.network,paused:e.paused,seeking:e.seeking,width:e.width,height:e.height,error:e.error,at:e.at}));const serialize=(${serialize091PreWakeReceipt.toString()});return serialize({route:location.pathname,playerCount:document.querySelectorAll('.player').length,videoCount:document.querySelectorAll('video.player-video').length,
+          sameNightPlayer:p===window.__091NightPlayer,sameNightVideo:v===window.__091NightVideo,sameNightSource:v?.currentSrc===window.__091NightSource,
+          hasSource:!!v?.currentSrc,video:v?{hasSource:!!v.currentSrc,ready:v.readyState,network:v.networkState,paused:v.paused,seeking:v.seeking,time:v.currentTime,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null}:null,
+          playerClasses:p?.className??null,controlsHidden:p?.classList.contains('controls-hidden')??null,
+          bottom:s?{display:s.display,visibility:s.visibility,opacity:s.opacity,pointerEvents:s.pointerEvents}:null,recoveryPhase:stage?.getAttribute('data-recovery-phase')??null,
+          recoveryStagePresent:!!stage,fallbackNoticePresent:!!document.querySelector('.player-fallback-banner'),liveStatusPresent:!!live,
+          recoveryText:stage?.textContent??null,fallbackNoticeText:document.querySelector('.player-fallback-banner')?.textContent??null,liveStatusText:live?.textContent??null,retryText:retry?.textContent??null,
+          retryButtonPresent:!!retry,retryButtonEnabled:!!retry&&!retry.disabled,
+          admissionRetirements:window.__091AdmissionRetirements??[],
+          active:active instanceof Element?{tag:active.tagName,hasId:Boolean(active.id),label:active.getAttribute('aria-label'),text:active.textContent,focusable:active.matches('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'),
+            inPlayer:Boolean(p?.contains(active)),isBody:active===document.body,isDocumentElement:active===document.documentElement}:null,
+          routeMatches:location.pathname===${JSON.stringify(formatPath)},drawerCount:document.querySelectorAll('.player-drawer').length,menuCount:document.querySelectorAll('.menu-pop').length,preOwnerPresent:!!window.__091WakePre,events})`)
+        note('091 actual HUD pre-wake visibility state',JSON.stringify({savedOwnerUnchanged:JSON.stringify(currentFormatOwner)===JSON.stringify(formatOwner),visibility}))
+      }
+      assert.ok(hiddenBefore091,'The exact current player HUD must be visually hidden before a trusted wake gesture: '+JSON.stringify(hiddenBefore091??await js(`const p=document.querySelector('.player'),b=p?.querySelector('.player-bottom'),s=b?getComputedStyle(b):null;return {classes:p?.className??null,display:s?.display??null,visibility:s?.visibility??null,opacity:s?.opacity??null,drawerCount:document.querySelectorAll('.player-drawer').length,menuCount:document.querySelectorAll('.menu-pop').length}`)))
       // PersistentPlayerDock is a sibling of the route shell, not its child.
       // The exact persistent decoder and the hit-owned canvas have separate DOM owners.
       const target=await js(`const shells=[...document.querySelectorAll('.player')],videos=[...document.querySelectorAll('video.player-video')],p=shells.length===1?shells[0]:null,v=videos.length===1?videos[0]:null;
         const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
         const diag={shellCount:shells.length,videoCount:videos.length,viewport:{width:innerWidth,height:innerHeight},shell:rect(p),video:rect(v),ready:v?.readyState??null,hasSource:!!v?.currentSrc,recovering:!!p?.classList.contains('is-recovering'),candidates:[]};
+        if(window.__091WakePre?.p!==p||window.__091WakePre?.v!==v||window.__091WakePre?.src!==v?.currentSrc)return {points:null,diag};
         if(!p||p.classList.contains('is-recovering')||!v||!v.currentSrc||v.readyState<2||v.videoWidth<=0)return {points:null,diag};
         const r=p.getBoundingClientRect(),vr=v.getBoundingClientRect(),l=Math.max(0,r.left,vr.left),t=Math.max(0,r.top,vr.top),w=Math.min(innerWidth,r.right,vr.right)-l,h=Math.min(innerHeight,r.bottom,vr.bottom)-t;
         if(w<40||h<40)return {points:null,diag};
@@ -1035,23 +1325,24 @@ try {
           diag.candidates.push({x,y,accepted,hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),class:String(hit.className).slice(0,120),testId:hit.getAttribute('data-testid')}:null});
           if(accepted)candidates.push({x,y});
         }
-        let points=null;for(const a of candidates){const b=candidates.find(b=>b.y===a.y&&b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
-        if(!points)for(const a of candidates){const b=candidates.find(b=>b.x-a.x>=Math.max(12,w*.15));if(b){points=[a,b];break}}
-        if(!points)return {points:null,diag};
-        window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,moves:[]};
+        const points=[];for(const candidate of candidates){if(points.every(point=>Math.hypot(point.x-candidate.x,point.y-candidate.y)>=Math.max(12,w*.15)))points.push(candidate);if(points.length===3)break}
+        if(points.length!==3)return {points:null,diag};
+        window.__091WakeProbe?.controller.abort();const controller=new AbortController(),probe={controller,p,v,src:v.currentSrc,preOwner:window.__091WakePre,pre:${JSON.stringify(hiddenBefore091)},moves:[]};
         window.__091WakeProbe=probe;p.addEventListener('mousemove',event=>{if(event.isTrusted&&event.buttons===0&&event.composedPath().includes(p)&&canvasHit(event.target)&&probe.moves.length<128)probe.moves.push({x:event.clientX,y:event.clientY})},{capture:true,signal:controller.signal});return {points,diag}`)
       const points=target?.points
-      if(!points)note('091 native player wake target refusal '+label,JSON.stringify(target?.diag??null))
-      assert.ok(points?.length===2&&points[0].x!==points[1].x,'Actual player movement targets must be two distinct hit-owned points')
       try{
-        for(const point of [points[1],points[0],points[1]])await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+        if(!points)note('091 native player wake target refusal '+label,JSON.stringify(target?.diag??null))
+        assert.ok(points?.length===3&&new Set(points.map(point=>point.x+','+point.y)).size===3,'Actual player movement targets must be three distinct hit-owned points')
+        for(const point of points)await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]}]})
+        const requestedPoints=JSON.stringify(points)
         const woke=await until(`(()=>{const q=window.__091WakeProbe,ps=[...document.querySelectorAll('.player')],vs=[...document.querySelectorAll('video.player-video')],p=ps.length===1?ps[0]:null,v=vs.length===1?vs[0]:null,b=p?.querySelector('.player-bottom');
-          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||p?.classList.contains('is-recovering')||!b||!q.moves.some((m,i)=>m.x===${points[0].x}&&m.y===${points[0].y}&&q.moves.slice(i+1).some(n=>n.x===${points[1].x}&&n.y===${points[1].y}))||p.classList.contains('controls-hidden'))return null;
+          const requested=${requestedPoints},observedPair=q?.moves?.some((m,i)=>requested.slice(0,-1).some((a,j)=>m.x===a.x&&m.y===a.y&&q.moves.slice(i+1).some(n=>n.x===requested[j+1].x&&n.y===requested[j+1].y)));
+          if(!q||q.p!==p||q.v!==v||q.src!==v?.currentSrc||q.preOwner?.p!==p||q.preOwner?.v!==v||q.preOwner?.src!==v.currentSrc||!q.pre?.hiddenClass||p?.classList.contains('is-recovering')||!b||!observedPair||p.classList.contains('controls-hidden'))return null;
           const cs=getComputedStyle(b);if(cs.display==='none'||cs.visibility==='hidden'||Number(cs.opacity)<=.01||cs.pointerEvents==='none')return null;
-          return {moves:q.moves,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents}})()`,2500)
+          return {moves:q.moves,pre:q.pre,hidden:false,opacity:cs.opacity,pointerEvents:cs.pointerEvents,samePlayer:q.p===p,sameVideo:q.v===v,sameSource:q.src===v.currentSrc}})()`,2500)
         note('091 actual trusted HUD wake '+label,JSON.stringify(woke??{targets:target.diag,actual:await js(`const q=window.__091WakeProbe,p=document.querySelector('.player'),v=document.querySelector('video.player-video');return {moves:q?.moves??[],hidden:p?.classList.contains('controls-hidden'),samePlayer:q?.p===p,sameVideo:q?.v===v,sameSource:q?.src===v?.currentSrc}`)}))
         assert.ok(woke,'Actual trusted player movement did not reveal the HUD')
-      }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;return true').catch(()=>{})}
+      }finally{await js('window.__091WakeProbe?.controller.abort();delete window.__091WakeProbe;delete window.__091WakePre;return true').catch(()=>{})}
     }
     await reveal091('initial-control-hub')
     await clickReady091('[data-testid="player-control-hub-btn"]','control-hub')
@@ -1135,8 +1426,14 @@ try {
     if(!await js("return !!document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')"))await clickReady091('.player-drawer[data-player-drawer=controls] [data-testid="pch-cat-subtitles"]','readability-reopen-subtitles')
     assert(await until("document.querySelector('.player-drawer[data-player-drawer=controls] [data-testid=pch-sub-subtitles]')&&[...document.querySelectorAll('.pch-slider-row')].some(l=>l.textContent.includes('Font Size'))"),'Actual subtitle controls did not reopen')
     assert(await js("const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.textContent.includes('Font Size'))?.querySelector('input');if(!s||Number(s.value)!==175)return false;s.focus();return document.activeElement===s"),'Exact enlarged slider did not restore real keyboard focus')
+    const waitFont091=async(size)=>{
+      const settled=await until(`(()=>{const sliders=[...document.querySelectorAll('.player-drawer[data-player-drawer="controls"] label.pch-slider-row')].filter(l=>l.querySelector('span')?.textContent==='Font Size').map(l=>l.querySelector('input[type="range"]'));const s=sliders[0],v=document.querySelector('video.player-video');return sliders.length===1&&s&&s===document.activeElement&&Number(s.value)===${size}&&v===window.__091CaptionSelection?.v&&v.style.getPropertyValue('--cue-font-size')===${JSON.stringify(size+'%')}})()`,3000)
+      if(!settled)note('091 font restore step failed',JSON.stringify({expected:size,actual:await js(`const s=[...document.querySelectorAll('label.pch-slider-row')].find(l=>l.querySelector('span')?.textContent==='Font Size')?.querySelector('input');const v=document.querySelector('video.player-video');return {value:s?.value,focused:s===document.activeElement,css:v?.style.getPropertyValue('--cue-font-size'),time:v?.currentTime}`)}))
+      assert.ok(settled,'Native caption range did not settle at '+size+'%')
+    }
     await pressKey('\uE011') // Home
-    for(let n=75;n<font;n+=5)await pressKey('\uE014') // ArrowRight
+    await waitFont091(75)
+    for(let n=80;n<=font;n+=5){await pressKey('\uE014');await waitFont091(n)} // ArrowRight
     const restored=await activeOwnedCue091(font+'%',unobstructed.time+.15)
     assert.ok(restored,'Exact owned active cue must remain visible at restored font size')
     note('091 real owned cue before removal',JSON.stringify({enlarged,restored}))
@@ -1787,8 +2084,26 @@ try {
     note('full screen entered', fs1)
     if (fs1) { await js(`document.exitFullscreen?.()`); await wait(800) }
     ok('full screen leaves cleanly', !(await js(`return !!document.fullscreenElement`)))
-    await watch('Fixture AES')
-    ok('AES-128 encrypted HLS plays (key fetched through kstream)', !!(await playing()), await status())
+    note('AES stage','prior source witness begin')
+    await js("window.__NativeAesPriorSource=document.querySelector('video.player-video')?.currentSrc??null;delete window.__NativeAesOwner;return true")
+    const aesId=await watch('Fixture AES')
+    const aesRoute='/watch/'+encodeURIComponent('channel:'+aesId)
+    const aesEligible=`location.pathname===${JSON.stringify(aesRoute)}&&document.querySelector('.player-heading-identity h1')?.textContent?.trim()==='Fixture AES'&&v?.getAttribute('aria-label')==='Fixture AES video'&&v.currentSrc&&v.currentSrc!==window.__NativeAesPriorSource&&!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.currentTime)`
+    note('AES stage','owned playback first sample begin')
+    const aesFirst=await until(`(()=>{const v=document.querySelector('video.player-video');if(!(${aesEligible})||v.currentTime<=1.5)return null;window.__NativeAesOwner={video:v,src:v.currentSrc,time:v.currentTime};return {time:v.currentTime,ready:v.readyState,width:v.videoWidth,newSource:true}})()`,25000)
+    note('AES stage',aesFirst?'owned first sample observed':'owned first sample not observed')
+    const aesSecond=aesFirst?await until(`(()=>{const v=document.querySelector('video.player-video'),a=window.__NativeAesOwner;if(!(${aesEligible})||!a||a.video!==v||a.src!==v.currentSrc||v.currentTime<=a.time+.05)return null;return {time:v.currentTime,ready:v.readyState,width:v.videoWidth,newSource:true,sameDecoder:true,advance:v.currentTime-a.time}})()`,3000):null
+    const aesPlaying=!!aesFirst&&!!aesSecond&&aesSecond.sameDecoder===true&&aesSecond.advance>.05&&aesSecond.time>aesFirst.time+.05
+    note('AES stage',aesPlaying?'same owned decoder advanced':'same owned decoder did not advance')
+    note('AES stage','status read begin')
+    const aesStatus=await status()
+    note('AES stage','status read completed')
+    const aesDiagnostic=await js(`return (()=>{const v=document.querySelector('video.player-video'),a=window.__NativeAesOwner;return {sameDecoder:!!v&&!!a&&a.video===v&&a.src===v.currentSrc,seeking:v?.seeking??null,ended:v?.ended??null,currentRoute:location.pathname===${JSON.stringify(aesRoute)},owner:v?.getAttribute('aria-label')==='Fixture AES video',newSource:!!v?.currentSrc&&v.currentSrc!==window.__NativeAesPriorSource,ready:v?.readyState??null,network:v?.networkState??null,error:v?.error?.code??null,width:v?.videoWidth??null,paused:v?.paused??null,time:v?.currentTime??null}})()`)
+    note('AES media witness',JSON.stringify({first:aesFirst,second:aesSecond,final:aesDiagnostic}))
+    const aesQualified=aesPlaying&&!!aesDiagnostic&&aesDiagnostic.currentRoute&&aesDiagnostic.owner&&aesDiagnostic.newSource&&aesDiagnostic.sameDecoder&&aesDiagnostic.ready>=2&&aesDiagnostic.width>0&&aesDiagnostic.error===null&&aesDiagnostic.paused===false&&aesDiagnostic.seeking===false&&aesDiagnostic.ended===false&&Number.isFinite(aesDiagnostic.time)&&aesDiagnostic.time>=aesSecond.time
+    ok('AES-128 encrypted HLS plays (key fetched through kstream)', aesQualified, aesStatus)
+    if(!aesQualified)await capture('native-aes-failure.png').catch(()=>{})
+    await js('delete window.__NativeAesPriorSource;delete window.__NativeAesOwner;return true')
     await watch('Fixture DRM')
     const drm = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /DRM|protected|cannot/i.test(t) ? t : null })()`, 20000)
     ok('DRM-protected HLS is refused with a reason', !!drm, drm ?? await status())
@@ -1881,6 +2196,58 @@ try {
     ok('a slow (5 s) playlist still plays', !!slow, `${Math.round((Date.now() - t0) / 1000)} s`)
     const returned=await ownedSwitch('Fixture HLS',25000,1.5,'return-hls')
     ok('switching back plays again', !!returned, returned?JSON.stringify(returned):'No exact current trusted decoder advance; see sanitized switch receipt.')
+
+    if (playback076) {
+      await go('/library?tab=local')
+      const manageLink = 'a[href="/sources?section=local-folders"]'
+      assert.ok(await until('document.querySelectorAll('+JSON.stringify(manageLink)+').length===1 && document.querySelector('+JSON.stringify(manageLink)+').textContent.trim()==="Manage local folders in Sources"'), 'Library must expose the real Sources management link')
+      note('076 playback stage','manage local folders trusted click begin')
+      await clickStableNative(manageLink,'playback-076-manage',{route:'/library?tab=local',text:'Manage local folders in Sources',native076Href:'/sources?section=local-folders',scroll:true,fullHit:true})
+      note('076 playback stage','manage local folders trusted click completed')
+      const scanReady = "(()=>{const cards=[...document.querySelectorAll('.local-library-card')].filter(c=>c.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');const button=cards[0]?.querySelector('button[title=\"Scan folder for new and updated media files\"]');return location.pathname==='/sources' && new URLSearchParams(location.search).get('section')==='local-folders' && cards.length===1 && !!button && !button.disabled && button.textContent.trim()==='Scan Now'})()"
+      assert.ok(await until(scanReady), 'Exact native folder must expose an enabled Scan Now action on Sources')
+      const scanToast = "[...document.querySelectorAll('.toasts .toast')].some(e=>/Scan complete: [0-9]+ indexed, [0-9]+ removed[.]/.test(e.textContent))"
+      assert.equal(await js('return '+scanToast), false, 'No pre-existing scan completion toast may satisfy this check')
+      const scanSelector=await js(`const card=[...document.querySelectorAll('.local-library-card')].filter(c=>c.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');if(card.length!==1||!card[0].parentElement)return null;
+        const button=card[0].querySelector('button[title="Scan folder for new and updated media files"]');if(!button||button.disabled||button.textContent.trim()!=='Scan Now')return null;
+        const i=[...card[0].parentElement.children].indexOf(card[0])+1,selector='.local-library-card:nth-child('+i+') button[title="Scan folder for new and updated media files"]';const matches=document.querySelectorAll(selector);return i>0&&matches.length===1&&matches[0]===button?selector:null`)
+      assert.ok(scanSelector, 'Exact disposable local library must expose its unique Scan Now action')
+      note('076 playback stage','authored folder Scan Now trusted click begin')
+      await clickStableNative(scanSelector,'playback-076-scan',{route:'/sources?section=local-folders',text:'Scan Now',ownerCardText:'Native Playback 076',scroll:true,fullHit:true})
+      note('076 playback stage','authored folder Scan Now trusted click completed')
+      assert.ok(await until(scanToast, 30000), 'Real native folder scan must confirm a successful receipt')
+      assert.ok(await until('('+scanReady+') && '+"(()=>{const c=[...document.querySelectorAll('.local-library-card')].find(e=>e.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');return !!c && !c.querySelector('[role=alert]') && [...c.querySelectorAll('p.muted')].some(p=>/^[0-9]+ movies? indexed[.] Rescan after adding new files[.]$/.test(p.textContent.trim()))})()", 30000), 'Exact native folder must settle with a confirmed index and no scan error')
+      await capture('playback-076-local-scan-complete.png')
+      await go('/library?tab=local')
+      const playReady = await until(`(()=>{const card=[...document.querySelectorAll('.local-movie-card')].find(e=>e.querySelector('.movie-title')?.textContent?.trim()==='Fixture Local VOD');return card?.querySelector('a[title="Play Fixture Local VOD"]')?.getAttribute('href')??null})()`, 30000)
+      assert.ok(playReady, 'Native local scan must index the authored VOD fixture before Play is offered')
+      const localVODRoute = new URL(playReady, 'http://fixture.invalid').pathname
+      const localVODRef = decodeURIComponent(localVODRoute.split('/').pop() ?? '')
+      const localMediaId = localVODRef.startsWith('local-movie:') ? localVODRef.slice('local-movie:'.length) : ''
+      assert.ok(localMediaId, 'Play tile must resolve to the exact indexed local movie ref')
+      await js(`const original=window.fetch,mediaId=arguments[0],state={original,seen:false};const wrapped=function(input,...args){try{const raw=typeof input==='string'?input:input?.url,u=new URL(raw,location.href);if(u.protocol==='kstream:'&&u.hostname==='localhost'&&u.pathname===('/local/'+mediaId+'/stream'))state.seen=true}catch{}return original.call(this,input,...args)};state.wrapped=wrapped;window.__localVOD076=state;window.fetch=wrapped;return true`, localMediaId)
+      try {
+      note('076 playback stage','authored local VOD real poster hover begin')
+      assert(await js(`const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===arguments[0]),w=links.length===1?links[0].closest('.movie-poster-wrap'):null;if(!w||w.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()!=='Fixture Local VOD')return false;w.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true`,playReady),'Exact authored local VOD poster unavailable for real hover')
+      const posterPoint=await until(`(()=>{const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===${JSON.stringify(playReady)}),w=links.length===1?links[0].closest('.movie-poster-wrap'):null;if(!w||location.pathname+location.search!=='/library?tab=local'||w.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()!=='Fixture Local VOD')return null;const r=w.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),hit=document.elementFromPoint(x,y);return r.width>0&&r.height>0&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&hit&&w.contains(hit)?{x,y}:null})()`)
+      assert.ok(posterPoint,'Exact authored local VOD poster not hit-testable for real hover')
+      await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:posterPoint.x,y:posterPoint.y}]}]})
+      assert.ok(await until(`(()=>{const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===${JSON.stringify(playReady)}),w=links.length===1?links[0].closest('.movie-poster-wrap'):null,o=w?.querySelector('.movie-poster-overlay');return !!w&&w.matches(':hover')&&!!o&&Number(getComputedStyle(o).opacity)>.98})()`),'Actual native hover did not reveal authored Play control')
+      note('076 playback stage','authored local VOD trusted click begin')
+      await clickStableNative('a[title="Play Fixture Local VOD"]','playback-076-local-play',{route:'/library?tab=local',native076Href:playReady,scroll:true,fullHit:true})
+      note('076 playback stage','authored local VOD trusted click completed')
+          const localBefore = await until(`(()=>{const state=window.__localVOD076,v=document.querySelector('video.player-video'),s=v?.currentSrc??'';if(!state?.seen||location.pathname!==${JSON.stringify(localVODRoute)}||!v||v.paused||v.seeking||v.ended||v.error||v.readyState<3||v.videoWidth!==320||v.videoHeight!==240||!Number.isFinite(v.duration)||Math.abs(v.duration-3)>.15||v.currentTime<=.2||v.currentTime>=2.4||!s.startsWith('blob:'))return null;state.video=v;state.src=s;state.start=v.currentTime;return {time:v.currentTime,width:v.videoWidth,height:v.videoHeight,duration:v.duration,source:'native-local-blob'}})()`, 20000)
+          const localAfter = localBefore ? await until(`(()=>{const state=window.__localVOD076,v=document.querySelector('video.player-video'),s=v?.currentSrc??'';return state?.seen&&location.pathname===${JSON.stringify(localVODRoute)}&&v&&state.video===v&&state.src===s&&!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=3&&v.videoWidth===320&&v.videoHeight===240&&Number.isFinite(v.duration)&&Math.abs(v.duration-3)<=.15&&v.currentTime>state.start+.05?{route:location.pathname,time:v.currentTime,ready:v.readyState,width:v.videoWidth,height:v.videoHeight,paused:v.paused,source:'native-local-blob',localStreamSeen:true}:null})()`, 3000) : null
+          const localDecoded = !!localBefore && !!localAfter && localAfter.route === localVODRoute && localAfter.source === localBefore.source && localAfter.localStreamSeen === true && localAfter.paused === false && localAfter.ready >= 3 && localAfter.width > 0 && localAfter.height > 0 && localAfter.time > localBefore.time + 0.05
+      ok('local VOD tile opens the authored native file and its current decoder advances', localDecoded,
+        JSON.stringify(localDecoded ? { source: localAfter.source, start: localBefore.time, end: localAfter.time, width: localAfter.width, height: localAfter.height } : { source: localAfter?.source ?? null, ready: localAfter?.ready ?? null, start: localBefore?.time ?? null, end: localAfter?.time ?? null }))
+      assert.ok(localDecoded, 'Synthetic local VOD must show the exact route, native local stream, ready dimensions, and advancing current decoder')
+      } finally {
+        await js(`if(window.__localVOD076){if(window.fetch===window.__localVOD076.wrapped)window.fetch=window.__localVOD076.original;delete window.__localVOD076}return true`).catch(()=>{})
+      }
+      await escapePlayer()
+    }
+
     ok('Escape unwinds the player and leaves it', await escapePlayer(), await js(`return location.pathname`))
     await go('/library')
     ok('watch history records the channel', (await text()).includes('Fixture HLS'))
@@ -2090,7 +2457,8 @@ try {
         return q ? { total: q.totalVideoFrames, dropped: q.droppedVideoFrames } : null;
       })()`)
       note('WG04 concurrent video quality (native WebKit)', qualitySample ? JSON.stringify(qualitySample) : 'unavailable')
-      ok('WG04 native video playback quality has low dropped frames', !qualitySample || qualitySample.total === 0 || qualitySample.dropped <= Math.max(5, qualitySample.total * 0.1), JSON.stringify(qualitySample))
+      const qualityEvidence = evaluateVideoQualitySample(qualitySample)
+      ok('WG04 native video playback quality has low dropped frames', qualityEvidence.passed, JSON.stringify({ sample: qualitySample, reason: qualityEvidence.reason }))
 
       await go('/settings/appearance')
       await until(`!!document.querySelector('select.ds-select')`, 15000)
@@ -2514,10 +2882,11 @@ try {
     const {dir,storage,config,programmes,xmlSha}=dvr075
     const [past,,first,second]=programmes
     const recordPath=path.join(dir,'recordings.json'), barrier=recordPath+'.tmp'
+    const rulesPath=path.join(dir,'rules.json'), rulesBarrier=rulesPath+'.tmp'
     const diskRaw=()=>fs.existsSync(recordPath)?fs.readFileSync(recordPath,'utf8'):null
     const diskRows=()=>JSON.parse(diskRaw()??'[]')
     const nativeRead=async command=>{
-      assert.ok(['dvr_get_config','dvr_get_storage_info','dvr_get_recordings'].includes(command))
+      assert.ok(['dvr_get_config','dvr_get_storage_info','dvr_get_recordings','dvr_get_rules'].includes(command))
       const receipt=await jsAsync(`const done=arguments[arguments.length-1]; window.__TAURI_INTERNALS__.invoke(arguments[0],{}).then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,command)
       assert.ok(Object.hasOwn(receipt,'value'), 'Native read failed: '+command)
       return receipt.value
@@ -2580,6 +2949,13 @@ try {
       return sel
     }
     const rowAction=async(sel,label)=>assert.ok(await js(`const r=document.querySelector(arguments[0]);const a=[...r?.querySelectorAll('button')??[]].filter(b=>b.textContent.trim()===arguments[1]&&!b.disabled);if(a.length!==1)return false;a[0].click();return true`,sel,label), 'Exact recording row action missing: '+label)
+    const openCancelledDelete=async(sel,title,label)=>{
+      const before=diskRaw(), target=`${sel} button[aria-label=${JSON.stringify('Delete '+title)}]`
+      assert.ok(await until(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(target)})];return b.length===1&&!b[0].disabled&&b[0].textContent.trim()==='Delete'})()`,10000),'Exact cancelled recording Delete action not enabled: '+title)
+      await clickStableNative(target,label,{scroll:true})
+      assert.ok(await until(`(()=>{const d=document.querySelector('[aria-label="Confirm Delete Recording"]');return !!d&&d.textContent.includes(${JSON.stringify(title)})})()`,10000),'Exact cancelled recording delete dialog missing: '+title)
+      assert.equal(diskRaw(),before)
+    }
     note('dvr075 authored fixture',JSON.stringify({xmlSha,programmes,quota:config.maxStorageBytes}))
     assert.deepEqual(await nativeRead('dvr_get_config'),config)
     const info=await nativeRead('dvr_get_storage_info')
@@ -2681,6 +3057,211 @@ try {
     assert.deepEqual(fs.readdirSync(storage),[])
     ok('dvr075 exact confirmed deletion survives reload and leaves other owner untouched',true)
     await capture('dvr075-deleted.png')
+
+    // Exercise series-rule lifecycle through the real Recordings UI and native
+    // store. The fixture contains authored guide rows only; it never creates a
+    // recording file or changes a user's media.
+    const ruleRaw=()=>fs.existsSync(rulesPath)?fs.readFileSync(rulesPath,'utf8'):null
+    const diskRules=()=>JSON.parse(ruleRaw()??'[]')
+    const nativeRules=()=>nativeRead('dvr_get_rules')
+    const waitRule=async predicate=>{
+      const end=Date.now()+15000
+      while(Date.now()<end){const rows=await nativeRules(),saved=diskRules();if(rows.length===1&&saved.length===1&&predicate(rows[0])){assert.deepEqual(saved,rows);return rows[0]};await wait(250)}
+      throw new Error('Exact native and durable series-rule state absent')
+    }
+    const ruleTitle='Authored DVR Lifecycle Rule'
+    assert.deepEqual(await nativeRules(),[])
+    assert.equal(ruleRaw(),null)
+    await clickStableNative('.rec-header-actions button:first-child','dvr075-open-new-series-rule')
+    assert.ok(await until(`document.querySelector('[role="dialog"][aria-label="New Series Recording Rule"]')?.querySelector('#rule-title-input')`,10000))
+    assert.equal(await setValue('#rule-title-input',ruleTitle),true)
+    assert.equal(await setValue('#rule-keep-max','3'),true)
+    assert.equal(await setValue('#rule-pad-start','2'),true)
+    assert.equal(await setValue('#rule-pad-end','4'),true)
+    assert.equal(await setValue('#rule-retention','7'),true)
+    fs.mkdirSync(rulesBarrier,{mode:0o700})
+    try {
+      await clickStableNative('[role="dialog"][aria-label="New Series Recording Rule"] button[type="submit"]','dvr075-rule-atomic-save-obstruction')
+      assert.ok(await until(`document.querySelector('[role="dialog"][aria-label="New Series Recording Rule"] [role="alert"]')?.textContent.includes('Could not save the series rule')`,15000))
+      assert.deepEqual(await nativeRules(),[])
+      assert.equal(ruleRaw(),null)
+      assert.equal(fs.statSync(rulesBarrier).isDirectory(),true)
+      ok('dvr075 obstructed series-rule save rolls back native and durable ownership without ghost rule',true)
+    } finally { fs.rmdirSync(rulesBarrier) }
+    await clickStableNative('[role="dialog"][aria-label="New Series Recording Rule"] button[type="submit"]','dvr075-rule-save-retry')
+    const created=await waitRule(rule=>rule.title===ruleTitle&&rule.channelId===null&&rule.recordType==='all_episodes'&&rule.paddingStartMins===2&&rule.paddingEndMins===4&&rule.retentionDays===7&&rule.keepMaxEpisodes===3&&rule.isActive===true&&Number.isInteger(rule.createdAt))
+    assert.equal(await js(`const card=document.querySelector(arguments[0]);return !!card&&card.innerText.includes('Age retention: 7 days')&&card.innerText.includes('Episode limit: Latest 3 unprotected completed episodes')`,'[data-testid="series-rule-card-'+created.id+'"]'),true)
+    ok('dvr075 authored rule persists exact retention, episode limit and padding through native handler',true)
+    await capture('dvr075-rule-created.png')
+    await coldDocument()
+    assert.ok(await until(`!!document.querySelector('.recordings-tabs')`,10000))
+    await clickStableNative('.recordings-tabs button:nth-of-type(6)','dvr075-open-series-rules')
+    assert.ok(await until(`!!document.querySelector('[data-testid="series-rule-card-${created.id}"]')`,10000))
+    assert.deepEqual(await nativeRules(),[created])
+    assert.deepEqual(diskRules(),[created])
+    ok('dvr075 series-rule owner and retention policy survive a cold document reload',true)
+    const ruleCard=`[data-testid="series-rule-card-${created.id}"]`
+    await clickStableNative(ruleCard+' .recording-actions button:nth-of-type(2)','dvr075-pause-series-rule')
+    let paused=await waitRule(rule=>rule.id===created.id&&rule.isActive===false&&rule.retentionDays===7&&rule.keepMaxEpisodes===3)
+    assert.ok(await until(`document.querySelector(${JSON.stringify(ruleCard)})?.querySelector('.status-cancelled')?.textContent==='Paused'`))
+    await clickStableNative(ruleCard+' .recording-actions button:nth-of-type(2)','dvr075-resume-series-rule')
+    const resumed=await waitRule(rule=>rule.id===created.id&&rule.isActive===true&&rule.createdAt===created.createdAt&&rule.retentionDays===7&&rule.keepMaxEpisodes===3)
+    assert.deepEqual(paused,{...created,isActive:false})
+    assert.deepEqual(resumed,created)
+    ok('dvr075 pause and resume preserve exact durable series-rule identity and policy',true)
+    await clickStableNative(ruleCard+' .recording-actions button:nth-of-type(1)','dvr075-edit-series-rule')
+    assert.ok(await until(`document.querySelector('[role="dialog"][aria-label="Edit Series Recording Rule"] #rule-retention')`))
+    assert.equal(await setValue('#rule-retention','14'),true)
+    assert.equal(await setValue('#rule-keep-max','2'),true)
+    await clickStableNative('[role="dialog"][aria-label="Edit Series Recording Rule"] button[type="submit"]','dvr075-save-series-rule-edit')
+    const edited=await waitRule(rule=>rule.id===created.id&&rule.title===ruleTitle&&rule.isActive===true&&rule.createdAt===created.createdAt&&rule.retentionDays===14&&rule.keepMaxEpisodes===2&&rule.paddingStartMins===2&&rule.paddingEndMins===4)
+    assert.equal(await js(`const card=document.querySelector(arguments[0]);return !!card&&card.innerText.includes('Age retention: 14 days')&&card.innerText.includes('Episode limit: Latest 2 unprotected completed episodes')`,ruleCard),true)
+    ok('dvr075 edit updates retained-age and episode caps for the same durable rule owner',true)
+    await clickStableNative(ruleCard+' .recording-actions button:nth-of-type(3)','dvr075-delete-series-rule')
+    assert.ok(await until(`!document.querySelector(${JSON.stringify(ruleCard)})&&document.querySelector('.recordings-grid[data-testid="recordings-grid"]')===null`,10000))
+    assert.deepEqual(await nativeRules(),[])
+    assert.deepEqual(diskRules(),[])
+    assert.deepEqual(await nativeRead('dvr_get_recordings'),[two])
+    assert.deepEqual(diskRows(),[twoDisk])
+    assert.deepEqual(fs.readdirSync(storage),[])
+    ok('dvr075 deleting series rule removes only its owner and preserves unrelated scheduled recording',true)
+    await capture('dvr075-rule-deleted.png')
+
+    // Automatically match one authored future EPG row after clearing the
+    // explicit schedule above. This exercises the normal store evaluator and
+    // native schedule handler without producing or fabricating media bytes.
+    await clickStableNative('.recordings-tabs button:nth-of-type(3)','dvr075-open-scheduled-recordings')
+    let secondSel=await waitCard(two,'scheduled')
+    await rowAction(secondSel,'Cancel')
+    await waitNativeRow(second,secondId,'cancelled')
+    await clickStableNative('.recordings-tabs button:nth-of-type(5)','dvr075-show-cancelled-explicit-schedule')
+    secondSel=await waitCard(two,'cancelled')
+    await openCancelledDelete(secondSel,two.title,'dvr075-delete-cancelled-explicit')
+    assert.ok(await clickText('[aria-label="Confirm Delete Recording"] button','Delete Permanently'))
+    assert.ok(await until(`!document.querySelector(${JSON.stringify(secondSel)})&&!document.querySelector('[aria-label="Confirm Delete Recording"]')`,15000))
+    assert.deepEqual(await nativeRead('dvr_get_recordings'),[])
+    assert.deepEqual(diskRows(),[])
+    assert.deepEqual(fs.readdirSync(storage),[])
+
+    await go('/live')
+    assert.ok(await until(`(() => {const e=document.querySelector(${JSON.stringify(`button.prog[data-pid="${secondId}"]`)});return !!e&&!e.classList.contains('is-past')&&e.textContent.includes('Authored DVR Second')})()`,20000),'Exact future authored EPG programme was not ready for automatic rule matching')
+    await go('/recordings')
+    await clickStableNative('.rec-header-actions button:first-child','dvr075-open-auto-match-rule')
+    assert.ok(await until(`!!document.querySelector('[role="dialog"][aria-label="New Series Recording Rule"] #rule-title-input')`))
+    assert.equal(await setValue('#rule-title-input','Authored DVR Second'),true)
+    await clickStableNative('[role="dialog"][aria-label="New Series Recording Rule"] button[type="submit"]','dvr075-save-auto-match-rule')
+    const matchingRule=await waitRule(rule=>rule.title==='Authored DVR Second'&&rule.isActive===true&&Number.isInteger(rule.createdAt))
+    const waitAutoMatch=async()=>{
+      const end=Date.now()+20000
+      while(Date.now()<end){
+        const rows=await nativeRead('dvr_get_recordings'),saved=diskRows()
+        const matched=rows.filter(row=>row.programmeId===secondId&&row.seriesRuleId===matchingRule.id&&rowMatches(row,second,secondId)&&row.status==='scheduled')
+        const durable=saved.filter(row=>row.programmeId===secondId&&row.seriesRuleId===matchingRule.id&&rowMatches(row,second,secondId)&&row.status==='scheduled')
+        if(matched.length===1&&durable.length===1){assert.deepEqual(durable,matched);return matched[0]}
+        await wait(250)
+      }
+      throw new Error('Authored guide programme was not scheduled by its matching native series rule')
+    }
+    const automatic=await waitAutoMatch()
+    assert.equal((await nativeRules()).find(rule=>rule.id===matchingRule.id)?.title,'Authored DVR Second')
+    ok('dvr075 automatic series match creates exact native and durable scheduled EPG owner',true)
+    await clickStableNative('.recordings-tabs button:nth-of-type(3)','dvr075-show-auto-matched-recording')
+    const autoSel=await waitCard(automatic,'scheduled')
+    await rowAction(autoSel,'Cancel')
+    await waitNativeRow(second,secondId,'cancelled')
+    await clickStableNative('.recordings-tabs button:nth-of-type(5)','dvr075-show-cancelled-auto-match')
+    const cancelledAuto=await waitCard(automatic,'cancelled')
+    await openCancelledDelete(cancelledAuto,automatic.title,'dvr075-delete-cancelled-auto')
+    assert.ok(await clickText('[aria-label="Confirm Delete Recording"] button','Delete Permanently'))
+    assert.ok(await until(`!document.querySelector(${JSON.stringify(cancelledAuto)})&&!document.querySelector('[aria-label="Confirm Delete Recording"]')`,15000))
+    assert.deepEqual(await nativeRead('dvr_get_recordings'),[])
+    assert.deepEqual(diskRows(),[])
+    assert.deepEqual(fs.readdirSync(storage),[])
+    await clickStableNative('.recordings-tabs button:nth-of-type(6)','dvr075-clean-auto-match-rule')
+    const matchRuleCard=`[data-testid="series-rule-card-${matchingRule.id}"]`
+    assert.ok(await until(`!!document.querySelector(${JSON.stringify(matchRuleCard)})`))
+    await clickStableNative(matchRuleCard+' .recording-actions button:nth-of-type(3)','dvr075-delete-auto-match-rule')
+    assert.ok(await until(`!document.querySelector(${JSON.stringify(matchRuleCard)})`))
+    assert.deepEqual(await nativeRules(),[])
+    assert.deepEqual(diskRules(),[])
+
+    // Exercise retention protection and quota cleanup with two genuinely
+    // captured loopback HLS recordings. Start and stop through the live player;
+    // accept media only after the native worker has written nonempty segments.
+    const invokeDvr=async(command,args={})=>{
+      const receipt=await jsAsync(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke(arguments[0],arguments[1]).then(value=>done({value})).catch(error=>done({error:String(error?.message||error)}))`,command,args)
+      assert.ok(Object.hasOwn(receipt,'value'),'Native DVR operation failed: '+command+' '+receipt.error)
+      return receipt.value
+    }
+    const captureLive=async(label)=>{
+      const channelId=await watch('Fixture Live DVR')
+      assert.ok(channelId,'Authored fixture DVR channel was not mounted in the live player')
+      const button='button[data-testid="player-record-btn"]'
+      assert.ok(await until(`(()=>{const b=document.querySelector(${JSON.stringify(button)});return b&&!b.disabled&&b.getAttribute('aria-label')==='Record live TV'})()`,15000),'Real player Record Live TV control was not available')
+      const logPath=path.join(process.env.KINORA_SMOKE_DIR??'/tmp/kinora-smoke','fixture.log')
+      const before=fs.existsSync(logPath)?fs.statSync(logPath).size:0
+      await clickStableNative(button,'dvr075-'+label+'-start',{route:`/watch/${encodeURIComponent('channel:'+channelId)}`})
+      const active=await until(`(()=>{const rows=window.__kinora_store?.recordings??[];const found=rows.filter(r=>r.channelId===${JSON.stringify(channelId)}&&r.status==='recording'&&r.scheduledCapture===false);return found.length===1?found[0]:null})()`,15000)
+      assert.ok(active?.id,'Real player action did not create one exact live capture owner')
+      const deadline=Date.now()+20000
+      let manifest='',segments=[]
+      while(Date.now()<deadline){
+        const rows=await nativeRead('dvr_get_recordings'),matches=rows.filter(r=>r.id===active.id&&r.status==='recording'&&r.channelId===channelId)
+        assert.equal(matches.length,1,'Live capture owner changed before media arrived')
+        assert.ok(active.filePath&&fs.existsSync(active.filePath),'Native recorder did not create its owned playlist')
+        manifest=fs.readFileSync(active.filePath,'utf8')
+        segments=manifest.split(/\r?\n/).filter(line=>line&&!line.startsWith('#')).map(line=>path.resolve(path.dirname(active.filePath),line))
+        if(segments.length&&segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188))break
+        await wait(250)
+      }
+      assert.ok(segments.length&&segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188),'No nonempty HLS media segment was captured from the authored loopback stream')
+      const trace=fs.existsSync(logPath)?fs.readFileSync(logPath).subarray(before).toString('utf8'):''
+      assert.match(trace,/ GET \/live-dvr\/index\.m3u8(?:[? ]|$)/,'Native capture never requested the authored live playlist')
+      assert.match(trace,/ GET \/long\/seg\d+\.ts(?:[? ]|$)/,'Native capture never fetched an authored media segment')
+      await clickStableNative(button,'dvr075-'+label+'-stop',{route:`/watch/${encodeURIComponent('channel:'+channelId)}`})
+      const done=await until(`(()=>{const rows=window.__kinora_store?.recordings??[];const found=rows.filter(r=>r.id===${JSON.stringify(active.id)}&&r.channelId===${JSON.stringify(channelId)}&&r.status==='completed');return found.length===1?found[0]:null})()`,15000)
+      assert.ok(done?.filePath&&done.durationSecs>0&&done.fileSizeBytes>0,'Real stop did not finalize a completed recording with media')
+      const saved=fs.readFileSync(done.filePath,'utf8')
+      assert.match(saved,/#EXT-X-ENDLIST/,'Completed recording playlist was not finalized')
+      assert.ok(segments.every(file=>fs.statSync(file,{throwIfNoEntry:false})?.size>188),'Completed recording lost a captured media segment')
+      return done
+    }
+    const protectedCapture=await captureLive('protected')
+    const protectedRow=await invokeDvr('dvr_protect_recording',{recordingId:protectedCapture.id,isProtected:true})
+    assert.equal(protectedRow.isProtected,true)
+    assert.ok(fs.existsSync(protectedCapture.filePath))
+    const unprotectedCapture=await captureLive('quota')
+    assert.notEqual(protectedCapture.id,unprotectedCapture.id)
+    assert.ok(unprotectedCapture.fileSizeBytes>1)
+    const beforeQuotaIds=[protectedCapture.id,unprotectedCapture.id]
+    const beforeQuotaNative=(await nativeRead('dvr_get_recordings')).filter(r=>beforeQuotaIds.includes(r.id))
+    const beforeQuotaDisk=diskRows().filter(r=>beforeQuotaIds.includes(r.id))
+    for(const capture of [protectedCapture,unprotectedCapture]){
+      assert.equal(beforeQuotaNative.filter(r=>r.id===capture.id).length,1,'Exact completed native owner missing before quota cleanup')
+      assert.equal(beforeQuotaDisk.filter(r=>r.id===capture.id).length,1,'Exact completed durable owner missing before quota cleanup')
+      assert.equal(beforeQuotaNative.find(r=>r.id===capture.id)?.status,'completed')
+      assert.equal(beforeQuotaDisk.find(r=>r.id===capture.id)?.status,'completed')
+      assert.equal(beforeQuotaNative.find(r=>r.id===capture.id)?.filePath,capture.filePath)
+      assert.equal(beforeQuotaDisk.find(r=>r.id===capture.id)?.filePath,capture.filePath)
+    }
+    const pressure={...await nativeRead('dvr_get_config'),maxStorageBytes:1,minFreeDiskSpaceBytes:0,autoDeleteUnprotected:true,retentionDays:30}
+    assert.deepEqual(await invokeDvr('dvr_save_config',{config:pressure}),pressure)
+    const cleanupDeadline=Date.now()+65000
+    let surviving=[]
+    while(Date.now()<cleanupDeadline){
+      surviving=(await nativeRead('dvr_get_recordings')).filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id))
+      const persisted=diskRows().filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id))
+      if(surviving.length===1&&surviving[0].id===protectedCapture.id&&persisted.length===1&&persisted[0].id===protectedCapture.id&&!fs.existsSync(unprotectedCapture.filePath))break
+      await wait(500)
+    }
+    assert.equal(surviving.length,1,'Quota cleanup did not remove the exact unprotected completed recording')
+    assert.equal(surviving[0].id,protectedCapture.id,'Quota cleanup removed or replaced the protected recording owner')
+    assert.equal(surviving[0].isProtected,true)
+    assert.deepEqual(diskRows().filter(r=>[protectedCapture.id,unprotectedCapture.id].includes(r.id)).map(r=>r.id),[protectedCapture.id])
+    assert.ok(fs.existsSync(protectedCapture.filePath),'Protected recording media was removed under quota pressure')
+    assert.equal(fs.existsSync(unprotectedCapture.filePath),false,'Unprotected completed recording media survived quota cleanup')
+    ok('dvr075 production HLS completion and background quota cleanup preserve protected owner',true)
+    note('dvr075 actual capture receipt',JSON.stringify({protectedId:protectedCapture.id,protectedBytes:protectedCapture.fileSizeBytes,protectedDuration:protectedCapture.durationSecs,quotaId:unprotectedCapture.id,quotaBytes:unprotectedCapture.fileSizeBytes,quotaDuration:unprotectedCapture.durationSecs,configuredQuota:pressure.maxStorageBytes,cleanup:'background native DVR tick'}))
   }
 
   if (phase === 'dvr') {
@@ -2774,11 +3355,12 @@ try {
 } catch (e) {
   ok('script completed', false, String(e))
 } finally {
+  if (phase === 'formats') await js('window.__hevcFrameProbe?.cancel?.(); delete window.__hevcFrameProbe; return true').catch(() => {})
   if (isProfiling && process.env.KINORA_PERFORMANCE_BUDGET_FILE) {
     try {
       const { memory } = readPerformanceBudget(fs.readFileSync(process.env.KINORA_PERFORMANCE_BUDGET_FILE, 'utf8'))
       if (memory) {
-        const failures = evaluateGuideMemory(profileSamples, memory)
+        const failures = [...evaluateGuideMemory(profileSamples, memory), ...processOwnershipFailures(profileSamples)]
         ok('memory performance budget', failures.length === 0, failures.length ? 'See measured failures below' : 'Full recorded route within limits')
         for (const failure of failures) note('memory budget failure', failure)
       }
@@ -2786,7 +3368,13 @@ try {
       ok('memory performance budget', false, String(error))
     }
   }
-  await wd('DELETE', S).catch(() => {})
+  if (isProfiling) {
+    const ownershipFailures = processOwnershipFailures(profileSamples)
+    ok('profile samples remain tied to the launched process tree', ownershipFailures.length === 0, ownershipFailures.join('; ') || 'all samples owned')
+  }
+  if(driverTransport.isPoisoned())ok('WebDriver transport remained bounded and healthy',false,'session transport failed; no uncertain command replay')
+  try { await wd('DELETE', S) }
+  catch(error) { ok('WebDriver owned session teardown',false,String(error?.name??'Error')) }
 }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1

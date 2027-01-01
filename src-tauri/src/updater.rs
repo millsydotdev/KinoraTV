@@ -44,6 +44,11 @@ impl UpdateBundleLane {
         self == Self::Staging || requested
     }
 
+    /// Staging has no signed manifest provenance yet; only production can query/install updates.
+    pub fn updates_enabled(self) -> bool {
+        self == Self::Production
+    }
+
     pub fn endpoint(
         self,
         requested: Option<&str>,
@@ -1218,6 +1223,12 @@ pub async fn check_for_updates_in_lane(
     allow_prereleases: bool,
     force: bool,
 ) -> Result<UpdateCheckResult, IngestError> {
+    if !lane.updates_enabled() {
+        return Err(IngestError::new(
+            ErrorCode::Blocked,
+            "Updates are disabled for this installed bundle.",
+        ));
+    }
     let endpoint_override = lane.endpoint(endpoint_override.as_deref(), false)?;
     let policy = Policy::updater();
     check_for_updates_with_lane(
@@ -2148,6 +2159,9 @@ mod tests {
     fn installed_bundle_lane_pins_manifest_and_package_identity() {
         let prod = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora");
         let stage = UpdateBundleLane::from_identifier("io.github.millsydotdev.kinora.staging");
+        assert!(prod.updates_enabled());
+        assert!(!stage.updates_enabled());
+        assert!(!UpdateBundleLane::from_identifier("unknown").updates_enabled());
         assert_eq!(prod.endpoint(None, false).unwrap(), None);
         assert_eq!(
             stage.endpoint(None, false).unwrap().as_deref(),
@@ -2209,6 +2223,21 @@ mod tests {
                 .into();
         assert!(prod.validate_manifest(&manifest, false).is_err());
         assert!(prod.validate_asset("https://github.com/millsydotdev/KinoraTV/releases/download/v0.7.0/foo%2Fbar.AppImage", "0.7.0", false).is_err());
+    }
+
+    #[tokio::test]
+    async fn disabled_bundle_lanes_refuse_update_discovery_before_network_access() {
+        let cache = UpdaterCache::default();
+        for lane in [UpdateBundleLane::Staging, UpdateBundleLane::Unknown] {
+            let error = check_for_updates_in_lane(&cache, lane, None, "0.7.0", true, false)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Blocked);
+            assert_eq!(
+                error.message,
+                "Updates are disabled for this installed bundle."
+            );
+        }
     }
 
     #[test]

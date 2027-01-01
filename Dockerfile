@@ -34,7 +34,8 @@ FROM frontend-base AS web-dev
 ENV NODE_ENV=development \
     VITE_DEV_HOST=0.0.0.0
 
-RUN npm ci
+RUN --mount=type=secret,id=runner-ca,target=/run/secrets/runner-ca,uid=1000,gid=1000,mode=0444,required=true \
+    NODE_EXTRA_CA_CERTS=/run/secrets/runner-ca npm ci
 
 COPY --chown=node:node . .
 

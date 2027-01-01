@@ -11,7 +11,7 @@ assert.equal(revision,process.env.KINORA_E2E_EXPECTED_SHA)
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const delta=hash(execFileSync('git',['diff','--binary','HEAD','--','src','src-tauri/src','index.html','package.json']))
 assert.equal(delta,process.env.KINORA_REVIEWED_DIFF_SHA??hash(''))
-const sources={"src/lib/inputManager.ts":"d7a6654d836cb40ca4bbca2469ece3bf3864611327f011405e339d93fadf46b3","src/lib/remoteNav.ts":"e6d096ca25b82a5e4cd01933a2bcb1b6b7e73703fb10ee9679890da4e3af7dee","src/components/VoiceSearchButton.tsx":"71874ade62903334e880300802ecab68d2040817429a2abc0a613ce73d212d8a","src/lib/voiceAndAgent.ts":"ddaa1de82c733a625ab03c52570bb77131078913b7a37226fd31c33bc5d1dbfc","src/lib/overlayFocus.ts":"4e63796c39d6c611fa57efbe18e3c6a112b404a351c2751f66c727b8a947f245","src/components/VoiceSearchButton.css":"d1b4084686f44505bb2dab0d1df90a858e8ba810591a340af33709b3ae1d284d","src/lib/voiceCommand.ts":"6947995d504147009d895e87ef0dde95ab848c4f8f048bc59ab8e675f8d6185a","src/screens/Search.tsx":"7ad057f37ef476e219cb93ef7bf9b9edfe0d4cfb47c10d43b910b40b1d321827"}
+const sources={"src/lib/inputManager.ts":"86ab36f6a1329cf000500513682bb6d590a49423336f1c6d312e64ba8c1a2624","src/lib/remoteNav.ts":"9b5d0fa54d7a5b4fcff64ed6209b20292c9db52283122c71fc45a450265d72ad","src/components/VoiceSearchButton.tsx":"305a59958015d53c726b53ba36eadf7d6667e42db751605cd3c308cd033d6063","src/lib/voiceAndAgent.ts":"88ac42b9758d84d7219e38a95eb3a97a49548a521a937e7dc6802c750a1515e7","src/lib/overlayFocus.ts":"0b500ad3d21ece0d17e3890085591e4f25ca1a0d1e5192ced15b248f58be7bfb","src/components/VoiceSearchButton.css":"d1b4084686f44505bb2dab0d1df90a858e8ba810591a340af33709b3ae1d284d","src/lib/voiceCommand.ts":"799438de903e694fce2e9597c834644c7bd19f9ba1f1f73fd56bed90ded66c1a","src/screens/Search.tsx":"e0c26897f08994b260489dcb8685ac22edfacb4e3ea429dd9ac1176241cda359"}
 for(const [file,expected] of Object.entries(sources))assert.equal(hash(await readFile(file)),expected,file)
 const origin=new URL(process.env.KINORA_E2E_ORIGIN)
 assert.equal(origin.protocol,'http:');assert.equal(origin.hostname,'127.0.0.1');assert.match(origin.origin,/^http:\/\/127\.0\.0\.1:\d+$/);assert.equal(origin.href,origin.origin+'/')
@@ -111,6 +111,10 @@ try{
    const shot=label=>page.screenshot({path:path.join(evidence,`${width}-${mode}-${label}.png`)})
    const trace=()=>page.evaluate(()=>({nativeRequests:window.voice205.nativeRequests,nativeCancels:window.voice205.nativeCancels,supports:window.voice205.supports,browserConstructs:window.voice205.browserConstructs,browserStarts:window.voice205.browserStarts,browserAborts:window.voice205.browserAborts,remoteBackKeys:window.voice205.remoteBackKeys,unexpected:window.voice205.unexpected}))
    await page.goto(ui+'/search')
+   // The trigger and the in-panel cancel control can share an accessible
+   // name while busy. Assert the trigger's current action and operate the
+   // distinct in-panel control without guessing by element order.
+   const cancelCapture=page.locator('[data-voice-interaction="active"][role="status"]').getByRole('button',{name:'Cancel voice input',exact:true})
    const mic=page.getByRole('button',{name:'Search by voice',exact:true})
    const input=page.getByRole('searchbox',{name:'Search the catalogue and guide',exact:true})
    await mic.waitFor();await input.waitFor()
@@ -123,7 +127,7 @@ try{
     await page.waitForFunction(()=>window.voice205.nativeRequests.length===1)
     const first=(await trace()).nativeRequests[0]
     await shot('held-native-request')
-    await hit(page.getByRole('button',{name:'Cancel voice input',exact:true}))
+    await hit(cancelCapture)
     assert.equal(await mic.evaluate(e=>document.activeElement===e),true)
     await page.waitForFunction(id=>window.voice205.nativeCancels.includes(id),first)
     await page.evaluate(id=>window.voice205.finishNative(id,'search for retired authored result'),first)
@@ -142,6 +146,8 @@ try{
     const consent=page.getByRole('group',{name:'Browser voice recognition consent',exact:true})
     await consent.getByText(/may send microphone audio/).waitFor()
     assert.equal((await trace()).browserStarts,0)
+    assert.equal(await consent.getAttribute('id'),'voice-browser-consent')
+    assert.equal(await page.getByRole('button',{name:'Dismiss browser voice consent',exact:true}).getAttribute('aria-controls'),await consent.getAttribute('id'))
     await shot('explicit-browser-consent')
     await hit(consent.getByRole('button',{name:'Use typed search instead',exact:true}))
     assert.equal(await input.evaluate(e=>document.activeElement===e),true)
@@ -152,12 +158,12 @@ try{
      await hit(mic);await hit(consent.getByRole('button',{name:'Use browser recognition',exact:true}))
      await page.waitForFunction(count=>window.voice205.browserStarts===count,count)
      await page.getByRole('status').filter({hasText:'Browser voice capture requested'}).waitFor()
-     assert.equal(await mic.getAttribute('aria-busy'),'true')
+     assert.equal(await page.getByRole('button',{name:'Cancel voice input',exact:true}).and(page.locator('.voice-search-btn')).getAttribute('aria-busy'),'true')
     }
     await requestBrowser(1)
     await shot('browser-request-pending')
     await page.evaluate(()=>window.voice205.saveLateBrowser())
-    await hit(page.getByRole('button',{name:'Cancel voice input',exact:true}))
+    await hit(cancelCapture)
     assert.equal(await mic.evaluate(e=>document.activeElement===e),true)
     await page.evaluate(()=>window.voice205.finishLateBrowser('search for cancelled browser input'))
     assert.equal(await input.inputValue(),'authored typed fallback')
@@ -175,13 +181,15 @@ try{
     await shot('mock-browser-terminal')
     await requestBrowser(4)
     await page.evaluate(()=>window.voice205.denyBrowser())
-    await page.getByRole('alert').filter({hasText:'microphone was blocked'}).waitFor()
+    await page.getByRole('alert').filter({hasText:'Voice access was denied. Check browser microphone permission.'}).waitFor()
     assert.equal(await input.inputValue(),'authored browser result')
     await requestBrowser(5)
     await page.evaluate(()=>{window.voice205.beginBrowser();window.voice205.finishBrowser('open movies')})
     const review=page.getByRole('group',{name:'Review voice command',exact:true})
     await review.getByText('open movies',{exact:true}).waitFor()
     assert.equal(new URL(page.url()).pathname,'/search')
+    assert.equal(await review.getAttribute('id'),'voice-command-review')
+    assert.equal(await page.getByRole('button',{name:'Dismiss voice command review',exact:true}).getAttribute('aria-controls'),await review.getAttribute('id'))
     await shot('non-search-review')
     if(touch)await hit(review.getByRole('button',{name:'Cancel voice command',exact:true}))
     else {await review.getByRole('button',{name:'Run voice command',exact:true}).focus();await page.keyboard.press('Escape')}
@@ -222,7 +230,7 @@ try{
       await requestBrowser(6)
       await page.evaluate(()=>window.voice205.saveLateBrowser())
       const beforeAbort=(await trace()).browserAborts
-      await remoteBack(page.getByRole('button',{name:'Cancel voice input',exact:true}))
+      await remoteBack(cancelCapture)
       assert.equal((await trace()).browserAborts,beforeAbort+1)
       assert.equal(await mic.getAttribute('aria-busy'),'false')
       await page.evaluate(()=>window.voice205.finishLateBrowser('search for retired remote back result'))

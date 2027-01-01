@@ -39,8 +39,12 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
   let host: HTMLDivElement
   let root: Root
   const OriginalImage = window.Image
+  let deferDecode = false
+  let finishDecode: (() => void) | undefined
 
   beforeEach(() => {
+    deferDecode = false
+    finishDecode = undefined
     localStorage.clear()
     clearCustomArtworksForTesting()
     seedProfileRegistryFixture()
@@ -55,13 +59,15 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
       set src(value: string) {
-        queueMicrotask(() => {
+        const complete = () => {
           if (value.startsWith('data:image/')) {
             this.onload?.()
           } else {
             this.onerror?.()
           }
-        })
+        }
+        if (deferDecode) finishDecode = complete
+        else queueMicrotask(complete)
       }
     }
     Object.defineProperty(window, 'Image', { value: FakeImage, configurable: true })
@@ -98,7 +104,9 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     Object.defineProperty(fileInput!, 'files', { value: [file], configurable: true })
     await act(async () => {
       fileInput!.dispatchEvent(new Event('change', { bubbles: true }))
-      await new Promise((r) => setTimeout(r, 30))
+    })
+    await vi.waitFor(() => {
+      expect(host.querySelector('.artwork-preview-name')?.textContent).toBe(file.name)
     })
   }
 
@@ -366,6 +374,33 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     expect(host.textContent).toContain('channel:bbc-one')
   })
 
+  it('waits for the selected replacement to decode before saving', async () => {
+    const before = saveCustomArtwork({
+      contentId: 'episode:ninth-ward/s2e1', title: 'Return Fare', artworkType: 'episode-still',
+      aspectRatio: '16:9', dataUrl: `data:image/png;base64,${TINY_PNG_BASE64}`,
+      fileName: 'existing-still.png', fileSize: 96, width: 640, height: 360, mimeType: 'image/png',
+    })
+    await mount()
+    await click(host.querySelector<HTMLButtonElement>('button[title="Replace with a new image"]')!)
+    deferDecode = true
+    const selection = selectFileInModal(makeDisposablePng('delayed.png'))
+    await vi.waitFor(() => expect(finishDecode).toBeTypeOf('function'))
+    let selectionReady = false
+    void selection.then(() => { selectionReady = true })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+    expect(selectionReady).toBe(false)
+    const save = buttonContaining('Save Replacement')
+    expect(save.disabled).toBe(true)
+    await act(async () => { finishDecode!() })
+    await selection
+    expect(save.disabled).toBe(false)
+    await click(save)
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(listCustomArtworks()).toEqual([expect.objectContaining({
+      id: before.id, contentId: before.contentId, artworkType: 'episode-still', fileName: 'delayed.png',
+    })])
+  })
+
   it('replaces the image without changing the saved artwork role or media target', async () => {
     const before = saveCustomArtwork({
       contentId: 'episode:ninth-ward/s2e1', title: 'Return Fare', artworkType: 'episode-still',
@@ -381,6 +416,7 @@ describe('ArtworkLibraryScreen persistence and failure handling', () => {
     expect(host.querySelector('.artwork-type-btn')).toBeNull()
     const save = Array.from(host.querySelectorAll<HTMLButtonElement>('.artwork-modal-footer button')).find((button) => button.textContent?.includes('Save Replacement'))
     expect(save).toBeDefined()
+    await vi.waitFor(() => expect(save!.disabled).toBe(false))
     await act(async () => { save!.click() })
     expect(host.querySelector('[role="dialog"]')).toBeNull()
     expect(listCustomArtworks()).toEqual([expect.objectContaining({

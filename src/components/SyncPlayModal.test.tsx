@@ -82,6 +82,19 @@ describe('SyncPlayModal component', () => {
     expect(roomCodeInput).toBeTruthy()
   })
 
+  it('shows an unacknowledged join as waiting for a local host without inventing a connected viewer', async () => {
+    await act(async () => root.render(<SyncPlayModal open onClose={() => {}} mediaRef="movie:fixture" mediaTitle="Fixture" />))
+    await act(async () => { syncPlayManager.joinRoom('KIN-ABC-DEF', { ref: 'movie:fixture', title: 'Fixture' }) })
+    expect(host.textContent).toContain('on this device')
+    expect(host.querySelector('[role=status]')?.textContent).toContain('Waiting for a host')
+    expect(host.textContent).not.toContain('Connected Viewers')
+    expect(host.textContent).not.toContain('Broadcast Sync')
+    expect(host.querySelector('.syncplay-peer-badge')).toBeNull()
+    const leave = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Leave Room'))
+    await act(async () => { leave!.click() })
+    expect(syncPlayManager.getRoom()).toBeNull()
+  })
+
   it('creates a room and displays room code and active viewers', async () => {
     await act(async () => {
       root.render(
@@ -118,6 +131,32 @@ describe('SyncPlayModal component', () => {
 
     expect(syncPlayManager.getRoom()).toBeNull()
   })
+  it('rechecks playback ownership on the held host broadcast button, including its local seek', async () => {
+    const channel = vi.spyOn(syncPlayManager, 'hasLocalChannel').mockReturnValue(true)
+    const send = vi.spyOn(syncPlayManager, 'sendAction').mockImplementation(() => {})
+    const seek = vi.fn()
+    let current = true
+    try {
+      const room = syncPlayManager.createRoom('Fixture', { ref: 'movie:fixture', title: 'Fixture' })
+      room.peers.push({ ...room.peers[0]!, id: 'peer', name: 'Viewer', isHost: false })
+      await act(async () => root.render(
+        <SyncPlayModal open onClose={() => {}} mediaRef="movie:fixture" currentPositionSec={17}
+          isPlaying isMediaCurrent={() => current} onSeek={seek} />,
+      ))
+      const button = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Broadcast Sync'))!
+      await act(async () => { button.click() })
+      expect(send).toHaveBeenCalledExactlyOnceWith('PLAY', 17, 'playing')
+      expect(seek).toHaveBeenCalledExactlyOnceWith(17)
+      current = false
+      await act(async () => { button.click() })
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(seek).toHaveBeenCalledTimes(1)
+    } finally {
+      send.mockRestore()
+      channel.mockRestore()
+    }
+  })
+
   it('never labels a newly created room copied after the retired room clipboard request resolves', async () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
     let finish: (() => void) | undefined

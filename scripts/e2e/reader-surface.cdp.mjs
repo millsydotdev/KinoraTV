@@ -161,6 +161,12 @@ try {
     return true
   })()`)
 
+  const pressKey = async (key) => {
+    const keyCode = key === 'Tab' ? 9 : key === 'Escape' ? 27 : undefined
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }, session)
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode }, session)
+  }
+
   const readerState = () => evaluate(`(() => {
     const dialog = document.querySelector('dialog.book-reader-overlay')
     if (!dialog || !dialog.open) return null
@@ -317,8 +323,39 @@ try {
   const shelfLabel = await evaluate(`[...document.querySelectorAll('.books-hero button')].map((button) => button.textContent.trim()).find((label) => label.includes('Reader Proof Book')) ?? null`)
   assert.ok(shelfLabel, 'bookshelf: the book is listed after a reload')
   console.log(`MEASURE bookshelf: "${shelfLabel}"`)
-  await clickByText('.books-hero button', 'Reader Proof Book')
+  const openedFromShelf = await evaluate(`(() => {
+    const opener = [...document.querySelectorAll('.books-hero button')].find((button) => button.textContent.includes('Reader Proof Book'))
+    if (!opener) return false
+    opener.id = 'reader-focus-test-opener'
+    opener.focus()
+    const openerFocused = document.activeElement === opener
+    opener.click()
+    return openerFocused
+  })()`)
+  assert.equal(openedFromShelf, true, 'reader focus: the bookshelf opener is focused before opening')
   await waitFor(() => evaluate('document.querySelector("dialog.book-reader-overlay")?.open === true'), 'the reopened reader')
+  assert.equal(await evaluate('document.activeElement?.getAttribute("aria-label")'), 'Reading content', 'reader focus: opening moves focus into the native dialog')
+  const tabStops = await evaluate(`(() => {
+    const dialog = document.querySelector('dialog.book-reader-overlay')
+    return [...dialog.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')]
+      .filter((node) => !node.matches(':disabled') && node.tabIndex >= 0 && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible')
+      .length
+  })()`)
+  assert.ok(tabStops > 1, 'reader focus: visible controls are available for keyboard traversal')
+  await evaluate(`(() => {
+    const dialog = document.querySelector('dialog.book-reader-overlay')
+    const last = [...dialog.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')]
+      .filter((node) => !node.matches(':disabled') && node.tabIndex >= 0 && node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible').at(-1)
+    last?.focus()
+  })()`)
+  await pressKey('Tab')
+  assert.equal(await evaluate('document.activeElement?.title'), 'Open a local CBZ, EPUB, PDF, TXT, Markdown, or HTML file', 'reader focus: Tab wraps from the last visible control to the first')
+  await pressKey('Escape')
+  await waitFor(() => evaluate('document.querySelector("dialog.book-reader-overlay")?.open !== true'), 'the Reader to close from Escape')
+  assert.equal(await evaluate('document.activeElement?.id'), 'reader-focus-test-opener', 'reader focus: Escape restores the exact bookshelf opener')
+  console.log('PASS browser focus: native dialog entry, last-to-first Tab wrap, Escape close, and exact opener restoration')
+  await evaluate(`document.querySelector('#reader-focus-test-opener')?.click()`)
+  await waitFor(() => evaluate('document.querySelector("dialog.book-reader-overlay")?.open === true'), 'the Reader reopened from its bookshelf opener')
   await delay(800)
   const resumed = await readerState()
   assert.equal(resumed.chapter, 'Chapter 3', 'resume: the saved chapter is restored')

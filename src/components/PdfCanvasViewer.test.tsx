@@ -49,7 +49,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
           let sent = false
           let release = () => {}
           let reject = (_reason: Error) => {}
-          const cancel = vi.fn(async () => undefined)
+          const cancel = vi.fn(async (reason: unknown) => { expect(reason).toBeInstanceOf(Error) })
           // The held fixture deliberately resolves even after cancellation,
           // proving the viewer's real current-page fence independent of it.
           const read = () => {
@@ -135,6 +135,7 @@ describe('PDF viewer keyboard navigation', () => {
     expect(retiredReady).not.toHaveBeenCalled()
     expect(retired.destroy).toHaveBeenCalledTimes(1)
     expect(container.querySelector('[data-testid="pdf-page-indicator"]')?.textContent).toBe('Page 2 of 3')
+    expect(container.querySelector('canvas')?.getAttribute('role')).toBe('img')
     expect(container.querySelector('canvas')?.getAttribute('aria-label')).toBe('PDF page 2 of Current PDF')
     expect(renderFixture.loads[1]!.destroy).not.toHaveBeenCalled()
   })
@@ -227,6 +228,7 @@ describe('PDF viewer keyboard navigation', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Next PDF page"]')!.click())
     await vi.waitFor(() => expect(renderFixture.textReaders).toHaveLength(2))
     expect(retired.cancel).toHaveBeenCalledTimes(1)
+    expect(retired.cancel).toHaveBeenCalledWith(expect.any(Error))
     expect(region.querySelector('[data-testid="pdf-page-text"]')).toBeNull()
     const current = renderFixture.textReaders[1]!
     expect(current.page).toBe(2)
@@ -249,6 +251,7 @@ describe('PDF viewer keyboard navigation', () => {
     await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([4]), title: 'No embedded text' })))
     await vi.waitFor(() => expect(region.textContent).toContain('No embedded text was found'))
     expect(stillPending.cancel).toHaveBeenCalledTimes(1)
+    expect(stillPending.cancel).toHaveBeenCalledWith(expect.any(Error))
     await act(async () => stillPending.release())
     expect(text()).toBeNull()
     expect(region.textContent).toContain('OCR is not available')
@@ -268,6 +271,7 @@ describe('PDF viewer keyboard navigation', () => {
     expect(region().querySelector('[data-testid="pdf-page-text"]')?.textContent?.length).toBe(128 * 1024)
     expect(canvas().dataset.rendered).toBe('true')
     expect(renderFixture.textReaders.at(-1)?.cancel).toHaveBeenCalledTimes(1)
+    expect(renderFixture.textReaders.at(-1)?.cancel).toHaveBeenCalledWith(expect.any(Error))
     // A failed replacement cannot retain any text alternative from the last PDF.
     await act(async () => root.render(createElement(PdfCanvasViewer, { bytes: new Uint8Array([9]), title: 'Failed replacement' })))
     expect(region().querySelector('[data-testid="pdf-page-text"]')).toBeNull()

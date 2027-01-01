@@ -245,6 +245,27 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(illustration?.closest('figure')?.previousElementSibling?.textContent).toBe('Text.')
   })
 
+  it('retains the reading position when a chapter shortcut hits either boundary', async () => {
+    const { content } = await openReader()
+    content.focus()
+    const press = async (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => { content.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(content)
+    }
+    content.scrollTop = 129
+    await press('ArrowLeft')
+    expect(content.scrollTop).toBe(129)
+    await press('ArrowRight')
+    expect(content.querySelector('h2')?.textContent).toBe('Second chapter')
+    expect(content.scrollTop).toBe(0)
+    content.scrollTop = 248
+    await press('ArrowRight')
+    expect(content.scrollTop).toBe(248)
+    expect(content.querySelector('h2')?.textContent).toBe('Second chapter')
+  })
+
   it('changes chapters only from the reading surface and leaves standard scroll and toolbar keys alone', async () => {
     const { content, reader } = await openReader()
     const progress = reader.querySelector('[role="progressbar"][aria-label="Reading progress"]')!
@@ -272,12 +293,29 @@ describe('Book reader keyboard and modal behavior', () => {
     expect(progress.getAttribute('aria-valuenow')).toBe('50')
   })
 
+  it('uses reader navigation labels that match text sections and comic pages', async () => {
+    await act(async () => root.render(
+      <BookReaderModal isOpen onClose={() => {}} title="Text edition" initialBook={fixtureBook} />,
+    ))
+    let reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Test book"]')!
+    expect(reader.querySelector('[aria-label="Previous section"]')).not.toBeNull()
+    expect(reader.querySelector('[aria-label="Next section"]')).not.toBeNull()
+
+    const comicBook = { ...fixtureBook, id: 'comic:fixture', title: 'Comic edition', format: 'cbz' as const }
+    await act(async () => root.render(
+      <BookReaderModal isOpen onClose={() => {}} title="Comic edition" initialBook={comicBook} />,
+    ))
+    reader = container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Comic edition"]')!
+    expect(reader.querySelector('[aria-label="Previous page"]')).not.toBeNull()
+    expect(reader.querySelector('[aria-label="Next page"]')).not.toBeNull()
+  })
+
   it('admits live Reader controls structurally, skipping disabled, hidden, inert and closed-detail stops', async () => {
     const { content, details, opener, reader } = await openReader()
     const controls = reader.querySelector('.book-reader-controls')!
     const openLocal = controls.querySelector<HTMLButtonElement>('button')!
-    const next = reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!
-    const previous = reader.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!
+    const next = reader.querySelector<HTMLButtonElement>('button[aria-label="Next section"]')!
+    const previous = reader.querySelector<HTMLButtonElement>('button[aria-label="Previous section"]')!
     const close = controls.querySelector<HTMLButtonElement>('button[aria-label="Close reader"]')!
     const appearance = Array.from(controls.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Appearance')!
     const fixture = document.createElement('div')
@@ -340,8 +378,8 @@ describe('Book reader keyboard and modal behavior', () => {
     await act(async()=>root.render(<BookReaderModal isOpen onClose={()=>{}} title={book.title} initialBook={book}/>))
     const reader=container.querySelector<HTMLDialogElement>('dialog.book-reader-overlay')!
     const content=reader.querySelector<HTMLElement>('[aria-label="Reading content"]')!
-    const next=reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!
-    const previous=reader.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!
+    const next=reader.querySelector<HTMLButtonElement>('button[aria-label="Next section"]')!
+    const previous=reader.querySelector<HTMLButtonElement>('button[aria-label="Previous section"]')!
     const checkpoint=()=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[id]
     expect(reader.querySelector('.book-reader-chapter-title')?.textContent).toBe('First chapter')
     expect(previous.disabled).toBe(true)
@@ -392,7 +430,7 @@ describe('Book reader keyboard and modal behavior', () => {
     const toc = reader.querySelector<HTMLButtonElement>('button[title="Table of contents and bookmarks"]')!
     const bookmark = reader.querySelector<HTMLButtonElement>('button[title="Save bookmark for this paragraph"]')!
     await act(async () => bookmark.click())
-    await act(async () => reader.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click())
+    await act(async () => reader.querySelector<HTMLButtonElement>('button[aria-label="Next section"]')!.click())
     await act(async () => toc.click())
     const panel = reader.querySelector('[aria-label="Table of contents and bookmarks"]')!
     const jump = Array.from(panel.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Section 1, paragraph 1:'))!
@@ -572,7 +610,7 @@ describe('Book reader keyboard and modal behavior', () => {
     await act(async () => root.render(<ProfileProvider><Controller/></ProfileProvider>))
     for (let i=0;i<10;i++) await act(async () => { await Promise.resolve() })
     const reader = () => container.querySelector<HTMLDialogElement>('dialog[aria-label="Reading: Test book"]')!
-    await act(async () => reader().querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click())
+    await act(async () => reader().querySelector<HTMLButtonElement>('button[aria-label="Next section"]')!.click())
     const aBytes = localStorage.getItem(a)
     expect(JSON.parse(aBytes!)[fixtureBook.id].chapterIndex).toBe(1)
     await act(async () => control.current!.switchProfile('reader-peer'))

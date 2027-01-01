@@ -338,4 +338,14 @@ describe('MediaServerModal sync outcomes', () => {
     expect(host.textContent).toContain('0 cached video items')
     expect(toast).toHaveBeenCalledWith('Video libraries synced. No films or series were found.')
   })
+
+  it('shows unreadable cached catalogue as unavailable instead of an empty library', async () => {
+    await mount({ ...server, libraries: [filmLibrary] })
+    localStorage.setItem(MEDIA_SERVER_ITEMS_STORAGE_KEY, '{ malformed cached data')
+    await renderModal(false)
+    await renderModal(true)
+    expect(row(server.name).textContent).toContain('Cached catalogue unavailable')
+    expect(row(server.name).textContent).not.toContain('0 cached video items')
+    expect(localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)).toBe('{ malformed cached data')
+  })
 })

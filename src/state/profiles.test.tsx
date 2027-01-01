@@ -7,10 +7,12 @@ import { guardedFactoryLibraryErase } from './factoryLibraryErase'
 import { resetPinLockoutStateForTesting, sha256 } from '../lib/crypto'
 import {webcrypto,pbkdf2Sync} from 'node:crypto'
 import * as nativeModule from '../lib/native'
+import { clientSyncManager, useClientSync } from '../lib/clientSync'
 import {executeTransactionalRestore,type KinoraBackupPayload,type TransactionalRestoreAdapters} from '../lib/encryptedBackup'
 
 vi.mock('../lib/native', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/native')>(),
+  bindRemoteMediaOwner: vi.fn(),
   isTauri: vi.fn(() => false), inNativeShell:vi.fn(()=>false),
   clearTraktCredentialsVault: vi.fn(async () => true),
   verifyParentalPin:vi.fn(), hashParentalPin:vi.fn(),
@@ -52,6 +54,104 @@ describe('ProfileProvider and useProfiles', () => {
     })
     host.remove()
     vi.unstubAllGlobals()
+  })
+
+  it.each(['profile', 'Kids policy'])('retires the in-memory paired catalogue before exposing the next %s', async boundary => {
+    const observations: Array<{ owner: string; kids: boolean; paired: boolean }> = []
+    function Observer() {
+      const { activeProfile } = useProfiles()
+      const paired = useClientSync()
+      observations.push({ owner: activeProfile.id, kids: activeProfile.isKids, paired: paired.library !== null })
+      return null
+    }
+    const library = { watchlist: ['movie:household'], favourites: [], watchProgress: [] }
+    const server = vi.fn(async (input: RequestInfo | URL) => ({
+      ok: true, status: 200, json: async () => String(input).endsWith('/api/library') ? library : [],
+    } as Response))
+    vi.stubGlobal('fetch', server)
+    try {
+      await act(async () => root.render(<ProfileProvider><Harness /><Observer /></ProfileProvider>))
+      await act(async () => {
+        clientSyncManager.setServerConfig('https://192.0.2.5:5198', 'fixture', 'AA'.repeat(32))
+        expect(await clientSyncManager.syncAll()).toBe(true)
+      })
+      let guest = ''
+      await act(async () => {
+        guest = currentContext!.addProfile('Guest').id
+        await currentContext!.updateProfile('default', { name: 'Renamed' })
+      })
+      expect(clientSyncManager.getState().library).toEqual(library)
+      const before = clientSyncManager.getSyncPlayOwnerRevision()
+      let release!: (res: Response) => void
+      server.mockImplementation(async input => String(input).endsWith('/api/library')
+        ? new Promise<Response>(resolve => { release = resolve }) : { ok: true, json: async () => [] } as Response)
+      let pending!: Promise<boolean>
+      await act(async () => { pending = clientSyncManager.syncAll() })
+      await act(async () => {
+        if (boundary === 'profile') currentContext!.switchProfile(guest)
+        else await currentContext!.updateProfile('default', { isKids: true })
+      })
+      await act(async () => {
+        release({ ok: true, status: 200, json: async () => library } as Response)
+        expect(await pending).toBe(false)
+      })
+      const target = observations.filter(view => view.owner === guest || view.kids)
+      expect(target.length).toBeGreaterThan(0)
+      expect(target.every(view => !view.paired)).toBe(true)
+      expect(clientSyncManager.getState()).toMatchObject({ status: 'disconnected', library: null, authToken: null })
+      expect(clientSyncManager.getSyncPlayOwnerRevision()).toBeGreaterThan(before)
+    } finally { await act(async () => clientSyncManager.clearServerConfig()) }
+  })
+
+  it('keeps the old active marker until native catalogue retirement is acknowledged', async () => {
+    await act(async () => root.render(<ProfileProvider><Harness /></ProfileProvider>))
+    let child = ''
+    await act(async () => { child = currentContext!.addProfile('Child', true).id })
+    const retire = vi.mocked(nativeModule.bindRemoteMediaOwner).mockReset()
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+    retire.mockResolvedValueOnce(null)
+    await act(async () => {
+      expect(currentContext!.switchProfileWithPin(child).success).toBe(false)
+      expect(await currentContext!.unlockProfile(child, '')).toMatchObject({ success: false, error: expect.stringMatching(/catalogue/i) })
+    })
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+    expect(currentContext!.activeProfile.id).toBe('default')
+
+    let complete!: (value: number) => void
+    retire.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    await act(async () => {
+      const pending = currentContext!.unlockProfile(child, '')
+      expect(retire).toHaveBeenLastCalledWith(null)
+      expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+      complete(0)
+      expect(await pending).toEqual({ success: true })
+    })
+    expect(currentContext!.activeProfile.id).toBe(child)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe(child)
+  })
+
+  it('rejects a cancelled handoff and refuses active role edits and deletion without retirement', async () => {
+    await act(async () => root.render(<ProfileProvider><Harness /></ProfileProvider>))
+    let child = ''
+    await act(async () => { child = currentContext!.addProfile('Child', true).id })
+    vi.mocked(nativeModule.isTauri).mockReturnValue(true)
+    const retire = vi.mocked(nativeModule.bindRemoteMediaOwner).mockReset().mockResolvedValue(null)
+    const original = localStorage.getItem('kinora.profiles.v1')
+    await act(async () => {
+      let current = true
+      retire.mockResolvedValueOnce(0)
+      const pending = currentContext!.unlockProfile(child, '', () => current)
+      current = false
+      expect((await pending).success).toBe(false)
+    })
+    await act(async () => {
+      await expect(Promise.resolve().then(() => currentContext!.updateProfile('default', { isKids: true }))).rejects.toThrow(/catalogue/i)
+      expect(await currentContext!.deleteProfile('default')).toBe(false)
+    })
+    expect(retire).toHaveBeenCalledTimes(3)
+    expect(currentContext!.activeProfile.isKids).toBe(false)
+    expect(localStorage.getItem('kinora.profiles.v1')).toBe(original)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
   })
 
   it('does not allow household mutation during the owned restore write or rollback',async()=>{

@@ -15,7 +15,7 @@ const source={}
 for(const f of ['src/components/DownloadsModal.tsx','src/lib/downloader.ts','src-tauri/src/downloader.rs','src-tauri/src/lib.rs'])source[f]=sha(await readFile(path.join(root,f)))
 const version=JSON.parse(await readFile(path.join(root,'package.json'))).version
 const req=createRequire(process.env.PW_REQUIRE),{chromium}=req('playwright-core')
-const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true})
+const browser=await chromium.launch({executablePath:process.env.KINORA_CHROMIUM,headless:true,chromiumSandbox:true})
 await mkdir(out,{recursive:true})
 const report={head,tree:git('rev-parse','HEAD^{tree}'),index:sha(index),source,observations:[],failures:[],fixture:'Native-shaped boundary for queue responses only; no native storage/decoder claim'}
 const widths=process.env.KINORA_090_WIDTH?[Number(process.env.KINORA_090_WIDTH)]:[1440,390]

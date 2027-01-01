@@ -2,6 +2,7 @@ import { defaultSoundCategoryLevels, sanitizeSoundCategoryLevels, type SoundCate
 import { reserveProfilePreferenceMutation } from './profilePreferenceAuthority'
 import { KPlayMark } from '../components/KPlayMark'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createChannelTuningIndex } from '../lib/channelTuning'
 import { flushSync } from 'react-dom'
 import { hydrateMetadataCredentialsFromVault, loadMetadataConfig } from '../data/metadataProviders'
 import { artworkEngine } from '../data/artworkEngine'
@@ -12,7 +13,7 @@ import type { Channel, Collection, Library, Programme, Progress, Ref, Source, St
 import {
   IngestError, disconnectXtream, commitPreparedXtreamSource, fetchGuide, fetchPlaylist, getPlatformMode, guideProgrammes, inNativeShell, restartApp, isXtreamConnected, loadGuide, loadSources, loadXtreamCatalogue, loadXtreamSeries, readGuideFile, readPlaylistFile, refreshXtream,
   addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, cancelSetupFetch, type OwnedStalkerSourceReceipt,
-  removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, updateRemoteMedia,
+  removeSavedGuide, saveSources, acquireSavedSourceWriteLease, type SavedSourceWriteLease, loadXtreamVodDetails, loadXtreamEpg, updateRemoteOwnedChannels, updateRemoteLibrary, updateRemoteEpg, bindRemoteMediaOwner, updateRemoteMedia,
   dvrGetRecordings, dvrStartRecording, dvrStopRecording, recordingStopOwner, dvrScheduleRecording, dvrCancelRecording, recordingCancelOwner, dvrDeleteRecording, dvrProtectRecording,
   dvrGetRules, dvrSaveRule, dvrDeleteRule, dvrGetConfig, dvrSaveConfig, dvrGetStorageInfo, dvrEvaluateSeriesRules, dvrBindScheduledSources, beginSeriesEvaluation, retireSeriesEvaluation,
   type GuideSummary, type PlaylistReport, type SavedState, type SavedXtreamSource, type StorageNotice, type XtreamCatalogue, type XtreamEntry, type XtreamSeriesDetails,
@@ -38,8 +39,8 @@ import { defaultSpatialMaterial, sanitizeMaterial, type MaterialConfig } from '.
 import { defaultGeometry, sanitizeGeometry, type GeometryConfig } from '../lib/geometry'
 import { defaultTypography, sanitizeTypography, type TypographyConfig } from '../lib/typography'
 import { defaultMotion, sanitizeMotion, type MotionConfig } from '../lib/motion'
-import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, playlistImportIgnored, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
-import { combineChannels } from './channel-matching'
+import { activeChannels, PLAYLIST_RADIO_ID_PREFIX, playlistRadioEntries, xtreamBroadcastRole, type ImportedRadioEntry, cancelImport, capturePlaylistPlaybackLineage, createPlaylistImportOwners, createSource, fileLabel, playlistImportSuperseded, playlistImportIgnored, removeSource, restoreSource, runImport, selectPlaylistLineup, toSaved, toChannels, type PlaylistImportObserver, type PlaylistImportOutcome, type PlaylistSource } from './playlists'
+import { combineChannels, projectGuideChannels } from './channel-matching'
 import { projectChannelPreferences } from '../lib/channelPreferenceProjection'
 import { registerRecordingLookup, registerResourceLookup } from '../data/refs'
 import { usePersonalMediaLibrary, type AudioTrackState } from './mediaLibrary'
@@ -47,14 +48,14 @@ import { parseSubtitleAppearanceDocument, readSubtitleAppearance, subtitleAppear
 import { calibrationStorageKey, parseCalibrationDocument, readCalibration, notifyCalibrationRestored } from '../lib/playerCalibration'
 import { writePortableBackupSections } from '../lib/portableBackupTransaction'
 import { useUserPreferencesStore } from './userPreferences'
-import { isProfileStoreMutationAllowed, useProfiles, type ProfileRestoreLease } from './profiles'
+import { getProfileRestoreGeneration, isProfileStoreMutationAllowed, useProfiles, type ProfileRestoreLease } from './profiles'
 import { readStoredProfileRegistry } from './profileRegistry'
 import { filterKidSafeChannels, filterKidSafeProgrammes, filterKidSafeXtreamTitles, isProgrammeKidSafe } from '../lib/kidsMode'
 import { PlaybackProvider } from './playbackContext'
 import { clientSyncManager, mergeRemoteLibraryIntoLocal, useClientSync, type RemoteMembershipBatchOutcome } from '../lib/clientSync'
 import { migrateCurrentCatchupIdentity, type CatchupOwnerReceipt } from '../lib/xtreamCatchupIdentity'
 import { ownedStalkerReport, publishOwnedStalkerVod, retireOwnedStalkerVod, currentOwnedStalkerPublication, retainOwnedStalkerSources } from '../lib/stalker'
-import { emptyOnboardingRecord, loadOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
+import { emptyOnboardingRecord, loadOnboardingRecord, persistOnboardingRecord, onboardingStorageKey, ONBOARDING_LEGACY_KEY, shouldOfferOnboarding, updateOnboardingRecord, type OnboardingInterest, type OnboardingPath, type OnboardingRecord } from '../lib/onboarding'
 
 export type { Collection, Library, Progress, Ref, XtreamTitle }
 
@@ -300,7 +301,18 @@ export function demoLibrary(now: number): Library {
   }
 }
 
-interface SourcesState { sources: Source[] }
+const sampleSourcesKey = 'kinora.sources.v1'
+function readSampleSources(): { raw: string | null | undefined; sources: Source[] } {
+  try {
+    const raw = localStorage.getItem(sampleSourcesKey)
+    if (raw === null) return { raw, sources: [] }
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.sources) && parsed.sources.every((s: Source) => typeof s?.id === 'string')) {
+      return { raw, sources: parsed.sources }
+    }
+  } catch { /* An unreadable snapshot cannot authorize a replacement. */ }
+  return { raw: undefined, sources: [] }
+}
 
 function load<T>(key: string, fallback: () => T): T {
   try {
@@ -522,7 +534,7 @@ function useStoreValue(
   initialXtreamCatalogue: Partial<XtreamCatalogueState> = { movies: [], series: [] },
   initialStreamFailures?: Map<string, StreamFailure> | Record<string, StreamFailure>,
 ) {
-  const { activeProfile, isKidsMode, profiles, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
+  const { activeProfile, isKidsMode, profiles, remoteProjection, getProfileOwnershipSnapshot, isProfileOwnershipCurrent } = useProfiles()
   const liveProfileIds = useRef(new Set(profiles.map(({ id }) => id)))
   liveProfileIds.current = new Set(profiles.map(({ id }) => id))
   const profileId = activeProfile?.id ?? 'default'
@@ -800,20 +812,40 @@ function useStoreValue(
   const preserveLegacyConfiguration = useCallback((configured: boolean) => {
     if (!canWriteProfileOwner()) return
     if (!configured || profileId !== 'default' || typeof localStorage === 'undefined') return
-    let current = emptyOnboardingRecord()
+    let value: OnboardingRecord
     try {
-      if (localStorage.getItem(ONBOARDING_LEGACY_KEY)) return
-      current = loadOnboardingRecord(localStorage, profileId)
-      if (current.status !== 'not_started' || current.legacyConfigured || current.path || current.startedAt !== null || current.interests.length > 0) return
-      const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(migrated))
-      setSetupState({ profileId, value: migrated })
+      if (localStorage.getItem(ONBOARDING_LEGACY_KEY) !== null) return
+      const previous = localStorage.getItem(onboardingStorageKey(profileId))
+      if (!canWriteProfileOwner()) return
+      if (previous === null) {
+        // Even the first write may have been refused. Carry the detected
+        // configuration into the retry instead of replaying an empty setup.
+        value = loadOnboardingRecord(localStorage, profileId, Date.now(), true)
+      } else {
+        const current = loadOnboardingRecord(localStorage, profileId)
+        if (current.status !== 'not_started' || current.legacyConfigured || current.path || current.startedAt !== null || current.interests.length > 0) return
+        const migrated = updateOnboardingRecord(current, { legacyConfigured: true })
+        if (!canWriteProfileOwner()) return
+        value = persistOnboardingRecord(localStorage, profileId, current, migrated, canWriteProfileOwner)
+      }
     } catch {
-      setSetupState((state) => {
-        const value = state.profileId === profileId ? state.value : current
-        return { profileId, value: { ...value, status: 'recovery_required', recoveryIssue: 'persistence_failed', recoveryResumeStatus: value.status, persistence: 'failed' } }
-      })
+      // An unreadable checkpoint gives us no safe value to retry over.
+      value = { ...emptyOnboardingRecord(), status: 'recovery_required', recoveryIssue: 'storage_unavailable', persistence: 'failed' }
     }
+    if (!canWriteProfileOwner()) return
+    setupRecordsRef.current.set(profileId, value)
+    setSetupState({ profileId, value })
+  }, [profileId, canWriteProfileOwner])
+  // Leaving Setup can discard private form data. Confirm the exact checkpoint
+  // before publishing success on the first attempt as well as on recovery.
+  const commitSetupCheckpoint = useCallback((next: OnboardingRecord): boolean => {
+    const current = setupRecordsRef.current.get(profileId)
+    if (!current || current.recoveryIssue === 'storage_conflict' || !canWriteProfileOwner()) return false
+    const value = persistOnboardingRecord(localStorage, profileId, current, next, canWriteProfileOwner)
+    if (!canWriteProfileOwner() || setupRecordsRef.current.get(profileId) !== current) return false
+    setupRecordsRef.current.set(profileId, value)
+    setSetupState({ profileId, value })
+    return value.persistence === 'durable'
   }, [profileId, canWriteProfileOwner])
   const updateSetup = useCallback((changes: Partial<OnboardingRecord>) => {
     if (!canWriteProfileOwner()) return false
@@ -826,39 +858,23 @@ function useStoreValue(
       setSetupState({ profileId, value })
       return true
     }
-    try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, { ...next, persistence: 'durable' })
-      setSetupState({ profileId, value: { ...next, persistence: 'durable' } })
-      return true
-    } catch {
-      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: next.status, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-      return false
+    return commitSetupCheckpoint({ ...next, persistence: 'durable' })
+  }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupCheckpoint])
+  // A retried terminal checkpoint must retire the same private form data
+  // as a successful first attempt. A pause or failed write stays resumable.
+  const commitSetupRecovery = useCallback((next: OnboardingRecord) => {
+    if (!commitSetupCheckpoint(next)) return
+    if (next.status === 'completed' || next.status === 'deferred' || next.status === 'cancelled' || next.status === 'not_started') {
+      clearSetupDraft()
     }
-  }, [profileId, setup, setupState, canWriteProfileOwner])
+  }, [commitSetupCheckpoint, clearSetupDraft])
   const retrySetupPersistence = useCallback(() => {
     if (!canWriteProfileOwner()) return
     const current = setupState.profileId === profileId ? setupState.value : setup
-    if (current.recoveryIssue !== 'persistence_failed') return
+    if (current.recoveryIssue !== 'persistence_failed' || setupRecordsRef.current.get(profileId) !== current) return
     const next = { ...current, status: current.recoveryResumeStatus ?? 'in_progress', recoveryIssue: null, recoveryResumeStatus: null, persistence: 'durable' as const }
-    if (typeof localStorage === 'undefined') {
-      const value = { ...next, persistence: 'session_only' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-      return
-    }
-    try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, next)
-      setSetupState({ profileId, value: next })
-    } catch {
-      const value = { ...current, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-    }
-  }, [profileId, setup, setupState, canWriteProfileOwner])
+    commitSetupRecovery(next)
+  }, [profileId, setup, setupState, canWriteProfileOwner, commitSetupRecovery])
   const resetSetup = useCallback(() => {
     if (!canWriteProfileOwner()) return
     const next = emptyOnboardingRecord()
@@ -866,20 +882,13 @@ function useStoreValue(
       const value = { ...next, persistence: 'session_only' as const }
       setupRecordsRef.current.set(profileId, value)
       setSetupState({ profileId, value })
+      clearSetupDraft()
       return
     }
-    try {
-      localStorage.setItem(onboardingStorageKey(profileId), JSON.stringify(next))
-      setupRecordsRef.current.set(profileId, next)
-      setSetupState({ profileId, value: next })
-    } catch {
-      const value = { ...next, status: 'recovery_required' as const, recoveryIssue: 'persistence_failed' as const, recoveryResumeStatus: 'not_started' as const, persistence: 'failed' as const }
-      setupRecordsRef.current.set(profileId, value)
-      setSetupState({ profileId, value })
-    }
-  }, [profileId, canWriteProfileOwner])
+    commitSetupRecovery(next)
+  }, [profileId, canWriteProfileOwner, clearSetupDraft, commitSetupRecovery])
   // Start with zero hardcoded sample sources; demonstration sources appear only when demo mode is opted into.
-  const [src, setSrc] = usePersisted<SourcesState>('kinora.sources.v1', () => ({ sources: [] }), ({ sources }) => ({ sources }), undefined, canWriteProfileOwner)
+  const [src, setSrc] = useState(readSampleSources)
 
   // Imported playlists: saved by Rust (sources.rs), never in localStorage. Restored once at start.
   const [playlists, publishPlaylists] = useState<PlaylistSource[]>(() => {
@@ -967,14 +976,14 @@ function useStoreValue(
   type CheckedSourceAdd = { status:'saved'; id:string } | { status:'failed'; reason?:'guide-preview-stale' } | { status:'uncertain' }
   type SourceAddIntent = (
     { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }
-  ) & { started:boolean; isCurrent:()=>boolean; resolve:(result:CheckedSourceAdd)=>void }
+  ) & { started:boolean; isCurrent:()=>boolean; ownerCurrent:()=>boolean; resolve:(result:CheckedSourceAdd)=>void }
   const [setupPlaylistSave, setSetupPlaylistSave] = useState<SourceAddIntent | null>(null)
   const pendingSetupPlaylistSave = useRef<SourceAddIntent | null>(null)
   const queueSourceAdd = useCallback((source: { kind:'playlist'; source:PlaylistSource } | { kind:'guide'; source:GuideSource }, isCurrent:()=>boolean):Promise<CheckedSourceAdd> => {
     if (sourceRestoreGate.current || !inNativeShell() || !restored || !canSave.current ||
         pendingSourceRemoval.current || pendingSetupPlaylistSave.current || !canWriteProfileOwner() || !isCurrent()) return Promise.resolve({status:'failed'})
     return new Promise(resolve => {
-      const intent:SourceAddIntent = { ...source, started:false, isCurrent:()=>canWriteProfileOwner()&&isCurrent(), resolve }
+      const intent:SourceAddIntent = { ...source, started:false, ownerCurrent:canWriteProfileOwner, isCurrent:()=>canWriteProfileOwner()&&isCurrent(), resolve }
       pendingSetupPlaylistSave.current = intent
       setSetupPlaylistSave(intent)
     })
@@ -1084,7 +1093,16 @@ function useStoreValue(
   const [knownProviderCatalogues, setKnownProviderCatalogues] = useState(
     () => new Set(initialXtreamSources.map((source) => source.id)),
   )
+  // Retire the old projection even if no eligible provider data arrives.
+  // Bind separately from updates so in-flight writes cannot block a switch.
   const remoteMediaPublication = useRef(Promise.resolve())
+  const remoteMediaBinding = useRef<Promise<number | null>>(Promise.resolve(null))
+  const mediaOwnerKey = clientSync.status === 'connected' ? null : JSON.stringify([profileId, activeProfile?.createdAt, isKidsMode])
+  useLayoutEffect(() => {
+    remoteMediaPublication.current = Promise.resolve()
+    remoteMediaBinding.current = remoteProjection?.suspended ? Promise.resolve(null) : bindRemoteMediaOwner(mediaOwnerKey)
+  }, [renderedWriteOwner, mediaOwnerKey, remoteProjection])
+  useLayoutEffect(() => () => { void bindRemoteMediaOwner(null) }, [])
   // A station grant is in-memory only, exact source channel object + profile
   // generation. A refresh/reclassification/removal retires the old object;
   // an A→B→A URL or profile transition cannot revive a captured grant.
@@ -1535,6 +1553,10 @@ function useStoreValue(
             if(!validXtreamPublication(publication)){finish({status:'failed',reason:'guide-preview-stale'});return}
             await normalSourceSave(next,true,expected,{id:source.id,publication})
           }else await normalSourceSave(next,true,expected)
+          // A committed write can outlive its originating profile or setup.
+          // Keep the durable result intact and require reconciliation before
+          // publishing into a renderer whose owner may have changed.
+          if(!intent.ownerCurrent()){fence();return}
           publish()
         }catch(error){
           if(intent.kind==='guide'&&error instanceof IngestError&&error.code==='cancelled'){
@@ -1614,12 +1636,57 @@ function useStoreValue(
           }
         })()
       }else{
-        void normalSourceSave(withoutSource).then(()=>{
-          lastSaved.current=fingerprintJson(JSON.stringify(withoutSource))
-          applyPlaylistRemoval.current(id,sourceRemoval.actorId)
-          setStorageNotice(notice=>notice==='save-failed'?null:notice)
-          finish('saved')
-        },()=>{setStorageNotice('save-failed');finish('failed')})
+        const uncertain=()=>{
+          setStorageNotice('save-failed')
+          sourceRestoreGate.current=true
+          setSourceRestartRequired('Playlist removal could not be verified. Restart Kinora to reload the exact saved sources before editing.')
+          finish('uncertain')
+        }
+        void (async()=>{
+          // Use the exact post-write renderer and receipt as a conditional
+          // preimage. An unchecked save here could overwrite a peer's newer
+          // source document, while a lost reply is not proof of refusal.
+          await Promise.allSettled([...sourceWrites.current])
+          const view=renderedSourceDocument.current
+          let expected=sourceAddPreimage(view,acknowledgedSources.current)
+          if(!expected){
+            try{
+              const receipt=await loadSources({receiptOnly:true,sourceOperation:true})
+              if(receipt&&!receipt.notice)expected=sourceAddPreimage(view,receipt)
+            }catch{/* No exact durable preimage. */}
+          }
+          if(!expected){uncertain();return}
+          const next:SavedState={
+            ...expected,
+            sources:expected.sources.filter(source=>source.id!==id),
+            guides:expected.guides.map(guide=>({...guide,playlists:guide.playlists.filter(playlist=>playlist!==id)})),
+            mappings:expected.mappings.filter(mapping=>!mapping.channel.startsWith(`${id}~`)),
+          }
+          const publish=()=>{
+            acknowledgedSources.current=sourceDocument(next)
+            lastSaved.current=fingerprintJson(JSON.stringify(next))
+            applyPlaylistRemoval.current(id,sourceRemoval.actorId)
+            setStorageNotice(notice=>notice==='save-failed'?null:notice)
+            finish('saved')
+          }
+          try{
+            await normalSourceSave(next,true,expected)
+            publish()
+          }catch{
+            try{
+              const receipt=await loadSources({receiptOnly:true,sourceOperation:true})
+              if(!receipt||receipt.notice){uncertain();return}
+              if(sameSourceDocument(receipt,next)){publish();return}
+              if(sameSourceDocument(receipt,expected)){
+                acknowledgedSources.current=sourceDocument(expected)
+                setStorageNotice('save-failed')
+                finish('failed')
+                return
+              }
+            }catch{/* No exact durable readback. */}
+            uncertain()
+          }
+        })()
       }
       // Edits made while this save runs stay in live state. Finishing the
       // intent re-runs this effect with them, rather than replaying a stale draft.
@@ -2289,12 +2356,16 @@ function useStoreValue(
   }, [clientSync.status, clientSync.channels])
 
   const useClientLineup = clientSync.status === 'connected' && clientChannels.length > 0
-  const rawChannels = useMemo(() => {
-    if (useClientLineup) {
-      return clientChannels
-    }
-    return demoActive ? playlistChannels : combineChannels(allChannels, allSources, matches)
-  }, [useClientLineup, clientChannels, demoActive, playlistChannels, allChannels, allSources, matches])
+  const previousProjection = useRef<ReturnType<typeof projectGuideChannels> | undefined>(undefined)
+  const guideProjection = useMemo(
+    () => useClientLineup || demoActive ? undefined
+      : projectGuideChannels(allChannels, allSources, matches, previousProjection.current),
+    [useClientLineup, demoActive, allChannels, allSources, matches],
+  )
+  useLayoutEffect(() => {
+    previousProjection.current = guideProjection ? { ...guideProjection, matches } : undefined
+  }, [guideProjection, matches])
+  const rawChannels = useClientLineup ? clientChannels : guideProjection?.rows ?? playlistChannels
   const channels = useMemo(
     () => isKidsMode ? filterKidSafeChannels(rawChannels, true) : rawChannels,
     [rawChannels, isKidsMode],
@@ -2339,16 +2410,240 @@ function useStoreValue(
     const current = projection.favouriteState(primaryId, receipt.value.favourites)
     return current.writable && current.present === expectedPresent
   }
-  const channelIndex = useMemo(() => {
-    const index = new Map<string, Channel>()
-    for (const c of channels) {
-      index.set(c.id, c)
-      if (c.memberIds) {
-        for (const id of c.memberIds) index.set(id, c)
+  const channelIndex = useMemo(() => createChannelTuningIndex(channels), [channels])
+  const pairingRevision = useClientLineup ? clientSyncManager.getCastPairingRevision() : null
+  const tuningOwner = useRef<{ index: typeof channelIndex; playlists: typeof playlists; profile: typeof renderedWriteOwner } | null>(null)
+  useLayoutEffect(() => {
+    const owner = { index: channelIndex, playlists, profile: renderedWriteOwner }
+    tuningOwner.current = owner
+    return () => { if (tuningOwner.current === owner) tuningOwner.current = null }
+  }, [channelIndex, playlists, renderedWriteOwner])
+  // A delayed input must still belong to the same committed catalogue occurrence.
+  const captureChannelTune = useCallback((target: { id: string; sourceId: string | null } | { number: string }) => {
+    const owner = tuningOwner.current
+    // Restore can start and finish between two React commits. All three
+    // routes to a retained decoder belong to the same restore generation.
+    const generation = getProfileRestoreGeneration()
+    const currentGeneration = () => generation === getProfileRestoreGeneration()
+    const capturedPairingRevision = clientSyncManager.getCastPairingRevision()
+    const pairingAuthorityCurrent = () => {
+      const current = clientSyncManager.getState()
+      const currentRevision = clientSyncManager.getCastPairingRevision()
+      return pairingRevision !== null
+        ? current.status === 'connected' && currentRevision === pairingRevision &&
+          current.channels === clientSync.channels && current.serverUrl === clientSync.serverUrl &&
+          current.authToken === clientSync.authToken && current.tlsFingerprint === clientSync.tlsFingerprint
+        : current.status === 'disconnected' && currentRevision === capturedPairingRevision
+    }
+    const resolve = () => {
+      if (!currentGeneration()) return undefined
+      if (pairingRevision !== null) {
+        const paired = clientSyncManager.getState()
+        if (paired.status !== 'connected' || clientSyncManager.getCastPairingRevision() !== pairingRevision ||
+            paired.channels !== clientSync.channels || paired.serverUrl !== clientSync.serverUrl ||
+            paired.authToken !== clientSync.authToken || paired.tlsFingerprint !== clientSync.tlsFingerprint) return undefined
+      }
+      if (!owner || owner.index !== channelIndex || owner.playlists !== playlists || owner.profile !== renderedWriteOwner ||
+          tuningOwner.current !== owner || playlistAuthority.current !== owner.playlists ||
+          !canPublishProfileRestore()) return undefined
+      const result = 'id' in target ? owner.index.resolveId(target.id) : owner.index.resolveNumber(target.number)
+      if ('id' in target && (result.status !== 'matched' || result.channel.id !== target.id ||
+          result.channel.sourceId !== target.sourceId)) return undefined
+      return result.status === 'matched' ? result.channel : undefined
+    }
+    // A Guide match can rebuild the projected index without changing a
+    // single local playlist channel. Retain an already admitted stream only
+    // for the exact same unambiguous row. Delayed input still uses resolve().
+    const original = owner && 'id' in target ? owner.index.get(target.id) : undefined
+    const admittedPlaylistRows = original?.sourceId
+      ? owner?.playlists.filter(row => row.id === original.sourceId) ?? [] : []
+    const admittedPlaylistRow = admittedPlaylistRows.length === 1 ? admittedPlaylistRows[0] : undefined
+    const sameCapturedPlaylistLineage = admittedPlaylistRow
+      ? capturePlaylistPlaybackLineage(admittedPlaylistRow) : undefined
+    const admittedPlaylistChannel = admittedPlaylistRow?.channels.filter(row => row === original).length === 1
+      ? original : undefined
+    const admittedSourceSnapshot = admittedPlaylistRow && original ? {
+      id: admittedPlaylistRow.id,
+      name: admittedPlaylistRow.name,
+      origin: admittedPlaylistRow.origin,
+      url: admittedPlaylistRow.url,
+      label: admittedPlaylistRow.label,
+      addedAt: admittedPlaylistRow.addedAt,
+      status: admittedPlaylistRow.status,
+      op: admittedPlaylistRow.op,
+      lastSuccess: admittedPlaylistRow.lastSuccess,
+      stalkerPublication: admittedPlaylistRow.stalkerPublication,
+      channels: admittedPlaylistRow.channels,
+      entries: admittedPlaylistRow.entries,
+      skipped: admittedPlaylistRow.skipped,
+      duplicates: admittedPlaylistRow.duplicates,
+      warnings: admittedPlaylistRow.warnings,
+      channelId: original.id,
+      channelSourceId: original.sourceId,
+      channelStreamUrl: original.streamUrl,
+      channelBroadcastRole: original.broadcastRole,
+      channelIsDivider: original.isDivider,
+      channelXtreamPlaybackPublication: original.xtreamPlaybackPublication,
+    } : undefined
+    const admittedSourceSnapshotCurrent = (row: PlaylistSource) => !!admittedSourceSnapshot &&
+      row.id === admittedSourceSnapshot.id && row.origin === admittedSourceSnapshot.origin &&
+      row.url === admittedSourceSnapshot.url && row.addedAt === admittedSourceSnapshot.addedAt &&
+      row.status === admittedSourceSnapshot.status && row.op === admittedSourceSnapshot.op &&
+      row.lastSuccess === admittedSourceSnapshot.lastSuccess &&
+      row.stalkerPublication === admittedSourceSnapshot.stalkerPublication
+    const admittedSourceAuthorityFieldsCurrent = (row: PlaylistSource) => !!admittedSourceSnapshot &&
+      row.id === admittedSourceSnapshot.id && row.name === admittedSourceSnapshot.name &&
+      row.origin === admittedSourceSnapshot.origin && row.url === admittedSourceSnapshot.url &&
+      row.label === admittedSourceSnapshot.label && row.addedAt === admittedSourceSnapshot.addedAt &&
+      row.lastSuccess === admittedSourceSnapshot.lastSuccess &&
+      row.stalkerPublication === admittedSourceSnapshot.stalkerPublication &&
+      row.channels === admittedSourceSnapshot.channels && row.entries === admittedSourceSnapshot.entries &&
+      row.skipped === admittedSourceSnapshot.skipped && row.duplicates === admittedSourceSnapshot.duplicates &&
+      row.warnings === admittedSourceSnapshot.warnings
+    const admittedChannelSnapshotCurrent = (channel: Channel) => !!admittedSourceSnapshot &&
+      channel.id === admittedSourceSnapshot.channelId &&
+      channel.sourceId === admittedSourceSnapshot.channelSourceId &&
+      channel.streamUrl === admittedSourceSnapshot.channelStreamUrl &&
+      channel.broadcastRole === admittedSourceSnapshot.channelBroadcastRole &&
+      channel.isDivider === admittedSourceSnapshot.channelIsDivider &&
+      channel.xtreamPlaybackPublication === admittedSourceSnapshot.channelXtreamPlaybackPublication
+    const retainsExactPlaylistOccurrence = (channel: Channel, live: typeof tuningOwner.current) => {
+      if (!owner || !live || !admittedPlaylistRow || admittedPlaylistChannel !== channel ||
+          !channel.sourceId || owner.profile !== live.profile || pairingRevision !== null ||
+          !pairingAuthorityCurrent() || !canPublishProfileRestore() || live.index.get(channel.id) !== channel ||
+          !admittedChannelSnapshotCurrent(channel)) return false
+      const liveRows = live.playlists.filter(row => row.id === channel.sourceId)
+      const currentRows = playlistAuthority.current.filter(row => row.id === channel.sourceId)
+      if (liveRows.length !== 1 || currentRows.length !== 1) return false
+      const liveRow = liveRows[0]
+      const currentRow = currentRows[0]
+      if (!liveRow || !currentRow || !sameCapturedPlaylistLineage?.(liveRow) ||
+          !sameCapturedPlaylistLineage?.(currentRow) || !admittedSourceAuthorityFieldsCurrent(liveRow) ||
+          !admittedSourceAuthorityFieldsCurrent(currentRow) || !['parsed', 'importing', 'failed'].includes(liveRow.status) ||
+          !['parsed', 'importing', 'failed'].includes(currentRow.status) ||
+          admittedPlaylistRow.channels.filter(row => row === channel).length !== 1 ||
+          liveRow.channels !== admittedPlaylistRow.channels || currentRow.channels !== admittedPlaylistRow.channels ||
+          liveRow.channels.filter(row => row === channel).length !== 1 ||
+          currentRow.channels.filter(row => row === channel).length !== 1) return false
+      return true
+    }
+    const retainsStream = (channel: Channel) => {
+      if (!currentGeneration() || !pairingAuthorityCurrent()) return false
+      if (resolve() === channel) {
+        // A strict current owner/index resolution is sufficient. Some playlist
+        // projections (for example merged Guide members) use a derived channel
+        // object that is not the raw row occurrence, so the lineage fallback
+        // below applies only when the strict owner has changed.
+        return true
+      }
+      const live = tuningOwner.current
+      if (!('id' in target) || target.id !== channel.id || target.sourceId !== channel.sourceId) return false
+      return retainsExactPlaylistOccurrence(channel, live)
+    }
+    // Opt-in native smoke receipt. Keep it to booleans and a fixed transition
+    // enum: never expose source URLs, labels, profile identifiers, tokens or catalogue content.
+    const diagnoseStreamRetention = (channel: Channel) => {
+      const live = tuningOwner.current
+      const generationCurrent = currentGeneration()
+      const ownerPresent = !!owner
+      const capturedOwnerCurrent = !!owner && live === owner
+      const channelIndexCurrent = !!owner && owner.index === channelIndex
+      const playlistSnapshotCurrent = !!owner && owner.playlists === playlists
+      const profileSnapshotCurrent = !!owner && owner.profile === renderedWriteOwner
+      const playlistAuthorityCurrent = !!owner && playlistAuthority.current === owner.playlists
+      const profileWriteAllowed = canPublishProfileRestore()
+      const targetMatchesChannel = 'id' in target && target.id === channel.id && target.sourceId === channel.sourceId
+      const resolvedChannelMatches = resolve() === channel
+      const admittedPlaylistOccurrenceMatches = admittedPlaylistChannel === channel
+      const liveIndexOccurrenceMatches = !!live && live.index.get(channel.id) === channel
+      // Distinguish a changed array containing the same selected occurrence
+      // from removal/replacement. These reads run only through the opt-in
+      // retirement observer and expose no source or channel values.
+      const capturedRows = owner && channel.sourceId
+        ? owner.playlists.filter(row => row.id === channel.sourceId) : []
+      const currentRows = channel.sourceId
+        ? playlistAuthority.current.filter(row => row.id === channel.sourceId) : []
+      const capturedRow = capturedRows.length === 1 ? capturedRows[0] : undefined
+      const currentRow = currentRows.length === 1 ? currentRows[0] : undefined
+      const capturedOccurrenceCount = capturedRow?.channels.filter(row => row === channel).length ?? 0
+      const currentOccurrenceCount = currentRow?.channels.filter(row => row === channel).length ?? 0
+      const sourceRowSnapshotUnique = capturedRows.length === 1
+      const currentSourceRowUnique = currentRows.length === 1
+      const sourceRowSameIdentity = !!capturedRow && currentRow === capturedRow
+      const channelCollectionSameIdentity = !!capturedRow && !!currentRow && currentRow.channels === capturedRow.channels
+      const capturedChannelOccurrenceUnique = capturedOccurrenceCount === 1
+      const currentChannelOccurrenceUnique = currentOccurrenceCount === 1
+      const sourceSnapshotCurrent = !!currentRow && admittedSourceSnapshotCurrent(currentRow)
+      const channelSnapshotCurrent = admittedChannelSnapshotCurrent(channel)
+      const currentPairingAuthority = pairingAuthorityCurrent()
+      const sourceRowStateOnlyShape = !!capturedRow && !!currentRow && !!admittedSourceSnapshot &&
+        currentRow !== capturedRow && currentRow.id === admittedSourceSnapshot.id && currentRow.name === admittedSourceSnapshot.name &&
+        currentRow.origin === admittedSourceSnapshot.origin && currentRow.url === admittedSourceSnapshot.url &&
+        currentRow.label === admittedSourceSnapshot.label && currentRow.addedAt === admittedSourceSnapshot.addedAt &&
+        currentRow.lastSuccess === admittedSourceSnapshot.lastSuccess &&
+        currentRow.stalkerPublication === admittedSourceSnapshot.stalkerPublication &&
+        currentRow.channels === admittedSourceSnapshot.channels && currentRow.entries === admittedSourceSnapshot.entries &&
+        currentRow.skipped === admittedSourceSnapshot.skipped && currentRow.duplicates === admittedSourceSnapshot.duplicates &&
+        currentRow.warnings === admittedSourceSnapshot.warnings && channelSnapshotCurrent &&
+        capturedChannelOccurrenceUnique && currentChannelOccurrenceUnique
+      const liveSourceRows = live && channel.sourceId
+        ? live.playlists.filter(row => row.id === channel.sourceId) : []
+      const liveSourceRow = liveSourceRows.length === 1 ? liveSourceRows[0] : undefined
+      const sourceRowLineageCurrent = !!sameCapturedPlaylistLineage && !!currentRow &&
+        sameCapturedPlaylistLineage(currentRow) && !!liveSourceRow && sameCapturedPlaylistLineage(liveSourceRow)
+      const authorityArraySame = !!owner && playlistAuthority.current === owner.playlists
+      const sourceMutationKind = !owner || !channel.sourceId || !sourceRowSnapshotUnique || currentRows.length > 1
+        ? 'unknown'
+        : currentRows.length === 0
+          ? 'selected-row-removed'
+          : sourceRowStateOnlyShape ? 'selected-row-state-only'
+          : !currentSourceRowUnique || !sourceRowSameIdentity || !channelCollectionSameIdentity ||
+            !capturedChannelOccurrenceUnique || !currentChannelOccurrenceUnique || !sourceSnapshotCurrent || !channelSnapshotCurrent
+            ? 'selected-row-replaced'
+            : authorityArraySame ? 'same-array' : 'unrelated-row-change'
+      return {
+        generationCurrent,
+        ownerPresent,
+        capturedOwnerCurrent,
+        channelIndexCurrent,
+        playlistSnapshotCurrent,
+        profileSnapshotCurrent,
+        playlistAuthorityCurrent,
+        profileWriteAllowed,
+        targetMatchesChannel,
+        resolvedChannelMatches,
+        admittedPlaylistOccurrenceMatches,
+        liveIndexOccurrenceMatches,
+        sourceRowSnapshotUnique,
+        currentSourceRowUnique,
+        sourceRowSameIdentity,
+        channelCollectionSameIdentity,
+        capturedChannelOccurrenceUnique,
+        currentChannelOccurrenceUnique,
+        sourceSnapshotCurrent,
+        channelSnapshotCurrent,
+        sourceRowStateOnlyShape,
+        sourceRowLineageCurrent,
+        pairingAuthorityCurrent: currentPairingAuthority,
+        sourceMutationKind,
+        pairingRevisionAbsent: pairingRevision === null,
+        retained: targetMatchesChannel && retainsStream(channel),
       }
     }
-    return index
-  }, [channels])
+    // Sequential cold restore publishes other portals while an already admitted
+    // Stalker stream opens. Keep only the very same source row and channel.
+    const retainsStalker = (channel: Channel, sourceId: string, publication: number) => {
+      if (!currentGeneration()) return false
+      const live = tuningOwner.current
+      if (!owner || !live || owner.profile !== live.profile || !canPublishProfileRestore() ||
+          live.index.get(channel.id) !== channel || currentOwnedStalkerPublication(sourceId) !== publication) return false
+      const source = owner.playlists.find(row => row.id === sourceId)
+      return source?.label === 'Stalker Portal' && source.stalkerPublication === publication &&
+        playlistAuthority.current.find(row => row.id === sourceId) === source
+    }
+    return Object.assign(resolve, { owner, retainsStream, retainsStalker, diagnoseStreamRetention })
+  }, [channelIndex, playlists, renderedWriteOwner, canPublishProfileRestore, pairingRevision, clientSync.channels,
+    clientSync.serverUrl, clientSync.authToken, clientSync.tlsFingerprint])
   const findChannel = useCallback((id: string): Channel | undefined => channelIndex.get(id), [channelIndex])
 
   const orderGuideChannelsBySource = useCallback((candidates: Channel[]): Channel[] => {
@@ -2545,22 +2840,33 @@ function useStoreValue(
   }, [days, today, clientSync.status])
 
   useEffect(() => {
-    if (clientSync.status === 'connected' || !providerConfigKnown || storageNotice === 'unreadable' || storageNotice === 'newer-version') return
+    if (remoteProjection?.suspended || clientSync.status === 'connected' || !providerConfigKnown || storageNotice === 'unreadable' || storageNotice === 'newer-version') return
     // This IPC replaces the whole server media list. A missing catalogue is
     // not a verified empty one; retain the last good snapshot until reads
     // succeed or the user explicitly disables/removes the uncertain source.
     if (xtreamSources.some((source) => source.enabled !== false && (source.connectionUnknown || !knownProviderCatalogues.has(source.id)))) return
-    const catalogue = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
+    const browsable = browsableXtreamCatalogue(xtreamCatalogue, xtreamSources)
+    // The remote server exposes this projection to paired agents. A shared
+    // provider catalogue must not bypass the active profile's Kids policy.
+    const catalogue = isKidsMode ? {
+      ...browsable,
+      movies: filterKidSafeXtreamTitles(browsable.movies, true),
+      series: filterKidSafeXtreamTitles(browsable.series, true),
+    } : browsable
     const items = [
       ...catalogue.movies.slice(0,1500).map(projectPairedXtreamMedia),
       ...catalogue.series.slice(0,1500).map(projectPairedXtreamMedia),
     ]
     let current = true
+    const binding = remoteMediaBinding.current
     remoteMediaPublication.current = remoteMediaPublication.current.catch(() => {}).then(async () => {
-      if (current) await updateRemoteMedia(items)
+      const generation = await binding
+      if (current && binding === remoteMediaBinding.current && canWriteProfileOwner()) {
+        await updateRemoteMedia(items, generation)
+      }
     })
     return () => { current = false }
-  }, [xtreamCatalogue, xtreamSources, clientSync.status, providerConfigKnown, storageNotice, knownProviderCatalogues])
+  }, [xtreamCatalogue, xtreamSources, clientSync.status, providerConfigKnown, storageNotice, knownProviderCatalogues, isKidsMode, renderedWriteOwner, mediaOwnerKey, remoteProjection])
 
   const clientEpgByChannel = useMemo(() => {
     const map = new Map<string, Programme[]>()
@@ -2744,9 +3050,7 @@ function useStoreValue(
         const retiredOp = playlistImportOwners.current.cancel(id, op)
         if (retiredOp === null) return 'unavailable'
         const nextOp = ++lastOp.current
-        setPlaylists((l) => l.map((s) => s.id === id && s.op === retiredOp
-          ? { ...s, status: s.lastSuccess ? 'parsed' : 'failed', op: nextOp, error: 'Refresh update stopped' }
-          : s))
+        setPlaylists((l) => cancelImport(l, id, retiredOp, 'Refresh update stopped', nextOp))
         return 'retired'
       },
       reimportPlaylist: (id: string, file: File) => runOwnedPlaylistImport(id, () => {
@@ -2936,7 +3240,7 @@ function useStoreValue(
             throw new IngestError('busy', 'Provider refresh was not submitted because its originating owner changed.')
           }
           const catalogue = await refreshXtream(sourceId)
-          if (xtreamDetailOwners.current.get(sourceId)?.lineage !== owner.lineage) throw new IngestError('internal', 'The provider changed before its refresh completed.')
+          if (xtreamDetailOwners.current.get(sourceId) !== owner) throw new IngestError('internal', 'The provider changed before its refresh completed.')
           if (!catalogue || !validXtreamPublication(catalogue.playbackPublication)) throw new IngestError('internal', 'Current provider publication unavailable.')
           const publication = catalogue.playbackPublication
           const entries = [...catalogue.movies, ...catalogue.series, ...(catalogue.liveStreams ?? [])]
@@ -3178,6 +3482,7 @@ function useStoreValue(
   const [nextRefreshScheduledAt, setNextRefreshScheduledAt] = useState<number | null>(null)
   const [isRefreshingAll, setIsRefreshingAll] = useState(false)
   const [backoffAttempt, setBackoffAttempt] = useState(0)
+  const [refreshScheduleRevision, setRefreshScheduleRevision] = useState(0)
   const refreshTimerRef = useRef<number>(0)
   const isRefreshingRef = useRef(false)
   const refreshGeneration = useRef(0)
@@ -3193,10 +3498,18 @@ function useStoreValue(
     // this is not a native cancellation or permission to erase their results.
     setIsRefreshingAll(false)
     isRefreshingRef.current = false
+    setRefreshScheduleRevision((revision) => revision + 1)
   }, [])
 
   const refreshAllSources = useCallback(async () => {
-    if (sourceRestoreGate.current || isRefreshingRef.current || bulkRefreshEligibleCount === 0) return
+    if (sourceRestoreGate.current || isRefreshingRef.current) {
+      // A scheduled callback can arrive while restore or another refresh owns
+      // the slot. Re-arm from the current clock instead of leaving a spent
+      // deadline on screen and silently losing automatic refresh.
+      setRefreshScheduleRevision((revision) => revision + 1)
+      return
+    }
+    if (bulkRefreshEligibleCount === 0) return
     isRefreshingRef.current = true
     const generation = ++refreshGeneration.current
     const isCurrent = () => refreshGeneration.current === generation
@@ -3300,7 +3613,7 @@ function useStoreValue(
         refreshTimerRef.current = 0
       }
     }
-  }, [prefs.refreshSchedule, lastRefreshedAt, backoffAttempt, bulkRefreshEligibleCount, refreshAllSources])
+  }, [prefs.refreshSchedule, lastRefreshedAt, backoffAttempt, bulkRefreshEligibleCount, refreshAllSources, refreshScheduleRevision])
 
   const keepHistory = prefs.keepHistory
   const setPref = useCallback(<K extends keyof Prefs>(key: K, value: Prefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), [setPrefs])
@@ -3309,6 +3622,20 @@ function useStoreValue(
 
   const persistCheckedProfilePrefs = useCallback((value: Prefs | ((previous: Prefs) => Prefs), lease?: ProfileRestoreLease) =>
     writeCheckedProfilePrefs(value, lease) === 'saved', [writeCheckedProfilePrefs])
+
+  // Sample actions are synchronous local edits. Publish only after verifying
+  // the exact write, without overwriting a newer snapshot from another view.
+  const saveSamples = useCallback((sources: Source[]) => {
+    if (!demoActive || !canPublishProfileRestore() || src.raw === undefined) return false
+    try {
+      if (localStorage.getItem(sampleSourcesKey) !== src.raw) return false
+      const raw = JSON.stringify({ sources })
+      localStorage.setItem(sampleSourcesKey, raw)
+      if (localStorage.getItem(sampleSourcesKey) !== raw || !canPublishProfileRestore()) return false
+      setSrc({ raw, sources })
+      return true
+    } catch { return false }
+  }, [demoActive, canPublishProfileRestore, src.raw])
 
   const actions = useMemo(() => ({
     toggleFavourite: (ref: Ref, action: 'add' | 'remove' | 'toggle' = 'toggle') =>
@@ -3714,11 +4041,16 @@ function useStoreValue(
       return true
     },
     resetPrefs: () => setPrefs(defaultPrefs),
-    addSource: (s: Source) => setSrc((x) => ({ ...x, sources: [...x.sources, s] })),
-    removeSource: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.filter((s) => s.id !== id) })),
-    queueRefresh: (id: string) => setSrc((x) => ({ ...x, sources: x.sources.map((s) => (s.id === id ? { ...s, status: 'queued' as const } : s)) })),
-    resetSources: () => setSrc({ sources: demoSources(Date.now()) }),
-  }), [demoActive, sampleModeAvailable, profileId, prefs, setLibrary, setPrefs, setSrc, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
+    addSource: (s: Source) => !src.sources.some(row => row.id === s.id) && saveSamples([...src.sources, s]),
+    removeSource: (id: string) => src.sources.filter(row => row.id === id).length === 1 &&
+      saveSamples(src.sources.filter(row => row.id !== id)),
+    resetSampleSource: (id: string) => {
+      const sample = demoSources(Date.now()).find(row => row.id === id)
+      if (!sample || src.sources.filter(row => row.id === id).length !== 1) return false
+      return saveSamples(src.sources.map(row => row.id === id ? sample : row))
+    },
+    resetSources: () => saveSamples(demoSources(Date.now())),
+  }), [demoActive, sampleModeAvailable, profileId, prefs, setLibrary, setPrefs, src, saveSamples, keepHistory, persistCheckedProfilePrefs,writeCheckedProfilePrefs,canPublishProfileRestore,collectionStorageKey,restored,libraryAccess,libraryWriteOwner,library,clientSync.status,readCurrentRealLibrary,publishRealReceipt,setRealLib,backupOwnerCurrent,readSampleForBackup,readRealLibraryForBackup,readOwnedLibraryForRestore])
 
   // DVR State & Actions
   const [recordings, setRecordings] = useState<Recording[]>([])
@@ -3940,7 +4272,15 @@ function useStoreValue(
       if ((inNativeShell() && dvrAvailability !== 'available') || !before || !canProtectRecording(before)) {
         throw new Error('Recording protection owner is not currently confirmed.')
       }
-      const acknowledged = await dvrProtectRecording(recordingId, isProtected)
+      let acknowledged: Recording
+      try {
+        acknowledged = await dvrProtectRecording(recordingId, isProtected)
+      } catch {
+        // A lost reply may follow a committed change. Refresh without
+        // claiming the requested write succeeded.
+        await refreshDvrState()
+        return null
+      }
       const readback = await refreshDvrState()
       // An acknowledged write is not a confirmed current state if readback
       // failed, was superseded, or identified a different owner/value.
@@ -4152,6 +4492,8 @@ function useStoreValue(
     totalPlaylistTvEntries: playlists.length > 0 ? playlistChannels.length : 0,
     totalRawTvEntries: useClientLineup ? clientChannels.length : (playlists.length > 0 ? playlistChannels.length : 0) + xtreamChannels.length,
     findChannel,
+    channelTuning: channelIndex,
+    captureChannelTune,
     orderGuideChannelsBySource,
     getPreferredServer,
     setPreferredServer: setPreferredServerChecked,

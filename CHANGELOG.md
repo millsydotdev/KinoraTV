@@ -13,17 +13,35 @@ This development branch targets Kinora 0.7.0. The backlog and UI work are ongoin
 - **Notification Center read feedback:** Improved compact Notification Center layout and accessible notification read-state controls.
 - **Setup Studio: pick up where you left off:** Setup now brings its steps into a guided workspace, with a checklist, source-specific fields, and Back and Continue controls. Save and leave or set up later, then resume setup from Settings.
 - **Clearer pinned and compact sidebar navigation:** Navigation groups, selected pages, and focus states are easier to track in pinned and compact sidebar modes. Closing a focused compact navigation menu with Back or Escape restores focus to its opener.
+- **Guide touch targets and Reader navigation:** When touch is the primary input, the Guide keeps the favourite control visible beside the channel. In the Reader, pressing past the first or last chapter keeps your reading position.
+
+### Design Improvements
+- **Appearance previews follow system changes:** The material preview and its status follow changes to system display preferences while you edit. Your saved settings stay separate from the preview.
+
+### Audio and Podcasts
+- **Audio selections stay with the current profile:** Music and Audiobooks discard unresolved play requests instead of starting them later when the queue changes. Profile-bound Search selections stop if the listener changes before the screen opens.
 
 ### Books and Reading
 - **Bookshelf storage and recovery:** Existing saved books are retained when the bookshelf reaches capacity, instead of silently evicting them.
 
+### Server and Devices
+- **Clearer input and voice feedback:** Controller setup distinguishes an unavailable scan from an empty result. Voice search identifies reported permission, microphone and speech service failures and offers typed search.
+- **Paired rooms show which players confirmed a command:** With SyncPlay enabled and a compatible server, open the same on-demand video on each device and consent to join a room. The host can share playback controls and transfer hosting to another member.
+
+### Source Integrations
+- **Retire outdated connection results:** Changes to library availability and metadata consent retire pending lookups. Room membership controls check whether the original session still owns a reply.
+
 ### Reliability Improvements
 - **Release note acknowledgement recovery:** Release note choices now remain open if storage refuses the acknowledgement, so a user can retry without losing their choice.
+- **Setup checks saved progress before retrying:** If a setup save fails, Retry keeps your intended step. If the saved checkpoint has changed elsewhere, Setup stops and explains how to reopen the newer progress.
+- **Device discovery and recording feedback:** A failed device search has a separate message from an empty scan. Recording protection changes report the result for the selected recording.
+- **Paired libraries retire old profile data:** Changing the active profile or Kids mode retires the previous connection. An older sync response can no longer restore the previous profile's library.
 
 ### Developer and Infrastructure Improvements
 - **Development Version Target:** Development now targets 0.7.0; the existing stable release and main branch are unchanged.
 - **Structured changelog transaction and review workflow:** Reviewed, version-bound change fragments feed the offline app history and release documents through the same generator.
 - **Require Visual Acceptance in Promotion Readiness:** Promotion readiness now requires the exact CI attempt to include a successful visual acceptance job.
+- **Source inventory and desktop target checks:** The production inventory links controls and native calls to source revisions. Desktop package verification rejects mismatched target names and repeated asset assignments.
 
 ---
 

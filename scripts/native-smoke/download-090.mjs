@@ -521,6 +521,10 @@ export async function runDownload090({phase,FX,go,until,js,jsAsync,pointerClickS
     await js(`window.__090Events=[];for(const type of ['playing','seeked'])document.addEventListener(type,e=>{if(e.isTrusted&&e.target instanceof HTMLAudioElement)window.__090Events.push({type,src:e.target.currentSrc,time:e.target.currentTime})},true)`)
     await pointerClickSel(playSelector)
     const decoder=await until(`(()=>{const a=document.querySelector('.audio-player-bar audio');return a&&!a.paused&&a.readyState>=2&&a.currentTime>.3&&Math.abs(a.duration-65)<1&&a.seekable.length>0&&window.__090Events.some(e=>e.type==='playing'&&e.src===a.currentSrc)?{src:a.currentSrc,time:a.currentTime}:null})()`,25000)
+    if(!decoder){
+      const audioFailure=await js(`(()=>{const a=document.querySelector('.audio-player-bar audio');return {present:!!a,paused:a?.paused??null,readyState:a?.readyState??null,currentTime:Number.isFinite(a?.currentTime)?a.currentTime:null,duration:Number.isFinite(a?.duration)?a.duration:null,seekable:a?.seekable?.length??null,srcIsBlob:typeof a?.currentSrc==='string'&&a.currentSrc.startsWith('blob:'),playingEvent:!!a&&window.__090Events.some(e=>e.type==='playing'&&e.src===a.currentSrc),upstreamMediaGets:${mediaGets()}}})()`)
+      note('090 offline saved-audio decoder diagnostic',JSON.stringify(audioFailure))
+    }
     assert.ok(decoder,'Actual offline saved WAV did not decode')
     assert.ok(decoder.src.startsWith('blob:'),'Expected Linux native saved-WAV owned Blob decoder')
     // Saved download track is a generic stream, not a podcast; use its

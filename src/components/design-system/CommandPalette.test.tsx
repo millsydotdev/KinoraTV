@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandPalette } from './CommandPalette'
+import { ProfileProvider } from '../../state/profiles'
+import * as native from '../../lib/native'
 import { StoreProvider } from '../../state/store'
 
 let root: Root
@@ -174,4 +176,41 @@ describe('CommandPalette component', () => {
     const stored = localStorage.getItem('kinora.recent_commands.v1')
     expect(stored).toBeTruthy()
   })
+})
+
+it('keeps a refused household switch visible without recording a false recent command', async () => {
+  const profiles = ['default', 'child'].map(id => ({ id, name: id, isKids: id === 'child', createdAt: 1, avatarColor: '#e50914', avatarIcon: 'user' }))
+  localStorage.setItem('kinora.profiles.v1', JSON.stringify(profiles))
+  localStorage.setItem('kinora.active_profile.v1', 'default')
+  const close = vi.fn()
+  try {
+    await act(async () => root.render(<MemoryRouter><ProfileProvider><StoreProvider>
+      <CommandPalette open onClose={close} />
+    </StoreProvider></ProfileProvider></MemoryRouter>))
+    vi.spyOn(native, 'isTauri').mockReturnValue(true)
+    const bind = vi.spyOn(native, 'bindRemoteMediaOwner').mockResolvedValue(null)
+    const select = () => [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes('Switch Profile: child'))!.click()
+    await act(async () => select())
+    expect(close).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/catalogue/i)
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+    expect(localStorage.getItem('kinora.recent_commands.v1')).toBeNull()
+    let finish!: (receipt: number) => void
+    bind.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await act(async () => select())
+    expect(container.querySelector('[role="status"]')?.textContent).toMatch(/switching/i)
+    await act(async () => {
+      container.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      finish(0)
+    })
+    expect(close).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('default')
+    expect(localStorage.getItem('kinora.recent_commands.v1')).toBeNull()
+    close.mockClear()
+    bind.mockResolvedValueOnce(0)
+    await act(async () => select())
+    expect(close).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('kinora.active_profile.v1')).toBe('child')
+    expect(JSON.parse(localStorage.getItem('kinora.recent_commands.v1')!)).toEqual(['prof-child'])
+  } finally { vi.restoreAllMocks() }
 })

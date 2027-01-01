@@ -73,7 +73,11 @@ desktop = ["dep:tauri", "dep:tauri-plugin-updater", "dep:tauri-build", "dep:oxic
 # Lets dev builds (`tauri dev`) fetch from 127.0.0.1 so native smoke tests can play local fixtures.
 # Refuses to compile without Tauri's `dev` cfg, so it can never reach a release or bundled app.
 loopback-fixtures = []
+# Server-owned SyncPlay room membership endpoints only. Kept off by default
+# until room-scoped event delivery and native client integration are qualified.
+syncplay-room-membership = []
 
 [dev-dependencies]
 # Headless native unit tests exercise JSON responses without pulling the desktop runtime.
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+tempfile = "3.27.0"

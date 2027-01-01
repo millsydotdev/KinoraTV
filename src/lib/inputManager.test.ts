@@ -98,6 +98,14 @@ describe('inputManager universal input profiles and bindings', () => {
     expect(resolveKeyboardAction(mk('Backspace'), noBs)).toBeNull()
   })
 
+  it('resolves a saved Space binding on key-only remotes while leaving typing alone', () => {
+    const config = setCustomKeyBinding('guide', ' ')
+    const event = { key: ' ', code: '', altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
+    expect(config.customKeyBindings.guide).toBe('Space')
+    expect(resolveKeyboardAction(event, loadInputConfig())?.action).toBe('guide')
+    expect(resolveKeyboardAction(event, config, { typing: true })).toBeNull()
+  })
+
   it('persists custom key and gamepad bindings and avoids duplicate conflicts', () => {
     setCustomKeyBinding('guide', 'F9')
     expect(loadInputConfig().customKeyBindings.guide).toBe('F9')

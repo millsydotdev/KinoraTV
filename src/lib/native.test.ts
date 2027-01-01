@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import {
-  loadLocalMediaArtwork,
+  bindRemoteMediaOwner, updateRemoteMedia, loadLocalMediaArtwork,
   loadNativePersonPortrait,setNativeMetadataPortraitConsent,type NativePersonPortraitOwner,checkLocalPathsExist, dvrGetRules, dvrGetConfig, GuideFileAdmissionRetired, IngestError, MAX_GUIDE_BYTES, fetchSourceIndex, MAX_PLAYLIST_BYTES, cancelSetupFetch, closeStream, fetchGuide, fetchPlaylist, getAppInfo, guideChannels, guideProgrammes, loadGuide, loadSources, loadSourceIndexes, openStream,
   loadCachedArtwork, clearArtworkCache, getArtworkFailure, xtreamArtworkContentId, xtreamArtworkRouteContentId, xtreamArtworkRefContentId, ownedXtreamArtworkKeyForRef, loadChannelLogo, loadProgrammeArtwork, loadProgrammeArtworkReceipt, retryProgrammeArtwork, loadXtreamArtwork, loadXtreamArtworkReceipt, retryXtreamArtwork, isTypedXtreamArtworkHandle, loadXtreamCatalogue, loadXtreamVodDetails, parseAppInfo, parseArtwork, parseChannelLogo, parseGuideAnswers, parseGuideSummary, parseOpenedStream, parsePlaylistReport, parseSavedGuide, parseSavedMapping, parseSavedSource, readGuideFile,
-  readPlaylistFile, removeGuide, saveSources, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult,
+  readPlaylistFile, removeGuide, saveSources, saveSourceIndexes, acquireSavedSourceWriteLease, addOwnedStalkerSource, reconnectLegacyStalkerSource, refreshOwnedStalkerSource, getOwnedStalkerStatus, loadOwnedStalkerArtwork, getOwnedStalkerEpg, parseOwnedStalkerSourceReceipt, ownedStalkerStreamUrl, parseOwnedStalkerStreamUrl, ownedStalkerCatchupUrl, getLocalMediaCatalogue, loadLocalEmbeddedCover, MAX_EMBEDDED_COVER_BYTES, isNativeEmbeddedCoverOwnerId, getStorageVolumesInfo, selectLocalMediaFolder, toIngestError, parseConnectionTestResult, testSourceConnection, parseStoredPin, parseVerifyPinResult, hashParentalPin, verifyParentalPin, checkForUpdates, fetchSubtitle, downloadOpensubtitlesFile, loadXtreamSeries, saveMetadataCredentialsVault, saveTraktCredentialsVault, type MetadataCredentials, type TraktVaultCredentials, type ConnectionTestResult, type SavedGuide, type SavedMapping, type SavedSource, type SavedSourceIndex, type SavedState, type StoredPinV2, type VerifyPinResult, type UpdateCheckResult, saveLocalLibrary, deleteLocalLibrary, scanLocalLibrary
 } from './native'
 
 // `inside` undefined keeps the real isTauri() (false under Vitest); tests set it to drive the shell path.
@@ -17,6 +17,68 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   shell.inside = undefined
   shell.invoke.mockReset()
+})
+
+it('orders remote media owner changes and requires the current native generation receipt', async () => {
+  shell.inside = true
+  let complete!: (generation: number) => void
+  shell.invoke.mockImplementationOnce(() => new Promise<number>(resolve => { complete = resolve }))
+    .mockResolvedValueOnce(8)
+  const adult = bindRemoteMediaOwner('adult')
+  const child = bindRemoteMediaOwner('child')
+  await Promise.resolve()
+  expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('update_remote_media', { update: { action: 'bind', owner: 'adult' } })
+  complete(7)
+  expect(await adult).toBe(7)
+  expect(await child).toBe(8)
+  expect(shell.invoke).toHaveBeenLastCalledWith('update_remote_media', { update: { action: 'bind', owner: 'child' } })
+  shell.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(7).mockResolvedValueOnce(8)
+  expect(await updateRemoteMedia([], 7)).toBe(false)
+  expect(await updateRemoteMedia([], 8)).toBe(false)
+  expect(await updateRemoteMedia([], 8)).toBe(true)
+  expect(shell.invoke).toHaveBeenLastCalledWith('update_remote_media', { update: { action: 'replace', generation: 8, media: [] } })
+  shell.invoke.mockRejectedValueOnce(new Error('fixture unavailable'))
+  expect(await bindRemoteMediaOwner('adult')).toBeNull()
+  shell.invoke.mockResolvedValueOnce(true)
+  expect(await bindRemoteMediaOwner('adult')).toBeNull()
+  shell.invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(6).mockResolvedValueOnce(0)
+  expect(await bindRemoteMediaOwner(null)).toBeNull()
+  expect(await bindRemoteMediaOwner(null)).toBeNull()
+  expect(await bindRemoteMediaOwner(null)).toBe(0)
+  const before = shell.invoke.mock.calls.length
+  expect(await updateRemoteMedia([], 0)).toBe(false)
+  expect(await updateRemoteMedia([], null)).toBe(false)
+  expect(shell.invoke.mock.calls).toHaveLength(before)
+})
+
+it('does not report a browser local-library save when storage rejects the write', async () => {
+  const library = {
+    id: 'browser-fixture', name: 'Fixture library', mediaType: 'movies' as const,
+    folders: ['/fixture'], lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+  }
+  const setItem = vi.fn(() => { throw new Error('synthetic storage quota') })
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => '[]'), setItem })
+  await expect(saveLocalLibrary(library)).rejects.toThrow('Could not save local media folder.')
+  expect(setItem).toHaveBeenCalledOnce()
+})
+
+it('does not report a browser local-library delete when storage rejects the write', async () => {
+  const library = {
+    id: 'browser-fixture', name: 'Fixture library', mediaType: 'movies' as const,
+    folders: ['/fixture'], lastScannedAt: null, autoScan: false, scanIntervalHours: 24,
+  }
+  const setItem = vi.fn(() => { throw new Error('synthetic storage quota') })
+  vi.stubGlobal('localStorage', { getItem: vi.fn(() => JSON.stringify([library])), setItem })
+  await expect(deleteLocalLibrary(library.id)).resolves.toBe(false)
+  expect(setItem).toHaveBeenCalledOnce()
+})
+
+it('does not report a browser local-media scan as a successful empty scan', async () => {
+  shell.inside = false
+  await expect(scanLocalLibrary('browser-fixture')).rejects.toThrow(
+    'Local media scanning is only available in the native app.'
+  )
+  expect(shell.invoke).not.toHaveBeenCalled()
 })
 
 it('requires the actual native start-download status rather than normalizing a missing action receipt to queued', async () => {
@@ -390,6 +452,15 @@ describe('native boundary', () => {
     expect(parseAppInfo(valid)).toEqual(valid)
   })
 
+  it('normalizes a full GitHub SHA fallback to the short native build identity', () => {
+    const full = 'abcdef0123456789abcdef0123456789abcdef01'
+    expect(parseAppInfo({ ...valid, commitHash: full }).commitHash).toBe('abcdef01')
+    expect(parseAppInfo({ ...valid, commitHash: 'deadbeef' }).commitHash).toBe('deadbeef')
+    for (const invalid of ['abcdef0', 'abcdef012', 'abcdef0123456789abcdef0123456789abcdef0', 'abcdef0123456789abcdef0123456789abcdef012']) {
+      expect(parseAppInfo({ ...valid, commitHash: invalid }).commitHash).toBeUndefined()
+    }
+  })
+
   it('rejects malformed or unexpected responses', () => {
     expect(() => parseAppInfo(null)).toThrow()
     expect(() => parseAppInfo({ ...valid, profile: 'staging' })).toThrow()
@@ -483,11 +554,23 @@ describe('native boundary', () => {
     await expect(loadXtreamSeries('source-1', 'series-1')).rejects.toThrow('Kinora could not read this provider series.')
   })
 
-  it('does not report fabricated browser-host storage measurements', async () => {
-    await expect(getStorageVolumesInfo()).resolves.toEqual({
+  it('reports browser storage as unavailable instead of fabricating zero measurements', async () => {
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+  })
+
+  it('preserves a confirmed native zero while distinguishing malformed or unavailable storage reads', async () => {
+    shell.inside = true
+    const empty = {
       volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
       percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
-    })
+    }
+    shell.invoke.mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ ...empty, mediaItemCount: '0' })
+      .mockRejectedValueOnce(new Error('synthetic native storage refusal'))
+    await expect(getStorageVolumesInfo()).resolves.toEqual(empty)
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+    await expect(getStorageVolumesInfo()).resolves.toBeNull()
+    expect(shell.invoke.mock.calls).toEqual(Array.from({ length: 3 }, () => ['get_storage_volumes_info']))
   })
 
   it('distinguishes browser unavailability, native selection, cancellation, and picker errors', async () => {
@@ -1367,6 +1450,147 @@ describe('source index boundary', () => {
     expect(shell.invoke).not.toHaveBeenCalled()
   })
 
+  it('rechecks the exact owner lease inside the serialized source-index save queue', async () => {
+    shell.inside = true
+    let releaseFirst!: () => void
+    shell.invoke.mockImplementationOnce(() => new Promise<void>((resolve) => { releaseFirst = resolve }))
+    const first = saveSourceIndexes([], () => true)
+    await vi.waitFor(() => expect(shell.invoke).toHaveBeenCalledTimes(1))
+
+    let current = true
+    const queued = saveSourceIndexes([], () => current)
+    current = false
+    releaseFirst()
+    await expect(first).resolves.toBe(true)
+    await expect(queued).resolves.toBe(false)
+    expect(shell.invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it('serializes owner B snapshot reads behind an admitted owner A save before B merges and saves', async () => {
+    shell.inside = true
+    vi.stubGlobal('localStorage', { getItem: () => null, removeItem: vi.fn() })
+    const entry = {
+      id: 'entry-fixture', name: 'Fixture playlist', url: 'https://lists.example.com/fixture.m3u',
+      kind: 'playlist' as const, category: 'Fixture', country: null, channels: 1,
+    }
+    const savedA: SavedSourceIndex = {
+      id: 'sidx-a', sourceUrl: 'https://a.example/index.json', resolvedUrl: 'https://a.example/index.json',
+      title: 'Owner A index', fetchedAt: 1000, skipped: 0, entries: [entry],
+    }
+    const savedB: SavedSourceIndex = {
+      id: 'sidx-b', sourceUrl: 'https://b.example/index.json', resolvedUrl: 'https://b.example/index.json',
+      title: 'Owner B index', fetchedAt: 2000, skipped: 0, entries: [entry],
+    }
+    let releaseA = () => {}
+    let holdFirstMatchingSave = true
+    let durable: SavedSourceIndex[] = []
+    shell.invoke.mockImplementation(async (command, args) => {
+      if (command === 'save_source_indexes') {
+        const indexes = (args as { indexes: SavedSourceIndex[] }).indexes
+        if (holdFirstMatchingSave && indexes.some(index => index.id === savedA.id)) {
+          holdFirstMatchingSave = false
+          await new Promise<void>(resolve => { releaseA = resolve })
+        }
+        durable = structuredClone(indexes)
+        return undefined
+      }
+      if (command === 'load_source_indexes') return structuredClone(durable)
+      throw new Error(`Unexpected source-index command: ${String(command)}`)
+    })
+
+    const ownerASave = saveSourceIndexes([savedA])
+    let ownerBLoad: Promise<SavedSourceIndex[] | null> | null = null
+    try {
+      await vi.waitFor(() => expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('save_source_indexes', { indexes: [savedA] }))
+      ownerBLoad = loadSourceIndexes()
+      expect(shell.invoke).toHaveBeenCalledTimes(1)
+      releaseA()
+      await expect(ownerASave).resolves.toBe(true)
+      const ownerBSnapshot = await ownerBLoad
+      expect(ownerBSnapshot).toEqual([savedA])
+      if (!ownerBSnapshot) throw new Error('Owner B did not receive a native source-index snapshot.')
+      expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(['save_source_indexes', 'load_source_indexes'])
+
+      await expect(saveSourceIndexes([...ownerBSnapshot, savedB])).resolves.toBe(true)
+    } finally {
+      releaseA()
+      await ownerASave.catch(() => undefined)
+      if (ownerBLoad) await ownerBLoad.catch(() => undefined)
+    }
+    expect(durable.map(index => index.id)).toEqual(['sidx-a', 'sidx-b'])
+  })
+
+  it.each(['load', 'migration', 'save'])('refuses ambiguous source index IDs on %s without mutating either store', async (path) => {
+    shell.inside = true
+    const first: SavedSourceIndex = {
+      id: 'sidx-shared', sourceUrl: 'https://a.example/index.json', resolvedUrl: 'https://a.example/index.json',
+      title: 'Index A', fetchedAt: 1000, skipped: 0, entries: [],
+    }
+    const second = { ...first, title: 'Index B', sourceUrl: 'https://b.example/index.json', resolvedUrl: 'https://b.example/index.json' }
+    const removeItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => path === 'migration' ? JSON.stringify([second]) : null, removeItem })
+    if (path !== 'save') shell.invoke.mockResolvedValueOnce(path === 'load' ? [first, second] : [first])
+    const operation = path === 'save' ? saveSourceIndexes([first, second]) : loadSourceIndexes()
+    await expect(operation).rejects.toMatchObject({ code: 'not-catalogue' })
+    expect(shell.invoke.mock.calls.map(([name]) => name)).toEqual(path === 'save' ? [] : ['load_source_indexes'])
+    expect(removeItem).not.toHaveBeenCalled()
+  })
+
+  it('keeps case-sensitive URLs separate but rejects ambiguous trimmed refresh targets on load and save', async () => {
+    shell.inside = true
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    const first: SavedSourceIndex = {
+      id: 'sidx-first', sourceUrl: 'https://a.example/Index.json', resolvedUrl: 'https://a.example/Index.json',
+      title: 'Index A', fetchedAt: 1000, skipped: 0, entries: [],
+    }
+    const second = { ...first, id: 'sidx-second', sourceUrl: 'https://a.example/index.json' }
+    const collision = { ...second, sourceUrl: first.sourceUrl + ' ' }
+    shell.invoke.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first, collision])
+    await expect(loadSourceIndexes()).resolves.toEqual([first, second])
+    await expect(loadSourceIndexes()).rejects.toMatchObject({ code: 'not-catalogue' })
+    await expect(saveSourceIndexes([first, collision])).rejects.toMatchObject({ code: 'not-catalogue' })
+    expect(shell.invoke.mock.calls.map(([name]) => name)).toEqual(['load_source_indexes', 'load_source_indexes'])
+  })
+
+  it('preserves replacement legacy bytes when a native migration is already dispatched', async () => {
+    shell.inside = true
+    let legacy = '[]'
+    const removeItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => legacy, removeItem })
+    shell.invoke.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+      legacy = '[{"id":"new-owner"}]'
+    })
+    await expect(loadSourceIndexes(() => true)).resolves.toEqual([])
+    expect(shell.invoke).toHaveBeenLastCalledWith('save_source_indexes', { indexes: [] })
+    expect(removeItem).not.toHaveBeenCalled()
+  })
+
+  it('does not run the legacy index migration when the current owner lease is denied', async () => {
+    shell.inside = true
+    const removeItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'kinora.source_indexes.v1' ? 'legacy-bytes' : null, removeItem })
+    shell.invoke.mockResolvedValueOnce([])
+    await expect(loadSourceIndexes(() => false)).resolves.toEqual([])
+    expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('load_source_indexes')
+    expect(removeItem).not.toHaveBeenCalled()
+  })
+
+  it('does not migrate legacy bytes when the owner load is superseded before its snapshot returns', async () => {
+    shell.inside = true
+    const removeItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => 'legacy-bytes', removeItem })
+    let resolveLoad!: (value: unknown) => void
+    shell.invoke.mockImplementationOnce(() => new Promise(resolve => { resolveLoad = resolve }))
+    let current = true
+    const loading = loadSourceIndexes(() => current)
+    await vi.waitFor(() => expect(shell.invoke).toHaveBeenCalledExactlyOnceWith('load_source_indexes'))
+    current = false
+    resolveLoad([])
+    await expect(loading).resolves.toEqual([])
+    expect(shell.invoke).toHaveBeenCalledTimes(1)
+    expect(removeItem).not.toHaveBeenCalled()
+  })
+
   it('rejects malformed nested entries and invalid source index timestamps at load time', async () => {
     shell.inside = true
     vi.stubGlobal('localStorage', { getItem: () => null, removeItem: vi.fn() })
@@ -1685,6 +1909,23 @@ describe('platform and device management boundary', () => {
     }
   })
 
+  it('distinguishes Kinora discovery failure from an empty scan and rejects invalid receiver addresses', async () => {
+    const { discoverKinoraServers } = await import('./native')
+    shell.inside = true
+    const server = { name: 'Fixture', ip: '192.0.2.12', port: 5198, version: '0.7.0', mode: 'server' }
+    shell.invoke.mockRejectedValueOnce(new Error('private bridge detail'))
+    await expect(discoverKinoraServers(2)).rejects.toThrow(/^Kinora server discovery could not be confirmed\.$/)
+    for (const reply of [null, [null], [{ ...server, ip: '192.0.2.12@fixture.invalid' }], [{ ...server, ip: 'cafe' }], [{ ...server, port: 0 }]]) {
+      shell.invoke.mockResolvedValueOnce(reply)
+      await expect(discoverKinoraServers(2)).rejects.toThrow(/^Kinora server discovery could not be confirmed\.$/)
+    }
+    shell.invoke.mockResolvedValueOnce([])
+    await expect(discoverKinoraServers(2)).resolves.toEqual([])
+    const receivers = [server, { ...server, ip: '2001:db8::1' }]
+    shell.invoke.mockResolvedValueOnce(receivers)
+    await expect(discoverKinoraServers(2)).resolves.toEqual(receivers)
+  })
+
   it('handles audit log and remote channels updates', async () => {
     const { getAuditLog, updateRemoteChannels, updateRemoteSources, updateRemoteLibrary, discoverKinoraServers } = await import('./native')
 
@@ -1931,4 +2172,14 @@ it('requires a native acknowledgement for conditional source saves', async () =>
   expect(shell.invoke).toHaveBeenLastCalledWith('save_sources', { saved, checked: true, expected: saved })
   shell.inside = false
   await expect(saveSources(saved, undefined, true, saved)).rejects.toMatchObject({ code: 'storage' })
+})
+
+it('preserves structured subtitle provider failures for visible retry feedback', async () => {
+  const { fetchSubtitle, downloadOpensubtitlesFile } = await import('./native')
+  shell.inside = true
+  const failure = { code: 'http-status', message: 'OpenSubtitles subtitle download quota or rate limit reached (HTTP 429).' }
+  shell.invoke.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockRejectedValueOnce({ unexpected: 'private data' })
+  await expect(fetchSubtitle('https://api.opensubtitles.com/api/v1/subtitles')).rejects.toMatchObject(failure)
+  await expect(downloadOpensubtitlesFile(42, 'fixture-key')).rejects.toMatchObject(failure)
+  await expect(downloadOpensubtitlesFile(42)).rejects.toThrow('Could not download subtitles. Retry the download.')
 })

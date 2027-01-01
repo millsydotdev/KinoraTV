@@ -1,5 +1,5 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import './design-system.css'
 
 export type TooltipPosition = 'top' | 'bottom' | 'left' | 'right'
@@ -27,6 +27,20 @@ export function Tooltip({
   suppress = false,
 }: TooltipProps) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open || suppress || disabled) return
+    const dismissFocusedHint = (event: Event) => {
+      const { action, source } = (event as CustomEvent<{ action?: string; source?: string }>).detail ?? {}
+      if (event.defaultPrevented || action !== 'back' || (source !== 'remote' && source !== 'gamepad') ||
+          !triggerRef.current?.contains(document.activeElement)) return
+      event.preventDefault()
+      setOpen(false)
+    }
+    window.addEventListener('kinora:input-action', dismissFocusedHint)
+    return () => window.removeEventListener('kinora:input-action', dismissFocusedHint)
+  }, [open, suppress, disabled])
+
   useEffect(() => {
     if (suppress) setOpen(false)
   }, [suppress])
@@ -35,7 +49,7 @@ export function Tooltip({
   return (
     <TooltipPrimitive.Provider delayDuration={320} skipDelayDuration={150}>
       <TooltipPrimitive.Root open={open && !suppress} onOpenChange={(next) => setOpen(next && !suppress)}>
-        <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+        <TooltipPrimitive.Trigger ref={triggerRef} asChild>{children}</TooltipPrimitive.Trigger>
         {open && !suppress && (
           <TooltipPrimitive.Portal>
             <TooltipPrimitive.Content

@@ -306,7 +306,7 @@ if(mode==='priority'){
     assert.ok(r.width>0&&r.height>0&&r.left>=v.left-1&&r.right<=v.left+v.width+1&&r.top>=v.top-1&&r.bottom<=v.top+v.height+1)
   }
   assert.equal(report.backdrop.freshDismissal,true)
-  const expectedPhases=touch?['before-physical-gesture','captured-inside-retained','owner-aba-child-retained','owner-aba-foreign-retained','fresh-physical-dismissal']:
+  const expectedPhases=touch?['before-physical-gesture','captured-inside-retained','plain-drawer-touch-retained','owner-aba-child-retained','owner-aba-foreign-retained','fresh-physical-dismissal']:
     ['before-physical-gesture','fresh-physical-dismissal']
   assert.deepEqual(report.notificationAuthority.map(r=>r.phase),expectedPhases)
   const first=report.notificationAuthority[0]

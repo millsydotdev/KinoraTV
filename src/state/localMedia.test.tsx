@@ -362,6 +362,41 @@ describe('LocalMediaProvider and real-time watcher integration', () => {
     }
   })
 
+  it('distinguishes a confirmed empty storage read from a failed retry and preserves the last summary', async () => {
+    const previous = {
+      volumes: [{ id: 'fixture-drive', mountPoint: '/fixture', label: 'Fixture drive', totalBytes: 100,
+        availableBytes: 60, usedBytes: 40, percentUsed: 40 }],
+      totalDiskBytes: 100, availableDiskBytes: 60, usedDiskBytes: 40, percentUsed: 40,
+      mediaIndexedBytes: 20, mediaItemCount: 2,
+    }
+    const empty = {
+      volumes: [], totalDiskBytes: 0, availableDiskBytes: 0, usedDiskBytes: 0,
+      percentUsed: 0, mediaIndexedBytes: 0, mediaItemCount: 0,
+    }
+    mocks.getStorageVolumesInfo.mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(empty)
+    let captured: ReturnType<typeof useLocalMedia> | null = null
+    function Consumer() { captured = useLocalMedia(); return null }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<LocalMediaProvider><Consumer /></LocalMediaProvider>) })
+      expect(captured!.storageStatus).toBe('available')
+      expect(captured!.storageSummary).toEqual(previous)
+      await act(async () => { await captured!.refreshStorage() })
+      expect(captured!.storageStatus).toBe('unavailable')
+      expect(captured!.storageSummary).toEqual(previous)
+      await act(async () => { await captured!.refreshStorage() })
+      expect(captured!.storageStatus).toBe('available')
+      expect(captured!.storageSummary).toEqual(empty)
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
+
   it('settles startup loading when one native catalogue request rejects', async () => {
     mocks.getLocalLibraries.mockRejectedValueOnce(new Error('offline'))
     let captured: ReturnType<typeof useLocalMedia> | null = null

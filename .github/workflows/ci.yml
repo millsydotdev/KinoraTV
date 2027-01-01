@@ -83,8 +83,10 @@ jobs:
     # 240 + 240 + 300 + 360 + 180 + 180 seconds, plus six 10-second
     # kill reserves: exactly 26 additional minutes, no prior cap changed.
     # Required #258 real CDATA product acceptance adds 110 seconds plus its
-    # 10-second kill reserve; preserve the existing 94-minute budget.
-    timeout-minutes: 96
+    # 10-second kill reserve; preserve the existing 94-minute budget. P01
+    # adds the separate 226 and general route witnesses (up to 10 minutes)
+    # plus two kill reserves and preview setup; add a 12-minute envelope.
+    timeout-minutes: 108
     permissions:
       contents: read
     steps:
@@ -120,6 +122,10 @@ jobs:
           command -v ffmpeg
           command -v ffprobe
           google-chrome --version > "$RUNNER_TEMP/kinora-visual-evidence/browser.txt"
+      - name: Check P01 inventory and receipt joins
+        id: visual_p01_unit
+        shell: bash
+        run: node --test scripts/p01-production-inventory.node-test.cjs scripts/e2e/p01-production-route-mount.node-test.cjs
       - name: Install locked dependencies and build the actual app
         id: visual_build
         shell: bash
@@ -174,6 +180,37 @@ jobs:
               VISUAL_NODE="$8" PW_REQUIRE="$9" \
               bash scripts/e2e/run-hosted-visual.sh
           ' _ "$uid" "$gid" "$visual_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json"
+      # Separate P01 step runs after the #204 overlay matrix without editing
+      # its family list or re-running another operator over these routes.
+      - name: P01 full production route and nested Settings mount witness
+        id: visual_p01_route
+        if: always() && steps.visual_build.outcome == 'success' && steps.visual_playwright.outcome == 'success'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          uid=$(id -u)
+          gid=$(id -g)
+          node_bin=$(command -v node)
+          chrome_bin=$(command -v google-chrome)
+          evidence="$RUNNER_TEMP/kinora-visual-evidence"
+          route_home="$RUNNER_TEMP/kinora-p01-route-home"
+          mkdir -p "$route_home" "$evidence/p01-route-mount"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            { ip -o link show; ip route show; ip -6 route show; } > "$5/p01-route-mount/network.txt"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
+              PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$3" TMPDIR="$3" \
+              KINORA_VISUAL_ROOT="$4" KINORA_VISUAL_EVIDENCE="$5" \
+              KINORA_EXPECTED_SHA="$6" KINORA_CHROMIUM="$7" \
+              VISUAL_NODE="$8" PW_REQUIRE="$9" KINORA_226_HLS_DIR="${10}" \
+              bash scripts/e2e/run-p01-production-route-mount.sh
+          ' _ "$uid" "$gid" "$route_home" "$GITHUB_WORKSPACE" "$evidence" "$GITHUB_SHA" "$chrome_bin" "$node_bin" "$RUNNER_TEMP/kinora-playwright/package.json" "$RUNNER_TEMP/kinora-visual-home/kinora-cast-203-hls"
       - name: Bind visual evidence to exact revision
         id: visual_bind
         if: always()
@@ -406,6 +443,180 @@ jobs:
         run: |
           desktop-file-validate packaging/flathub/io.github.millsydotdev.kinora.desktop
           appstreamcli validate --pedantic --no-net packaging/flathub/io.github.millsydotdev.kinora.metainfo.xml
+
+  dvr-075-capture-evidence:
+    name: "DVR #075 capture exports and decoded readback"
+    needs: quality-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact run revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install native build and FFmpeg prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf rpm appstream desktop-file-utils ffmpeg
+          command -v ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Restore the exact locked offline Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Prepare sterile source, offline cache and redacted evidence directory
+        id: dvr075_prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          root="$RUNNER_TEMP/kinora-dvr075-capture"
+          evidence="$RUNNER_TEMP/kinora-dvr075-capture-evidence"
+          test ! -e "$root"
+          test ! -e "$evidence"
+          mkdir -m 700 "$root" "$evidence"
+          git clone --local --no-hardlinks "$GITHUB_WORKSPACE" "$root/native-source"
+          test "$(git -C "$root/native-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          tree="$(git -C "$root/native-source" rev-parse 'HEAD^{tree}')"
+          mkdir -m 700 "$root/out" "$root/cargo-home" "$root/build-home"
+          test -d "$HOME/.cargo/registry/index"
+          test -d "$HOME/.cargo/registry/cache"
+          cp -a "$HOME/.cargo/registry" "$root/cargo-home/registry"
+          if grep -Eq '^source = "git\+' "$root/native-source/src-tauri/Cargo.lock"; then
+            test -d "$HOME/.cargo/git/db"
+            test ! -L "$HOME/.cargo/git/db"
+            mkdir -m 700 "$root/cargo-home/git"
+            cp -a "$HOME/.cargo/git/db" "$root/cargo-home/git/db"
+          fi
+          test ! -e "$root/cargo-home/config"
+          test ! -e "$root/cargo-home/config.toml"
+          ffmpeg_bin="$(command -v ffmpeg)"
+          ffmpeg_bin="$(realpath "$ffmpeg_bin")"
+          test -x "$ffmpeg_bin"
+          ffmpeg_sha256="$(sha256sum "$ffmpeg_bin" | awk '{print $1}')"
+          printf 'commit=%s\ntree=%s\nffmpeg=%s\nffmpeg_sha256=%s\n' \
+            "$GITHUB_SHA" "$tree" "$ffmpeg_bin" "$ffmpeg_sha256" \
+            > "$evidence/admission.txt"
+          printf 'root=%s\ntree=%s\nffmpeg=%s\nffmpeg_sha256=%s\n' \
+            "$root" "$tree" "$ffmpeg_bin" "$ffmpeg_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Run exact native capture in a non-root loopback-only namespace
+        shell: bash
+        env:
+          CAPTURE_ROOT: ${{ steps.dvr075_prepare.outputs.root }}
+          EXPECTED_TREE: ${{ steps.dvr075_prepare.outputs.tree }}
+          FFMPEG_BIN: ${{ steps.dvr075_prepare.outputs.ffmpeg }}
+          FFMPEG_SHA256: ${{ steps.dvr075_prepare.outputs.ffmpeg_sha256 }}
+        run: |
+          set -euo pipefail
+          uid="$(id -u)"
+          gid="$(id -g)"
+          runner_home="$HOME"
+          runner_path="$PATH"
+          runner_tmp="$RUNNER_TEMP"
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            if ! ip link set lo up; then
+              printf "DVR #075 network preflight failed: could not enable loopback\n" >&2
+              exit 1
+            fi
+            # The inherited /sys mount can be tagged to the namespace in which
+            # it was mounted. Query rtnetlink from this netns instead.
+            if ! link_output="$(ip -o link show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect current-netns links via iproute2\n" >&2
+              exit 1
+            fi
+            if ! link_names="$(printf "%s\n" "$link_output" | sed -E "s/^[0-9]+: ([^:]+):.*/\\1/")"; then
+              printf "DVR #075 network preflight failed: cannot parse current-netns link names\n" >&2
+              exit 1
+            fi
+            if [[ "$link_names" != lo ]]; then
+              printf "DVR #075 network preflight failed: expected only lo from current-netns rtnetlink; found [%s]\n" "$link_names" >&2
+              exit 1
+            fi
+            if ! ipv4_routes="$(ip route show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect IPv4 routes\n" >&2
+              exit 1
+            fi
+            if [[ -n "$ipv4_routes" ]]; then
+              printf "DVR #075 network preflight failed: IPv4 route table is not empty\n" >&2
+              exit 1
+            fi
+            if ! ipv6_routes="$(ip -6 route show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect IPv6 routes\n" >&2
+              exit 1
+            fi
+            if [[ -n "$ipv6_routes" ]]; then
+              printf "DVR #075 network preflight failed: IPv6 route table is not empty\n" >&2
+              exit 1
+            fi
+            cd "$6/native-source"
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
+              PATH="$4" HOME="$6/build-home" RUSTUP_HOME="$3/.rustup" TMPDIR="$5" \
+              bash scripts/native-smoke/run-dvr-075-qualified-capture.sh \
+                "$6" "$7" "$8" "$9" "${10}"
+          ' _ "$uid" "$gid" "$runner_home" "$runner_path" "$runner_tmp" \
+            "$CAPTURE_ROOT" "$GITHUB_SHA" "$EXPECTED_TREE" "$FFMPEG_BIN" "$FFMPEG_SHA256"
+
+      - name: Stage only bounded text receipts and replay evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/kinora-dvr075-capture"
+          source="$root/out"
+          evidence="$RUNNER_TEMP/kinora-dvr075-capture-evidence"
+          mkdir -p "$evidence"
+          : > "$evidence/missing-evidence.txt"
+          for name in \
+            admission.txt network-and-tool-admission.txt \
+            rust-test-build-receipt.json rust-test-build.log rust-test-build.stderr.log rust-test.sha256 \
+            capture-run-start.json capture-run-terminal.json overlap-native.log timed-native.log \
+            capture-review-verifier.log capture-review.json decoded.json; do
+            if test "$name" = admission.txt; then
+              test -f "$evidence/admission.txt" || printf '%s\n' admission.txt >> "$evidence/missing-evidence.txt"
+              continue
+            fi
+            if test -f "$source/$name" && test ! -L "$source/$name"; then
+              cp -- "$source/$name" "$evidence/$name"
+            elif test -f "$root/$name" && test ! -L "$root/$name"; then
+              cp -- "$root/$name" "$evidence/$name"
+            else
+              printf '%s\n' "$name" >> "$evidence/missing-evidence.txt"
+            fi
+          done
+          printf 'expected_commit=%s\n' "$GITHUB_SHA" >> "$evidence/admission.txt"
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
+          if test -s "$evidence/missing-evidence.txt"; then
+            cat "$evidence/missing-evidence.txt" >&2
+            exit 1
+          fi
+
+      - name: "Retain bounded #075 capture and readback evidence"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dvr-075-capture-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/kinora-dvr075-capture-evidence
+          if-no-files-found: error
+          retention-days: 7
 
   kinora-remote-android:
     name: Kinora Remote Android validation
@@ -680,6 +891,9 @@ jobs:
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Check BuildKit runner CA input contract
+        run: node --test scripts/docker-runner-ca.node-test.cjs
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -691,6 +905,7 @@ jobs:
           tags: kinora-web-dev:ci
           load: true
           push: false
+          secret-files: runner-ca=/etc/ssl/certs/ca-certificates.crt
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -715,6 +930,7 @@ jobs:
           tags: kinora-fixtures:ci
           load: true
           push: false
+          secret-files: runner-ca=/etc/ssl/certs/ca-certificates.crt
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -758,6 +974,26 @@ jobs:
       - name: Build packages
         run: npm run tauri:build -- --no-sign
 
+      - name: Create and verify package SHA-256 manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=src-tauri/target/release/bundle
+          cd "$bundle"
+          mapfile -d '' formats < <(find . -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+          found=0
+          for format in "${formats[@]}"; do
+            mapfile -d '' packages < <(find "$format" -mindepth 1 -maxdepth 1 -type f -name '*.*' ! -name 'SHA256SUMS.txt' -print0 | sort -z)
+            if ((${#packages[@]} == 0)); then continue; fi
+            found=1
+            (
+              cd "$format"
+              mapfile -d '' local_packages < <(find . -maxdepth 1 -type f -name '*.*' ! -name 'SHA256SUMS.txt' -print0 | sort -z)
+              printf '%s\0' "${local_packages[@]}" | xargs -0 sha256sum > SHA256SUMS.txt
+              sha256sum --check SHA256SUMS.txt
+            )
+          done
+          test "$found" -eq 1
       - name: Upload CI Packages Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

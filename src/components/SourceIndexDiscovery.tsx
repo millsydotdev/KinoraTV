@@ -6,7 +6,7 @@
  * Zero hardcoded third-party providers or channels.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { DemoNote, StateBlock } from './ui'
 import { useToast } from './Toast'
@@ -47,14 +47,29 @@ export function SourceIndexDiscovery() {
   const [indexUrl, setIndexUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [importingUrl, setImportingUrl] = useState<string | null>(null)
-  const beginSourceImport = useSourceImportLease(store.sourceEditOwner, store.canWriteSourceOwner, !store.isKidsMode)
+  const beginSourceIndexMutation = useSourceImportLease(store.sourceEditOwner, store.canWriteSourceOwner, !store.isKidsMode)
   const [error, setError] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<'checking' | 'ready' | 'unavailable' | 'desktop-required'>('checking')
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const [loadedOwner, setLoadedOwner] = useState<object | null>(null)
+  const latestAuthority = useRef({ owner: store.sourceEditOwner, kids: store.isKidsMode, canWrite: store.canWriteSourceOwner })
+  latestAuthority.current = { owner: store.sourceEditOwner, kids: store.isKidsMode, canWrite: store.canWriteSourceOwner }
+  const permissionAllowed = !store.isKidsMode && store.canWriteSourceOwner()
+  const ownerIndexesReady = loadedOwner === store.sourceEditOwner && loadState === 'ready'
+  const sourceMutationAllowed = permissionAllowed && ownerIndexesReady
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let current = true
-    void loadSourceIndexes().then((saved) => {
+    const owner = store.sourceEditOwner
+    const isCurrentMigrationOwner = () => {
+      const latest = latestAuthority.current
+      return current && latest.owner === owner && !latest.kids && latest.canWrite()
+    }
+    setLoadedOwner(null)
+    setIndexes([])
+    setSelectedId(null)
+    setLoadState('checking')
+    void loadSourceIndexes(isCurrentMigrationOwner).then((saved) => {
       if (!current) return
       if (!saved) {
         setLoadState('desktop-required')
@@ -62,17 +77,32 @@ export function SourceIndexDiscovery() {
       }
       setIndexes(saved)
       setSelectedId(saved[0]?.id ?? null)
+      setLoadedOwner(owner)
       setLoadState('ready')
     }).catch(() => {
       if (current) setLoadState('unavailable')
     })
     return () => { current = false }
-  }, [loadAttempt])
+  }, [loadAttempt, store.sourceEditOwner, store.isKidsMode, store.canWriteSourceOwner])
+
 
   const [kindFilter, setKindFilter] = useState<SourceIndexEntryKind | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [query, setQuery] = useState('')
   const [shown, setShown] = useState(INDEX_PAGE_SIZE)
+
+  // A draft address can contain private provider details. Clear it before
+  // painting another profile, including a new epoch of the same profile.
+  useLayoutEffect(() => {
+    setIndexUrl('')
+    setQuery('')
+    setKindFilter('all')
+    setCategoryFilter('all')
+    setShown(INDEX_PAGE_SIZE)
+    setBusy(false)
+    setImportingUrl(null)
+    setError(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
 
   const activeIndex = useMemo(
     () => indexes.find((idx) => idx.id === selectedId) ?? indexes[0] ?? null,
@@ -99,17 +129,21 @@ export function SourceIndexDiscovery() {
   const handleAddIndex = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = indexUrl.trim()
-    if (!trimmed || loadState !== 'ready') return
+    if (!trimmed || !sourceMutationAllowed) return
+    const lease = beginSourceIndexMutation()
+    if (!lease) return
     setBusy(true)
     setError(null)
     try {
       const report = await fetchSourceIndex(trimmed)
+      if (!lease.current()) return
       if (!report) {
         setError('Source index fetching requires the Kinora desktop app.')
         return
       }
       const updated = saveSourceIndex(indexes, report)
-      await saveSourceIndexes(updated)
+      const persisted = await saveSourceIndexes(updated, lease.current)
+      if (!persisted || !lease.current()) return
       setIndexes(updated)
       const saved = updated.find((u) => u.sourceUrl.trim() === report.sourceUrl.trim())
       if (saved) setSelectedId(saved.id)
@@ -120,49 +154,68 @@ export function SourceIndexDiscovery() {
       setShown(INDEX_PAGE_SIZE)
       toast(`Indexed ${report.entries.length} source(s) from ${report.title}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kinora could not read this source index.')
+      if (lease.current()) setError(err instanceof Error ? err.message : 'Kinora could not read this source index.')
     } finally {
-      setBusy(false)
+      const current = lease.current()
+      lease.finish()
+      if (current) setBusy(false)
     }
   }
 
   const handleRefreshIndex = async (idx: SavedSourceIndex) => {
+    if (!sourceMutationAllowed) return
+    const lease = beginSourceIndexMutation()
+    if (!lease) return
     setBusy(true)
     setError(null)
     try {
       const report = await fetchSourceIndex(idx.sourceUrl)
+      if (!lease.current()) return
       if (!report) {
         setError('Source index refresh requires the Kinora desktop app.')
         return
       }
       const updated = saveSourceIndex(indexes, report)
-      await saveSourceIndexes(updated)
+      const saved = await saveSourceIndexes(updated, lease.current)
+      if (!saved || !lease.current()) return
       setIndexes(updated)
       toast(`Refreshed ${report.title} (${report.entries.length} entries)`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not refresh this source index.')
+      if (lease.current()) setError(err instanceof Error ? err.message : 'Could not refresh this source index.')
     } finally {
-      setBusy(false)
+      const current = lease.current()
+      lease.finish()
+      if (current) setBusy(false)
     }
   }
 
   const handleRemoveIndex = async (id: string) => {
-    const next = removeSavedSourceIndex(indexes, id)
+    if (!sourceMutationAllowed) return
+    const lease = beginSourceIndexMutation()
+    if (!lease) return
+    setBusy(true)
+    setError(null)
     try {
-      await saveSourceIndexes(next)
+      const next = removeSavedSourceIndex(indexes, id)
+      const saved = await saveSourceIndexes(next, lease.current)
+      if (!saved || !lease.current()) return
       setIndexes(next)
       if (selectedId === id) {
         setSelectedId(next[0]?.id ?? null)
       }
       toast('Removed source index')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove this source index.')
+      if (lease.current()) setError(err instanceof Error ? err.message : 'Could not remove this source index.')
+    } finally {
+      const current = lease.current()
+      lease.finish()
+      if (current) setBusy(false)
     }
   }
 
   const handleImportEntry = async (entry: SourceIndexEntry) => {
-    if (!activeIndex) return
-    const lease = beginSourceImport()
+    if (!activeIndex || !sourceMutationAllowed) return
+    const lease = beginSourceIndexMutation()
     if (!lease) return
     setImportingUrl(entry.url)
     let guideId: string | null = null
@@ -214,7 +267,9 @@ export function SourceIndexDiscovery() {
     } finally {
       // A stale/failed preview owns only this unique generated guide ID.
       if (guideId && !preserveCache) await removeGuide(guideId,publication).catch(() => undefined)
-      if (lease.finish()) setImportingUrl(null)
+      const current = lease.current()
+      lease.finish()
+      if (current) setImportingUrl(null)
     }
   }
 
@@ -231,6 +286,13 @@ export function SourceIndexDiscovery() {
         onSubmit={handleAddIndex}
         style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}
       >
+        {!permissionAllowed && (
+          <p className="muted" role="note" style={{ flexBasis: '100%', margin: 0 }}>
+            {store.isKidsMode
+              ? 'Source indexes are read-only in Kids Mode. Switch to an adult profile to add, refresh, remove, or import sources.'
+              : 'Source index changes require the current profile’s source-edit permission.'}
+          </p>
+        )}
         <label className="sr-only" htmlFor="source-index-url-input">
           Source index URL (GitHub repo, Markdown index, or JSON manifest)
         </label>
@@ -242,10 +304,10 @@ export function SourceIndexDiscovery() {
           placeholder="https://github.com/owner/repo or https://example.com/index.json"
           value={indexUrl}
           onChange={(e) => setIndexUrl(e.target.value)}
-          disabled={busy}
+          disabled={busy || !sourceMutationAllowed}
           required
         />
-        <button type="submit" className="btn btn-primary btn-small" disabled={busy || loadState !== 'ready' || !indexUrl.trim()}>
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy || !sourceMutationAllowed || loadState !== 'ready' || !indexUrl.trim()}>
           <Icon name="plus" size={16} />
           {busy ? 'Reading Index...' : 'Add Source Index'}
         </button>
@@ -318,7 +380,7 @@ export function SourceIndexDiscovery() {
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={() => void handleRefreshIndex(activeIndex)}
-                disabled={busy}
+                disabled={busy || !sourceMutationAllowed}
               >
                 <Icon name="refresh" size={15} />
                 Refresh index
@@ -327,7 +389,7 @@ export function SourceIndexDiscovery() {
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={() => handleRemoveIndex(activeIndex.id)}
-                disabled={busy}
+                disabled={busy || !sourceMutationAllowed}
               >
                 <Icon name="trash" size={15} />
                 Remove
@@ -415,7 +477,7 @@ export function SourceIndexDiscovery() {
                       <button
                         type="button"
                         className={`btn btn-small ${alreadyImported ? 'btn-ghost' : 'btn-secondary'}`}
-                        disabled={alreadyImported}
+                        disabled={alreadyImported || !sourceMutationAllowed || busy}
                         aria-disabled={!alreadyImported && importingUrl !== null ? true : undefined}
                         aria-busy={isImporting || undefined}
                         onClick={() => void handleImportEntry(entry)}

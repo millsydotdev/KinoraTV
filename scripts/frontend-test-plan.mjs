@@ -4,15 +4,20 @@ import path from 'node:path'
 // Exact Node-only inventory carried by the ordinary frontend suite.
 export const NODE_SUITE_FILES = Object.freeze([
   'scripts/material-role-register.node-test.mjs',
+  'scripts/colour-classifier.node-test.mjs',
   'scripts/generate-changelog.node-test.cjs',
   'scripts/draft-changelog.node-test.cjs',
   'scripts/android-update-verifier.node-test.cjs',
   'scripts/operator-preflight.node-test.mjs',
   'scripts/native-smoke/control-readiness.test.mjs',
   'scripts/staging-artifacts.node-test.cjs',
+  'scripts/generate-sbom.node-test.cjs',
   'scripts/native-smoke/bundle-lane-049-identity.test.mjs',
   'scripts/e2e/fixtures/reader-focus-observer.test.mjs',
+  'scripts/e2e/player-control-hub-safe-area.node-test.cjs',
+  'scripts/local-ci.node-test.mjs',
   'scripts/e2e/overlay-204-notice-gesture.test.mjs',
+  'scripts/e2e/overlay-204-serialization.test.mjs',
 ])
 
 export const SERIAL_FILES = Object.freeze([

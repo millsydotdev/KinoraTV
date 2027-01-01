@@ -22,6 +22,7 @@ export interface SubtitleSearchModalProps {
   open: boolean
   onClose: () => void
   mediaTitle: string
+  mediaOwnerKey?: object | string
   season?: number
   episode?: number
   // The modal owns its blob until the callback accepts it. A false return
@@ -51,6 +52,7 @@ export function SubtitleSearchModal({
   open,
   onClose,
   mediaTitle,
+  mediaOwnerKey,
   season,
   episode,
   onApplySubtitle,
@@ -66,14 +68,17 @@ export function SubtitleSearchModal({
   const [searching, setSearching] = useState(false)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const searchGenerationRef = useRef(0)
   const downloadGenerationRef = useRef(0)
   const fileGenerationRef = useRef(0)
-  const mediaKey = `${mediaTitle}\u0000${season ?? ''}\u0000${episode ?? ''}`
+  const mediaKey = JSON.stringify([mediaTitle, season ?? null, episode ?? null])
+  const mediaOwnerRef = useRef(mediaOwnerKey)
   const mediaKeyRef = useRef(mediaKey)
   const openRef = useRef(open)
   mediaKeyRef.current = mediaKey
+  mediaOwnerRef.current = mediaOwnerKey
   openRef.current = open
 
   useEffect(() => {
@@ -98,6 +103,7 @@ export function SubtitleSearchModal({
       setSeasonNum(season)
       setEpisodeNum(episode)
       setError(null)
+      setNotice(null)
       // Auto-trigger search for title
       if (mediaTitle.trim()) {
         void handleSearch(mediaTitle, language, season, episode, hearingImpaired)
@@ -108,7 +114,7 @@ export function SubtitleSearchModal({
       downloadGenerationRef.current++
       fileGenerationRef.current++
     }
-  }, [open, mediaTitle, season, episode])
+  }, [open, mediaKey, mediaOwnerKey])
 
   if (!open) return null
 
@@ -120,8 +126,15 @@ export function SubtitleSearchModal({
     hi?: boolean,
   ) {
     if (!searchQuery.trim()) return
+    // A new search retires downloads and file reads belonging to the old results.
+    ++downloadGenerationRef.current
+    ++fileGenerationRef.current
+    setDownloadingId(null)
+    setResults([])
+    setNotice(null)
     const generation = ++searchGenerationRef.current
     const requestedMedia = mediaKeyRef.current
+    const requestedOwner = mediaOwnerRef.current
     setSearching(true)
     setError(null)
     const apiKey = loadMetadataConfig().opensubtitlesApiKey?.trim() || undefined
@@ -133,7 +146,7 @@ export function SubtitleSearchModal({
         hearingImpaired: hi,
         apiKey,
       })
-      if (!openRef.current || mediaKeyRef.current !== requestedMedia || searchGenerationRef.current !== generation) return
+      if (!openRef.current || mediaKeyRef.current !== requestedMedia || mediaOwnerRef.current !== requestedOwner || searchGenerationRef.current !== generation) return
       setResults(res)
       if (res.length === 0) {
         setError(
@@ -143,7 +156,7 @@ export function SubtitleSearchModal({
         )
       }
     } catch (err) {
-      if (openRef.current && mediaKeyRef.current === requestedMedia && searchGenerationRef.current === generation) {
+      if (openRef.current && mediaKeyRef.current === requestedMedia && mediaOwnerRef.current === requestedOwner && searchGenerationRef.current === generation) {
         setError(
           err instanceof Error
             ? err.message
@@ -161,9 +174,11 @@ export function SubtitleSearchModal({
     ++fileGenerationRef.current
     const generation = ++downloadGenerationRef.current
     const requestedMedia = mediaKeyRef.current
-    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && downloadGenerationRef.current === generation
+    const requestedOwner = mediaOwnerRef.current
+    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && mediaOwnerRef.current === requestedOwner && downloadGenerationRef.current === generation
     setDownloadingId(sub.id)
     setError(null)
+    setNotice(null)
     let blobUrl: string | null = null
     let applied = false
     const apiKey = loadMetadataConfig().opensubtitlesApiKey?.trim() || undefined
@@ -209,6 +224,13 @@ export function SubtitleSearchModal({
     }
   }
 
+  const cancelSubtitleApplication = () => {
+    ++downloadGenerationRef.current
+    setDownloadingId(null)
+    setError(null)
+    setNotice('Subtitle application cancelled. The network request may still be finishing.')
+  }
+
   const handleLocalFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -217,9 +239,11 @@ export function SubtitleSearchModal({
     ++downloadGenerationRef.current
     setDownloadingId(null)
     setError(null)
+    setNotice(null)
     const generation = ++fileGenerationRef.current
     const requestedMedia = mediaKeyRef.current
-    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && fileGenerationRef.current === generation
+    const requestedOwner = mediaOwnerRef.current
+    const isCurrent = () => openRef.current && mediaKeyRef.current === requestedMedia && mediaOwnerRef.current === requestedOwner && fileGenerationRef.current === generation
     const reader = new FileReader()
     reader.onerror = () => {
       if (isCurrent()) setError('Could not read the selected subtitle file. Try again.')
@@ -390,6 +414,13 @@ export function SubtitleSearchModal({
             {error}
           </div>
         )}
+
+        {downloadingId && (
+          <button type="button" className="btn btn-small" onClick={cancelSubtitleApplication}>
+            Cancel subtitle application
+          </button>
+        )}
+        {notice && <div role="status">{notice}</div>}
 
         {/* Results List */}
         <div className="subtitle-results-container">

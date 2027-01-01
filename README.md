@@ -291,7 +291,8 @@ npm run guard                # Run repo guardrails (untracked files, secrets, CS
 npm run typecheck            # Run TypeScript compiler checks (tsc -b)
 npm test                     # Run Vitest frontend test suite
 npm run test:rust            # Run Rust unit and integration tests (cargo test)
-bash scripts/ci-local.sh     # Run full CI parity suite (multi-TZ, clippy, fmt, audits)
+npm run ci:local             # Run fail-closed local qualification before pushing (includes browser, P01, and native gates)
+bash scripts/ci-local.sh     # Run the core CI-local chain invoked by ci:local
 npm run tauri:build          # Build native release binary and platform packages
 ```
 

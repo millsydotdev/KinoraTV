@@ -45,6 +45,50 @@ test('four unsigned platform receipts, preserved nested paths, final freshly has
  for(const line of lines){const [hash,name]=line.split('  ');assert.equal(hash,crypto.createHash('sha256').update(fs.readFileSync(path.join(f.out,name))).digest('hex'))}
  assert.throws(()=>finalHashes(f.out,ctx),/stale/);
 });
+test('records and hashes every extra recognized package without treating it as a required family',t=>{
+ const f=fixture(t),extraPath='deb/Kinora_amd64-secondary.deb';
+ f.add('linux-x64',extraPath,'extra valid synthetic package');
+ f.makeAll();consolidate(f.input,f.out,'unsigned',ctx);
+ const receipt=JSON.parse(fs.readFileSync(path.join(f.out,'staging-build-receipts.json'),'utf8'));
+ const debRows=receipt.rows.filter(row=>row.platform==='linux-x64'&&row.path.endsWith('.deb'));
+ assert.equal(debRows.length,2);
+ const extra=debRows.find(row=>row.path===extraPath);
+ assert(extra);
+ const outputName=path.posix.basename(extraPath);
+ const bytes=fs.readFileSync(path.join(f.out,outputName));
+ assert.equal(extra.name,outputName);
+ assert.equal(extra.bytes,bytes.length);
+ assert.equal(extra.sha256,crypto.createHash('sha256').update(bytes).digest('hex'));
+ finalHashes(f.out,ctx);
+ const sums=fs.readFileSync(path.join(f.out,'SHA256SUMS-staging.txt'),'utf8');
+ assert(sums.includes(`${extra.sha256}  ${outputName}\n`));
+});
+test('final checksums refuse matching omissions from the consolidated receipt and directory',t=>{
+ for(const signed of [false,true]){
+  for(const [platform,required] of Object.entries(families))for(const rel of required){
+   const f=fixture(t,signed);f.makeAll();consolidate(f.input,f.out,signed?'signed':'unsigned',ctx);
+   const file=path.join(f.out,'staging-build-receipts.json');
+   const receipt=JSON.parse(fs.readFileSync(file,'utf8'));
+   const missing=receipt.rows.find(row=>row.platform===platform&&row.path===rel);
+   assert(missing);
+   const removed=receipt.rows.filter(row=>row.name===missing.name||row.name===missing.name+'.sig');
+   for(const row of removed)fs.unlinkSync(path.join(f.out,row.name));
+   receipt.rows=receipt.rows.filter(row=>!removed.includes(row));
+   fs.writeFileSync(file,JSON.stringify(receipt));
+   assert.throws(()=>finalHashes(f.out,ctx),/Missing bundle family|Empty or oversized artifact receipt/);
+   assert(!fs.existsSync(path.join(f.out,'SHA256SUMS-staging.txt')));
+  }
+ }
+});
+test('final checksums refuse an undeclared platform even if its bytes and filename still match',t=>{
+ const f=fixture(t);f.makeAll();consolidate(f.input,f.out,'unsigned',ctx);
+ const file=path.join(f.out,'staging-build-receipts.json');
+ const receipt=JSON.parse(fs.readFileSync(file,'utf8'));
+ receipt.rows[0].platform='unlisted';
+ fs.writeFileSync(file,JSON.stringify(receipt));
+ assert.throws(()=>finalHashes(f.out,ctx),/Invalid consolidated artifact identity/);
+ assert(!fs.existsSync(path.join(f.out,'SHA256SUMS-staging.txt')));
+});
 test('rejects empty files, missing family, unsigned signatures',t=>{
  const a=fixture(t);a.add('linux-x64','deb/Kinora_amd64.deb','');assert.throws(()=>a.make('linux-x64'),/Artifact size or link bound/);
  const b=fixture(t);fs.unlinkSync(path.join(b.bundle('windows-x64'),families['windows-x64'][0]));assert.throws(()=>b.make('windows-x64'),/Missing bundle family/);
@@ -58,6 +102,7 @@ test('refuses missing platform, tampered bytes, undeclared file and case-folded 
 });
 test('signed mode requires updater pairs for every platform and hashes generated manifest',t=>{
  const f=fixture(t,true);f.makeAll();consolidate(f.input,f.out,'signed',ctx);
+ assert(!fs.existsSync(path.join(f.out,'latest.json')),'signed package consolidation alone does not create an updater feed');
  // Run the genuine repository generator and note renderer, with explicitly
  // synthetic eligible release metadata in a disposable copy. The current
  // development changelog is deliberately not changed or waived in publishing.
@@ -79,6 +124,19 @@ test('signed mode requires updater pairs for every platform and hashes generated
  const old=latest.platforms['darwin-x86_64'];latest.platforms['darwin-x86_64']=latest.platforms['darwin-aarch64'];fs.writeFileSync(latestPath,JSON.stringify(latest));
  assert.throws(()=>verifyLatest(f.out,ctx),/does not match exact receipt/);
  latest.platforms['darwin-x86_64']=old;fs.writeFileSync(latestPath,JSON.stringify(latest));
+ const stable=fs.readFileSync(latestPath);
+ const duplicateA=path.join(f.out,'Kinora_amd64-first.AppImage.tar.gz');
+ const duplicateB=path.join(f.out,'Kinora_amd64-second.AppImage.tar.gz');
+ for(const duplicate of [duplicateA,duplicateB]){fs.writeFileSync(duplicate,'synthetic updater candidate');fs.writeFileSync(duplicate+'.sig',signature)}
+ assert.throws(()=>execFileSync(process.execPath,args,opts),/Ambiguous updater assets matching/);
+ assert.deepEqual(fs.readFileSync(latestPath),stable,'ambiguity must fail before replacing latest.json');
+ for(const duplicate of [duplicateA,duplicateB]){fs.unlinkSync(duplicate);fs.unlinkSync(duplicate+'.sig')}
+ const androidA=path.join(f.out,'KinoraTV_9.9.9_android-universal.apk');
+ const androidB=path.join(f.out,'KinoraTV_9.9.8_android-universal.apk');
+ fs.writeFileSync(androidA,'synthetic Android APK candidate A');fs.writeFileSync(androidB,'synthetic Android APK candidate B');
+ assert.throws(()=>execFileSync(process.execPath,args,opts),/Ambiguous Android updater assets matching/);
+ assert.deepEqual(fs.readFileSync(latestPath),stable,'Android ambiguity must fail before replacing latest.json');
+ fs.unlinkSync(androidA);fs.unlinkSync(androidB);
  const bad=fixture(t,true);fs.unlinkSync(path.join(bad.bundle('macos-arm64'),'macos/Kinora_aarch64.app.tar.gz.sig'));assert.throws(()=>bad.make('macos-arm64'),/unambiguous signed updater pair/);
 });
 test('rejects tampered relative paths and mode mismatch',t=>{
@@ -140,4 +198,44 @@ test('workflow gates guard both signing and writing; configured all-family matri
  const pub=workflow.split('  publish-staging:')[1];assert.match(pub,/needs: verify-staging\s+if: github\.event_name == 'workflow_dispatch' && inputs\.dry_run == false && needs\.verify-staging\.result == 'success'/);assert.match(pub,/contents: write/);
  assert(!workflow.split('  publish-staging:')[0].includes('contents: write'));
  assert.deepEqual([...workflow.matchAll(/- platform: '([^']+)'/g)].map(m=>m[1]),Object.keys(platforms));
+});
+
+test('signed staging publication keeps four-platform packages and omits the disabled updater feed',()=>{
+ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8').replaceAll('\r\n','\n');
+ const workflow=read('.github/workflows/staging.yml');
+ const [before,publish,...duplicates]=workflow.split('\n  publish-staging:');
+ assert.equal(duplicates.length,0);
+ assert.ok(publish);
+ assert.doesNotMatch(before,/generate-updater-manifest|action-gh-release/);
+ const commands=publish.split('\n').map(line=>line.trim()).filter(line=>
+  /^node scripts\/(?:staging-artifacts|generate-updater-manifest)\.cjs\b/.test(line)||
+  line.startsWith('uses: softprops/action-gh-release@'));
+ assert.deepEqual(commands.slice(0,2),[
+  'node scripts/staging-artifacts.cjs consolidate staging-artifacts staging-dist signed',
+  'node scripts/staging-artifacts.cjs hashes staging-dist',
+ ]);
+ assert.equal(commands.length,3);
+ assert.match(commands[2],/^uses: softprops\/action-gh-release@/);
+ const release=publish.slice(publish.indexOf(commands[2]));
+ assert.match(release,/^ +tag_name: staging-latest$/m);
+ assert.match(release,/^ +prerelease: true$/m);
+ assert.match(release,/^ +files: \|\n +staging-dist\/\*$/m);
+ assert.doesNotMatch(publish,/generate-updater-manifest|verify-latest|latest\.json/);
+ const updater=read('src-tauri/src/updater.rs');
+ for(const [config,constant,feed] of [
+  ['tauri.conf.json','DEFAULT_UPDATE_ENDPOINT','latest/download/latest.json'],
+  ['tauri.staging.conf.json','STAGING_UPDATE_ENDPOINT','download/staging-latest/latest.json'],
+ ]){
+  const endpoint='https://github.com/millsydotdev/KinoraTV/releases/'+feed;
+  const bundle=JSON.parse(read('src-tauri/'+config));
+  assert.deepEqual(bundle.plugins.updater.endpoints,
+   config==='tauri.staging.conf.json'?[]:[endpoint]);
+  assert.equal(bundle.plugins.updater.requireSignedVersion,true);
+  assert.equal(updater.match(new RegExp('pub const '+constant+': &str =\\s*"([^"]+)";'))?.[1],endpoint);
+  if(config==='tauri.staging.conf.json')
+   assert.match(updater,/pub fn updates_enabled\(self\) -> bool \{\s*self == Self::Production\s*\}/);
+ }
+ const guide=read('STAGING.md');
+ assert.match(guide,/\*\*Updater Endpoint\*\*[^\n]*Disabled/);
+ assert.match(guide,/does not generate or publish an updater `latest\.json` feed/);
 });

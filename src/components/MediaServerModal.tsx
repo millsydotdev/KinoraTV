@@ -79,6 +79,8 @@ function describeServerStatus(server: MediaServerConfig): string {
   const scope = server.libraries && classifyMediaServerLibraries(server.libraries)
   if (scope?.skipReason) return skippedSyncMessage(scope.skipReason)
   const itemCount = mediaServerManager.getCachedItems(server.id).length
+  const cacheIssue = mediaServerManager.getCatalogueCacheReadIssue(server.id)
+  if (cacheIssue) return cacheIssue
   const cached = `${itemCount} cached video ${itemCount === 1 ? 'item' : 'items'}`
   if (!server.lastConnected) return itemCount > 0
     ? `No complete video sync recorded · ${cached}`

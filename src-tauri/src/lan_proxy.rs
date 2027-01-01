@@ -1626,7 +1626,7 @@ mod tests {
         assert!(validate_lan_server_url("http://user:pass@192.168.1.50:5198").is_err());
         assert!(validate_lan_server_url("ftp://192.168.1.50:5198").is_err());
 
-        let key = "0123456789abcdef0123456789abcdef";
+        let key = "abababababababababababababababab";
         let input = format!("#EXTM3U\n/api/stream/h/{key}/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
         let rewritten = rewrite_lan_playlist_for_kstream(&input, key);
         assert_eq!(
@@ -1653,7 +1653,9 @@ mod tests {
 
     #[tokio::test]
     async fn client_server_request_and_sse_bridge_roundtrip_over_loopback() {
-        use crate::remote_server::{RemoteChannelSummary, RemoteServerManager};
+        use crate::remote_server::{
+            ClientSyncHostProfile, RemoteChannelSummary, RemoteServerManager,
+        };
 
         // Pick an ephemeral free port for the test server instance.
         let free_port = {
@@ -1661,7 +1663,15 @@ mod tests {
             sock.local_addr().unwrap().port()
         };
 
-        let server = RemoteServerManager::new(None);
+        let temp_dir = std::env::temp_dir().join(format!(
+            "kinora_client_server_roundtrip_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let server = RemoteServerManager::new(Some(temp_dir.clone()));
         server
             .update_channels(vec![RemoteChannelSummary {
                 id: "ch-bbc1".to_string(),
@@ -1693,7 +1703,8 @@ mod tests {
         .unwrap_err();
         assert!(untrusted.contains("fingerprint does not match"));
 
-        // 1. Pair through the CSP-safe Rust bridge.
+        // 1. Pair through the CSP-safe Rust bridge. Pairing alone does not
+        // authorize profile-scoped progress.
         let pair_resp = client_server_request(
             &server_url,
             &status.tls_fingerprint,
@@ -1710,8 +1721,13 @@ mod tests {
             .as_str()
             .expect("token issued")
             .to_string();
+        let device_id = pair_json["deviceId"]
+            .as_str()
+            .expect("paired device id issued")
+            .to_string();
 
-        // 2. Fetch channels through the CSP-safe bridge and confirm streamUrl is stripped.
+        // 2. Fetch channels through the CSP-safe bridge and confirm both the
+        // private stream URL and the paired bearer token stay out of the reply.
         let ch_resp = client_server_request(
             &server_url,
             &status.tls_fingerprint,
@@ -1726,8 +1742,52 @@ mod tests {
         assert!(ch_resp.body.contains("BBC One"));
         assert!(!ch_resp.body.contains("secret.example"));
         assert!(!ch_resp.body.contains("token=xyz"));
+        assert!(!ch_resp.body.contains(&token));
+        let channels: serde_json::Value = serde_json::from_str(&ch_resp.body).unwrap();
+        assert!(channels[0].get("streamUrl").is_none());
 
-        // 3. Connect SSE bridge and confirm real-time sync_progress broadcast arrives.
+        // Pairing is not profile authority: an unbound progress write must be
+        // refused before the explicit owner-approved bind below.
+        let unbound_progress = client_server_request(
+            &server_url,
+            &status.tls_fingerprint,
+            "POST",
+            "/api/sync/progress",
+            Some(&token),
+            Some(r#"{"itemRef":"movie:solaris","title":"Solaris","position":180,"duration":6000}"#),
+        )
+        .await
+        .expect("unbound progress refusal is returned");
+        assert_eq!(unbound_progress.status, 403);
+        assert!(!unbound_progress.ok);
+        assert!(unbound_progress
+            .body
+            .contains("Owner-approved ClientSync profile binding is required"));
+
+        // Use the real local owner-PIN authority path for this synthetic profile.
+        let profiles = vec![ClientSyncHostProfile {
+            id: "profile-primary".to_string(),
+            created_at: 1,
+        }];
+        let authority = server
+            .bootstrap_client_sync_profile_authority(profiles.clone(), "5729", "5729")
+            .await
+            .expect("synthetic owner authority bootstraps");
+        assert!(authority.configured);
+        server
+            .owner_bind_client_sync_device(
+                "5729",
+                &device_id,
+                "profile-primary",
+                profiles,
+                Some(1),
+                None,
+            )
+            .await
+            .expect("owner PIN explicitly binds the paired device to the profile");
+
+        // 3. Connect after approval, then prove a scoped progress mutation
+        // reaches the paired SSE subscriber without exposing the bearer token.
         let sse = ClientSseBridge::new();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
         let connected = sse
@@ -1749,8 +1809,10 @@ mod tests {
             Some(r#"{"itemRef":"movie:solaris","title":"Solaris","position":180,"duration":6000}"#),
         )
         .await
-        .expect("sync progress succeeds");
+        .expect("bound sync progress succeeds");
         assert!(prog_resp.ok);
+        assert_eq!(prog_resp.status, 200);
+        assert!(!prog_resp.body.contains(&token));
 
         let received = tokio::time::timeout(Duration::from_secs(3), async {
             while let Some(ev) = rx.recv().await {
@@ -1766,14 +1828,18 @@ mod tests {
 
         assert_eq!(received["data"]["itemRef"], "movie:solaris");
         assert_eq!(received["data"]["position"].as_f64(), Some(180.0));
+        assert!(!received.to_string().contains(&token));
+        assert!(!received.to_string().contains("secret.example"));
 
         sse.disconnect();
         server.stop().await;
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
+    // Synthetic fixed-length fixture only; never use a real session credential here.
     #[tokio::test]
     async fn client_lan_stream_bridge_rewrites_and_serves_kstream_playlist() {
-        let session_key = "0123456789abcdef0123456789abcdef";
+        let session_key = "abababababababababababababababab";
         let root_handle = "11111111111111111111111111111111";
         let seg_handle = "22222222222222222222222222222222";
         let open_body = serde_json::json!({

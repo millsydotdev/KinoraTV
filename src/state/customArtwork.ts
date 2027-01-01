@@ -86,7 +86,7 @@ function checkedRecord(value: unknown, id: string): value is CustomArtworkRecord
     ['2:3','16:9','1:1','custom'].includes(String(value.aspectRatio)) &&
     ['fileSize','width','height','assignedAt','updatedAt'].every(key => typeof value[key] === 'number' && Number.isFinite(value[key]) && Number(value[key]) >= 0)
 }
-function checkedRecords(value: unknown): ArtworkRecords | null {
+export function parseCustomArtworkRecords(value: unknown): ArtworkRecords | null {
   if (!object(value)) return null
   const records: ArtworkRecords = Object.create(null)
   for (const [id, entry] of Object.entries(value)) {
@@ -103,7 +103,7 @@ function checkedCanonical(): CanonicalReceipt {
     // Observe physical presence even when corrupt; removal cannot turn that
     // known record into a fresh empty authority.
     canonicalSeen = true
-    const records = checkedRecords(JSON.parse(raw))
+    const records = parseCustomArtworkRecords(JSON.parse(raw))
     return records ? { ok: true, raw, records } : { ok: false, reason:'invalid' }
   } catch { return { ok: false, reason:'storage' } }
 }
@@ -235,7 +235,7 @@ function isQuotaError(err: unknown): boolean {
 }
 
 function persistCustomArtworksWithReason(records: ArtworkRecords, prior: Extract<CanonicalReceipt, {ok:true}>, isCurrent:()=>boolean): CommitResult {
-  if (uncertainWrite || typeof window === 'undefined' || !checkedRecords(records)) return { ok: false, reason: 'storage' }
+  if (uncertainWrite || typeof window === 'undefined' || !parseCustomArtworkRecords(records)) return { ok: false, reason: 'storage' }
   if (!isCurrent()) return { ok: false, reason: 'owner' }
   const nextRaw = JSON.stringify(records)
   // These are checked read/compare/write/readback operations, not an atomic

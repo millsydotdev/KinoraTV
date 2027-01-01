@@ -20,7 +20,8 @@ const [inventory, baseline] = await Promise.all([
   readFile(`${base}COLOUR-REVIEWED-BASELINE.json`, 'utf8').then(JSON.parse),
 ])
 const ids = new Set()
-for (const entry of baseline.records) {
+const historical = baseline.retiredRecords ?? []
+for (const entry of [...baseline.records, ...historical]) {
   assert(!ids.has(entry.id), `Duplicate reviewed colour record: ${entry.id}`)
   ids.add(entry.id)
   assert(statuses.has(entry.status), `Invalid review status for ${entry.id}: ${entry.status}`)
@@ -32,4 +33,4 @@ if (additions.length) {
   console.error(additions.slice(0, 12).map(({ id, file, line, property }) => `  ${id} ${file}:${line} ${property}`).join('\n'))
   process.exit(1)
 }
-console.log(`Colour review baseline covers ${inventory.records.length} declarations; ${baseline.records.filter((item) => item.status === 'unverified consumer').length} remain explicitly unverified.`)
+console.log(`Colour review baseline covers ${inventory.records.length} current declarations; ${baseline.records.filter((item) => item.status === 'unverified consumer').length} remain explicitly unverified; ${historical.length} retired records are preserved separately.`)

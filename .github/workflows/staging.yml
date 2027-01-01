@@ -51,6 +51,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify staging workflow and updater source contract
+        run: node --test scripts/staging-workflow-contract.node-test.cjs
+
       - name: Verify staging policy and artifact receipts
         run: node --test scripts/staging-artifacts.node-test.cjs
 
@@ -202,8 +205,6 @@ jobs:
       - name: Consolidate Staging Artifacts and Checksums
         run: |
           node scripts/staging-artifacts.cjs consolidate staging-artifacts staging-dist signed
-          node scripts/generate-updater-manifest.cjs --dist-dir staging-dist --tag staging-latest
-          node scripts/staging-artifacts.cjs verify-latest staging-dist
           node scripts/staging-artifacts.cjs hashes staging-dist
           echo "=== Consolidated Staging Distribution Contents ==="
           ls -la staging-dist

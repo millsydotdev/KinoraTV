@@ -132,10 +132,18 @@ export function Sources() {
   const removeIdRef = useRef(removeId)
   removeIdRef.current = removeId
   const [sourceRemoveFailure, setSourceRemoveFailure] = useState<{ id: string; message: string; retired?:boolean } | null>(null)
+  const [sourceRemovalConfirmation, setSourceRemovalConfirmation] = useState<{
+    id: string; profileCurrent: () => boolean
+  } | null>(null)
   const [providerRemovalConfirmation,setProviderRemovalConfirmation]=useState<{
     id:string;name:string;profileCurrent:()=>boolean;sourceCurrent:()=>boolean
   }|null>(null)
   useLayoutEffect(()=>{
+    if(sourceRemovalConfirmation&&!sourceRemovalConfirmation.profileCurrent()){
+      setSourceRemovalConfirmation(null)
+      setRemoveId(current=>current===sourceRemovalConfirmation.id?null:current)
+      setSourceRemoveFailure(null)
+    }
     if(providerRemovalConfirmation&&!providerRemovalConfirmation.profileCurrent()){
       setProviderRemovalConfirmation(null)
       setRemoveId(current=>current===providerRemovalConfirmation.id?null:current)
@@ -145,6 +153,7 @@ export function Sources() {
   const closeRemove = () => {
     if(inFlightRemove.current)return
     setRemoveId(null)
+    setSourceRemovalConfirmation(null)
     setProviderRemovalConfirmation(null)
     setSourceRemoveFailure(null)
   }
@@ -167,18 +176,28 @@ export function Sources() {
   const guideToRemove = store.guides.find((g) => g.id === removeId)
   const xtreamToRemove = providerRemovalConfirmation?.id===removeId?providerRemovalConfirmation:null
   const refresh = (s: Source) => {
-    store.queueRefresh(s.id)
-    toast(`${s.name} is a sample source; nothing is fetched for it.`)
+    toast(store.resetSampleSource(s.id)
+      ? `Reset ${s.name} to its sample values. Nothing was fetched.`
+      : 'Could not reset this sample. Check storage and reload before trying again.')
   }
   const remove = () => {
     const target = playlistToRemove ?? guideToRemove
     if (target) {
       if (inFlightRemove.current) return
+      const ownerCurrent = sourceRemovalConfirmation?.id === target.id
+        ? sourceRemovalConfirmation.profileCurrent
+        : null
+      if (!ownerCurrent || !ownerCurrent()) {
+        setRemoveId(current => current === target.id ? null : current)
+        setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
+        return
+      }
       const isPlaylist = Boolean(playlistToRemove)
       inFlightRemove.current = true
       setRemovingSource(true)
       setSourceRemoveFailure(null)
       const reportFailure = () => {
+        if (!ownerCurrent() || removeIdRef.current !== target.id) return
         const message = isPlaylist
           ? 'Could not save the removal. The playlist and saved items are unchanged.'
           : 'Could not save the removal. The guide and saved listings are unchanged.'
@@ -187,12 +206,19 @@ export function Sources() {
       }
       const request = isPlaylist ? store.removePlaylist(target.id) : store.removeGuide(target.id)
       void request.then((result) => {
+        if (!ownerCurrent() || removeIdRef.current !== target.id) {
+          setRemoveId(current => current === target.id ? null : current)
+          setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
+          return
+        }
         if (result === 'failed') {
           reportFailure()
           return
         }
         if (result === 'uncertain') {
-          setSourceRemoveFailure({id:target.id,message:'Guide removal could not be confirmed. Restart Kinora before retrying.'})
+          if (ownerCurrent() && removeIdRef.current === target.id) {
+            setSourceRemoveFailure({id:target.id,message:'Guide removal could not be confirmed. Restart Kinora before retrying.'})
+          }
           return
         }
         if (result === 'saved') {
@@ -205,6 +231,7 @@ export function Sources() {
             : `Hidden ${target.name} for this session. Saved listings were not changed.`)
         }
         setRemoveId((current) => current === target.id ? null : current)
+        setSourceRemovalConfirmation(current => current?.id === target.id ? null : current)
       }, reportFailure).finally(() => {
         inFlightRemove.current = false
         setRemovingSource(false)
@@ -241,8 +268,17 @@ export function Sources() {
       })
       return
     } else if (toRemove) {
-      store.removeSource(toRemove.id)
+      if (sourceRemovalConfirmation?.id !== toRemove.id || !sourceRemovalConfirmation.profileCurrent()) {
+        closeRemove()
+        return
+      }
+      if (!store.removeSource(toRemove.id)) {
+        setSourceRemoveFailure({ id: toRemove.id, message: 'Could not verify sample removal. Check storage and retry, or reload if the list changed.' })
+        return
+      }
+      closeRemove()
       toast(`Removed ${toRemove.name}`)
+      return
     }
     setRemoveId(null)
   }
@@ -254,6 +290,7 @@ export function Sources() {
   const unavailableCounts=[...(savedSourceCountUnavailable?['Saved playlist, guide and IPTV provider count unavailable']:[]),...(podcastCount===null?['Podcast feed count unavailable']:[]),...(audiobookCount===null?['Audiobook feed count unavailable']:[]),...(opdsCount===null?['OPDS catalogue count unavailable']:[]),...(publisherCount===null?['Publisher feed count unavailable']:[])]
   const configuredCount=unavailableCounts.length?null:knownSourceCount
   const sampleCount = store.sources.length
+  const showHeaderAddSource = !(tab === 'active' && !focusedSourceSettings && configuredCount === 0 && sampleCount === 0)
   const hasInlineSourceRows = listedConfiguredCount + sampleCount > 0
   const sourceTabs = [
     { id: 'active', label: 'Active Sources' },
@@ -277,12 +314,12 @@ export function Sources() {
         title="Sources"
         tabs={tabs}
         search={false}
-        actions={
+        actions={showHeaderAddSource && (
           <Link to={savedSourceCountUnavailable ? '/sources/add?kind=podcast' : '/sources/add'} className="btn btn-primary btn-small sources-add-header" aria-label={savedSourceCountUnavailable ? "Add a feed or personal resource" : "Add a source"} data-tour="source-add">
             <Icon name="plus" size={16} />
             <span>{savedSourceCountUnavailable ? 'Add feed or resource' : 'Add Source'}</span>
           </Link>
-        }
+        )}
       />
       <div className="page sources" id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`}>
         {(!store.isKidsMode || fromFilmsSetup || booksSetupLink || podcastSetupLink || isMediaServersEnabled || isStalkerEnabled || (isDeadStreamTrackerEnabled && store.channels.length > 0)) && (
@@ -555,8 +592,8 @@ export function Sources() {
         </div>
 
         <Dialog open={!!detail || !!playlistDetail || !!guideDetail || !!xtreamDetail} onClose={() => setDetailId(null)} title={playlistDetail?.name ?? guideDetail?.name ?? xtreamDetail?.name ?? detail?.name ?? ''} variant="sheet">
-          {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { setDetailId(null); setRemoveId(playlistDetail.id) }} />}
-          {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { setDetailId(null); setRemoveId(guideDetail.id) }} />}
+          {playlistDetail && <PlaylistDetail source={playlistDetail} onRemove={() => { const profileCurrent=captureRemovalOwner(); setSourceRemovalConfirmation({id:playlistDetail.id,profileCurrent}); setDetailId(null); setRemoveId(playlistDetail.id) }} />}
+          {guideDetail && <GuideDetail guide={guideDetail} onRemove={() => { const profileCurrent=captureRemovalOwner(); setSourceRemovalConfirmation({id:guideDetail.id,profileCurrent}); setDetailId(null); setRemoveId(guideDetail.id) }} />}
           {xtreamDetail && <XtreamDetail key={xtreamDetail.id} source={xtreamDetail} onRemove={() => {
             const profileCurrent=captureRemovalOwner()
             const sourceCurrent=store.captureXtreamRemovalOwner(xtreamDetail.id)
@@ -565,7 +602,11 @@ export function Sources() {
             setSourceRemoveFailure(null)
             setDetailId(null);setRemoveId(xtreamDetail.id)
           }} />}
-          {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => { setDetailId(null); setRemoveId(detail.id) }} />}
+          {detail && <SourceDetail source={detail} onRefresh={() => refresh(detail)} onRemove={() => {
+            setSourceRemovalConfirmation({ id: detail.id, profileCurrent: captureRemovalOwner() })
+            setDetailId(null)
+            setRemoveId(detail.id)
+          }} />}
         </Dialog>
 
         <Dialog
@@ -888,7 +929,9 @@ export function PlaylistDetail({ source: s, onRemove }: { source: PlaylistSource
 
 function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: () => void }) {
   const store = useStore()
-  const toast = useToast()
+  const [toggleBlocked, setToggleBlocked] = useState(false)
+  const storageWarning = store.storageNotice && store.storageNotice !== 'recovered'
+    ? STORAGE_NOTICES[store.storageNotice] : null
   const { busy, run: refreshProvider } = useTrackedProviderRefresh(source.id)
   const [serverModalOpen, setServerModalOpen] = useState(false)
   const liveRows=store.xtreamCatalogue.liveStreams.filter(row=>row.sourceId===source.id)
@@ -901,16 +944,29 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
       </div>
 
       <div className="setting-line xtream-detail-enabled">
-        <span>{source.enabled !== false ? 'Provider enabled' : 'Provider disabled'}</span>
+        <span role="status">{source.enabled !== false ? 'Provider enabled' : 'Provider disabled'}</span>
         <Switch
           checked={source.enabled !== false}
           label={source.enabled !== false ? 'Provider Enabled' : 'Provider Disabled'}
           onChange={(on) => {
-            store.toggleXtreamSource(source.id, on)
-            toast(on ? `Enabled ${source.name}` : `Disabled ${source.name}`)
+            // The same profile, restore and provider-authority checks apply as for removal.
+            // Announce the rendered switch state only. Persistence is a separate source write.
+            const current = store.captureXtreamRemovalOwner(source.id)
+            if (!current?.()) {
+              setToggleBlocked(true)
+              return
+            }
+            try {
+              store.toggleXtreamSource(source.id, on)
+              setToggleBlocked(false)
+            } catch {
+              setToggleBlocked(true)
+            }
           }}
         />
       </div>
+
+      {toggleBlocked && <p role="alert">Could not change provider availability. Check the current provider and try again when source editing is available.</p>}
 
       <dl className="playlist-detail-facts">
         <div><dt>Type</dt><dd>Managed IPTV Provider (Live TV, VOD, Series, EPG)</dd></div>
@@ -925,7 +981,10 @@ function XtreamDetail({ source, onRemove }: { source: XtreamSource; onRemove: ()
         {source.serverInfo?.url && <div><dt>Server</dt><dd>{source.serverInfo.url}</dd></div>}
         {source.serverInfo?.timezone && <div><dt>Timezone</dt><dd>{source.serverInfo.timezone}</dd></div>}
         <div><dt>Last successful catalogue read</dt><dd>{source.lastSuccess ? relative(source.lastSuccess, Date.now()) : 'Never'}</dd></div>
-        <div><dt>Saved</dt><dd>Provider configuration and credentials are saved in the local encrypted vault.</dd></div>
+        <div><dt>Saved</dt><dd>{storageWarning
+          ? <span role="alert">{storageWarning}</span>
+          : inNativeShell() ? 'Provider settings are stored on this device. Credentials use the local encrypted vault.'
+            : 'Browser preview changes apply only to this session.'}</dd></div>
       </dl>
 
       <div className="playlist-detail-actions">
@@ -2269,7 +2328,13 @@ function AddSourceFlow() {
             if(!summary)throw new Error('Missing bundled guide summary.')
             const result=await store.addCheckedGuide(bundledGuideId,{name:guideName,origin:'url',url:bundledUrl,label:addressLabel(bundledUrl),playlists:[receipt.id]},summary,current)
             preserveCache=result.status!=='failed'
-            if(current())toast(result.status==='saved'?`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`:'Saved playlist, but the bundled XMLTV guide could not be saved.')
+            if(current()){
+              if(result.status==='saved')toast(`Imported bundled TV guide "${guideName}" (${summary.programmes} programmes).`)
+              else if(result.status==='uncertain')toast('Saved playlist, but Kinora could not verify whether its bundled XMLTV guide was saved. Restart Kinora before retrying.')
+              else toast(result.reason==='guide-preview-stale'
+                ?'Saved playlist, but its bundled XMLTV guide preview expired. Read the guide again before importing it.'
+                :'Saved playlist, but the bundled XMLTV guide could not be saved.')
+            }
           }catch{
             if(current())toast('Saved playlist, but the bundled XMLTV guide could not be fetched.')
           }finally{

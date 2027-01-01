@@ -84,6 +84,7 @@ async function mountSeries(route = '/series/ms:srv-1:show-1') {
           <StoreProvider initialDemo={false}>
             <LocalMediaProvider>
               <Routes>
+                <Route path="/series/:id/episode/:epId" element={<SeriesDetail />} />
                 <Route path="/series/:id" element={<SeriesDetail />} />
               </Routes>
             </LocalMediaProvider>
@@ -95,6 +96,75 @@ async function mountSeries(route = '/series/ms:srv-1:show-1') {
 }
 
 describe('SeriesDetail dimensional skeletons, async race safety, and retry', () => {
+  it('opens the exact local episode from its canonical deep link and keeps series ownership', async () => {
+    const first = { id: 'local-first', seriesId: 'owned', filePath: '/fixture/first.webm', seasonNumber: 1, episodeNumber: 1, title: 'Local pilot', fileSizeBytes: 1, durationSecs: 60, artPath: null, resolution: null, container: 'webm' }
+    const second = { ...first, id: 'local-second', filePath: '/fixture/second.webm', episodeNumber: 2, title: 'Local sequel' }
+    vi.spyOn(native, 'getLocalMediaCatalogue').mockResolvedValue({
+      movies: [],
+      series: [{
+        id: 'owned', libraryId: 'local-lib', folderPath: '/fixture/owned', title: 'Local series', year: 2024,
+        artPath: null, backdropPath: null, seasons: [{ seasonNumber: 1, episodes: [first, second] }],
+      }],
+      totalMediaBytes: 2,
+    })
+
+    await mountSeries('/series/local-series:owned/episode/local-second')
+    await vi.waitFor(() => expect(host?.querySelector('h1.title-xl')?.textContent).toBe('Local series'))
+
+    const play = host?.querySelector<HTMLAnchorElement>('.detail-hero .detail-actions a[href^="/watch/"]')
+    expect(play?.getAttribute('href')).toBe('/watch/local-episode%3Alocal-second')
+    expect(play?.textContent).toContain('Play S1 E2')
+    expect(host?.querySelector('[aria-current="true"]')?.textContent).toContain('Local sequel')
+    expect(host?.querySelectorAll('[aria-current="true"]')).toHaveLength(1)
+  })
+
+  it('keeps a missing local episode deep link non-playable and distinguishes ready from stale availability', async () => {
+    const episode = {
+      id: 'local-present', seriesId: 'owned', filePath: '/fixture/present.webm', seasonNumber: 1, episodeNumber: 1,
+      title: 'Indexed episode', fileSizeBytes: 1, durationSecs: 60, artPath: null, resolution: null, container: 'webm',
+    }
+    const catalogue = {
+      movies: [],
+      series: [{
+        id: 'owned', libraryId: 'local-lib', folderPath: '/fixture/owned', title: 'Local series', year: 2024,
+        artPath: null, backdropPath: null, seasons: [{ seasonNumber: 1, episodes: [episode] }],
+      }],
+      totalMediaBytes: 1,
+    }
+    const read = vi.spyOn(native, 'getLocalMediaCatalogue').mockResolvedValueOnce(catalogue)
+      .mockRejectedValueOnce(new Error('Fixture index refused'))
+    let local!: ReturnType<typeof useLocalMedia>
+    function Probe() { local = useLocalMedia(); return null }
+
+    await act(async () => root!.render(
+      <MemoryRouter initialEntries={['/series/local-series:owned/episode/missing']}>
+        <ToastProvider><StoreProvider initialDemo={false}><LocalMediaProvider>
+          <Probe />
+          <Routes>
+            <Route path="/series/:id/episode/:epId" element={<SeriesDetail />} />
+            <Route path="/series/:id" element={<SeriesDetail />} />
+          </Routes>
+        </LocalMediaProvider></StoreProvider></ToastProvider>
+      </MemoryRouter>,
+    ))
+
+    const missingStatus = () => Array.from(host?.querySelectorAll('[role="status"]') ?? [], node => node.textContent ?? '').join(' ')
+    const play = () => host?.querySelector<HTMLAnchorElement>('.detail-hero .detail-actions a[href^="/watch/"]')
+    await vi.waitFor(() => expect(missingStatus()).toContain('not in the current local library'))
+    expect(play()).toBeNull()
+    expect(host?.textContent).toContain('Indexed episode')
+    expect(host?.querySelector('[aria-current="true"]')).toBeNull()
+    expect(host?.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => { await local.refreshCatalogue() })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(missingStatus()).toContain('not in the last checked local index')
+    expect(play()).toBeNull()
+    expect(host?.textContent).toContain('Indexed episode')
+    expect(host?.querySelector('[aria-current="true"]')).toBeNull()
+    expect(host?.querySelector('[role="dialog"]')).toBeNull()
+  })
+
   it('opens the local episode detail on its exact canonical playback and artwork owner', async () => {
     const first = {id:'local-first',seriesId:'owned',filePath:'/fixture/first.webm',seasonNumber:1,episodeNumber:1,title:'Local pilot',fileSizeBytes:1,durationSecs:60,artPath:'/art/local-first.png',resolution:null,container:'webm'}
     const second = {...first,id:'local-second',filePath:'/fixture/second.webm',episodeNumber:2,title:'Local sequel',artPath:null}

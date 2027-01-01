@@ -11,7 +11,8 @@ LABEL maintainer="millsydotdev" \
 ENV FIXTURE_VERSION=${APP_VERSION}
 
 # Install current security updates and remove pip, which the stdlib-only fixture never uses.
-RUN apk upgrade --no-cache \
+RUN --mount=type=secret,id=runner-ca,target=/etc/ssl/certs/ca-certificates.crt,required=true \
+    apk upgrade --no-cache \
     && rm -rf /usr/local/lib/python3.15/site-packages/pip /usr/local/lib/python3.15/site-packages/pip-*.dist-info /usr/local/lib/python3.15/ensurepip /usr/local/bin/pip* \
     && addgroup -S kinora \
     && adduser -S kinora -G kinora

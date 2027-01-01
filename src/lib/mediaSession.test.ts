@@ -100,6 +100,30 @@ describe('mediaSession', () => {
   })
 
   describe('registerMediaSessionHandlers', () => {
+    it('returns an inert cleanup when the WebView has no Media Session API', () => {
+      Reflect.deleteProperty(navigator, 'mediaSession')
+      const cleanup = registerMediaSessionHandlers({ onPlay: vi.fn() })
+      expect(() => cleanup()).not.toThrow()
+    })
+
+    it('runs current-owner cleanup when Media Session exists without action handlers', () => {
+      Object.defineProperty(navigator, 'mediaSession', {
+        value: { metadata: null, playbackState: 'playing' },
+        writable: true,
+        configurable: true,
+      })
+      const onCleanup = vi.fn(() => {
+        navigator.mediaSession.metadata = null
+        navigator.mediaSession.playbackState = 'none'
+      })
+      const cleanup = registerMediaSessionHandlers({ onPlay: vi.fn() }, onCleanup)
+
+      cleanup()
+
+      expect(onCleanup).toHaveBeenCalledOnce()
+      expect(navigator.mediaSession.playbackState).toBe('none')
+    })
+
     it('registers action handlers and invokes callbacks', () => {
       const onPlay = vi.fn()
       const onPause = vi.fn()
@@ -132,6 +156,66 @@ describe('mediaSession', () => {
       cleanup()
       expect(navigator.mediaSession.setActionHandler).toHaveBeenCalledWith('play', null)
       expect(navigator.mediaSession.setActionHandler).toHaveBeenCalledWith('pause', null)
+    })
+
+    it('keeps replacement handlers when an older owner cleans up and ignores its stale callback', () => {
+      const oldPlay = vi.fn()
+      const oldPause = vi.fn()
+      const oldCleanupEffect = vi.fn()
+      const cleanupOld = registerMediaSessionHandlers({ onPlay: oldPlay, onPause: oldPause }, oldCleanupEffect)
+      const queuedOldPlay = mockActionHandlers['play']
+      const nextPlay = vi.fn()
+      const cleanupNext = registerMediaSessionHandlers({ onPlay: nextPlay })
+      const currentPlay = mockActionHandlers['play']
+
+      expect(currentPlay).not.toBeNull()
+      expect(mockActionHandlers['pause']).toBeNull()
+      cleanupOld()
+      expect(mockActionHandlers['play']).toBe(currentPlay)
+      expect(oldCleanupEffect).not.toHaveBeenCalled()
+
+      queuedOldPlay!()
+      expect(oldPlay).not.toHaveBeenCalled()
+      mockActionHandlers['play']!()
+      expect(nextPlay).toHaveBeenCalledOnce()
+
+      cleanupNext()
+      expect(mockActionHandlers['play']).toBeNull()
+      expect(mockActionHandlers['pause']).toBeNull()
+    })
+
+    it('runs the cleanup callback only for the current owner after clearing all actions', () => {
+      const oldCleanupEffect = vi.fn()
+      const currentCleanupEffect = vi.fn()
+      const cleanupOld = registerMediaSessionHandlers({ onPlay: vi.fn() }, oldCleanupEffect)
+      const cleanupCurrent = registerMediaSessionHandlers({ onSeekForward: vi.fn() }, currentCleanupEffect)
+
+      cleanupOld()
+      expect(oldCleanupEffect).not.toHaveBeenCalled()
+      cleanupCurrent()
+      expect(currentCleanupEffect).toHaveBeenCalledOnce()
+      expect(Object.values(mockActionHandlers).every((handler) => handler === null)).toBe(true)
+    })
+
+    it('ignores a queued seek callback after a newer owner registers', () => {
+      const oldSeekForward = vi.fn()
+      const cleanupOld = registerMediaSessionHandlers({
+        onSeekForward: oldSeekForward,
+        seekForwardFallbackSec: 30,
+      })
+      const queuedSeek = mockActionHandlers['seekforward']
+      queuedSeek!({})
+      expect(oldSeekForward).toHaveBeenCalledWith(30)
+      const nextSeekForward = vi.fn()
+      const cleanupNext = registerMediaSessionHandlers({ onSeekForward: nextSeekForward })
+
+      queuedSeek!({})
+
+      expect(oldSeekForward).toHaveBeenCalledOnce()
+      expect(nextSeekForward).not.toHaveBeenCalled()
+      cleanupOld()
+      expect(mockActionHandlers['seekforward']).toBeDefined()
+      cleanupNext()
     })
   })
 })

@@ -5,6 +5,9 @@
 import {mediaServerFetch,requireMediaServerCatalogueAccess} from './transport'
 import type {MediaServerType} from './types'
 import type {AudioTrackState} from '../../state/mediaLibrary'
+import {smartMusicDraft, type SmartMusicDraft} from '../localSmartMusicPlaylists'
+import {orderAlbumTracks} from '../localMusicBrowse'
+import {MAX_PLAYLIST_TRACKS} from '../localMusicPlaylists'
 
 export interface MediaServerMusicTrack {
   readonly serverId: string
@@ -66,6 +69,51 @@ export function mediaServerMusicAudioTrack(track: MediaServerMusicTrack, serverN
     streamUrl: makeMediaServerMusicStreamRef(track.serverId, track.libraryId, track.id),
     mediaType: 'music',
   }
+}
+
+const musicCompare=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'}).compare
+const musicKey=(value:string|null)=>value?.normalize('NFC').trim().toLowerCase()??''
+
+/** Apply a device-local smart rule to one already-authorized current server catalogue.
+ * This selects tracks for Kinora's local queue; it never creates or writes a provider playlist.
+ */
+export function resolveMediaServerSmartMusic(
+  rule:SmartMusicDraft,catalogue:MediaServerMusicCatalogue,
+):{count:number;tracks:MediaServerMusicTrack[]}{
+  if(!musicCatalogueId(catalogue.serverId)||!musicCatalogueId(catalogue.libraryId)||
+    !['jellyfin','emby','plex'].includes(catalogue.serverType)||!Array.isArray(catalogue.tracks)){
+    throw Error('Invalid current media-server music catalogue.')
+  }
+  const validRule=smartMusicDraft(rule)
+  if(!validRule)throw Error('Invalid local smart music rule.')
+  const needle=musicKey(validRule.query)
+  if(!needle)return {count:0,tracks:[]}
+  const seen=new Set<string>()
+  for(const track of catalogue.tracks){
+    if(track.serverId!==catalogue.serverId||track.libraryId!==catalogue.libraryId||track.serverType!==catalogue.serverType||
+      !musicCatalogueId(track.id)||typeof track.title!=='string'||!track.title.trim()||seen.has(track.id)){
+      throw Error('Invalid current media-server music catalogue.')
+    }
+    seen.add(track.id)
+  }
+  const matches=catalogue.tracks.filter(track=>validRule.field==='any'
+    ? [track.title,track.artist,track.album].some(value=>musicKey(value).includes(needle))
+    : musicKey(track[validRule.field]??'').includes(needle))
+  if(validRule.sort==='title'){
+    matches.sort((a,b)=>musicCompare(a.title,b.title)||a.serverType.localeCompare(b.serverType)||
+      a.serverId.localeCompare(b.serverId)||a.libraryId.localeCompare(b.libraryId)||a.id.localeCompare(b.id))
+  }else{
+    const groups=new Map<string,MediaServerMusicTrack[]>()
+    for(const track of matches){
+      const key=JSON.stringify([track.serverType,track.serverId,track.libraryId,musicKey(track.artist),musicKey(track.album)])
+      const group=groups.get(key)
+      if(group)group.push(track)
+      else groups.set(key,[track])
+    }
+    matches.splice(0,matches.length,...[...groups].sort(([a],[b])=>musicCompare(a,b))
+      .flatMap(([,group])=>orderAlbumTracks(group.sort((a,b)=>a.id.localeCompare(b.id)))))
+  }
+  return {count:matches.length,tracks:matches.slice(0,MAX_PLAYLIST_TRACKS)}
 }
 
 function mappingError():never{throw Error('Media server returned an invalid music catalogue.')}

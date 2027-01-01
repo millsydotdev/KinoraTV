@@ -343,6 +343,34 @@ export function restoreRouteFocus(pathname: string, options: { revealFallback?: 
   return false
 }
 
+/** Schedules route focus after layout settles without overriding newer focus ownership. */
+export function scheduleRouteFocusRestore(
+  pathname: string,
+  options: { revealFallback?: boolean; delay?: number } = {},
+  restore: typeof restoreRouteFocus = restoreRouteFocus,
+): () => void {
+  if (typeof document === 'undefined') return () => {}
+  const activeAtSchedule = document.activeElement
+  const main = document.getElementById('main')
+  let focusOwned = activeAtSchedule instanceof HTMLElement && activeAtSchedule !== document.body && activeAtSchedule.isConnected && (
+    Boolean(main?.contains(activeAtSchedule)) || Boolean(activeAtSchedule.closest('[data-preserve-route-focus]'))
+  )
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target
+    if (target instanceof HTMLElement && target !== activeAtSchedule) focusOwned = true
+  }
+  document.addEventListener('focusin', onFocusIn)
+  const timer = window.setTimeout(() => {
+    document.removeEventListener('focusin', onFocusIn)
+    if (focusOwned || document.activeElement?.closest('[data-preserve-route-focus]')) return
+    restore(pathname, { revealFallback: options.revealFallback })
+  }, options.delay ?? 80)
+  return () => {
+    window.clearTimeout(timer)
+    document.removeEventListener('focusin', onFocusIn)
+  }
+}
+
 function activateFocusedElement(): boolean {
   if (typeof document === 'undefined') return false
   const active = document.activeElement as HTMLElement | null

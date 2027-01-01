@@ -7,6 +7,7 @@
  * Strictly adheres to the zero em-dash typography standard.
  */
 
+import { sharedPlaybackEndpoint } from '../pairedDecoder'
 import { JellyfinAdapter } from './jellyfin'
 import { EmbyAdapter } from './emby'
 import { PlexAdapter, plexClientIdentifier } from './plex'
@@ -130,8 +131,17 @@ function unambiguousCatalogueItems(items: readonly MediaServerItem[]): MediaServ
 }
 const ambiguousCatalogueMessage='The media server returned ambiguous title identities. Previous cached items were kept. Check the overlapping libraries, then sync again.'
 
+class UnreadableMediaServerCache extends Error {
+  constructor(readonly serverId?: string) {
+    super('Unreadable media catalogue cache. Stored entries were left unchanged.')
+    this.name = 'UnreadableMediaServerCache'
+  }
+}
+
 export class MediaServerManager {
   private static instance: MediaServerManager
+  private unreadableCatalogueOwners = new Set<string>()
+  private unreadableCatalogueMap = false
   private catalogueAccess = new Map<string, MediaServerCatalogueAccessIssue | null>()
   private credentialTokens = new Map<string, string>()
   private credentialsReady: Promise<void> | null = null
@@ -141,6 +151,7 @@ export class MediaServerManager {
   private catalogueOperations = new Map<string, symbol>()
   private syncOwnerOccurrences = new Map<string, symbol>()
   private catalogueMutations = new Set<string>()
+  private musicPlaybackOwners = new Map<string, symbol>()
   private musicCatalogueOperations = new Map<string,Map<string,symbol>>()
   private musicCatalogueOwners = new WeakMap<MediaServerMusicCatalogue,{owner:MediaServerConfig;token:string;operation:symbol}>()
   private playbackSessionOwners = new WeakMap<MediaServerPlaybackSession,{
@@ -149,6 +160,19 @@ export class MediaServerManager {
     sourceCurrent: () => boolean
     timeline?: {key: string; occurrence: symbol}
   }>()
+  // Keyed by the exact evidence object published by the current decoder.
+  // Local connection IDs and credential-bearing transport URLs cannot identify
+  // the same edition on another device.
+  private pairedEditions = new WeakMap<NonNullable<MediaServerPlaybackSession['sourceEvidence']>, {
+    identity: string; current: () => boolean
+  }>()
+
+  pairedEdition(evidence: MediaServerPlaybackSession['sourceEvidence']) {
+    if (!evidence) return null
+    const edition = this.pairedEditions.get(evidence)
+    return edition?.current() ? edition : null
+  }
+
   private playbackIntents = new Map<string,symbol>()
   private playbackTimelineOwners = new Map<string,symbol>()
   private playbackTimelineQueue = new Map<string,Promise<unknown>>()
@@ -169,13 +193,18 @@ export class MediaServerManager {
     return operation
   }
 
+  private retireMusicAuthority(id: string): void {
+    this.musicCatalogueOperations.delete(id)
+    this.musicPlaybackOwners.delete(id)
+  }
+
   private retireCatalogueOperation(id: string): void {
     // A scope/connection mutation retires queued intents too, including A→B→A.
     // Discovery and successful publication do not retire this occurrence.
     this.syncOwnerOccurrences.delete(id)
     this.episodeGenerations.set(id, {})
     this.catalogueOperations.delete(id)
-    this.musicCatalogueOperations.delete(id)
+    this.retireMusicAuthority(id)
   }
 
   /** Called at the point a saved/displayed source becomes a sync intent. */
@@ -571,7 +600,7 @@ export class MediaServerManager {
       if (!owns() || !this.writeCatalogueMetadata(server, { libraries: libs })) throw new CatalogueSourceChanged()
       return libs
     } catch(error) {
-      if(owns()&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.musicCatalogueOperations.delete(serverId)
+      if(owns()&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.retireMusicAuthority(serverId)
       throw error
     } finally {
       this.finishCatalogueOperation(serverId, operation)
@@ -609,7 +638,7 @@ export class MediaServerManager {
       const retired=!owns()
       // Authentication refusal is source-wide; a library permission refusal
       // retires only this requested library. Neither changes the video marker.
-      if(!retired&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.musicCatalogueOperations.delete(serverId)
+      if(!retired&&error instanceof MediaServerCatalogueAccessError&&error.status===401)this.retireMusicAuthority(serverId)
       if(this.musicCatalogueOperations.get(serverId)?.get(libraryId)===operation){
         operations.delete(libraryId)
         if(!operations.size)this.musicCatalogueOperations.delete(serverId)
@@ -638,8 +667,13 @@ export class MediaServerManager {
     if (!owner || this.isGuarded(owner) || !usableToken(token) || !this.hasMusicLibrary(owner, libraryId) || this.catalogueMutations.has(serverId)) {
       throw Error('Connect and enable the exact music library in Sources before playing.')
     }
+    // Restoring the same library and token must not revive an earlier
+    // authenticated stream lookup. Parallel tracks in one current scope share it.
+    const playbackOwner = this.musicPlaybackOwners.get(serverId) ?? Symbol()
+    this.musicPlaybackOwners.set(serverId, playbackOwner)
     const owns = () => {
-      if (this.catalogueMutations.has(serverId) || (this.credentialTokens.get(serverId) || '') !== token || this.getCatalogueAccessIssue(serverId)) {
+      if (this.musicPlaybackOwners.get(serverId) !== playbackOwner || this.catalogueMutations.has(serverId) ||
+          (this.credentialTokens.get(serverId) || '') !== token || this.getCatalogueAccessIssue(serverId)) {
         return false
       }
       try {
@@ -657,7 +691,7 @@ export class MediaServerManager {
     } catch (error) {
       const retired = !owns()
       if (!retired && error instanceof MediaServerCatalogueAccessError && error.status === 401) {
-        this.musicCatalogueOperations.delete(serverId)
+        this.retireMusicAuthority(serverId)
       }
       if (error instanceof CatalogueSourceChanged || retired) {
         throw Error('Music source changed before playback was ready.')
@@ -750,7 +784,7 @@ export class MediaServerManager {
       } catch (error) {
         if (error instanceof CatalogueSourceChanged || !ownsCatalogue()) return retired()
         if (error instanceof MediaServerCatalogueAccessError) {
-          if(error.status===401)this.musicCatalogueOperations.delete(serverId)
+          if(error.status===401)this.retireMusicAuthority(serverId)
           this.setCatalogueAccessIssue(serverId, error.status)
         }
         throw error
@@ -778,7 +812,7 @@ export class MediaServerManager {
           allItems.push(...items)
         } catch (error) {
           if (error instanceof MediaServerCatalogueAccessError) {
-            if(error.status===401&&ownsCatalogue())this.musicCatalogueOperations.delete(serverId)
+            if(error.status===401&&ownsCatalogue())this.retireMusicAuthority(serverId)
             accessError ??= error
             rejectedLibraries++
           }
@@ -826,25 +860,41 @@ export class MediaServerManager {
    */
   getCachedItems(serverId?: string): MediaServerItem[] {
     void this.ensureCredentials().catch(() => undefined)
+    this.unreadableCatalogueOwners.clear()
+    this.unreadableCatalogueMap = false
+    let map: Record<string, unknown>
     try {
-      const map=this.readCachedMap()
-      const active = this.loadServers()
-      return active.filter((server) => !server.requiresReauthentication && hasAdmittedCatalogue(server) && (serverId === undefined || server.id === serverId))
-        .flatMap(server=>{
-          const rows=unambiguousCatalogueItems(this.readOwnedCachedRows(server,map))
-          const receipt=this.catalogueUrlOwner(server)
-          return receipt ? rows.map(item=>this.restoreItemCredentials(item,server,receipt.token)) : []
-        })
-    } catch {
+      map=this.readCachedMap()
+    } catch (error) {
+      if (error instanceof UnreadableMediaServerCache) this.unreadableCatalogueMap = true
       return []
     }
+    const result: MediaServerItem[] = []
+    const active = this.loadServers()
+    for (const server of active.filter((row) => !row.requiresReauthentication && hasAdmittedCatalogue(row) && (serverId === undefined || row.id === serverId))) {
+      try {
+          const rows=unambiguousCatalogueItems(this.readOwnedCachedRows(server,map))
+          const receipt=this.catalogueUrlOwner(server)
+          if (receipt) result.push(...rows.map(item=>this.restoreItemCredentials(item,server,receipt.token)))
+      } catch (error) {
+        if (error instanceof UnreadableMediaServerCache) this.unreadableCatalogueOwners.add(server.id)
+      }
+    }
+    return result
+  }
+
+  getCatalogueCacheReadIssue(serverId: string): string | null {
+    return this.unreadableCatalogueMap || this.unreadableCatalogueOwners.has(serverId)
+      ? 'Cached catalogue unavailable. Stored data was left unchanged; restore readable storage before retrying.'
+      : null
   }
 
   private readCachedMap():Record<string,unknown>{
     const raw=localStorage.getItem(MEDIA_SERVER_ITEMS_STORAGE_KEY)
     if(!raw)return {}
-    const map:unknown=JSON.parse(raw)
-    if(!map||typeof map!=='object'||Array.isArray(map))throw new Error('Unreadable media catalogue cache. Previous items were kept.')
+    let map: unknown
+    try { map=JSON.parse(raw) } catch { throw new UnreadableMediaServerCache() }
+    if(!map||typeof map!=='object'||Array.isArray(map))throw new UnreadableMediaServerCache()
     return map as Record<string,unknown>
   }
 
@@ -853,7 +903,7 @@ export class MediaServerManager {
     if(!hasAdmittedCatalogue(server)||server.requiresReauthentication)return []
     const rows=(map??this.readCachedMap())[server.id]
     if(rows===undefined)return []
-    if(!Array.isArray(rows)||rows.some(item=>!item||typeof item!=='object'))throw new Error('Unreadable media catalogue cache. Previous items were kept.')
+    if(!Array.isArray(rows)||rows.some(item=>!item||typeof item!=='object'))throw new UnreadableMediaServerCache(server.id)
     // An absent legacy list is unknown, not a checked empty set. Once
     // discovery establishes a list, only exact current enabled video library
     // members may contribute. Removed/unsupported/ambiguous rows stay on disk.
@@ -892,14 +942,14 @@ export class MediaServerManager {
     // membership reappears later (or the storage write is refused).
     let musicScopeChanged=true
     try{musicScopeChanged=!sameCatalogueScope(previous,next)}catch{/* invalid previous scope cannot retain a receipt */}
-    if(musicScopeChanged){this.musicCatalogueOperations.delete(owner.id);this.episodeGenerations.set(owner.id,{})}
+    if(musicScopeChanged){this.retireMusicAuthority(owner.id);this.episodeGenerations.set(owner.id,{})}
     servers[idx]=next
     try {
       const raw=JSON.stringify(servers)
       localStorage.setItem(MEDIA_SERVERS_STORAGE_KEY,raw)
       if(localStorage.getItem(MEDIA_SERVERS_STORAGE_KEY)!==raw)throw Error('Unconfirmed catalogue metadata')
     } catch {
-      this.musicCatalogueOperations.delete(owner.id)
+      this.retireMusicAuthority(owner.id)
       this.episodeGenerations.set(owner.id,{})
       throw new Error('Could not save updated media server catalogue details. Try again.')
     }
@@ -1142,6 +1192,15 @@ export class MediaServerManager {
       throw changed()
     }
     this.playbackSessionOwners.set(started,{adapter,receipt:{...started},timeline,sourceCurrent})
+    const evidence = started.sourceEvidence
+    if (evidence && started.mediaSourceId === evidence.mediaSourceId && server.serverType !== 'plex') {
+      const base = sharedPlaybackEndpoint(server.url)
+      if (base && !base.search && !base.hash) {
+        const identity = JSON.stringify([server.serverType, base.origin, base.pathname.replace(/\/+$/, ''), itemId, evidence.mediaSourceId])
+        const current = () => this.playbackSessionOwners.has(started) && sourceCurrent() && (!timeline || !!timelineOwned())
+        this.pairedEditions.set(evidence, Object.freeze({ identity, current }))
+      }
+    }
     return started
   }
 

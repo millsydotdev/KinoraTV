@@ -117,7 +117,7 @@ def clean_build_source(source,commit,tree):
             and git_read(source,"rev-parse","HEAD^{tree}").decode().strip()==tree,"wrong qualified build checkout")
     status=git_read(source,"status","--porcelain=v1","--untracked-files=all","--ignored","-z")
     require(status==b"","qualified source has tracked/untracked/ignored changes")
-    flags=git_read(source,"ls-files","-v","-z").split(b"\\0")
+    flags=git_read(source,"ls-files","-v","-z").split(b"\0")
     require(all(item.startswith(b"H ") for item in flags if item),"qualified tracked source has hidden flags")
     tree_entries=git_read(source,"ls-tree","-r","-z","--full-tree","HEAD")
     entries=[item for item in tree_entries.split(b"\0") if item]
@@ -325,7 +325,7 @@ def validate_attempt(args,logs,ffmpeg_seal):
     required={"overlap":args.overlap_log,"timed":args.timed_log}
     for role,path in required.items():
         recorded=terminal["logs"][role]
-        require(recorded=={"name":path.name,"sha256":logs[role],"exit":0}
+        require(whole(recorded["exit"]) and recorded=={"name":path.name,"sha256":logs[role],"exit":0}
                 and start["createdNs"]<=path.stat().st_mtime_ns<=terminal["completedNs"],"stale/mixed native log")
     require(identity(args.overlap_log.lstat())[:2]!=identity(args.timed_log.lstat())[:2],"same physical log reused")
     artifact_root=args.run_terminal.parent
@@ -339,7 +339,7 @@ def validate_attempt(args,logs,ffmpeg_seal):
 
 
 def atomic_report(path,value):
-    data=(json.dumps(value,indent=2,sort_keys=True)+"\\n").encode()
+    data=(json.dumps(value,indent=2,sort_keys=True)+"\n").encode()
     require(not os.path.lexists(path),"report already exists")
     fd,temp=tempfile.mkstemp(prefix=".dvr-075-",dir=path.parent)
     published=None

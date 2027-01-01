@@ -256,6 +256,54 @@
   margin-bottom: 0.5rem;
 }
 
+.remote-profile-security {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+.remote-profile-security h3, .remote-profile-security p { margin: 0; }
+.remote-profile-security label, .remote-device-profile-binding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.remote-profile-security label input[type='password'] { width: min(100%, 16rem); }
+.remote-device-profile-binding { margin-top: 8px; font-size: 0.8rem; }
+.remote-device-profile-binding select {
+  max-width: 14rem;
+  min-height: 34px;
+  padding: 4px 8px;
+  color: var(--text-primary, #fff);
+  background: var(--surface-2, #20202a);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border-radius: 6px;
+}
+.remote-profile-migration {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+}
+.remote-profile-migration p { margin: 0; }
+.remote-profile-migration select {
+  min-height: 34px;
+  padding: 4px 8px;
+  color: var(--text-primary, #fff);
+  background: var(--surface-2, #20202a);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border-radius: 6px;
+}
+
 .device-info-left {
   display: flex;
   flex-direction: column;

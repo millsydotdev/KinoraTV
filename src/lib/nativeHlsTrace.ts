@@ -19,6 +19,7 @@ export interface NativeHlsTraceRecord {
   fragment?:{level?:number;sn?:number;cc?:number;start?:number;duration?:number;bytes?:number}
   error?:{fatal:boolean;category:'network'|'media'|'other';detail?:'buffer-seek-over-hole'}
   gapPadding?:number
+  restartPosition?:number
 }
 const SEEK_REASONS=['ab-loop','edl-skip','resume','user-seek','timeshift','live-edge'] as const
 type SeekReason=typeof SEEK_REASONS[number]
@@ -61,6 +62,7 @@ export function projectNativeHlsTrace(event:unknown,data:unknown,media:TraceMedi
       duration:bounded(frag.duration,0,MAX_TIME),bytes:bounded(stats.loaded,0,Number.MAX_SAFE_INTEGER,true),
     }
   }
+  if(event==='STARTUP_SEEK_RECOVERY')record.restartPosition=bounded(raw.restartPosition,0,MAX_TIME)
   if(event==='ERROR'){
     record.error={fatal:raw.fatal===true,category:raw.type==='networkError'?'network':raw.type==='mediaError'?'media':'other'}
     if(raw.type==='mediaError'&&raw.details==='bufferSeekOverHole')record.error.detail='buffer-seek-over-hole'

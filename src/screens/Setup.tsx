@@ -3,7 +3,7 @@
 // Every step can be skipped, and Settings › Data opens it again. Nothing is fetched until
 // the user explicitly submits an address.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { getConnectedGamepadsSnapshot } from '../lib/inputManager'
+import { getConnectedGamepadsSnapshot, getGamepadReadStatus } from '../lib/inputManager'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { Dialog } from '../components/Dialog'
@@ -87,7 +87,7 @@ export function Setup() {
   const setupBodyRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const orientation = window.matchMedia?.('(orientation: landscape)')
-    if (!orientation?.addEventListener) return
+    const viewport = window.visualViewport
     let frame = 0
     const keepActiveFieldInView = () => {
       window.cancelAnimationFrame(frame)
@@ -109,10 +109,16 @@ export function Setup() {
         })
       })
     }
-    orientation.addEventListener('change', keepActiveFieldInView)
+    orientation?.addEventListener('change', keepActiveFieldInView)
+    window.addEventListener('resize', keepActiveFieldInView)
+    viewport?.addEventListener('resize', keepActiveFieldInView)
+    viewport?.addEventListener('scroll', keepActiveFieldInView)
     return () => {
       window.cancelAnimationFrame(frame)
-      orientation.removeEventListener('change', keepActiveFieldInView)
+      orientation?.removeEventListener('change', keepActiveFieldInView)
+      window.removeEventListener('resize', keepActiveFieldInView)
+      viewport?.removeEventListener('resize', keepActiveFieldInView)
+      viewport?.removeEventListener('scroll', keepActiveFieldInView)
     }
   }, [])
   const operationEpoch = useRef(0)
@@ -243,6 +249,8 @@ export function Setup() {
       ? 'Kinora found setup data from a version it cannot read. The saved record has been left untouched.'
       : issue === 'corrupt_record'
         ? 'Kinora could not read the saved setup progress. The original record has been left untouched.'
+        : issue === 'storage_conflict'
+          ? 'Setup progress changed elsewhere. Restart Kinora to load the latest progress. The newer record was left untouched.'
         : issue === 'storage_unavailable'
           ? 'Kinora cannot access setup storage right now. Your existing media and profile data have not been reset.'
           : 'Kinora could not confirm that setup progress was saved. Your changes are still available in this session.'
@@ -630,6 +638,15 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
   const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The outgoing import lease cannot clear UI owned by a new profile epoch.
+  // Retire its indicator and preview here, keeping the profile's own draft.
+  useLayoutEffect(() => {
+    setBusy(null)
+    setError(null)
+    indexOwner.current = null
+    indexAddress.current = null
+    setIndexReport(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
   const beginOperation = (kind: Exclude<SetupOperationKind, 'guide'>) => {
     const id = createSetupOperationId(kind)
     return store.beginSetupOperation(id) ? id : null
@@ -752,6 +769,7 @@ function ChannelsStep({ onNext, onBack, operationEpoch, setupFetchIds }: { onNex
         An index lists sources; it does not supply channels by itself. Only add sources you are allowed to use.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved playlist tells Kinora where to find channels; open a channel in Live TV to check that it plays.</p>
+      <p className="sr-only" role="status" aria-live="polite">{busy === 'direct' ? 'Adding playlist...' : busy === 'index' ? 'Reading source index...' : busy ? 'Adding selected playlist...' : ''}</p>
       <ContextualTip beforeHelp={store.pauseSetup}>Start with a playlist you already have permission to use. You can skip this step and connect a source later. Opening Help saves your setup position first.</ContextualTip>
 
       {!inNativeShell() ? (
@@ -929,6 +947,10 @@ function GuideStep({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const beginSourceImport=useSourceImportLease(store.sourceEditOwner,store.canWriteSourceOwner,!store.isKidsMode)
+  useLayoutEffect(() => {
+    setBusy(false)
+    setError(null)
+  }, [store.sourceEditOwner, store.isKidsMode])
   const beginOperation = () => {
     const id = createSetupOperationId('guide')
     return store.beginSetupOperation(id) ? id : null
@@ -1002,6 +1024,7 @@ function GuideStep({
         Add your guide's .xml or .xml.gz address separately from your channel playlist.
       </p>
       <p className="muted">Addresses you have not submitted stay in this session. A saved guide can be matched to channels; it does not verify their streams.</p>
+      <p className="sr-only" role="status" aria-live="polite">{busy ? 'Reading guide...' : ''}</p>
       {existingGuides.length > 0 && <p className="muted">{canCheckGuideMatches
         ? 'Check channel matches and listing availability in TV Guide.'
         : 'Save a channel source before matching this guide to channels.'}</p>}
@@ -1432,15 +1455,16 @@ function DevicesStep({
 }) {
   const store = useStore()
   const isNative = inNativeShell()
-  const hasGamepadApi = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
-  const [connectedGamepads, setConnectedGamepads] = useState(() => getConnectedGamepadsSnapshot().length)
+  // Observe the existing navigation poll. Opening Setup must not probe hardware.
+  const [controllers, setControllers] = useState(() => ({
+    count: getConnectedGamepadsSnapshot().length, status: getGamepadReadStatus(),
+  }))
   useEffect(() => {
-    if (!hasGamepadApi) return
-    const sync = () => setConnectedGamepads(getConnectedGamepadsSnapshot().length)
+    const sync = () => setControllers({ count: getConnectedGamepadsSnapshot().length, status: getGamepadReadStatus() })
     window.addEventListener('kinora:gamepads-changed', sync)
     sync()
     return () => window.removeEventListener('kinora:gamepads-changed', sync)
-  }, [hasGamepadApi])
+  }, [])
   const hasSpeechApi = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
 
   const [viewingModeError, setViewingModeError] = useState(false)
@@ -1495,12 +1519,16 @@ function DevicesStep({
         <div className="setup-option-card">
           <div className="set-text">
             <strong>Gamepads &amp; remote shortcuts</strong>
-            <span className="faint">
-              {hasGamepadApi
-                ? connectedGamepads > 0
-                  ? `${connectedGamepads} controller${connectedGamepads === 1 ? '' : 's'} detected by this runtime.`
-                  : 'Gamepad input API is available, but this runtime has not detected a controller. Remote companion pairing is separate.'
-                : 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'}
+            <span className="faint" role="status">
+              {controllers.status === 'blocked'
+                ? 'Controller detection could not be checked. Use the keyboard or check again in Controls.'
+                : controllers.status === 'unsupported'
+                  ? 'Gamepad API is unavailable in this environment. Standard keyboard shortcuts remain supported.'
+                  : controllers.status === 'unchecked'
+                    ? 'Controller detection has not run yet. Keyboard shortcuts remain available.'
+                    : controllers.count > 0
+                      ? `${controllers.count} controller${controllers.count === 1 ? '' : 's'} detected by this runtime.`
+                      : 'Gamepad input API is available, but this runtime has not detected a controller. Remote companion pairing is separate.'}
             </span>
             <span className="faint">Fire TV / Firestick remotes may work as keyboard or gamepad input when connected to this host. Use Controls to review mappings. Setup does not install a Fire TV app or verify a physical remote.</span>
           </div>

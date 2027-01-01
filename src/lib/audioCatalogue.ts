@@ -6,6 +6,26 @@ import { isExternalItemKidSafe, isResourceKidSafe } from './kidsMode'
 import type { LocalLibrary, LocalMusicTrack } from './native'
 
 type AudioKind = 'music' | 'audiobook'
+type AudioOwner = { profileId: string; epoch: number } | null
+
+// A managed Search selection can outlive the initiating profile while its
+// lazy destination mounts. Store only the generation in history, never a
+// profile identifier, title, or stream address. A copied managed link
+// without its history entry cannot select someone else's queue by ID.
+export function audioSearchRoute(to: string, owner: AudioOwner, profileId: string) {
+  if (!owner) return { to }
+  return {
+    to: `${to}&searchAudio=1`,
+    state: { audioEpoch: owner.profileId === profileId ? owner.epoch : null, audioDocument: performance.timeOrigin },
+  }
+}
+
+export function audioSearchCurrent(params: URLSearchParams, state: unknown, owner: AudioOwner, profileId: string): boolean {
+  if (!params.has('searchAudio')) return true // Existing explicit deep links.
+  return params.get('searchAudio') === '1' && owner !== null && owner.profileId === profileId &&
+    !!state && typeof state === 'object' && 'audioEpoch' in state && state.audioEpoch === owner.epoch &&
+    'audioDocument' in state && state.audioDocument === performance.timeOrigin
+}
 type SavedSource = Pick<PersonalResourceItem, 'enabled'> & { resource: MediaResource }
 
 export interface AudioCatalogueItem {

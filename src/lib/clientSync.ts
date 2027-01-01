@@ -216,10 +216,15 @@ class ClientSyncManager {
   private unlistenNativeSse: (() => void) | null = null
   private sseConnectionSeq = 0
   private connectionGeneration = 0
+  private pendingStreamGeneration: number | null = null
+  private syncSequence = 0
+  private refreshingConnection = false
+  private syncPlayOwnerRevision = 0
   private mediaArtworkRevision = 0
   private pendingMembershipRequests = new Map<string, object>()
   private pendingMembershipBatches = new Map<string, object>()
   private nativeSseQueue: Promise<void> = Promise.resolve()
+  private syncPlayListeners = new Set<(event: Record<string, unknown>) => void>()
 
   private queueNativeSse(operation: () => Promise<unknown>): Promise<void> {
     const queued = this.nativeSseQueue.then(async () => { await operation() })
@@ -236,6 +241,13 @@ class ClientSyncManager {
     fingerprint = this.state.tlsFingerprint ?? ''
   ): Promise<{ ok: boolean; status: number; json: <T = unknown>() => Promise<T> }> {
     const cleanUrl = serverUrl.replace(/\/+$/, '')
+    const generation = this.connectionGeneration
+    const checkPairing = (status: number) => {
+      // 401 rejects this pairing. A 403 can deny only a particular operation.
+      if (status === 401 && authToken && generation === this.connectionGeneration &&
+          authToken === this.state.authToken && cleanUrl === this.state.serverUrl &&
+          fingerprint === (this.state.tlsFingerprint ?? '')) this.retireProfileSession('revoked')
+    }
     if (inNativeShell()) {
       const nativeRes = await clientServerRequest(
         cleanUrl,
@@ -245,6 +257,7 @@ class ClientSyncManager {
         authToken ?? null,
         body !== undefined ? JSON.stringify(body) : null
       )
+      checkPairing(nativeRes.status)
       return {
         ok: nativeRes.ok,
         status: nativeRes.status,
@@ -271,6 +284,7 @@ class ClientSyncManager {
           }
 
     const res = init ? await fetch(`${cleanUrl}${path}`, init) : await fetch(`${cleanUrl}${path}`)
+    checkPairing(res.status)
     return {
       ok: res.ok,
       status: res.status ?? (res.ok ? 200 : 500),
@@ -303,6 +317,30 @@ class ClientSyncManager {
     return () => this.listeners.delete(listener)
   }
 
+  public subscribeSyncPlayEvents(listener: (event: Record<string, unknown>) => void): () => void {
+    this.syncPlayListeners.add(listener)
+    return () => this.syncPlayListeners.delete(listener)
+  }
+
+  public getSyncPlayOwnerRevision(): number { return this.syncPlayOwnerRevision }
+
+  public async requestSyncPlay(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    const { serverUrl, authToken, tlsFingerprint } = this.state
+    if (this.state.status !== 'connected' || !serverUrl || !authToken) return null
+    const generation = this.connectionGeneration
+    const ownerRevision = this.syncPlayOwnerRevision
+    try {
+      const res = await this.lanRequest(serverUrl, 'POST', '/api/syncplay/room', authToken, body, tlsFingerprint ?? '')
+      if (generation !== this.connectionGeneration || ownerRevision !== this.syncPlayOwnerRevision || this.state.status !== 'connected' ||
+          serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return null
+      const payload = await res.json<unknown>()
+      if (generation !== this.connectionGeneration || ownerRevision !== this.syncPlayOwnerRevision || this.state.status !== 'connected' || !isRecord(payload)) return null
+      return { ...payload, _httpStatus: res.status, _httpOk: res.ok }
+    } catch {
+      return null
+    }
+  }
+
   private notify(): void {
     for (const listener of this.listeners) {
       try {
@@ -316,6 +354,7 @@ class ClientSyncManager {
   public setServerConfig(serverUrl: string, authToken: string, tlsFingerprint: string): boolean {
     const cleanUrl = serverUrl.replace(/\/+$/, '')
     if (cleanUrl !== this.state.serverUrl || authToken !== this.state.authToken || tlsFingerprint !== this.state.tlsFingerprint) {
+      this.syncPlayOwnerRevision += 1
       this.disconnect()
       this.state.serverInfo = null
       this.state.lastSyncTime = null
@@ -342,6 +381,7 @@ class ClientSyncManager {
   }
 
   public clearServerConfig(): void {
+    this.syncPlayOwnerRevision++
     this.disconnect()
     this.state.serverUrl = null
     this.state.authToken = null
@@ -446,17 +486,11 @@ class ClientSyncManager {
       if (generation !== this.connectionGeneration) return false
       this.state.serverInfo = info
 
-      // 2. Perform initial synchronization
-      await this.syncAll()
-      if (generation !== this.connectionGeneration) return false
-      if (this.getState().status === 'error') return false
-
-      // 3. Connect real-time SSE stream
-      this.connectEventStream()
-
-      this.state.status = 'connected'
-      this.notify()
-      return true
+      // A newer refresh can supersede this one. Only the winning, complete
+      // synchronization may publish connected status and start events.
+      this.pendingStreamGeneration = generation
+      const synced = await this.syncAll()
+      return synced && generation === this.connectionGeneration && this.getState().status === 'connected'
     } catch (e) {
       if (generation !== this.connectionGeneration) return false
       this.state.status = 'error'
@@ -468,6 +502,7 @@ class ClientSyncManager {
 
   public disconnect(): void {
     this.connectionGeneration++
+    this.pendingStreamGeneration = null
     this.pendingMembershipRequests.clear()
     this.pendingMembershipBatches.clear()
     this.sseConnectionSeq += 1
@@ -486,12 +521,57 @@ class ClientSyncManager {
     this.notify()
   }
 
+  // Server identity and certificate hints can be reused; the in-memory
+  // pairing and all principal data belong to one admitted local viewer.
+  public retireProfileSession(reason: 'profile' | 'revoked' | 'unbound'): void {
+    if (reason === 'profile' && !this.state.authToken && this.state.status !== 'connecting') return
+    this.syncPlayOwnerRevision++
+    this.mediaArtworkRevision++
+    // A newly paired device can still need owner approval on the server.
+    // Keep its session credential only for that same viewer's explicit retry.
+    if (reason !== 'unbound') this.state.authToken = null
+    this.state.library = null
+    this.state.media = []
+    this.state.sources = []
+    this.state.channels = []
+    this.state.epg = []
+    this.state.lastSyncTime = null
+    this.state.serverInfo = null
+    this.state.error = null
+    this.disconnect()
+    if (reason !== 'profile') {
+      this.state.status = 'error'
+      this.state.error = reason === 'revoked'
+        ? 'The server refused this pairing. Pair this device again.'
+        : 'The server could not confirm this profile. Ask the server owner to check the device binding, then retry.'
+      this.notify()
+    }
+  }
+
+  private async personalRequest(
+    serverUrl: string, authToken: string, path: '/api/library' | '/api/sync/library' | '/api/sync/progress',
+    body?: unknown,
+  ) {
+    if (path !== '/api/library' && (this.state.status !== 'connected' || !this.state.library)) {
+      throw new Error('No confirmed paired library.')
+    }
+    const generation = this.connectionGeneration
+    const response = await this.lanRequest(serverUrl, path === '/api/library' ? 'GET' : 'POST', path, authToken, body)
+    if (generation !== this.connectionGeneration) throw new Error('Paired session changed.')
+    if (response.status === 403) this.retireProfileSession('unbound')
+    return response
+  }
+
   public async syncAll(): Promise<boolean> {
     const generation = this.connectionGeneration
     const { serverUrl, authToken } = this.state
     if (!serverUrl || !authToken) return false
 
-    const wasConnected = this.state.status === 'connected'
+    const sequence = ++this.syncSequence
+    const current = () => sequence === this.syncSequence && generation === this.connectionGeneration &&
+      serverUrl === this.state.serverUrl && authToken === this.state.authToken
+    if (this.state.status !== 'syncing') this.refreshingConnection = this.state.status === 'connected'
+    const wasConnected = this.refreshingConnection
     this.state.status = 'syncing'
     this.state.error = null
     this.notify()
@@ -501,11 +581,11 @@ class ClientSyncManager {
       const [channelsRes, sourcesRes, libraryRes, epgRes, mediaRes] = await Promise.all([
         this.lanRequest(serverUrl, 'GET', '/api/channels', authToken),
         this.lanRequest(serverUrl, 'GET', '/api/sources', authToken),
-        this.lanRequest(serverUrl, 'GET', '/api/library', authToken),
+        this.personalRequest(serverUrl, authToken, '/api/library'),
         this.lanRequest(serverUrl, 'GET', '/api/epg', authToken).catch(() => null),
         this.lanRequest(serverUrl, 'GET', '/api/media', authToken).catch(() => null),
       ])
-      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return false
+      if (!current()) return false
 
       const [channels, sources, library, epg, media] = await Promise.all([
         channelsRes.ok ? channelsRes.json<unknown>() : undefined,
@@ -514,7 +594,7 @@ class ClientSyncManager {
         epgRes?.ok ? epgRes.json<unknown>() : undefined,
         mediaRes?.ok ? mediaRes.json<unknown>() : undefined,
       ])
-      if (generation !== this.connectionGeneration || serverUrl !== this.state.serverUrl || authToken !== this.state.authToken) return false
+      if (!current()) return false
       const channelsValid = channelsRes.ok && isRemoteChannels(channels)
       const sourcesValid = sourcesRes.ok && isRemoteSources(sources)
       const libraryValid = libraryRes.ok && isRemoteLibrary(library)
@@ -523,7 +603,7 @@ class ClientSyncManager {
       const failed = !channelsValid || !sourcesValid || !libraryValid || !epgValid || !mediaValid
       if (channelsValid) this.state.channels = channels
       if (sourcesValid) this.state.sources = sources
-      if (libraryValid) this.state.library = library
+      this.state.library = libraryValid ? library : null
       if (epgRes?.ok && isRemoteEpg(epg)) this.state.epg = epg
       if (mediaRes?.ok && isRemoteMedia(media)) { this.state.media = media; this.mediaArtworkRevision++ }
 
@@ -531,14 +611,19 @@ class ClientSyncManager {
         this.state.error = 'Server synchronization was incomplete. Check the connection and retry.'
         this.state.status = wasConnected ? 'connected' : 'error'
       } else {
+        if (this.pendingStreamGeneration === generation) {
+          this.pendingStreamGeneration = null
+          this.connectEventStream()
+        }
         this.state.lastSyncTime = Math.floor(Date.now() / 1000)
         this.state.status = 'connected'
       }
       this.notify()
       return !failed
     } catch {
-      if (generation !== this.connectionGeneration) return false
-      this.state.error = 'Server synchronization failed. Existing data has been retained.'
+      if (!current()) return false
+      this.state.library = null
+      this.state.error = 'Server synchronization failed. Remote library unavailable. Check the connection and retry.'
       this.state.status = wasConnected ? 'connected' : 'error'
       this.notify()
       return false
@@ -555,7 +640,7 @@ class ClientSyncManager {
     if (!serverUrl || !authToken) return false
 
     try {
-      const res = await this.lanRequest(serverUrl, 'POST', '/api/sync/progress', authToken, {
+      const res = await this.personalRequest(serverUrl, authToken, '/api/sync/progress', {
         itemRef,
         title,
         position,
@@ -573,7 +658,7 @@ class ClientSyncManager {
     if (!serverUrl || !authToken) return false
 
     try {
-      const res = await this.lanRequest(serverUrl, 'POST', '/api/sync/progress', authToken, {
+      const res = await this.personalRequest(serverUrl, authToken, '/api/sync/progress', {
         itemRef,
         remove: true,
       })
@@ -591,7 +676,7 @@ class ClientSyncManager {
     if (!serverUrl || !authToken) return false
 
     try {
-      const res = await this.lanRequest(serverUrl, 'POST', '/api/sync/library', authToken, {
+      const res = await this.personalRequest(serverUrl, authToken, '/api/sync/library', {
         action,
         id,
       })
@@ -681,6 +766,12 @@ class ClientSyncManager {
   /** Opaque connection generation, without exposing a token or fingerprint. */
   public getCastPairingRevision(): number { return this.connectionGeneration }
 
+  /** SyncPlay additionally requires a confirmed library scope on this connection. */
+  public canUsePairedSyncPlay(): boolean {
+    const { serverUrl, library } = this.state
+    return !!serverUrl && !!library && this.canCastTo(serverUrl)
+  }
+
   /** Outbound casting reuses only the already admitted native client
    * pairing. Inbound trusted-device names are not outbound credentials. */
   public canCastTo(targetUrl: string): boolean {
@@ -732,7 +823,14 @@ class ClientSyncManager {
   }
 
   private handleSsePayload(payload: unknown): void {
-    if (!isRecord(payload) || !isRecord(payload.data) || !this.state.library) return
+    if (!isRecord(payload) || !isRecord(payload.data)) return
+    if (payload.type === 'syncplay_room') {
+      for (const listener of this.syncPlayListeners) {
+        try { listener(payload.data) } catch { /* transport listeners are isolated */ }
+      }
+      return
+    }
+    if (!this.state.library) return
     const data = payload.data
     const library = this.state.library
     if (payload.type === 'sync_progress') {
@@ -934,6 +1032,10 @@ class ClientSyncManager {
 }
 
 export const clientSyncManager = new ClientSyncManager()
+
+export function retireClientProfileSession(): void {
+  clientSyncManager.retireProfileSession('profile')
+}
 
 export interface LocalLibraryShape {
   favourites: string[]

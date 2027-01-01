@@ -119,6 +119,7 @@ const malformedSpine=zip([
 ])
 const tampered=zip([['chapter.xhtml','<p>Authored checksum fixture.</p>']]);tampered[30+'chapter.xhtml'.length+4]^=1
 const comic=zip([['02.png',png(202,94,30)],['01.png',png(24,85,160)]])
+const unsafeComic=zip([['01.png',png(24,85,160)],['../02.png',png(202,94,30)]])
 function pdfBytes(){
  const stream=label=>{const text=`BT /F1 24 Tf 72 700 Td (${label}) Tj ET`;return `<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`}
  const nonTextDrawing='q 0.2 0.3 0.4 rg 72 700 160 32 re f Q'
@@ -141,7 +142,7 @@ function pdfBytes(){
 const pdf=pdfBytes(),late=Buffer.from('Never publish this retired read sentence.'),next=Buffer.from('Current exact same-name reading edition.')
 const malformedPdf=Buffer.from('%PDF-1.7\nAuthored invalid PDF structure, no valid pages.\n')
 const edition=(kind,b)=>kind+':v2:'+sha(b)
-report.fixtureDigests={html:sha(html),epub:sha(epub),duplicate:sha(duplicate),malformedSpine:sha(malformedSpine),tampered:sha(tampered),comic:sha(comic),pdf:sha(pdf),malformedPdf:sha(malformedPdf),late:sha(late),next:sha(next)}
+report.fixtureDigests={html:sha(html),epub:sha(epub),duplicate:sha(duplicate),malformedSpine:sha(malformedSpine),tampered:sha(tampered),comic:sha(comic),unsafeComic:sha(unsafeComic),pdf:sha(pdf),malformedPdf:sha(malformedPdf),late:sha(late),next:sha(next)}
 const {chromium}=createRequire(process.env.PW_REQUIRE)('playwright-core')
 assert.ok(process.env.KINORA_CHROMIUM,'Qualified hosted Chromium required')
 let browser,context,page
@@ -435,7 +436,7 @@ try{
    await handle.evaluate(el=>{el.__reader258Touch?.controller.abort();delete el.__reader258Touch})
    await handle.dispose()
   }
-  const next=button(e,'Next page')
+  const next=button(e,'Next section')
   const nextHandle=await next.elementHandle({timeout:remaining()});assert.ok(nextHandle)
   try{
    // An observer only: no dispatch, focus, scroll mutation or product helper.
@@ -522,7 +523,7 @@ try{
  // Exercise actual stored bookmark navigation and deletion, not synthetic app state.
  await hit(button(e,'Bookmark'))
  await e.getByRole('status').filter({hasText:'Bookmarked Section 2'}).waitFor()
- await hit(button(e,'Previous page'))
+ await hit(button(e,'Previous section'))
  await e.getByRole('heading',{name:'Lantern chapter one',exact:true}).waitFor()
  await hit(contentsToggle)
  // Search state is retained while the panel is closed; clear user input before
@@ -571,7 +572,34 @@ try{
  const c=dialog(comicTitle);await modal(c);const comicKey=await saved('default','cbz',comic)
  await pixel(c.getByRole('img',{name:'Comic page 1 of 2',exact:true}),[24,85,160])
  await shot('comic-first');await hit(button(c,'Next page'));await pixel(c.getByRole('img',{name:'Comic page 2 of 2',exact:true}),[202,94,30])
+ await page.waitForFunction(key=>JSON.parse(localStorage.getItem('kinora.reading_progress.v1')??'{}')[key]?.chapterIndex===1,comicKey)
+ const comicProgress=(await progress())[comicKey]
+ assert.equal(comicProgress.chapterIndex,1)
  await shot('comic-second');await close(c)
+ // Reopen exact same actual local CBZ bytes and verify its saved page; no
+ // synthetic storage write or approximate image is accepted as progress.
+ await choose(opener,'Authored Comic.cbz','application/vnd.comicbook+zip',comic)
+ const resumedComic=dialog(comicTitle);await resumedComic.waitFor()
+ await pixel(resumedComic.getByRole('img',{name:'Comic page 2 of 2',exact:true}),[202,94,30])
+ assert.equal(await saved('default','cbz',comic),comicKey)
+ assert.equal((await progress())[comicKey].chapterIndex,1)
+ assert.equal((await shelf()).filter(row=>row.id===comicKey).length,1)
+ await shot('comic-resumed-exact-page');await close(resumedComic)
+ check('Actual CBZ sorted decoded pages, accessible page labels, trusted navigation, exact edition progress and reopen',{comicKey,chapterIndex:comicProgress.chapterIndex})
+ // A ZIP with one legitimate raster and one traversal entry must be refused
+ // by actual production parser before shelf/progress publication. Keep prior
+ // valid comic receipt; no test writes to user state.
+ const comicShelfBefore=await shelf(),comicProgressBefore=await progress()
+ const unsafeComicKey=edition('cbz',unsafeComic)
+ await choose(opener,'Unsafe Comic.cbz','application/vnd.comicbook+zip',unsafeComic)
+ await page.getByRole('status').filter({hasText:'duplicate or unsafe entry path'}).waitFor()
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ assert.equal(await dialog('Unsafe Comic').count(),0)
+ assert.deepEqual(await shelf(),comicShelfBefore);assert.deepEqual(await progress(),comicProgressBefore)
+ assert.ok(!(await shelf()).some(row=>row.id===unsafeComicKey));assert.equal((await progress())[unsafeComicKey],undefined)
+ assert.ok(await opener.isEnabled())
+ await shot('comic-unsafe-path-refused')
+ check('Actual unsafe CBZ archive traversal refusal keeps existing shelf/progress unchanged',{unsafeComicKey,priorComicKey:comicKey})
  await choose(opener,'Authored PDF.pdf','application/pdf',pdf)
  const p=dialog(pdfTitle);const pdfKey=await saved('default','pdf',pdf)
  const canvas=p.locator('.pdf-reader-page-canvas[data-rendered="true"]');await canvas.waitFor()
