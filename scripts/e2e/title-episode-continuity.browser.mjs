@@ -325,6 +325,30 @@ function seed({version,demo,ids,names,durations,emptyCatalogue,manualCollection,
       if (window.kinoraD11WindowInvoke && (cmd === 'plugin:window|is_fullscreen' || cmd === 'plugin:window|set_fullscreen')) {
         return window.kinoraD11WindowInvoke(cmd, args)
       }
+   if (cmd === 'update_remote_media') {
+     const state = window.__kinoraProfileMediaFixture ??= { owner: null, generation: 0, media: [] }
+     const update = args?.update
+     if (update?.action === 'bind') {
+       if (update.owner !== undefined && update.owner !== null && typeof update.owner !== 'string') return null
+       const owner = typeof update.owner === 'string'
+         && update.owner.length > 0
+         && new TextEncoder().encode(update.owner).length <= 256
+         ? update.owner : null
+       if (owner === null || state.owner !== owner) state.media = []
+       state.owner = null
+       if (!Number.isSafeInteger(state.generation + 1)) return null
+       state.generation += 1
+       state.owner = owner
+       return owner === null ? 0 : state.generation
+     }
+     if (update?.action === 'replace' && state.owner !== null
+       && Number.isSafeInteger(update.generation) && update.generation === state.generation
+       && Array.isArray(update.media)) {
+       state.media = update.media.slice(0, 10_000)
+       return state.generation
+     }
+     return null
+   }
    switch(cmd){
     case 'app_info':return{name:'Kinora',version,profile:'release',os:'linux',arch:'x86_64',tauriVersion:'2.0.0'}
     case 'get_platform_mode':return{mode:'desktop',serverUrl:null,isServerActive:false,trustedDevicesCount:0,activeConnections:0}
