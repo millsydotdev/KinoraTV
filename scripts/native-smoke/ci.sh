@@ -15,6 +15,7 @@ E="$KINORA_SMOKE_DIR/evidence"
 test -x src-tauri/target/debug/kinora
 node --test scripts/native-smoke/podcast-seek-250.test.mjs > "$E/podcast-250-receipt-validator.log" 2>&1
 node --test scripts/native-smoke/initial-playback-trace.test.mjs > "$E/initial-playback-trace-operator-tests.log" 2>&1
+node --test scripts/native-smoke/webdriver-transport.test.mjs > "$E/webdriver-transport-tests.log" 2>&1
 node --test scripts/native-smoke/dvr-075-receipt.test.mjs > "$E/dvr-075-receipt-validator.log" 2>&1
 node --test scripts/native-smoke/private-audio-config.test.mjs > "$E/private-audio-config-tests.log" 2>&1
 {

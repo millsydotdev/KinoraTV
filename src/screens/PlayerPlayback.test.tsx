@@ -55,12 +55,23 @@ const fake = vi.hoisted(() => {
     source: string | null = null
     destroyed = false
     recoverMediaError = vi.fn()
+    // Model the hls.js 1.7.5 public recovery lifecycle separately from its
+    // ordinary fatal recoverMediaError convenience method.
+    get loadingEnabled() { return this.source !== null && !this.destroyed }
+    private attachGeneration = 0
+    detachMedia = vi.fn(() => { this.media = null })
+    startLoad = vi.fn((_position: number) => {})
     constructor(config: unknown) {
       this.config = config
       FakeHls.instances.push(this)
     }
     on(event: string, fn: (event: string, data: unknown) => void) { const handlers=this.handlers.get(event)??[];handlers.push(fn);this.handlers.set(event,handlers) }
-    attachMedia(el: HTMLVideoElement) { this.media = el; el.src='blob:https://fixture.invalid/hls-'+FakeHls.instances.length }
+    attachMedia = vi.fn((el: HTMLVideoElement) => {
+      this.media = el
+      this.attachGeneration++
+      el.src='blob:https://fixture.invalid/hls-'+FakeHls.instances.length+
+        (this.attachGeneration===1?'':'-attachment-'+this.attachGeneration)
+    })
     loadSource(url: string) { this.source = url }
     destroy() { this.destroyed = true }
     emit(event: string, data: unknown = {}) { for(const fn of this.handlers.get(event)??[]) fn(event,data) }
@@ -493,6 +504,7 @@ async function mountNativeStuckStartup() {
     currentTime: { configurable: true, get: () => decoder.time, set: clockWrite },
     videoWidth: { configurable: true, value: 640 },
     buffered: { configurable: true, value: { length: 1, start: () => .08, end: () => 4.005333 } },
+    seekable: { configurable: true, value: { length: 1, start: () => 0, end: () => 4.005333 } },
   })
   await act(async () => player.emit('hlsManifestParsed'))
   await media('loadedmetadata')
@@ -511,16 +523,24 @@ it('recovers the exact current native startup once, admits new decoder metadata 
     const { player, node, decoder, clockWrite, gap } = await mountNativeStuckStartup()
     const oldSource = node.currentSrc
     const initialPlayCalls = play.mock.calls.length
-    player.recoverMediaError.mockImplementation(() => {
-      // Simulate only the vendor MSE reattachment, not successful playback.
-      node.setAttribute('src', 'blob:https://fixture.invalid/recovered')
+    player.startLoad.mockImplementation((_position: number) => {
+      // detach/attach has assigned the replacement blob. Simulate only
+      // the not-yet-ready MSE attachment; no successful playback/clock.
       decoder.ready = 0; decoder.paused = true; decoder.seeking = false
     })
     await gap()
     await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS - 1) })
+    expect(player.startLoad).not.toHaveBeenCalled()
+    expect(player.detachMedia).not.toHaveBeenCalled()
     expect(player.recoverMediaError).not.toHaveBeenCalled()
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(player.detachMedia).toHaveBeenCalledTimes(1)
+    expect(player.attachMedia).toHaveBeenCalledTimes(2)
+    expect(player.attachMedia).toHaveBeenLastCalledWith(node)
+    expect(player.startLoad).toHaveBeenCalledExactlyOnceWith(.33)
+    expect(player.detachMedia.mock.invocationCallOrder[0]!).toBeLessThan(player.attachMedia.mock.invocationCallOrder[1]!)
+    expect(player.attachMedia.mock.invocationCallOrder[1]!).toBeLessThan(player.startLoad.mock.invocationCallOrder[0]!)
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
     expect(latest()).toBe(player)
     expect(native.openStream).toHaveBeenCalledTimes(1)
     expect(node.currentSrc).not.toBe(oldSource)
@@ -553,7 +573,7 @@ it('recovers the exact current native startup once, admits new decoder metadata 
     await media('loadedmetadata')
     expect(play.mock.calls.length).toBe(initialPlayCalls + 1)
     expect(live()).toBe(false)
-    decoder.paused = false; decoder.ready = 3; decoder.time = .3
+    decoder.paused = false; decoder.ready = 3; decoder.time = .55
     await media('playing')
     expect(live()).toBe(true)
     expect((player.config as { skipBufferHolePadding: number }).skipBufferHolePadding).toBe(.1)
@@ -573,14 +593,16 @@ it('recovers the exact current native startup once, admits new decoder metadata 
     await media('loadedmetadata')
     await gap()
     await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
-    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(player.startLoad).toHaveBeenCalledExactlyOnceWith(.33)
+    expect(player.detachMedia).toHaveBeenCalledTimes(1)
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
 })
 
-it.each(['user-pause', 'retired-route'] as const)('does not recover a pending native startup after %s', async scenario => {
+it.each(['user-pause', 'retired-route', 'same-clock-user-seek'] as const)('does not recover a pending native startup after %s', async scenario => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   try {
-    const { player, decoder, gap } = await mountNativeStuckStartup()
+    const { player, decoder, clockWrite, gap } = await mountNativeStuckStartup()
     await gap()
     if (scenario === 'user-pause') {
       await media('waiting')
@@ -590,6 +612,11 @@ it.each(['user-pause', 'retired-route'] as const)('does not recover a pending na
       await click(pause!)
       await media('pause')
       expect(decoder.paused).toBe(true)
+    } else if (scenario === 'same-clock-user-seek') {
+      const playback=(window as unknown as { __kinoraPlayback: {seek:(seconds:number)=>void} }).__kinoraPlayback
+      expect(playback?.seek).toBeTypeOf('function')
+      await act(async () => playback.seek(decoder.time))
+      expect(clockWrite).toHaveBeenCalledExactlyOnceWith(.081)
     } else {
       await act(async () => go(watch(two.id)))
       await settle()
@@ -597,6 +624,8 @@ it.each(['user-pause', 'retired-route'] as const)('does not recover a pending na
       expect(player.destroyed).toBe(true)
     }
     await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS + 1) })
+    expect(player.startLoad).not.toHaveBeenCalled()
+    expect(player.detachMedia).not.toHaveBeenCalled()
     expect(player.recoverMediaError).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
 })
@@ -624,6 +653,7 @@ it('denies recovery immediately when immutable caller admission retires before e
       currentTime: { configurable: true, value: .081 },
       videoWidth: { configurable: true, value: 640 },
       buffered: { configurable: true, value: { length: 1, start: () => .08, end: () => 12.08 } },
+      seekable: { configurable: true, value: { length: 1, start: () => 0, end: () => 12.08 } },
     })
     await act(async () => player.emit('hlsManifestParsed'))
     await media('loadedmetadata')
@@ -633,10 +663,14 @@ it('denies recovery immediately when immutable caller admission retires before e
     current = false // synchronous profile/ref retirement, no rerender or cleanup yet
     expect(player.destroyed).toBe(false)
     await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
+    expect(player.startLoad).not.toHaveBeenCalled()
+    expect(player.detachMedia).not.toHaveBeenCalled()
     expect(player.recoverMediaError).not.toHaveBeenCalled()
     await act(async () => player.emit(FakeHls.Events.ERROR, {
       fatal: true, type: FakeHls.ErrorTypes.MEDIA_ERROR, details: 'fixture',
     }))
+    expect(player.startLoad).not.toHaveBeenCalled()
+    expect(player.detachMedia).not.toHaveBeenCalled()
     expect(player.recoverMediaError).not.toHaveBeenCalled()
     expect(player.destroyed).toBe(false)
   } finally { vi.useRealTimers() }
@@ -651,11 +685,15 @@ it('does not extend the original native startup watchdog when one vendor recover
     await media('waiting')
     await gap()
     await act(async () => { await vi.advanceTimersByTimeAsync(NATIVE_HLS_STARTUP_SEEK_GRACE_MS) })
-    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(player.detachMedia).toHaveBeenCalledTimes(1)
+    expect(player.startLoad).toHaveBeenCalledExactlyOnceWith(.33)
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
     await act(async () => { await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS - elapsed - NATIVE_HLS_STARTUP_SEEK_GRACE_MS + 1) })
     expect(text()).toContain('did not start within 30 seconds')
     expect(player.destroyed).toBe(true)
-    expect(player.recoverMediaError).toHaveBeenCalledTimes(1)
+    expect(player.detachMedia).toHaveBeenCalledTimes(1)
+    expect(player.startLoad).toHaveBeenCalledExactlyOnceWith(.33)
+    expect(player.recoverMediaError).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
 })
 

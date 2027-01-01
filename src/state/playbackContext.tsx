@@ -53,6 +53,7 @@ import type { MediaServerPlaybackSourceEvidence } from '../lib/mediaServer/playb
 import { type EdlEntry, parseEdl, findActiveEdlCut } from '../lib/edlParser'
 import { inNativeShell } from '../lib/native'
 import { traceNativeAppSeek } from '../lib/nativeHlsTrace'
+import { markNativeStartupSeekIntent } from '../lib/nativeHlsStartupSeek'
 import { currentStalkerLiveStream } from '../lib/stalkerLiveTune'
 import { currentOwnedStalkerPublication, getStalkerRevision, subscribeStalkerRevision } from '../lib/stalker'
 import { retireChannelTuneRoute } from '../lib/channelTuneRoute'
@@ -1262,7 +1263,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         if (loopCheck.shouldSeek) {
           try {
             traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'ab-loop',loopCheck.seekTarget)
-            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el)))el.currentTime = loopCheck.seekTarget
+            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el))){
+              if(stream.isLive)markNativeStartupSeekIntent(el)
+              el.currentTime = loopCheck.seekTarget
+            }
           } catch {
             // Ignore seek errors
           }
@@ -1273,7 +1277,10 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
         if (activeCut) {
           try {
             traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],el,'edl-skip',activeCut.endSec + 0.05)
-            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el)))el.currentTime = activeCut.endSec + 0.05
+            if(owns()&&(stream.isLive||reporter.readOwnedMetadata?.(el))){
+              if(stream.isLive)markNativeStartupSeekIntent(el)
+              el.currentTime = activeCut.endSec + 0.05
+            }
           } catch {
             // Ignore seek errors
           }
@@ -1453,6 +1460,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     try {
       traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'user-seek',target)
       if(!owns()||(!stream.isLive&&!reporter.readOwnedMetadata?.(v)?.seekable)||!owns())return
+      if(stream.isLive)markNativeStartupSeekIntent(v)
       v.currentTime = target
       const confirmed=stream.isLive?null:reporter.readOwnedMetadata?.(v)
       if(!owns()||(!stream.isLive&&!confirmed))return
@@ -1492,6 +1500,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     const clampedTarget = Math.min(liveEdge - 0.25, Math.max(minAllowed, v.currentTime + deltaSecs))
     try {
       traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'timeshift',clampedTarget)
+      markNativeStartupSeekIntent(v)
       v.currentTime = clampedTarget
     } catch {
       // Keep the truthful state if the media element refuses the seek.
@@ -1506,6 +1515,7 @@ export function PlaybackProvider({ children }: { children: ReactNode }) {
     if (target === null) return false
     try {
       traceNativeAppSeek(inNativeShell(),window as Window & Parameters<typeof traceNativeAppSeek>[1],v,'live-edge',target)
+      markNativeStartupSeekIntent(v)
       v.currentTime = target
       return true
     } catch {

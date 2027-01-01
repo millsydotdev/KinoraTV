@@ -3,12 +3,25 @@
 export const NATIVE_HLS_STARTUP_SEEK_GRACE_MS = 2_000
 const CONTIGUOUS_BUFFER_SECONDS = 2
 const NEAR_BUFFER_START_SECONDS = 0.05
+// A reattachment at the same WebKit range edge can repeat the stalled seek.
+const STARTUP_RESTART_INTERIOR_SECONDS = 0.25
+
+// Explicit app seek intent, independent of optional diagnostic tracing. A
+// same-clock user seek must also retire startup recovery eligibility.
+const seekIntents = new WeakMap<HTMLMediaElement, object>()
+export function nativeStartupSeekIntentToken(media: HTMLMediaElement) {
+  return seekIntents.get(media)
+}
+export function markNativeStartupSeekIntent(media: HTMLMediaElement) {
+  seekIntents.set(media, {})
+}
 
 type StartupMedia = Pick<HTMLVideoElement, 'currentSrc' | 'currentTime' | 'readyState' |
-  'paused' | 'seeking' | 'ended' | 'error' | 'videoWidth' | 'buffered'>
-type StartupSeek = { source: string; time: number; contiguousAhead: number }
+  'paused' | 'seeking' | 'ended' | 'error' | 'videoWidth' | 'buffered' | 'seekable'>
+type StartupSnapshot = { source: string; time: number; contiguousAhead: number; bufferStart: number; bufferEnd: number }
+type StartupSeek = { source: string; time: number; contiguousAhead: number; restartPosition: number }
 
-function snapshot(media: StartupMedia): StartupSeek | null {
+function snapshot(media: StartupMedia): StartupSnapshot | null {
   try {
     const source = media.currentSrc, time = media.currentTime
     if (!source.startsWith('blob:') || !Number.isFinite(time) || time < 0 ||
@@ -22,11 +35,63 @@ function snapshot(media: StartupMedia): StartupSeek | null {
       if (time >= start && time < end && time - start <= NEAR_BUFFER_START_SECONDS) {
         if (media.currentSrc !== source || media.currentTime !== time || !media.seeking ||
             media.readyState !== 1 || media.paused || media.ended || media.error) return null
-        return { source, time, contiguousAhead: end - time }
+        return { source, time, contiguousAhead: end - time, bufferStart: start, bufferEnd: end }
       }
     }
   } catch { /* raced or unavailable decoder ranges are not admission */ }
   return null
+}
+
+function interiorRestartPosition(media: StartupMedia, current: StartupSnapshot): number | null {
+  if (current.contiguousAhead <= CONTIGUOUS_BUFFER_SECONDS) return null
+  const target = current.bufferStart + STARTUP_RESTART_INTERIOR_SECONDS
+  if (!Number.isFinite(target) || target <= current.time ||
+      target - current.time > STARTUP_RESTART_INTERIOR_SECONDS + 1e-9 ||
+      target >= current.bufferEnd || current.bufferEnd - target < 1) return null
+  try {
+    const seekable = media.seekable
+    if (!Number.isSafeInteger(seekable.length) || seekable.length <= 0 || seekable.length > 64) return null
+    for (let i = 0; i < seekable.length; i++) {
+      const start = seekable.start(i), end = seekable.end(i)
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return null
+      if (start <= current.time && target < end && end - target >= 1) return target
+    }
+  } catch { /* a raced seekable range is not admission */ }
+  return null
+}
+
+// Re-read both real ranges and current media identity immediately before
+// committing to the one recovery. Nothing writes the element's media clock.
+export function nativeHlsStartupRestartCurrent(media: StartupMedia, receipt: StartupSeek): boolean {
+  const current = snapshot(media)
+  return !!current && current.source === receipt.source && current.time === receipt.time &&
+    interiorRestartPosition(media, current) === receipt.restartPosition &&
+    media.currentSrc === receipt.source && media.currentTime === receipt.time
+}
+
+type NativeStartupEngine = {
+  readonly media: HTMLMediaElement | null
+  readonly loadingEnabled: boolean
+  detachMedia(): void
+  attachMedia(media: HTMLMediaElement): void
+  startLoad(position: number): void
+}
+
+// hls.js 1.7.5 recoverMediaError() restarts at the old media.currentTime.
+// Mirror that one vendor reattachment, but startLoad at the already-proven
+// interior position instead of repeating the failed range edge. Vendor
+// buffering/decoding still owns the seek and no clock event credits playback.
+export function restartNativeHlsAtBufferedInterior(
+  engine: NativeStartupEngine, media: HTMLVideoElement, receipt: StartupSeek, owns: () => boolean,
+): boolean {
+  if (!owns() || engine.media !== media || !engine.loadingEnabled ||
+      !nativeHlsStartupRestartCurrent(media, receipt) || !owns()) return false
+  engine.detachMedia()
+  if (!owns()) return false
+  engine.attachMedia(media)
+  if (!owns() || engine.media !== media) return false
+  engine.startLoad(receipt.restartPosition)
+  return true
 }
 
 /** One bounded vendor recovery for a current, nonfatal startup gap seek
@@ -40,10 +105,12 @@ export function createNativeHlsStartupSeekRecovery(
 ) {
   let pending: Pick<StartupSeek, 'source' | 'time'> | null = null
   let timer: number | null = null
+  let graceTarget: number | null = null
   let retired = false, used = false
   const cancelGrace = () => {
     if (timer !== null) window.clearTimeout(timer)
     timer = null
+    graceTarget = null
   }
   const cancel = () => {
     cancelGrace()
@@ -54,7 +121,7 @@ export function createNativeHlsStartupSeekRecovery(
     const current = snapshot(media)
     return current && owns() ? current : null
   }
-  const same = (current: StartupSeek) =>
+  const same = (current: StartupSnapshot) =>
     !!pending && current.source === pending.source && current.time === pending.time
   const consider = () => {
     if (!pending) return
@@ -62,18 +129,22 @@ export function createNativeHlsStartupSeekRecovery(
     if (!current || !same(current)) { cancel(); return }
     // Keep the exact gap identity, but insufficient observed continuous
     // buffer breaks the grace even if it grows again before the old deadline.
-    if (current.contiguousAhead <= CONTIGUOUS_BUFFER_SECONDS) { cancelGrace(); return }
-    if (timer !== null) return
+    const target = interiorRestartPosition(media, current)
+    if (target === null) { cancelGrace(); return }
+    if (timer !== null && graceTarget === target) return
+    cancelGrace()
+    graceTarget = target
     timer = window.setTimeout(() => {
       timer = null
+      graceTarget = null
       const stalled = read()
       if (!stalled || !same(stalled)) { cancel(); return }
-      // A shrinking buffer no longer proves the stuck-in-buffer condition.
-      // Only another buffer event could admit a later grace.
-      if (stalled.contiguousAhead <= CONTIGUOUS_BUFFER_SECONDS) return
+      // A shrinking or shifted buffered/seekable range no longer proves
+      // the exact interior target. Only another buffer event may admit it.
+      if (interiorRestartPosition(media, stalled) !== target || !owns()) return
       cancel()
       used = true
-      recover(stalled)
+      recover({source: stalled.source, time: stalled.time, contiguousAhead: stalled.contiguousAhead, restartPosition: target})
     }, NATIVE_HLS_STARTUP_SEEK_GRACE_MS)
   }
   return {

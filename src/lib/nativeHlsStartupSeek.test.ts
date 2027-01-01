@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createNativeHlsStartupSeekRecovery, NATIVE_HLS_STARTUP_SEEK_GRACE_MS as grace } from './nativeHlsStartupSeek'
+import { createNativeHlsStartupSeekRecovery, markNativeStartupSeekIntent, nativeHlsStartupRestartCurrent, nativeStartupSeekIntentToken, restartNativeHlsAtBufferedInterior, NATIVE_HLS_STARTUP_SEEK_GRACE_MS as grace } from './nativeHlsStartupSeek'
 
 function fixture() {
   const media = document.createElement('video')
   const state = {
     source: 'blob:https://fixture.invalid/current', time: .081, ready: 1,
     paused: false, seeking: true, ended: false, error: null as MediaError | null,
-    width: 640, ranges: [[.08, 4.005333]] as [number, number][], owner: true,
+    width: 640, ranges: [[.08, 4.005333]] as [number, number][], seekable: [[0,12.09]] as [number, number][], owner: true,
   }
   const clockWrite = vi.fn()
   Object.defineProperties(media, {
@@ -22,10 +22,14 @@ function fixture() {
     buffered: { get: () => ({
       length: state.ranges.length, start: (i: number) => state.ranges[i]![0], end: (i: number) => state.ranges[i]![1],
     }) },
+    seekable: {get: () => ({
+      length: state.seekable.length, start: (i: number) => state.seekable[i]![0], end: (i: number) => state.seekable[i]![1],
+    })},
   })
   const recover = vi.fn()
-  const recovery = createNativeHlsStartupSeekRecovery(media, () => state.owner, recover)
-  return { state, recover, recovery, clockWrite }
+  const token = nativeStartupSeekIntentToken(media)
+  const recovery = createNativeHlsStartupSeekRecovery(media, () => state.owner && nativeStartupSeekIntentToken(media) === token, recover)
+  return { state, recover, recovery, clockWrite, media, token }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -42,7 +46,7 @@ describe('native startup seeking inside a real buffered range', () => {
     recovery.gap(); recovery.buffered() // duplicate witnesses do not extend the grace
     expect(recover).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
-    expect(recover).toHaveBeenCalledExactlyOnceWith({ source: state.source, time: .081, contiguousAhead: 4.005333 - .081 })
+    expect(recover).toHaveBeenCalledExactlyOnceWith({ source: state.source, time: .081, contiguousAhead: 4.005333 - .081, restartPosition: .33 })
     recovery.gap(); recovery.buffered()
     vi.advanceTimersByTime(grace * 2)
     expect(recover).toHaveBeenCalledTimes(1)
@@ -104,6 +108,77 @@ describe('native startup seeking inside a real buffered range', () => {
       expect(clockWrite).not.toHaveBeenCalled()
     },
   )
+
+  it('rejects a noncontiguous or missing seekable interior even with fully buffered data', () => {
+    vi.useFakeTimers()
+    const { state, recover, recovery } = fixture()
+    state.seekable = [[0,.15],[.30,12.09]]
+    recovery.gap()
+    vi.advanceTimersByTime(grace)
+    expect(recover).not.toHaveBeenCalled()
+    state.seekable = []
+    recovery.buffered()
+    vi.advanceTimersByTime(grace)
+    expect(recover).not.toHaveBeenCalled()
+    state.seekable = [[0,12.09]]
+    recovery.buffered()
+    vi.advanceTimersByTime(grace)
+    expect(recover).toHaveBeenCalledExactlyOnceWith({source:state.source,time:.081,contiguousAhead:4.005333-.081,restartPosition:.33})
+  })
+
+  it('refuses a same-clock explicit seek intent before the grace expires', () => {
+    vi.useFakeTimers()
+    const { media, token, recover, recovery, clockWrite } = fixture()
+    recovery.gap()
+    vi.advanceTimersByTime(grace-1)
+    markNativeStartupSeekIntent(media)
+    expect(nativeStartupSeekIntentToken(media)).not.toBe(token)
+    vi.advanceTimersByTime(1)
+    expect(recover).not.toHaveBeenCalled()
+    expect(clockWrite).not.toHaveBeenCalled()
+  })
+
+  it('reattaches exactly once at the proven interior, not the failed edge, without writing the clock', () => {
+    vi.useFakeTimers()
+    const { media, recovery, recover, clockWrite } = fixture()
+    recovery.gap(); vi.advanceTimersByTime(grace)
+    const receipt=recover.mock.calls[0]![0]
+    const calls: string[]=[]
+    const engine={
+      media:media as HTMLMediaElement|null,loadingEnabled:true,
+      detachMedia(){calls.push('detach');this.media=null},
+      attachMedia(v:HTMLMediaElement){calls.push('attach');this.media=v},
+      startLoad(position:number){calls.push('start:'+position)},
+    }
+    expect(nativeHlsStartupRestartCurrent(media,receipt)).toBe(true)
+    expect(restartNativeHlsAtBufferedInterior(engine,media,receipt,()=>true)).toBe(true)
+    expect(calls).toEqual(['detach','attach','start:0.33'])
+    expect(clockWrite).not.toHaveBeenCalled()
+    recovery.gap(); recovery.buffered(); vi.advanceTimersByTime(grace)
+    expect(recover).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks the exact range and ownership before touching media, and does not continue retired ownership', () => {
+    vi.useFakeTimers()
+    const { media, state, recovery, recover, clockWrite } = fixture()
+    recovery.gap(); vi.advanceTimersByTime(grace)
+    const receipt=recover.mock.calls[0]![0]
+    const calls:string[]=[]
+    let owns=true
+    const engine={
+      media:media as HTMLMediaElement|null,loadingEnabled:true,
+      detachMedia(){calls.push('detach');this.media=null;owns=false},
+      attachMedia(v:HTMLMediaElement){calls.push('attach');this.media=v},
+      startLoad(position:number){calls.push('start:'+position)},
+    }
+    state.seekable=[[0,.20]]
+    expect(restartNativeHlsAtBufferedInterior(engine,media,receipt,()=>owns)).toBe(false)
+    expect(calls).toEqual([])
+    state.seekable=[[0,12.09]]
+    expect(restartNativeHlsAtBufferedInterior(engine,media,receipt,()=>owns)).toBe(false)
+    expect(calls).toEqual(['detach'])
+    expect(clockWrite).not.toHaveBeenCalled()
+  })
 
   it('does not admit an unbuffered, noninitial or nonadaptive seek', () => {
     vi.useFakeTimers()

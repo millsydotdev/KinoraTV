@@ -10,7 +10,7 @@ import { clientSyncManager } from './clientSync'
 import { languageName, trackLabel } from './languageNames'
 import { mediaServerManager, type MediaServerPlaybackSession } from './mediaServer'
 import { createNativeHlsTrace, NATIVE_HLS_TRACE_EVENTS } from './nativeHlsTrace'
-import { createNativeHlsStartupSeekRecovery } from './nativeHlsStartupSeek'
+import { createNativeHlsStartupSeekRecovery, nativeHlsStartupRestartCurrent, nativeStartupSeekIntentToken, restartNativeHlsAtBufferedInterior } from './nativeHlsStartupSeek'
 import type { MediaServerPlaybackSourceEvidence } from './mediaServer/playbackSourceEvidence'
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'buffering' | 'error' | 'unsupported'
@@ -369,6 +369,7 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
     let live = true
     // Explicit pause belongs to this decoder attempt, not the old channel.
     userPaused.current = false
+    const startupSeekIntent = nativeStartupSeekIntentToken(el)
     let session: number | null = null
     let isClientServerSession = false
     let remoteProxySessionKey: string | null = null
@@ -1264,19 +1265,21 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
       }
       // The observed native Linux WebKit live-channel failure is a
       // buffer-seek-over-hole event followed by a stalled in-buffer seek.
-      // hls.js waits indefinitely in that state; use its existing vendor
-      // reattachment once, without app seeks or a renewed watchdog.
+      // Recover at a proven small interior position, not the failed edge,
+      // once through the vendor lifecycle and without an app clock write.
+      const startupRecoveryOwned = () => ownsHls() && admissionCurrent() && !hasPlayed && !userPaused.current &&
+        nativeStartupSeekIntentToken(el) === startupSeekIntent
       const startupRecovery = nativeStartupPadding !== undefined && isLive
         ? createNativeHlsStartupSeekRecovery(el,
-          () => ownsHls() && decoderCurrent() && !hasPlayed && !recovered && !userPaused.current,
+          () => startupRecoveryOwned() && decoderCurrent() && !recovered,
           receipt => {
-            if (!ownsHls() || !admissionCurrent() || !decoderCurrent() || userPaused.current || recovered ||
-                hasPlayed || el.currentSrc !== receipt.source || el.currentTime !== receipt.time) return
+            if (!startupRecoveryOwned() || !decoderCurrent() || recovered || player.media !== el || !player.loadingEnabled ||
+                !nativeHlsStartupRestartCurrent(el, receipt)) return
             recovered = true
             hlsAttachmentGeneration += 1
             retiredStartupSource = receipt.source
             startupRecoveryPending = true
-            trace?.('STARTUP_SEEK_RECOVERY')
+            trace?.('STARTUP_SEEK_RECOVERY', {restartPosition: receipt.restartPosition})
             clearHlsPlayRetry()
             hlsLateReadyRetryUsed = false
             resetHistoryDecoder()
@@ -1293,13 +1296,23 @@ export function useStreamPlayback(streamUrl: string | null, video: RefObject<HTM
             el.addEventListener('loadedmetadata', recoveryReady)
             el.addEventListener('canplay', recoveryReady)
             try {
-              player.recoverMediaError()
+              if (!restartNativeHlsAtBufferedInterior(player, el, receipt, startupRecoveryOwned)) {
+                clearRecoveryReady()
+                if (startupRecoveryOwned()) {
+                  set(state('error', 'The video decoder could not recover.', true))
+                  live = false
+                  stopAttempt()
+                }
+                return
+              }
               recoveryReady?.()
             } catch {
               clearRecoveryReady()
-              set(state('error', 'The video decoder could not recover.', true))
-              live = false
-              stopAttempt()
+              if (startupRecoveryOwned()) {
+                set(state('error', 'The video decoder could not recover.', true))
+                live = false
+                stopAttempt()
+              }
             }
           })
         : null

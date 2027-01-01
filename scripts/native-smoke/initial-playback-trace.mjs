@@ -47,7 +47,7 @@ export function initialPlaybackProbe() {
     network:number(v.networkState,0,3,true),width:number(v.videoWidth,0,32768,true),paused:bool(v.paused),seeking:bool(v.seeking),ended:bool(v.ended),
     error:number(v.error?.code,1,4,true),buffered:rangeList(v.buffered),seekable:rangeList(v.seekable)})
   const push=(rows,row,limit,drop)=>{if(rows.length<limit)rows.push(row);else drop()}
-  const hlsEvents=new Set(['MEDIA_ATTACHED','MANIFEST_PARSED','LEVEL_LOADED','FRAG_LOADING','FRAG_LOADED','FRAG_PARSED','FRAG_BUFFERED','BUFFER_APPENDED','BUFFER_FLUSHED','ERROR'])
+  const hlsEvents=new Set(['MEDIA_ATTACHED','MANIFEST_PARSED','LEVEL_LOADED','FRAG_LOADING','FRAG_LOADED','FRAG_PARSED','FRAG_BUFFERED','BUFFER_APPENDED','BUFFER_FLUSHED','ERROR','STARTUP_SEEK_RECOVERY'])
   const seekReasons=new Set(['ab-loop','edl-skip','resume','user-seek','timeshift','live-edge'])
   const latestAttempt=new WeakMap()
   const admitsStage=(owned,stage)=>!!owned&&(owned.admittedStage===stage||stage==='watch'&&owned.handoffWatch===true)
@@ -98,6 +98,15 @@ export function initialPlaybackProbe() {
         paused:bool(r.paused),seeking:bool(r.seeking),buffered:projectRanges(r.buffered),seekable:projectRanges(r.seekable),gapPadding:number(r.gapPadding,0,1)}
       if(r.fragment)record.fragment={level:number(r.fragment.level,0,1000000,true),sn:number(r.fragment.sn,0,Number.MAX_SAFE_INTEGER,true),
         cc:number(r.fragment.cc,0,1000000,true),start:number(r.fragment.start,-MAX_TIME),duration:number(r.fragment.duration),bytes:number(r.fragment.bytes,0,Number.MAX_SAFE_INTEGER,true)}
+      if(r.event==='STARTUP_SEEK_RECOVERY'){
+        record.restartPosition=number(r.restartPosition)
+        const stage=ownerStage(v),source=sourceId(v)
+        if(record.restartPosition!==null&&(stage==='dock'||stage==='watch')&&admitsStage(owned,stage)&&source!==null&&owned.source===source){
+          owned.retiredSource=source
+          owned.source=null
+          observed[stage].advance=null
+        }
+      }
       if(r.event==='ERROR')record.error={fatal:bool(r.error?.fatal),category:['network','media'].includes(r.error?.category)?r.error.category:'other',
         detail:r.error?.detail==='buffer-seek-over-hole'?'buffer-seek-over-hole':null}
       push(hls,{stage:ownerStage(v),admittedStage:owned.admittedStage,attempt,video:owned.video,source:sourceId(v),record},160,()=>hlsDropped=Math.min(hlsDropped+1,1000000))
@@ -122,7 +131,7 @@ export function initialPlaybackProbe() {
     const sample=media(v),attempt=latestAttempt.get(v)??null,stage=sample.ownerStage,summary=observed[stage]
     const admitted=attempts.get(attempt)
     if(handoff&&(!handoffStillCurrent()||currentVideo()!==handoff.v||handoff.v===v&&['emptied','loadstart','loadedmetadata','error','ended'].includes(type)))retireHandoff()
-    if(admitted&&admitted.v===v&&admitsStage(admitted,stage)&&admitted.source===null&&sample.source!==null&&type==='loadedmetadata'&&sample.ready>=1)admitted.source=sample.source
+    if(admitted&&admitted.v===v&&admitsStage(admitted,stage)&&admitted.source===null&&sample.source!==null&&sample.source!==admitted.retiredSource&&type==='loadedmetadata'&&sample.ready>=1)admitted.source=sample.source
     const exact=stage==='dock'||stage==='watch'?!!admitted&&admitted.v===v&&admitsStage(admitted,stage)&&admitted.source!==null&&admitted.source===sample.source:false
     summary.counts[type]=Math.min((summary.counts[type]??0)+1,1000000)
     // Independent bounded observed clock summary survives a full event list.

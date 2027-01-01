@@ -185,10 +185,9 @@ const profileSamples = []
 const profileTrace = `${process.env.KINORA_SMOKE_DIR ?? '/tmp/kinora-smoke'}/profile-${kind}-${Date.now()}.json`
 const ok = (name, pass, detail = '') => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'}  [${kind}:${phase}] ${name}${detail ? '  ' + String(detail).slice(0, 220) : ''}`) }
 const note = (name, value) => console.log(`NOTE  [${kind}:${phase}] ${name}: ${value}`)
-async function wd(method, path, body) {
-  const r = await fetch(W + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  const j = await r.json(); if (j.value && j.value.error) throw new Error(`${method} ${path}: ${j.value.error} ${j.value.message}`); return j.value
-}
+const {createWebDriverTransport,WebDriverTransportError}=await import('./webdriver-transport.mjs')
+const driverTransport=createWebDriverTransport(W)
+const wd=driverTransport.wd
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const launchApp = process.env.KINORA_NATIVE_APP_LAUNCH ?? app
 const s = await wd('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'tauri:options': { application: launchApp } } } })
@@ -199,12 +198,14 @@ const nav = (p) => js(`history.pushState({}, '', arguments[0]); dispatchEvent(ne
 const go = async (p) => { await nav(p); await wait(700); if (isProfiling) recordProfileSample(`navigation:${p}`) }
 const until = async (cond, ms = 15000) => {
   const end = Date.now() + ms
-  while (Date.now() < end) {
+  while (end-Date.now()>200) {
     try {
-      const v = await js(`try { return (${cond}) } catch { return null }`)
+      const v = await wd('POST', `${S}/execute/sync`, {script:`try { return (${cond}) } catch { return null }`,args:[]},{timeoutMs:end-Date.now()})
       if (v) return v
-    } catch {}
-    await wait(200)
+    } catch(error) {
+      if(error instanceof WebDriverTransportError || driverTransport.isPoisoned())throw error
+    }
+    await wait(Math.min(200,Math.max(0,end-Date.now())))
   }
   return null
 }
@@ -231,6 +232,7 @@ const nativeControlState = (selector,options={}) => js(`const options=arguments[
   const ancestors=[],scrollParents=[],clips=[];let visible=!collapsed,busy=false;
   const routeMatches=!options.route||location.pathname+location.search===options.route;
   const textMatches=!options.text||(e.querySelector('.collapsible-title')?.textContent.trim()??e.textContent.trim())===options.text;
+  const ownerCardMatches=!options.ownerCardText||e.closest('.local-library-card')?.querySelector('h3.lib-name')?.textContent.trim()===options.ownerCardText;
   const body=e.closest('.collapsible-body-content'),grid=body?.closest('.collapsible-body-grid');
   const disclosure=options.fullHit&&grid?{open:grid.classList.contains('is-open'),height:body.clientHeight,contentHeight:body.scrollHeight,gridRows:getComputedStyle(grid).gridTemplateRows}:null;
   if(disclosure&&(!disclosure.open||disclosure.height+1<disclosure.contentHeight))busy=true;
@@ -246,14 +248,19 @@ const nativeControlState = (selector,options={}) => js(`const options=arguments[
     if(n!==e&&(n===document.scrollingElement||/^(auto|scroll|overlay)$/.test(cs.overflowY)||/^(auto|scroll|overlay)$/.test(cs.overflowX))&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1)){
       const p=n.getBoundingClientRect();scrollParents.push({class:n.className,tag:n.tagName,top:p.top,bottom:p.bottom,scrollTop:n.scrollTop,scrollLeft:n.scrollLeft,clientHeight:n.clientHeight,scrollHeight:n.scrollHeight})}}
   const inViewport=r.width>0&&r.height>0&&r.left>=0&&r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;
-  const actionable=(${nativeControlActionableSource})(e,options);
+  const native076Link=typeof options.native076Href==='string'&&options.route==='/library?tab=local'&&routeMatches&&
+    e.matches('a[href]')&&e.getAttribute('href')===options.native076Href&&
+    ((options.native076Href==='/sources?section=local-folders'&&e.textContent.trim()==='Manage local folders in Sources')||
+      (options.native076Href.startsWith('/watch/')&&e.getAttribute('title')==='Play Fixture Local VOD'&&e.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()==='Fixture Local VOD'))&&
+    e.getAttribute('aria-disabled')!=='true'&&!e.closest('[inert],[hidden],[aria-hidden="true"]');
+  const actionable=(${nativeControlActionableSource})(e,options)||native076Link;
   const hitOwned=!!hit&&(hit===e||e.contains(hit));
   // For an expanded Settings disclosure, the target's full box must
   // fit its clipping ancestors, not merely have a positive layout rect.
   const hits=options.fullHit?[.15,.5,.85].flatMap(rx=>[.15,.5,.85].map(ry=>{const px=Math.round(r.left+r.width*rx),py=Math.round(r.top+r.height*ry),h=document.elementFromPoint(px,py);return {x:px,y:py,owned:!!h&&(h===e||e.contains(h)),tag:h?.tagName??null}})):[];
   const fullyHit=!options.fullHit||clips.every(c=>c.contained)&&hits.every(h=>h.owned);
-  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned&&fullyHit&&routeMatches&&textMatches;
-  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,fullyHit,routeMatches,textMatches,disclosure,clips,hits,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector,options)
+  const ready=inViewport&&visible&&!busy&&actionable&&hitOwned&&fullyHit&&routeMatches&&textMatches&&ownerCardMatches;
+  return {count:nodes.length,ready,inViewport,collapsed,actionable,hitOwned,fullyHit,routeMatches,textMatches,ownerCardMatches,disclosure,clips,hits,scrollParents,point:{x,y},rect:{left:r.left,top:r.top,width:r.width,height:r.height},hit:hit?{tag:hit.tagName,role:hit.getAttribute('role'),testId:hit.getAttribute('data-testid')}:null,busy,visible,ancestors,drawer:document.querySelector('.player-drawer')?.dataset.playerDrawer??null,controlsHidden:document.querySelector('.player')?.classList.contains('controls-hidden')}`,selector,options)
 const clickStableNative = async (selector,label,{scroll=false,...options}={}) => {
   const deadline=Date.now()+10000
   let actual=null,prior=null,stable=0,scrolled=false
@@ -290,11 +297,14 @@ const clickStableNative = async (selector,label,{scroll=false,...options}={}) =>
       const hovered=await nativeControlState(selector,options)
       assert.ok(hovered.ready&&hovered.point.x===point.x&&hovered.point.y===point.y,'Actual '+label+' lost its fully hit-testable position after native hover')
     }
-    assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],hit=document.elementFromPoint(p.x,p.y);
-      if(!e||!hit||!(hit===e||e.contains(hit)))return false;
+    assert(await js(`const rows=[...document.querySelectorAll(arguments[0])],e=rows.length===1?rows[0]:null,p=arguments[1],options=arguments[2],hit=document.elementFromPoint(p.x,p.y);
+      if(!e||!hit||!(hit===e||e.contains(hit))||
+         (options.ownerCardText&&e.closest('.local-library-card')?.querySelector('h3.lib-name')?.textContent.trim()!==options.ownerCardText)||
+         (options.route&&location.pathname+location.search!==options.route)||
+         (options.native076Href&&(e.getAttribute('href')!==options.native076Href||e.getAttribute('aria-disabled')==='true'||e.closest('[inert],[hidden],[aria-hidden="true"]'))))return false;
       window.__NativeClickProbe?.controller.abort();const controller=new AbortController(),probe={controller,count:0,expected:e};window.__NativeClickProbe=probe;
       e.addEventListener('click',event=>{if(event.isTrusted&&(event.target===e||e.contains(event.target)))probe.count++},{capture:true,signal:controller.signal});
-      return true`,selector,point),'Exact native control moved before pointer interaction')
+      return true`,selector,point,options),'Exact native control moved before pointer interaction')
     await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[...(!options.fullHit?[{type:'pointerMove',duration:80,origin:'viewport',x:point.x,y:point.y}]:[]),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]}]})
     assert.equal(await js('return window.__NativeClickProbe?.count??0'),1,'Actual '+label+' did not receive exactly one trusted pointer click')
   }catch(error){
@@ -380,12 +390,22 @@ const addUrl = async (url, name, opts = {}) => {
   return r
 }
 const watch = async (name, beforeRoute) => {
+  const aes=name==='Fixture AES'&&phase==='playback'
+  if(aes)note('AES stage','navigate catalogue begin')
   await go('/live?view=channels')
+  if(aes)note('AES stage','catalogue arrived, locate fixture begin')
   const href = await until(`[...document.querySelectorAll('a.channel-card-primary')].find(a => a.textContent.includes(${JSON.stringify(name)}))?.getAttribute('href')`)
-  const id = href && new URLSearchParams(href.split('?')[1]).get('channel')
+  const id = typeof href==='string' ? new URLSearchParams(href.split('?')[1]).get('channel') : null
+  if(typeof id!=='string'||id.length===0)throw new Error('Expected channel identity did not resolve')
   const route=`/watch/${encodeURIComponent('channel:' + id)}`
+  if(aes)note('AES stage','fixture identity resolved, navigate watch begin')
   if(beforeRoute)await beforeRoute(route,id)
   await go(route)
+  if(aes){
+    const owner=await until(`location.pathname===${JSON.stringify(route)}&&document.querySelector('.player-heading-identity h1')?.textContent?.trim()==='Fixture AES'&&document.querySelector('video.player-video')?.getAttribute('aria-label')==='Fixture AES video'`)
+    if(!owner)throw new Error('AES exact watch route and video owner did not resolve')
+    note('AES stage','exact watch owner arrived')
+  }
   return id
 }
 const pressEscape = () => wd('POST', `${S}/actions`, { actions: [{ type: 'key', id: 'keyboard', actions: [{ type: 'keyDown', value: '\uE00C' }, { type: 'keyUp', value: '\uE00C' }] }] })
@@ -2064,8 +2084,26 @@ try {
     note('full screen entered', fs1)
     if (fs1) { await js(`document.exitFullscreen?.()`); await wait(800) }
     ok('full screen leaves cleanly', !(await js(`return !!document.fullscreenElement`)))
-    await watch('Fixture AES')
-    ok('AES-128 encrypted HLS plays (key fetched through kstream)', !!(await playing()), await status())
+    note('AES stage','prior source witness begin')
+    await js("window.__NativeAesPriorSource=document.querySelector('video.player-video')?.currentSrc??null;delete window.__NativeAesOwner;return true")
+    const aesId=await watch('Fixture AES')
+    const aesRoute='/watch/'+encodeURIComponent('channel:'+aesId)
+    const aesEligible=`location.pathname===${JSON.stringify(aesRoute)}&&document.querySelector('.player-heading-identity h1')?.textContent?.trim()==='Fixture AES'&&v?.getAttribute('aria-label')==='Fixture AES video'&&v.currentSrc&&v.currentSrc!==window.__NativeAesPriorSource&&!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=2&&v.videoWidth>0&&Number.isFinite(v.currentTime)`
+    note('AES stage','owned playback first sample begin')
+    const aesFirst=await until(`(()=>{const v=document.querySelector('video.player-video');if(!(${aesEligible})||v.currentTime<=1.5)return null;window.__NativeAesOwner={video:v,src:v.currentSrc,time:v.currentTime};return {time:v.currentTime,ready:v.readyState,width:v.videoWidth,newSource:true}})()`,25000)
+    note('AES stage',aesFirst?'owned first sample observed':'owned first sample not observed')
+    const aesSecond=aesFirst?await until(`(()=>{const v=document.querySelector('video.player-video'),a=window.__NativeAesOwner;if(!(${aesEligible})||!a||a.video!==v||a.src!==v.currentSrc||v.currentTime<=a.time+.05)return null;return {time:v.currentTime,ready:v.readyState,width:v.videoWidth,newSource:true,sameDecoder:true,advance:v.currentTime-a.time}})()`,3000):null
+    const aesPlaying=!!aesFirst&&!!aesSecond&&aesSecond.sameDecoder===true&&aesSecond.advance>.05&&aesSecond.time>aesFirst.time+.05
+    note('AES stage',aesPlaying?'same owned decoder advanced':'same owned decoder did not advance')
+    note('AES stage','status read begin')
+    const aesStatus=await status()
+    note('AES stage','status read completed')
+    const aesDiagnostic=await js(`return (()=>{const v=document.querySelector('video.player-video'),a=window.__NativeAesOwner;return {sameDecoder:!!v&&!!a&&a.video===v&&a.src===v.currentSrc,seeking:v?.seeking??null,ended:v?.ended??null,currentRoute:location.pathname===${JSON.stringify(aesRoute)},owner:v?.getAttribute('aria-label')==='Fixture AES video',newSource:!!v?.currentSrc&&v.currentSrc!==window.__NativeAesPriorSource,ready:v?.readyState??null,network:v?.networkState??null,error:v?.error?.code??null,width:v?.videoWidth??null,paused:v?.paused??null,time:v?.currentTime??null}})()`)
+    note('AES media witness',JSON.stringify({first:aesFirst,second:aesSecond,final:aesDiagnostic}))
+    const aesQualified=aesPlaying&&!!aesDiagnostic&&aesDiagnostic.currentRoute&&aesDiagnostic.owner&&aesDiagnostic.newSource&&aesDiagnostic.sameDecoder&&aesDiagnostic.ready>=2&&aesDiagnostic.width>0&&aesDiagnostic.error===null&&aesDiagnostic.paused===false&&aesDiagnostic.seeking===false&&aesDiagnostic.ended===false&&Number.isFinite(aesDiagnostic.time)&&aesDiagnostic.time>=aesSecond.time
+    ok('AES-128 encrypted HLS plays (key fetched through kstream)', aesQualified, aesStatus)
+    if(!aesQualified)await capture('native-aes-failure.png').catch(()=>{})
+    await js('delete window.__NativeAesPriorSource;delete window.__NativeAesOwner;return true')
     await watch('Fixture DRM')
     const drm = await until(`(() => { const t = document.querySelector('.player-status')?.textContent ?? ''; return /DRM|protected|cannot/i.test(t) ? t : null })()`, 20000)
     ok('DRM-protected HLS is refused with a reason', !!drm, drm ?? await status())
@@ -2163,15 +2201,20 @@ try {
       await go('/library?tab=local')
       const manageLink = 'a[href="/sources?section=local-folders"]'
       assert.ok(await until('document.querySelectorAll('+JSON.stringify(manageLink)+').length===1 && document.querySelector('+JSON.stringify(manageLink)+').textContent.trim()==="Manage local folders in Sources"'), 'Library must expose the real Sources management link')
-      await pointerClickSel(manageLink)
+      note('076 playback stage','manage local folders trusted click begin')
+      await clickStableNative(manageLink,'playback-076-manage',{route:'/library?tab=local',text:'Manage local folders in Sources',native076Href:'/sources?section=local-folders',scroll:true,fullHit:true})
+      note('076 playback stage','manage local folders trusted click completed')
       const scanReady = "(()=>{const cards=[...document.querySelectorAll('.local-library-card')].filter(c=>c.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');const button=cards[0]?.querySelector('button[title=\"Scan folder for new and updated media files\"]');return location.pathname==='/sources' && new URLSearchParams(location.search).get('section')==='local-folders' && cards.length===1 && !!button && !button.disabled && button.textContent.trim()==='Scan Now'})()"
       assert.ok(await until(scanReady), 'Exact native folder must expose an enabled Scan Now action on Sources')
       const scanToast = "[...document.querySelectorAll('.toasts .toast')].some(e=>/Scan complete: [0-9]+ indexed, [0-9]+ removed[.]/.test(e.textContent))"
       assert.equal(await js('return '+scanToast), false, 'No pre-existing scan completion toast may satisfy this check')
-      const scanButton = await wd('POST', `${S}/element`, { using: 'xpath', value: "//div[contains(@class,'local-library-card')][.//h3[normalize-space(.)='Native Playback 076']]//button[not(@disabled)][normalize-space(.)='Scan Now']" })
-      const scanButtonId = scanButton?.['element-6066-11e4-a52e-4f735466cecf'] ?? scanButton?.ELEMENT
-      assert.ok(scanButtonId, 'Exact disposable local library must expose its Scan Now action')
-      await wd('POST', `${S}/element/${scanButtonId}/click`, {})
+      const scanSelector=await js(`const card=[...document.querySelectorAll('.local-library-card')].filter(c=>c.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');if(card.length!==1||!card[0].parentElement)return null;
+        const button=card[0].querySelector('button[title="Scan folder for new and updated media files"]');if(!button||button.disabled||button.textContent.trim()!=='Scan Now')return null;
+        const i=[...card[0].parentElement.children].indexOf(card[0])+1,selector='.local-library-card:nth-child('+i+') button[title="Scan folder for new and updated media files"]';const matches=document.querySelectorAll(selector);return i>0&&matches.length===1&&matches[0]===button?selector:null`)
+      assert.ok(scanSelector, 'Exact disposable local library must expose its unique Scan Now action')
+      note('076 playback stage','authored folder Scan Now trusted click begin')
+      await clickStableNative(scanSelector,'playback-076-scan',{route:'/sources?section=local-folders',text:'Scan Now',ownerCardText:'Native Playback 076',scroll:true,fullHit:true})
+      note('076 playback stage','authored folder Scan Now trusted click completed')
       assert.ok(await until(scanToast, 30000), 'Real native folder scan must confirm a successful receipt')
       assert.ok(await until('('+scanReady+') && '+"(()=>{const c=[...document.querySelectorAll('.local-library-card')].find(e=>e.querySelector('h3.lib-name')?.textContent.trim()==='Native Playback 076');return !!c && !c.querySelector('[role=alert]') && [...c.querySelectorAll('p.muted')].some(p=>/^[0-9]+ movies? indexed[.] Rescan after adding new files[.]$/.test(p.textContent.trim()))})()", 30000), 'Exact native folder must settle with a confirmed index and no scan error')
       await capture('playback-076-local-scan-complete.png')
@@ -2184,7 +2227,15 @@ try {
       assert.ok(localMediaId, 'Play tile must resolve to the exact indexed local movie ref')
       await js(`const original=window.fetch,mediaId=arguments[0],state={original,seen:false};const wrapped=function(input,...args){try{const raw=typeof input==='string'?input:input?.url,u=new URL(raw,location.href);if(u.protocol==='kstream:'&&u.hostname==='localhost'&&u.pathname===('/local/'+mediaId+'/stream'))state.seen=true}catch{}return original.call(this,input,...args)};state.wrapped=wrapped;window.__localVOD076=state;window.fetch=wrapped;return true`, localMediaId)
       try {
-      await pointerClickSel('a[title="Play Fixture Local VOD"]')
+      note('076 playback stage','authored local VOD real poster hover begin')
+      assert(await js(`const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===arguments[0]),w=links.length===1?links[0].closest('.movie-poster-wrap'):null;if(!w||w.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()!=='Fixture Local VOD')return false;w.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return true`,playReady),'Exact authored local VOD poster unavailable for real hover')
+      const posterPoint=await until(`(()=>{const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===${JSON.stringify(playReady)}),w=links.length===1?links[0].closest('.movie-poster-wrap'):null;if(!w||location.pathname+location.search!=='/library?tab=local'||w.closest('.local-movie-card')?.querySelector('.movie-title')?.textContent.trim()!=='Fixture Local VOD')return null;const r=w.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),hit=document.elementFromPoint(x,y);return r.width>0&&r.height>0&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&hit&&w.contains(hit)?{x,y}:null})()`)
+      assert.ok(posterPoint,'Exact authored local VOD poster not hit-testable for real hover')
+      await wd('POST',`${S}/actions`,{actions:[{type:'pointer',id:'native-control-mouse',parameters:{pointerType:'mouse'},actions:[{type:'pointerMove',duration:80,origin:'viewport',x:posterPoint.x,y:posterPoint.y}]}]})
+      assert.ok(await until(`(()=>{const links=[...document.querySelectorAll('a[title="Play Fixture Local VOD"]')].filter(a=>a.getAttribute('href')===${JSON.stringify(playReady)}),w=links.length===1?links[0].closest('.movie-poster-wrap'):null,o=w?.querySelector('.movie-poster-overlay');return !!w&&w.matches(':hover')&&!!o&&Number(getComputedStyle(o).opacity)>.98})()`),'Actual native hover did not reveal authored Play control')
+      note('076 playback stage','authored local VOD trusted click begin')
+      await clickStableNative('a[title="Play Fixture Local VOD"]','playback-076-local-play',{route:'/library?tab=local',native076Href:playReady,scroll:true,fullHit:true})
+      note('076 playback stage','authored local VOD trusted click completed')
           const localBefore = await until(`(()=>{const state=window.__localVOD076,v=document.querySelector('video.player-video'),s=v?.currentSrc??'';if(!state?.seen||location.pathname!==${JSON.stringify(localVODRoute)}||!v||v.paused||v.seeking||v.ended||v.error||v.readyState<3||v.videoWidth!==320||v.videoHeight!==240||!Number.isFinite(v.duration)||Math.abs(v.duration-3)>.15||v.currentTime<=.2||v.currentTime>=2.4||!s.startsWith('blob:'))return null;state.video=v;state.src=s;state.start=v.currentTime;return {time:v.currentTime,width:v.videoWidth,height:v.videoHeight,duration:v.duration,source:'native-local-blob'}})()`, 20000)
           const localAfter = localBefore ? await until(`(()=>{const state=window.__localVOD076,v=document.querySelector('video.player-video'),s=v?.currentSrc??'';return state?.seen&&location.pathname===${JSON.stringify(localVODRoute)}&&v&&state.video===v&&state.src===s&&!v.paused&&!v.seeking&&!v.ended&&!v.error&&v.readyState>=3&&v.videoWidth===320&&v.videoHeight===240&&Number.isFinite(v.duration)&&Math.abs(v.duration-3)<=.15&&v.currentTime>state.start+.05?{route:location.pathname,time:v.currentTime,ready:v.readyState,width:v.videoWidth,height:v.videoHeight,paused:v.paused,source:'native-local-blob',localStreamSeen:true}:null})()`, 3000) : null
           const localDecoded = !!localBefore && !!localAfter && localAfter.route === localVODRoute && localAfter.source === localBefore.source && localAfter.localStreamSeen === true && localAfter.paused === false && localAfter.ready >= 3 && localAfter.width > 0 && localAfter.height > 0 && localAfter.time > localBefore.time + 0.05
@@ -3321,7 +3372,9 @@ try {
     const ownershipFailures = processOwnershipFailures(profileSamples)
     ok('profile samples remain tied to the launched process tree', ownershipFailures.length === 0, ownershipFailures.join('; ') || 'all samples owned')
   }
-  await wd('DELETE', S).catch(() => {})
+  if(driverTransport.isPoisoned())ok('WebDriver transport remained bounded and healthy',false,'session transport failed; no uncertain command replay')
+  try { await wd('DELETE', S) }
+  catch(error) { ok('WebDriver owned session teardown',false,String(error?.name??'Error')) }
 }
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`)
 if (results.some((passed) => !passed)) process.exitCode = 1

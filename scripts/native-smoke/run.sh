@@ -139,10 +139,15 @@ inner() {
     printf 'FAIL: tauri-driver process identity could not be captured; native smoke was not run.\n' >&2
     return 1
   fi
+  local smoke_status=0
   KINORA_SMOKE_DIR=$D KINORA_NATIVE_DRIVER_PID=$DRV KINORA_NATIVE_DRIVER_STARTTIME=$DRIVER_STARTTIME \
-    KINORA_051_EXPECTED_SHA=${KINORA_051_EXPECTED_SHA:-} timeout "$SMOKE_TIMEOUT" node $HERE/smoke.mjs "$BIN" "$PHASE" "$KIND"
+    KINORA_051_EXPECTED_SHA=${KINORA_051_EXPECTED_SHA:-} timeout --kill-after=10s "$SMOKE_TIMEOUT" node "$HERE/smoke.mjs" "$BIN" "$PHASE" "$KIND" 2>&1 || smoke_status=$?
+  if [ "$smoke_status" -ne 0 ]; then
+    printf 'FAIL: native smoke phase %s exited %s (124/137 indicates timeout or forced termination); preserve incomplete evidence.\n' "$PHASE" "$smoke_status"
+  fi
   cleanup_inner
   trap - EXIT
+  if [ "$smoke_status" -ne 0 ]; then return "$smoke_status"; fi
   if [ "$PHASE" = staging-fixture ]; then
     test -f "$E/app.pid" && test ! -L "$E/app.pid" || { echo 'FAIL: native app process capture receipt missing' >&2; return 1; }
     test -f "$E/app.stdout.log" && test ! -L "$E/app.stdout.log" || { echo 'FAIL: native app stdout capture missing' >&2; return 1; }
