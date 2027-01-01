@@ -532,10 +532,40 @@ jobs:
           runner_tmp="$RUNNER_TEMP"
           sudo unshare --net -- bash -c '
             set -euo pipefail
-            ip link set lo up
-            test "$(ls -A /sys/class/net)" = lo
-            test -z "$(ip route show)"
-            test -z "$(ip -6 route show)"
+            if ! ip link set lo up; then
+              printf "DVR #075 network preflight failed: could not enable loopback\n" >&2
+              exit 1
+            fi
+            # The inherited /sys mount can be tagged to the namespace in which
+            # it was mounted. Query rtnetlink from this netns instead.
+            if ! link_output="$(ip -o link show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect current-netns links via iproute2\n" >&2
+              exit 1
+            fi
+            if ! link_names="$(printf "%s\n" "$link_output" | sed -E "s/^[0-9]+: ([^:]+):.*/\\1/")"; then
+              printf "DVR #075 network preflight failed: cannot parse current-netns link names\n" >&2
+              exit 1
+            fi
+            if [[ "$link_names" != lo ]]; then
+              printf "DVR #075 network preflight failed: expected only lo from current-netns rtnetlink; found [%s]\n" "$link_names" >&2
+              exit 1
+            fi
+            if ! ipv4_routes="$(ip route show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect IPv4 routes\n" >&2
+              exit 1
+            fi
+            if [[ -n "$ipv4_routes" ]]; then
+              printf "DVR #075 network preflight failed: IPv4 route table is not empty\n" >&2
+              exit 1
+            fi
+            if ! ipv6_routes="$(ip -6 route show)"; then
+              printf "DVR #075 network preflight failed: cannot inspect IPv6 routes\n" >&2
+              exit 1
+            fi
+            if [[ -n "$ipv6_routes" ]]; then
+              printf "DVR #075 network preflight failed: IPv6 route table is not empty\n" >&2
+              exit 1
+            fi
             cd "$6/native-source"
             exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
               --inh-caps=-all --ambient-caps=-all --bounding-set=-all env -i \
